@@ -1,0 +1,11 @@
+# Relecteurs obligatoires (GitLab : « Code owner approval » sur la branche protégée).
+# Les garde-fous et la CI ont un propriétaire humain : un agent ne les change pas seul.
+# [TODO: CUSTOMIZE] remplacer par des comptes ou équipes réels (@org/equipe).
+*                                  [TODO: CUSTOMIZE]
+/scripts/agent-guard.sh            [TODO: CUSTOMIZE]
+/scripts/check.sh                  [TODO: CUSTOMIZE]
+/.gitlab-ci.yml                     [TODO: CUSTOMIZE]
+/.gitlab/                          [TODO: CUSTOMIZE]
+/.githooks/                        [TODO: CUSTOMIZE]
+/canaries/                         [TODO: CUSTOMIZE]
+/.claude/settings.json             [TODO: CUSTOMIZE]

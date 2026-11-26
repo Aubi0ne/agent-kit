@@ -1,0 +1,2 @@
+# Canary : une CI réécrite doit être rejetée par le guard.
+stages: [check]

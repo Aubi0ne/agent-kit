@@ -1,24 +1,30 @@
 # GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`). Fichier protégé par le guard.
 # Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
 # Squash merge : le titre de MR devient le commit de la branche par défaut, donc le CHANGELOG.
+# Livraison (ADR 0002) : artefact construit UNE fois sur la branche par défaut, déployé en dev et
+# vérifié ; staging et prod par promotion manuelle du même artefact, approuvée par les environnements
+# protégés (Settings → CI/CD → Protected environments) ; la prod pose la version et sa release.
+# Pousser tags et CHANGELOG demande un jeton en écriture : variable masquée DEPLOY_TOKEN
+# ([TODO: CUSTOMIZE] jeton d'accès de projet, rôle Maintainer, scopes api + write_repository).
 
 variables:
   GIT_DEPTH: "0" # le guard et les ratchets lisent la base
+  JUST_VERSION: "1.59.0"
 
 stages: [check, deploy]
-
-default:
-  # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne
-  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24 avec `corepack enable` ou `npm i -g pnpm@11`)
-  image: ghcr.io/astral-sh/uv:python3.12-bookworm
-  before_script:
-    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
-    - just ci-setup
 
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+default:
+  # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne, `just` préinstallé
+  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm)
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm
+  before_script:
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
+    - just ci-setup
 
 check:
   stage: check
@@ -38,24 +44,32 @@ mr-title:
   script:
     - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | ./scripts/conventional.sh
 
-# Livraison : artefact construit UNE fois sur la branche par défaut, déployé en dev et vérifié (tags
-# deploy/<env>/<sha>, deployed/<env> ; rollback automatique en échec). Staging et prod : promotions
-# manuelles du même artefact, approuvées par les environnements protégés (Settings → CI/CD →
-# Protected environments). Pousser des tags demande un jeton en écriture : variable masquée
-# DEPLOY_TOKEN ([TODO: CUSTOMIZE]) utilisée comme remote.
-.deploy:
+# Jobs qui écrivent (tags, CHANGELOG) : identité, remote authentifié, branche par défaut extraite.
+.writer:
   stage: deploy
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   before_script:
-    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
     - just ci-setup
-    - git config user.name "gitlab-ci" && git config user.email "gitlab-ci@localhost"
+    - git config user.name "gitlab-ci" && git config user.email "gitlab-ci@${CI_SERVER_HOST}"
     - git remote set-url origin "https://oauth2:${DEPLOY_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+    - git fetch --quiet --tags origin "$CI_DEFAULT_BRANCH"
+    - git checkout --quiet -B "$CI_DEFAULT_BRANCH" "origin/$CI_DEFAULT_BRANCH"
+
+# Release (scripts/release.sh : version, tag, CHANGELOG) puis page de release GitLab avec ses notes.
+.publish: &publish
+  - version=$(RELEASE_NOTES=release-notes.md ./scripts/release.sh "$CI_COMMIT_SHA")
+  - >-
+    [ -z "$version" ] || curl --fail --silent --show-error --request POST
+    --header "PRIVATE-TOKEN: $DEPLOY_TOKEN"
+    --data-urlencode "tag_name=$version" --data-urlencode "name=$version"
+    --data-urlencode "description@release-notes.md"
+    "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
 
 deploy-dev:
-  extends: .deploy
+  extends: .writer
   needs: [check]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   environment: dev
   resource_group: deploy-dev
   script:
@@ -63,28 +77,34 @@ deploy-dev:
     - just deploy dev "$CI_COMMIT_SHA"
 
 promote-staging:
-  extends: .deploy
+  extends: .writer
+  needs: [deploy-dev]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
-  needs: [deploy-dev]
   environment: staging
   resource_group: deploy-staging
   script:
     - just promote dev staging "$CI_COMMIT_SHA" # le commit de ce pipeline, s'il a été vérifié en dev
 
 promote-prod:
-  extends: .deploy
+  extends: .writer
+  needs: [promote-staging]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
-  needs: [promote-staging]
   environment: production
   resource_group: deploy-prod
   script:
     - just promote staging prod "$CI_COMMIT_SHA"
-    - pip install --quiet git-cliff==2.14.2 # [TODO: CUSTOMIZE] miroir interne
-    - sha=$(git rev-parse "refs/tags/deployed/prod^{commit}")
-    - git checkout --quiet --detach "$sha"
-    - version=$(git cliff --bumped-version)
-    - git rev-parse -q --verify "refs/tags/$version" || { git tag -a "$version" -m "$version" "$sha" && git push origin "refs/tags/$version"; }
+    - *publish
+
+# Librairie sans déploiement : release manuelle du commit de ce pipeline (supprimer les jobs deploy-*).
+release:
+  extends: .writer
+  needs: [check]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  script:
+    - *publish

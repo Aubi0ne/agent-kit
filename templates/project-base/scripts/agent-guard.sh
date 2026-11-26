@@ -43,7 +43,7 @@ lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]
 
 # Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
 protected="(^|/)agent-guard[^/]*\$
-(^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote)\\.sh\$
+(^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release)\\.sh\$
 (^|/)canaries/
 (^|/)\\.githooks/
 (^|/)\\.claude/settings\\.json\$
@@ -52,6 +52,7 @@ protected="(^|/)agent-guard[^/]*\$
 (^|/)justfile\$
 (^|/)[^/]*\\.just\$
 (^|/)cliff\\.toml\$
+(^|/)CODEOWNERS\$
 $lintcfg"
 if [ -n "${AGENT_GUARD_PROTECTED_EXTRA:-}" ]; then protected="$protected
 $AGENT_GUARD_PROTECTED_EXTRA"; fi

@@ -7,7 +7,8 @@ projet prime sur les deux.
 
 ## Règles de l'instance
 Aucune pour l'instant. Exemples : fournisseurs d'IA et modèles autorisés, données interdites dans les
-prompts, forge et registres internes, conventions d'équipe, contacts sécurité.
+prompts, forge et registres internes (GitLab interne : `GITLAB_HOSTS=<hôte>` pour les workflows),
+conventions d'équipe, contacts sécurité.
 
 ## Projets
 Pointeurs texte (pas de submodules), une ligne par dépôt, ajoutée par `/init-project`. Colonnes

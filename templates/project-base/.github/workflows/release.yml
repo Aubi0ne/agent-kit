@@ -1,6 +1,5 @@
-# Release : version SemVer et CHANGELOG (Keep a Changelog) calculés par git-cliff depuis les
-# Conventional Commits, tag sur le commit publié, release GitHub, puis commit « chore(release) » du
-# CHANGELOG sur main. Appelée par `promote` en prod (ref = commit promu) ; à la main pour une
+# Release : scripts/release.sh (indépendant de la forge : git-cliff, tag sur le commit publié,
+# CHANGELOG commité sur main), puis la page de release GitHub. Appelée par `promote` en prod (ref = commit promu) ; à la main pour une
 # librairie (ref vide = tête de main). Branche protégée : autoriser ce workflow à pousser.
 # Forgejo : remplacer l'étape `gh release` par l'API Forgejo. Fichier protégé par le guard.
 name: release
@@ -31,28 +30,12 @@ jobs:
           ref: main # [TODO: CUSTOMIZE] branche de base
       - name: Install git-cliff
         run: pipx install git-cliff==2.14.2
-      - name: Version, tag, release, CHANGELOG
+      - name: Version, tag, CHANGELOG (scripts/release.sh), page de release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          branch=$(git branch --show-current)
-          sha=$(git rev-parse --verify "${REF:-HEAD}^{commit}")
-          git checkout --quiet --detach "$sha"
-          version=$(git cliff --bumped-version)
-          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
-            echo "Rien à publier : $version existe déjà (aucun commit visible depuis)." >&2
-            exit 0
-          fi
-          git cliff --bump --output "$RUNNER_TEMP/CHANGELOG.md"
-          git cliff --bump --unreleased --strip all > "$RUNNER_TEMP/notes.md"
-          git tag -a "$version" -m "$version" "$sha"
-          git push origin "refs/tags/$version"
-          gh release create "$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
-          git checkout --quiet "$branch"
-          cp "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
-          git add CHANGELOG.md
-          git commit --quiet -m "chore(release): $version"
-          git push origin "HEAD:$branch"
+          version=$(RELEASE_NOTES="$RUNNER_TEMP/notes.md" ./scripts/release.sh "$REF")
+          if [ -n "$version" ]; then gh release create "$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag; fi
