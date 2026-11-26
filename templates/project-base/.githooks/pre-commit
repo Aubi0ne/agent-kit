@@ -19,8 +19,9 @@ existing=()
 for f in "${files[@]}"; do [ -e "$f" ] && existing+=("$f"); done
 [ "${#existing[@]}" -eq 0 ] || git add -- "${existing[@]}"
 
-# Lint limité aux fichiers indexés (les recettes qui savent le faire lisent CHANGED_FILES).
-export CHANGED_FILES="$staged"
+# Lint limité aux fichiers indexés (les recettes qui savent le faire lisent CHANGED_FILES) ;
+# au-delà de ~100 ko de chemins (limite de taille d'une variable d'environnement), lint complet.
+if [ "${#staged}" -lt 100000 ]; then export CHANGED_FILES="$staged"; fi
 recipes='guard lint'
 # Tout premier commit du dépôt (bootstrap) : aucune base à comparer, seul le lint s'applique.
 git rev-parse -q --verify HEAD >/dev/null || recipes='lint'
@@ -30,3 +31,4 @@ for recipe in $recipes; do
     exit 1
   fi
 done
+exec ./scripts/legacy-hooks.sh pre-commit

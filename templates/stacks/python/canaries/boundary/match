@@ -1,0 +1,1 @@
+import-linter:.*app\.intrus -> app\.greeting\._lib

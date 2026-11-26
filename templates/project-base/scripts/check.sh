@@ -12,13 +12,10 @@ set -uo pipefail
 budget=${CHECK_BUDGET_S:-120}
 if [ "${1:-}" = --changed ]; then
   shift
-  base=${AGENT_GUARD_BASE:-main} ref=''
-  for c in "origin/$base" "$base"; do
-    if git rev-parse -q --verify "$c^{commit}" >/dev/null 2>&1; then ref=$c; break; fi
-  done
-  [ -n "$ref" ] || { echo "check: base '$base' introuvable" >&2; echo "RESULT: FAIL (base)" >&2; exit 1; }
-  CHANGED_BASE=$(git merge-base "$ref" HEAD)
-  CHANGED_FILES=$({ git diff --name-only --diff-filter=ACMR "$CHANGED_BASE"; git ls-files --others --exclude-standard; } | sort -u)
+  CHANGED_BASE=$(./scripts/changed-files.sh --base) || { echo "RESULT: FAIL (base)" >&2; exit 1; }
+  CHANGED_FILES=$(./scripts/changed-files.sh)
+  # Limite de taille d'une variable d'environnement : au-delà, contrôle complet.
+  if [ "${#CHANGED_FILES}" -ge 100000 ]; then echo "check: trop de fichiers modifiés, contrôle complet" >&2; CHANGED_FILES=''; fi
   export CHANGED_BASE CHANGED_FILES
   echo "check: $(printf '%s' "$CHANGED_FILES" | grep -c . || true) fichier(s) modifié(s) depuis ${CHANGED_BASE:0:8}" >&2
 fi

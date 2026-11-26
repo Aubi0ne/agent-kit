@@ -1,0 +1,5 @@
+# Retrofit (compose.sh --retrofit) : non posés dans un dépôt existant. Un motif ERE par ligne.
+# Code et tests d'exemple, canaries qui les visent, ADR 0001 qui décrit leur structure.
+src/
+canaries/(boundary|type-error|lint-rule)/
+docs/adr/0001-

@@ -30,7 +30,8 @@ jobs:
       - run: just guard
       - run: just check
 
-  # Chaque profil de stack, composé et installé pour de vrai : check, canaries, check-changed, verify, test.
+  # Chaque profil de stack, pour de vrai : projet neuf (check, canaries, check-changed, verify, test)
+  # puis retrofit d'un dépôt legacy (dette enregistrée, legacy vert, dette nouvelle refusée).
   stacks:
     runs-on: ubuntu-latest
     strategy:
@@ -51,6 +52,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: bash tests/stacks.test.sh ${{ matrix.stack }}
+      - run: bash tests/retrofit.test.sh ${{ matrix.stack }}
 
   pr-title:
     if: github.event_name == 'pull_request'

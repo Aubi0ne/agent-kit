@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
-# commit-msg (activé par `just setup`) : le message doit être un Conventional Commit.
-exec ./scripts/conventional.sh "$1"
+# commit-msg (activé par `just setup`) : le message doit être un Conventional Commit ; puis les
+# hooks commit-msg d'un gestionnaire déjà en place (husky, lefthook, pre-commit).
+set -euo pipefail
+./scripts/conventional.sh "$1"
+exec ./scripts/legacy-hooks.sh commit-msg "$1"

@@ -43,7 +43,7 @@ lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]
 
 # Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
 protected="(^|/)agent-guard[^/]*\$
-(^|/)scripts/(check|canaries|ratchet|drift|conventional)\\.sh\$
+(^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks)\\.sh\$
 (^|/)canaries/
 (^|/)\\.githooks/
 (^|/)\\.claude/settings\\.json\$
@@ -78,7 +78,7 @@ suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-
 pkg_scripts='^[+-][[:space:]]*"(lint|format|typecheck|type-check|check|test)[^"]*"[[:space:]]*:'
 
 # Non scannés : prose, le guard et ses canaries (ils contiennent les motifs exprès).
-skip_scan='^[^:]*\.(md|mdx|txt|rst):|^([^:]*/)?agent-guard[^/:]*:|^canaries/'
+skip_scan='^[^:]*\.(md|mdx|txt|rst):|^([^:]*/)?agent-guard[^/:]*:|^([^:]*/)?canaries/'
 # Non scannés pour le glossaire : données et configs (seul le code porte le langage du domaine).
 gloss_skip='^[^:]*(\.(lock|lockb|snap|svg|csv|json|jsonc|ya?ml|toml|ini|cfg|xml|html?)|-lock\.[^/:]*):'
 
@@ -110,10 +110,11 @@ lint_touched=''
 
 while IFS=$tab read -r st p1 p2; do
   [ -n "$st" ] || continue
+  case $st in A) what=ajouté ;; D) what=supprimé ;; R*) what=renommé ;; *) what=modifié ;; esac
   for p in "$p1" ${p2:+"$p2"}; do
     changed="$changed$p
 "
-    if matches "$p" "$protected"; then add_soft "fichier protégé modifié : $p"; fi
+    if matches "$p" "$protected"; then add_soft "fichier protégé $what : $p"; fi
     if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
   done
   case $st in

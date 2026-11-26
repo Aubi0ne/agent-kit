@@ -4,6 +4,8 @@
 # Un garde-fou qui ne rejette plus son canary est un garde-fou cassé.
 #   canaries/<nom>/expect   recette just qui doit échouer (guard, lint, typecheck…)
 #   canaries/<nom>/files/   arborescence copiée à la racine du worktree, puis commitée
+#   canaries/<nom>/match    optionnel : motif (ERE) attendu dans la sortie, preuve que l'échec a la
+#                           bonne cause (et pas un module introuvable)
 #   canaries/_setup.sh      optionnel, lancé dans le worktree (ROOT=<dépôt>) : ex. lier les dépendances
 # Le guard d'un canary ne compare qu'au commit de départ : seul le défaut posé compte.
 set -euo pipefail
@@ -39,6 +41,10 @@ for dir in "$root"/canaries/*/; do
   git -C "$wt" -c user.name=canary -c user.email=canary@localhost -c core.hooksPath=/dev/null commit --quiet -m "canary: $name"
   if run "$recipe"; then
     echo "canary « $name » : « just $recipe » ne le rejette plus — garde-fou cassé" >&2
+    failed=$((failed + 1))
+  elif [ -f "$dir/match" ] && ! grep -Eq -f "$dir/match" "$tmp/out"; then
+    echo "canary « $name » : « just $recipe » échoue, mais pas pour la raison attendue ($(head -n 1 "$dir/match")) :" >&2
+    tail -n 20 "$tmp/out" >&2
     failed=$((failed + 1))
   else
     echo "ok   canary « $name » rejeté par « just $recipe »" >&2

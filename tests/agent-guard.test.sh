@@ -103,6 +103,9 @@ fresh; mkdir -p canaries/x/files/tests && printf 'it.only("x", () => {});\n' > c
 expect 1 "canaries/ protégé"
 expect 0 "canary volontairement fautif : non scanné, levée humaine" ALLOW_GUARD_CHANGES=1
 
+fresh; mkdir -p kit/canaries/x/files && printf 'it.only("x", () => {});\n' > kit/canaries/x/files/x.test.js
+expect 0 "canary imbriqué (ex. dans un template) : protégé mais non scanné" ALLOW_GUARD_CHANGES=1
+
 fresh; mkdir -p .claude && printf '{}\n' > .claude/settings.json
 expect 1 "permissions d'agent protégées"
 
