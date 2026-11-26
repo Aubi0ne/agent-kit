@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import * as core from "../harness/core.ts";
+import * as brief from "../harness/briefs.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -175,4 +176,26 @@ esac\n`);
   assert.match(calls, /^gitlab\.example\.com\|api projects\/grp%2Fapp\/merge_requests --method POST .*-f source_branch=agent\/0001-hello-/m);
   assert.match(calls, /-f target_branch=main/);
   assert.equal(git(bare, "branch", "--list", wt.branch).trim(), wt.branch, "la branche est poussée avant la MR");
+});
+
+test("createWorktree : exécute just ci-setup dans le worktree si la recette existe", async () => {
+  const { home, repo } = fixture("ci-setup");
+  writeFileSync(join(repo, "justfile"), 'ci-setup:\n    printf ok > DEPS_INSTALLED\nguard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f DEPS_INSTALLED\n');
+  git(repo, "add", "justfile");
+  git(repo, "commit", "-qm", "chore: ajoute ci-setup");
+
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_deps01");
+  assert.equal(readFileSync(join(wt.path, "DEPS_INSTALLED"), "utf8"), "ok");
+  assert.deepEqual(await core.createWorktree(r, "run_deps01"), wt, "rejouer l'étape reste idempotent");
+});
+
+test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-changed ; review cite les standards", async () => {
+  const { home } = fixture("briefs");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_brief1");
+  const impl = brief.implement(r, wt);
+  assert.doesNotMatch(impl, /CODING_STANDARDS\.md/);
+  assert.match(impl, /just check-changed/);
+  assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
 });

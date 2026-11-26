@@ -160,6 +160,8 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   const start = hasOrigin ? `origin/${r.base}` : r.base;
   const listed = await sh("git", ["worktree", "list", "--porcelain"], { cwd: r.repo });
   if (!listed.split("\n").includes(`worktree ${path}`)) await sh("git", ["worktree", "add", "-b", branch, path, start], { cwd: r.repo });
+  const recipes = (await sh("just", ["--summary"], { cwd: path })).split(/\s+/);
+  if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };

@@ -6,12 +6,13 @@ import { HOME_REPO, ticketRelative, type Checked, type Resolved, type RetroFacts
 export const STANDARDS = join(HOME_REPO, "standards/CODING_STANDARDS.md");
 
 const RULES = `Règles non négociables :
-- L'AGENTS.md du dépôt prime sur tout le reste ; standards transverses : ${STANDARDS}.
+- L'AGENTS.md du dépôt prime sur tout le reste.
 - Interdits, vérifiés mécaniquement par \`just guard\` : désactiver, isoler ou supprimer un test ; affaiblir une assertion ; ajouter une suppression inline de lint/types ; modifier CI, justfile, scripts/agent-guard.sh ou une config lint/format/types/tests. Ne définis jamais ALLOW_GUARD_CHANGES.
 - Avant de rendre la main : \`just guard && just check\` verts, tout commité (Conventional Commits), arbre propre. Ne pousse pas, n'ouvre pas de PR.`;
 
 export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
+- Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
 - Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change.
 ${RULES}
 Rends : summary (ce qui a changé et pourquoi, 5 lignes max) et prTitle (Conventional Commits, ≤ 72 caractères).
