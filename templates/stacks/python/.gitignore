@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.coverage
+.coverage.json
+.testmondata*
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+dist/

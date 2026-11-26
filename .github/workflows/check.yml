@@ -1,9 +1,9 @@
-# Même commande qu'en local : `just guard` puis `just check`. Fichier protégé par le guard.
+# Même commandes qu'en local : `just guard`, `just check`, `just check-stacks`. Fichier protégé par le guard.
 name: check
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -17,10 +17,10 @@ jobs:
       AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
       ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install just
@@ -29,3 +29,34 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: just guard
       - run: just check
+
+  # Chaque profil de stack, composé et installé pour de vrai : check, canaries, check-changed, verify, test.
+  stacks:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [python, ts]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.8.0
+      - uses: astral-sh/setup-uv@v10
+      - name: Install just
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: bash tests/stacks.test.sh ${{ matrix.stack }}
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$TITLE" | ./templates/project-base/scripts/conventional.sh

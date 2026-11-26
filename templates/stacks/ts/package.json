@@ -1,0 +1,22 @@
+{
+  "name": "app",
+  "version": "0.1.0",
+  "description": "[TODO: CUSTOMIZE]",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.8.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@swc/core": "1.16.22",
+    "@types/node": "24.10.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "dependency-cruiser": "18.9.0",
+    "knip": "6.48.0",
+    "oxlint": "1.95.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

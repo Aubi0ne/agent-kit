@@ -1,0 +1,13 @@
+# Lint + format. Toute évolution de ce fichier a sa ligne dans docs/lint-opt-outs.md (guard).
+# Tout est activé ; une règle n'est coupée que pour un conflit ou un cas légitime nommé.
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+extend-exclude = ["canaries"]
+
+[lint]
+select = ["ALL"]
+ignore = ["D", "CPY001", "COM812", "ISC001"]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]

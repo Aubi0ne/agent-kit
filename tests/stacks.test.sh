@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Preuve de bout en bout d'un profil de stack : le socle composé (scripts/compose.sh) s'installe,
+# passe son premier commit par les hooks, `just check` est vert et chaque canary mord, les commandes
+# rapides et la preuve /verify marchent. Réseau requis (registres de paquets). Usage : stacks.test.sh <stack>
+set -euo pipefail
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
+
+stack=${1:?python|ts}
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+ok() { printf 'ok   %s : %s\n' "$stack" "$1"; }
+ko() { printf 'FAIL %s : %s\n' "$stack" "$1"; tail -n 25 "$work/out" | sed 's/^/     /'; failures=$((failures + 1)); }
+git() { command git -c user.email=t@t -c user.name=t "$@"; }
+
+p="$work/app"
+"$repo/scripts/compose.sh" "$stack" "$p" >"$work/out"
+cd "$p"
+git init -q -b main
+case $stack in
+  python) uv lock --quiet && uv sync --frozen --quiet ;;
+  ts) pnpm install --silent >/dev/null 2>&1 ;;
+esac
+just setup >/dev/null
+
+git add -A
+if git commit -q -m "chore: socle" >"$work/out" 2>&1; then ok "premier commit à travers les hooks (fix, lint)"; else ko "premier commit"; fi
+if ! git commit -q --allow-empty -m "socle sans type" >"$work/out" 2>&1 && grep -q 'Conventional Commit' "$work/out"; then ok "commit-msg refuse un message non conventionnel"; else ko "commit-msg"; fi
+
+if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 6 ]; then
+  ok "just check : RESULT: PASS, 6 canaries rejetés (3 du socle, 3 de la stack)"
+else ko "just check"; fi
+
+git checkout -q -b work
+case $stack in
+  python) printf 'def sans_annotation(x):\n    return x\n' > src/app/greeting/_lib/extra.py ;;
+  ts) printf 'export function canary(): void {\n  debugger;\n}\n' > src/modules/greeting/lib/extra.ts ;;
+esac
+if ! just check-changed >"$work/out" 2>&1 && grep -qx 'RESULT: FAIL (lint)' "$work/out" && grep -q '1 fichier(s) modifié' "$work/out"; then
+  ok "check-changed : limité au fichier modifié, RESULT: FAIL (lint) par le ratchet"
+else ko "check-changed rouge"; fi
+git clean -fdq
+
+if just coverage-raise >"$work/out" 2>&1 && grep -q '^lines' coverage-floor.tsv; then ok "coverage-raise pose le plancher"; else ko "coverage-raise"; fi
+if VERIFY_ARTIFACTS_DIR="$work/verify" just verify >"$work/out" 2>&1 && [ -s "$work/verify/scenario.log" ]; then ok "verify : scénario joué, artefact écrit"; else ko "verify"; fi
+if just test >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then ok "just test : RESULT: PASS (check + integration)"; else ko "just test"; fi
+
+[ "$failures" -eq 0 ] && echo "stack $stack : tous les cas passent" || { echo "stack $stack : $failures cas en échec" >&2; exit 1; }

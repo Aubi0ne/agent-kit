@@ -1,0 +1,17 @@
+# Toolchain CI du profil Python (GitHub et Forgejo Actions). Fichier protégé par le guard.
+name: setup
+description: just + uv + dépendances verrouillées (uv.lock)
+runs:
+  using: composite
+  steps:
+    - name: Install just
+      shell: bash
+      run: |
+        curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    - uses: astral-sh/setup-uv@v10
+      with:
+        enable-cache: true
+    - name: Install dependencies
+      shell: bash
+      run: uv sync --frozen

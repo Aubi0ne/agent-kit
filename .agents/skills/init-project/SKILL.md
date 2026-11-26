@@ -1,13 +1,13 @@
 ---
 name: init-project
-description: Pose le socle agentique du Home Repo (templates/project-base) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] à la stack réelle (recettes, frontières de modules, canaries, glossaire, ADR, /verify), enregistrement dans la table ## Projets, preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
+description: Pose le socle agentique du Home Repo (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets, preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
 disable-model-invocation: true
 ---
 
 # /init-project
 
 `HOME_REPO` = le dépôt qui contient ce skill (`readlink -f` de ce fichier, puis 3 niveaux au-dessus :
-il peut être lié depuis `~/.claude/skills`). `TPL=$HOME_REPO/templates/project-base`.
+il peut être lié depuis `~/.claude/skills`). Socle : `templates/project-base/` + un profil `templates/stacks/<stack>/`.
 Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'humain, ne jamais deviner.
 
 ## 1. Détection
@@ -17,7 +17,10 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - `REMOTE` (`git -C "$TARGET" remote get-url origin`, ou `—`) et `BASE` (branche par défaut, sinon demander) ;
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
-  `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack.
+  `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
+- `STACK` : un profil de `$HOME_REPO/templates/stacks/` (`python`, `ts`) s'il correspond, sinon `none`
+  (recettes de `stack.just` à écrire). Full-stack Python + React : `python` à la racine, `ts` dans le
+  dossier du front (`web/`), chacun avec ses recettes.
 
 Neuf : `git clone "$REMOTE" "$TARGET"` (ou `git init -b "$BASE" "$TARGET"`), puis travailler sur `BASE`.
 Retrofit : jamais dans le checkout principal —
@@ -26,29 +29,29 @@ et `TARGET` désigne désormais ce worktree.
 
 ## 2. Copie non destructive
 ```bash
-cd "$TPL" && find . \( -type f -o -type l \) | sort | while read -r f; do
-  if [ -e "$TARGET/$f" ] || [ -L "$TARGET/$f" ]; then echo "CONFLIT $f"; fi; done
-cp -a --update=none "$TPL/." "$TARGET/"   # n'écrase jamais un fichier existant
+"$HOME_REPO/scripts/compose.sh" "$STACK" "$TARGET"   # profil puis socle, n'écrase jamais rien
 ```
-Pour chaque `CONFLIT` : montrer `diff -u`, proposer une fusion qui garde l'existant (`AGENTS.md`,
+Pour chaque `CONFLIT` affiché : montrer `diff -u`, proposer une fusion qui garde l'existant (`AGENTS.md`,
 `GLOSSARY.md`, `README.md` : ajouter les sections manquantes ; CI : ajouter `just guard`, `just check`,
 `just test`) et **attendre une confirmation explicite**. Refus = fichier inchangé, noté au compte rendu.
 ADR déjà numérotées : renommer `docs/adr/0001-forme-des-modules.md` au prochain numéro libre et mettre
 à jour le canary `canaries/adr-edit/` en conséquence.
+Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts) ; commiter le lockfile.
 
 ## 3. Spécialisation
 Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant :
-- `justfile` : `fix` (format + lint --fix des fichiers passés), `lint` (lint + format:check + frontières),
-  `typecheck`, `unit`, `integration`, `verify`. Rien d'autre ne change : `check`/`test` passent par
-  `scripts/check.sh`.
-- Frontières de modules (dans `lint`), avec au départ les 4 règles : entrées publiques seulement entre
-  modules, tests privés, tests par les entrées, pas de cycle. TS : dependency-cruiser (skill
-  `setup-ts-deep-modules`) ; Python : import-linter ; JVM : ArchUnit ; Go : depguard ; .NET : NetArchTest.
-- `scripts/agent-guard.sh` : compléter `lintcfg` avec les configs de la stack (ex. `pyproject.toml`).
-- `canaries/` : un canary par garde-fou de la stack (au minimum un import interdit → `lint`, une erreur
-  de type → `typecheck`) ; dépendances nécessaires au worktree jetable → `canaries/_setup.sh`
-  (ex. `ln -s "$ROOT/node_modules" .`).
-- `.github/workflows/ci.yml` : branche, runner, toolchain + install verrouillée. Garder `fetch-depth: 0`.
+- Avec un profil : `stack.just`, configs, frontières et canaries sont prêts ; adapter le nom du projet,
+  la recette `verify` et le squelette d'exemple (`greeting`) au vrai domaine.
+- Sans profil : écrire `stack.just` (`fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
+  faisant passer lint et types par `scripts/ratchet.sh debt`, la couverture par `ratchet.sh floor` ;
+  frontières dans `lint` avec les 4 règles de base (TS : dependency-cruiser ; Python : import-linter ;
+  JVM : ArchUnit ; Go : depguard ; .NET : NetArchTest) ; un canary par garde-fou de la stack ;
+  `lintcfg` du guard complété ; `.github/actions/setup/action.yml` (toolchain + install verrouillée).
+- API exposée : recette `contract` = `./scripts/drift.sh <générateur>` (ex. FastAPI : export
+  `openapi.json` puis `openapi-typescript` vers le client du front) ; les artefacts générés sont commités.
+- Retrofit : `just debt-init` enregistre la dette existante de lint et de types, `just coverage-raise` le
+  plancher ; décisions humaines, commitées avec la levée (`ALLOW_GUARD_CHANGES=1`).
+- `.github/workflows/ci.yml` et `release.yml` : branche, runner. Garder `fetch-depth: 0`.
 - `AGENTS.md` (< 80 lignes), `README.md` (variables d'env comprises), `.github/CODEOWNERS`.
 - `GLOSSARY.md` : 3 à 10 termes du domaine validés par l'humain, chacun avec ses `_Avoid_`
   (skill `grill-with-docs`) ; `docs/adr/0001-*` : la forme réelle des modules et l'outil de frontières.
@@ -68,7 +71,8 @@ Moteur de workflows utilisé : y enregistrer aussi le dépôt (T3 Code : `t3 pro
 
 ## 5. Preuve
 Dans `TARGET` : `just setup`, puis
-- `just check` → `RESULT: PASS`, canaries compris (chaque garde-fou mord) ;
+- premier commit par les hooks (`fix`, lint, message Conventional Commits) ;
+- `just check` → `RESULT: PASS`, canaries compris (chaque garde-fou mord) ; `just coverage-raise` ;
 - `just guard` → neuf : passe ; retrofit : échoue sur les fichiers protégés ajoutés (preuve qu'il
   mord), puis `ALLOW_GUARD_CHANGES=1 just guard` passe : levée humaine du bootstrap, la PR portera le
   label `allow-guard-changes` ;

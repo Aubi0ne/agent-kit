@@ -33,19 +33,23 @@ link-skills:
 update-skills ref="latest":
     node scripts/vendor-skills.mjs {{ ref }}
 
-# Scripts du template : exécutables, syntaxe valide (sh et bash pour le guard), comportement prouvé.
+# Scripts du socle : exécutables, syntaxe valide (sh et bash pour le guard), comportement prouvé.
 check-templates:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd templates/project-base
-    for f in scripts/agent-guard.sh scripts/check.sh scripts/canaries.sh .githooks/pre-commit; do
+    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    sh -n scripts/agent-guard.sh
-    cd ../..
+    sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh
+
+# Profils de stack prouvés de bout en bout (réseau : registres de paquets ; uv et pnpm requis).
+check-stacks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for stack in templates/stacks/*/; do bash tests/stacks.test.sh "$(basename "$stack")"; done
 
 # Cœur indépendant du moteur : tests sur de vrais dépôts jetables (git + just, aucun réseau).
 check-core:
@@ -75,6 +79,6 @@ check-docs:
 
 # Garde-fous appliqués au Home Repo lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
 guard:
-    AGENT_GUARD_PROTECTED_EXTRA=$'(^|/)harness/\n(^|/)\\.t3/\n^tests/\n^scripts/\n^\\.agents/vendored-skills\\.json$' ./{{ guard_script }}
+    AGENT_GUARD_PROTECTED_EXTRA=$'(^|/)harness/\n(^|/)\\.t3/\n^tests/\n^scripts/\n^\\.agents/vendored-skills\\.json$\n^templates/stacks/[^/]+/canaries/' ./{{ guard_script }}
 
 check: check-templates check-core check-workflows check-skills check-docs

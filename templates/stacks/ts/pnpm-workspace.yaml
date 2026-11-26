@@ -1,0 +1,4 @@
+# Scripts d'installation des dépendances : refusés sauf décision explicite (chaîne d'approvisionnement).
+# @swc/core : son binaire arrive par une dépendance optionnelle de plateforme, son script est inutile.
+allowBuilds:
+  '@swc/core': false

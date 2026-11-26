@@ -1,0 +1,17 @@
+# Frontières de modules (ADR 0001), vérifiées par `just lint`. Toute évolution : docs/lint-opt-outs.md.
+[importlinter]
+root_packages =
+    app
+    tests
+
+[importlinter:contract:internes-prives]
+name = Internes privés : un module _xxx ne s'importe que depuis son package parent, tests compris
+type = private_modules
+packages_with_private_modules =
+    app
+
+[importlinter:contract:sans-cycle]
+name = Pas de cycle entre les modules de domaine
+type = acyclic_siblings
+ancestors =
+    app
