@@ -27,6 +27,9 @@ mkdir -p src && printf 'export const a = 1;\n' > src/a.js
 sed -i -E 's#^( +)@echo "just (typecheck|unit|integration|verify) : .*#\1true#' stack.just
 sed -i 's|^\(\s*\)@echo "just lint : .*|\1! grep -n FIXME ${CHANGED_FILES:-src/*} >\&2|' stack.just
 sed -i 's|^\(\s*\)@echo "just fix : .*|\1sed -i "s/[[:space:]]*$//" {{ files }}|' stack.just
+# Livraison factice : deploy-to note le commit déployé, smoke échoue si .smoke-fail-<env> existe.
+printf 'build:\n    true\n\ndeploy-to env sha:\n    printf "%%s\\n" {{ sha }} > .deployed-{{ env }}\n\nsmoke env:\n    test ! -f .smoke-fail-{{ env }}\n' > deploy.just
+printf '.deployed-*\n.smoke-fail-*\n' > .gitignore
 git init -q -b main && git add -A && git commit -qm "chore: socle" && just setup >/dev/null && git checkout -q -b work
 
 # ── check.sh ──
@@ -109,6 +112,28 @@ done
 for msg in "ajoute X" "feat:sans espace" "Feat: majuscule" "feature: type inconnu"; do
   expect 1 "conventional : « $msg » refusé" sh -c "printf '%s\n' \"$msg\" | ./scripts/conventional.sh"
 done
+
+# ── livraison : déploiement vérifié, rollback, promotion du même artefact ──
+c1=$(git rev-parse HEAD)
+expect 0 "deploy : dev déployé et vérifié" just deploy dev
+[ "$(cat .deployed-dev)" = "$c1" ] && [ "$(git rev-parse "deployed/dev^{commit}")" = "$c1" ] && git rev-parse -q --verify "refs/tags/deploy/dev/${c1:0:8}" >/dev/null \
+  && ok "deploy : tags deploy/dev/<sha> et deployed/dev posés" || ko "deploy : tags"
+git commit -q --allow-empty -m "feat: c2"
+c2=$(git rev-parse HEAD)
+touch .smoke-fail-dev
+expect 1 "deploy : vérification en échec ⇒ échec" just deploy dev
+[ "$(cat .deployed-dev)" = "$c1" ] && [ "$(git rev-parse "deployed/dev^{commit}")" = "$c1" ] && ! git rev-parse -q --verify "refs/tags/deploy/dev/${c2:0:8}" >/dev/null \
+  && ok "deploy : retour automatique au précédent, aucun tag pour l'échec" || ko "deploy : rollback"
+rm .smoke-fail-dev
+expect 0 "deploy : la version suivante passe en dev" just deploy dev
+git commit -q --allow-empty -m "feat: c3"
+c3=$(git rev-parse HEAD)
+expect 1 "promote : un commit jamais vérifié en dev est refusé" just promote dev staging "$c3"
+expect 0 "promote : dev → staging" just promote dev staging
+[ "$(cat .deployed-staging)" = "$c2" ] && ok "promote : staging reçoit l'artefact vérifié en dev (pas la tête de branche)" || ko "promote : staging"
+expect 0 "promote : staging → prod" just promote staging prod
+[ "$(git rev-parse "deployed/prod^{commit}")" = "$c2" ] && ok "promote : prod = le même artefact, tag deployed/prod" || ko "promote : prod"
+expect 1 "promote : rien ne tourne dans l'environnement source" just promote qa prod
 
 # ── hooks ──
 printf 'export const c = 3;   \n' > src/c.js && git add src/c.js

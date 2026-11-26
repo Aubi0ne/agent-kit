@@ -23,6 +23,7 @@ case $stack in
   ts) pnpm install --silent >/dev/null 2>&1 ;;
 esac
 just setup >/dev/null
+if uvx --quiet --from actionlint-py actionlint >"$work/out" 2>&1; then ok "workflows CI valides (actionlint : ci, promote, release)"; else ko "actionlint"; fi
 
 git add -A
 if git commit -q -m "chore: socle" >"$work/out" 2>&1; then ok "premier commit à travers les hooks (fix, lint)"; else ko "premier commit"; fi

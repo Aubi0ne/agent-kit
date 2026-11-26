@@ -1,11 +1,22 @@
-# Release déclenchée par un humain : version SemVer et CHANGELOG (Keep a Changelog) calculés par
-# git-cliff depuis les Conventional Commits, commit « chore(release) », tag, release GitHub.
-# Branche protégée : autoriser ce workflow à pousser, ou passer par une PR de release.
+# Release : version SemVer et CHANGELOG (Keep a Changelog) calculés par git-cliff depuis les
+# Conventional Commits, tag sur le commit publié, release GitHub, puis commit « chore(release) » du
+# CHANGELOG sur main. Appelée par `promote` en prod (ref = commit promu) ; à la main pour une
+# librairie (ref vide = tête de main). Branche protégée : autoriser ce workflow à pousser.
 # Forgejo : remplacer l'étape `gh release` par l'API Forgejo. Fichier protégé par le guard.
 name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit à publier (défaut : la tête de main)"
+        required: false
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -17,23 +28,31 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: main # [TODO: CUSTOMIZE] branche de base
       - name: Install git-cliff
         run: pipx install git-cliff==2.14.2
-      - name: Version, CHANGELOG, tag, release
+      - name: Version, tag, release, CHANGELOG
         env:
           GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch=$(git branch --show-current)
+          sha=$(git rev-parse --verify "${REF:-HEAD}^{commit}")
+          git checkout --quiet --detach "$sha"
           version=$(git cliff --bumped-version)
           if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
             echo "Rien à publier : $version existe déjà (aucun commit visible depuis)." >&2
             exit 0
           fi
-          git cliff --bump --output CHANGELOG.md
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git cliff --bump --output "$RUNNER_TEMP/CHANGELOG.md"
+          git cliff --bump --unreleased --strip all > "$RUNNER_TEMP/notes.md"
+          git tag -a "$version" -m "$version" "$sha"
+          git push origin "refs/tags/$version"
+          gh release create "$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          git checkout --quiet "$branch"
+          cp "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
           git add CHANGELOG.md
-          git commit -m "chore(release): $version"
-          git tag -a "$version" -m "$version"
-          git push origin HEAD "$version"
-          git cliff --latest --strip all > "$RUNNER_TEMP/notes.md"
-          gh release create "$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md"
+          git commit --quiet -m "chore(release): $version"
+          git push origin "HEAD:$branch"

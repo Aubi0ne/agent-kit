@@ -22,7 +22,15 @@ Chaque variable d'environnement est listée ici et dans `.env.example`.
 
 ## Déployer
 
-[TODO: CUSTOMIZE] Cible, commande ou pipeline, vérification après déploiement.
+Circuit (ADR 0002) : merge sur `main` → `just build` construit l'artefact du commit → déploiement et
+vérification en dev → promotion du même artefact vers staging puis prod (workflow `promote`), après
+approbation. Tags `deploy/<env>/<sha>` (historique) et `deployed/<env>` (ce qui tourne) ; vérification
+en échec ⇒ retour automatique au précédent ; la mise en prod pose la version SemVer et ses notes.
+
+À configurer une fois :
+- `deploy.just` : `build`, `deploy-to <env> <sha>`, `smoke <env>` ([TODO: CUSTOMIZE] plateforme) ;
+- forge : environnements `dev`, `staging`, `prod` ; validateurs requis sur `staging` et `prod`
+  (GitHub : Settings → Environments ; GitLab : Protected environments + `DEPLOY_TOKEN`).
 
 ## Contribuer
 

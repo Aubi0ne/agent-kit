@@ -65,7 +65,10 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   4. `ALLOW_GUARD_CHANGES=1 just debt-init` (lint, types, frontières, dépendances, code mort) puis
      `just coverage-raise` : décisions humaines, commitées avec la levée ;
   5. avant de toucher du code non couvert : skill `characterize`.
-- `.github/workflows/ci.yml` et `release.yml` : branche, runner. Garder `fetch-depth: 0`.
+- `.github/workflows/` (`ci`, `promote`, `release`) : branche, runner. Garder `fetch-depth: 0`.
+- Livraison (ADR 0002) : `deploy.just` (`build`, `deploy-to`, `smoke`) pour la vraie plateforme ;
+  demander à l'humain de créer les environnements `dev`, `staging`, `prod` et leurs validateurs.
+  Une librairie sans déploiement : supprimer `deploy-dev` et `promote.yml`, garder `release`.
 - `AGENTS.md` (< 80 lignes), `README.md` (variables d'env comprises), `.github/CODEOWNERS`.
 - `GLOSSARY.md` : 3 à 10 termes du domaine validés par l'humain, chacun avec ses `_Avoid_`
   (skill `grill-with-docs`) ; `docs/adr/0001-*` : la forme réelle des modules et l'outil de frontières.

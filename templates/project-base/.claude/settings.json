@@ -13,7 +13,11 @@
       "Read(**/.env)",
       "Read(**/.env.local)",
       "Read(**/*.pem)",
-      "Read(**/*.key)"
+      "Read(**/*.key)",
+      "Bash(just deploy *)",
+      "Bash(just promote *)",
+      "Bash(./scripts/deploy.sh *)",
+      "Bash(./scripts/promote.sh *)"
     ]
   }
 }

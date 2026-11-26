@@ -21,6 +21,8 @@ Ne lance jamais `just fix` : commite, le pre-commit corrige et n'affiche que le 
 La dette (`*-baseline.tsv`) ne monte jamais et la couverture (`coverage-floor.tsv`) ne baisse jamais :
 la référence est la branche de base, les modifier dans ta branche n'y change rien.
 Commits et titres de PR : Conventional Commits (`type(portée): sujet`), source du CHANGELOG et de la version.
+Livraison (ADR 0002) : merge sur `main` ⇒ dev automatique ; staging et prod par promotion approuvée.
+Un agent ne déploie ni ne promeut jamais : c'est la CI et l'humain.
 
 ## Interdits
 - Désactiver, isoler ou supprimer un test ; affaiblir une assertion.
