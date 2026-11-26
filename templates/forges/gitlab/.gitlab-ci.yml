@@ -5,12 +5,14 @@
 variables:
   GIT_DEPTH: "0" # le guard et les ratchets lisent la base
 
+stages: [check, deploy]
+
 default:
   # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne
   # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24 avec `corepack enable` ou `npm i -g pnpm@11`)
   image: ghcr.io/astral-sh/uv:python3.12-bookworm
   before_script:
-    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to /usr/local/bin
+    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
     - just ci-setup
 
 workflow:
@@ -19,6 +21,7 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 check:
+  stage: check
   script:
     - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
     - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
@@ -28,8 +31,60 @@ check:
     - just test
 
 mr-title:
+  stage: check
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   before_script: []
   script:
     - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | ./scripts/conventional.sh
+
+# Livraison : artefact construit UNE fois sur la branche par défaut, déployé en dev et vérifié (tags
+# deploy/<env>/<sha>, deployed/<env> ; rollback automatique en échec). Staging et prod : promotions
+# manuelles du même artefact, approuvées par les environnements protégés (Settings → CI/CD →
+# Protected environments). Pousser des tags demande un jeton en écriture : variable masquée
+# DEPLOY_TOKEN ([TODO: CUSTOMIZE]) utilisée comme remote.
+.deploy:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
+    - just ci-setup
+    - git config user.name "gitlab-ci" && git config user.email "gitlab-ci@localhost"
+    - git remote set-url origin "https://oauth2:${DEPLOY_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+
+deploy-dev:
+  extends: .deploy
+  needs: [check]
+  environment: dev
+  resource_group: deploy-dev
+  script:
+    - just build
+    - just deploy dev "$CI_COMMIT_SHA"
+
+promote-staging:
+  extends: .deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  needs: [deploy-dev]
+  environment: staging
+  resource_group: deploy-staging
+  script:
+    - just promote dev staging "$CI_COMMIT_SHA" # le commit de ce pipeline, s'il a été vérifié en dev
+
+promote-prod:
+  extends: .deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  needs: [promote-staging]
+  environment: production
+  resource_group: deploy-prod
+  script:
+    - just promote staging prod "$CI_COMMIT_SHA"
+    - pip install --quiet git-cliff==2.14.2 # [TODO: CUSTOMIZE] miroir interne
+    - sha=$(git rev-parse "refs/tags/deployed/prod^{commit}")
+    - git checkout --quiet --detach "$sha"
+    - version=$(git cliff --bumped-version)
+    - git rev-parse -q --verify "refs/tags/$version" || { git tag -a "$version" -m "$version" "$sha" && git push origin "refs/tags/$version"; }

@@ -32,6 +32,9 @@ _Avoid_: preset, flavor
 **Ratchet**:
 Une vérification dont la référence ne fait que se durcir (dette qui baisse, couverture qui monte), lue sur la branche de base.
 
+**Promotion**:
+Le déploiement dans l'environnement suivant d'un artefact déjà vérifié dans le précédent, sans le reconstruire.
+
 **Harness**:
 Le code déterministe de `harness/` qui calcule chaque verdict d'un workflow, sans moteur.
 _Avoid_: framework, orchestrator

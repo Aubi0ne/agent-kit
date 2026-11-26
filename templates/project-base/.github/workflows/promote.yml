@@ -1,0 +1,56 @@
+# Promotion du MÊME artefact : dev → staging → prod, jamais reconstruit. L'approbation humaine est
+# portée par les environnements GitHub (Settings → Environments : validateurs requis sur staging et
+# prod). On ne promeut que ce qui a été déployé et vérifié dans l'environnement précédent ; la
+# promotion en prod pose aussi la version SemVer et ses notes, sur le commit promu. Protégé par le guard.
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: Environnement cible
+        type: choice
+        options: [staging, prod]
+      sha:
+        description: "Commit à promouvoir (défaut : celui qui tourne dans l'environnement précédent)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner
+    environment: ${{ inputs.to }}
+    concurrency:
+      group: deploy-${{ inputs.to }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # tags de déploiement
+    outputs:
+      sha: ${{ steps.promote.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - id: promote
+        env:
+          TO: ${{ inputs.to }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          from=dev
+          if [ "$TO" = prod ]; then from=staging; fi
+          just promote "$from" "$TO" "$SHA"
+          echo "sha=$(git rev-parse "refs/tags/deployed/$TO^{commit}")" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: promote
+    if: inputs.to == 'prod'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.promote.outputs.sha }}
