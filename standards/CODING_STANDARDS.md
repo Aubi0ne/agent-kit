@@ -1,0 +1,85 @@
+# Coding Standards transverses
+
+Règles citables en review (`STD-xxx`). Un finding sans règle citée (ici, `AGENTS.md#…` local,
+`INV-xx` de `docs/ARCHITECTURE.md`, ou `AC-n` du ticket) n'est pas un finding.
+L'`AGENTS.md` local d'un projet prime en cas de contradiction.
+
+- **STD-000** — Ce qu'un outil peut vérifier (format, imports, types, complexité, règle de lint)
+  vit dans la config du projet, pas ici. Une règle d'ici qui devient vérifiable migre vers le
+  linter (c'est le rôle de `weekly-retro`). Les numéros ne sont jamais réattribués.
+
+## Sévérités
+| Sévérité | Définition | Effet |
+| :--- | :--- | :--- |
+| `blocker` | Bug, faille, perte/corruption de données, contrat cassé, critère `AC-n` non satisfait, ou règle marquée ⛔. | Bloque la PR ; boucle de correction. |
+| `warning` | Dette réelle qui rendra un futur changement risqué. | Listé au gate humain. |
+| `nit` | Préférence. À éviter : si ça compte, en faire une règle de lint. | Listé au gate humain. |
+
+## Classes de bugs (`bugClass`)
+`logic` · `error-handling` · `boundary` · `contract` · `data-integrity` · `concurrency` ·
+`security` · `test-gap` · `spec-drift` · `performance` · `maintainability`
+(liste fermée, validée par le schéma de `.t3/workflows/lib/review.ts`).
+
+## Clarté
+- **STD-001** — Un nom dit ce que la chose est ou fait, dans le langage du domaine. Pas de
+  `data`, `info`, `handle`, `manager`, `utils`, `helper` sans qualificatif métier.
+- **STD-002** — Une fonction fait une chose, à un seul niveau d'abstraction. Un nom qui appelle
+  « et » signale deux fonctions.
+- **STD-003** — Pas de code mort, commenté ou spéculatif : aucun paramètre, flag, branche ou
+  abstraction sans appelant réel aujourd'hui (YAGNI).
+- **STD-004** — Un commentaire explique le pourquoi (contrainte, décision, piège), jamais le quoi.
+- **STD-005** — Pas de valeur magique : constante nommée ou configuration.
+- **STD-006** — Un fichier trop long pour être lu d'un trait (≈ 5 000 tokens) se découpe le long d'un
+  seam, pas arbitrairement.
+
+## Gestion d'erreurs
+- **STD-010** ⛔ — Aucune erreur avalée : chaque `catch` traite, enrichit et relance, ou convertit
+  en résultat typé. Logger puis continuer dans un état incohérent est un blocker.
+- **STD-011** ⛔ — Toute entrée externe (HTTP, CLI, fichier, env, file de messages, sortie de LLM)
+  est validée par un schéma au point d'entrée ; à l'intérieur, on fait confiance aux types.
+- **STD-012** — Les erreurs attendues (métier) sont des valeurs typées ; les exceptions sont
+  réservées à l'imprévu.
+- **STD-013** — Une erreur porte un code stable lisible par la machine (`not_found`) et un message
+  pour l'humain : ce qui a échoué, avec quelle entrée (sans secret), et quoi faire.
+- **STD-014** ⛔ — Toute ressource acquise est libérée sur tous les chemins (`finally`, `using`,
+  `defer`, scope).
+
+## Frontières de modules
+- **STD-020** ⛔ — Le sens des dépendances de `docs/ARCHITECTURE.md` est respecté ; un import
+  interdit est un blocker.
+- **STD-021** — La logique métier est pure : I/O, horloge, aléa et env sont injectés.
+- **STD-022** — Un module expose une interface étroite et profonde ; on n'exporte pas un détail
+  interne pour pouvoir le tester.
+- **STD-023** — Une règle métier vit à un seul endroit ; pas de duplication de logique.
+- **STD-024** ⛔ — Un contrat public (API, schéma de DB, format de fichier, événement) change de
+  façon rétro-compatible, ou avec sa migration dans la même PR.
+- **STD-025** — Chaque global ou lib sensible (env, horloge, base, lib UI) a un seul module
+  propriétaire, listé dans `docs/ARCHITECTURE.md` ; les autres passent par lui.
+- **STD-026** — Les modules se découpent par domaine, jamais par couche technique ; aucun fichier ne
+  fait que ré-exporter un autre module.
+
+## Testabilité
+- **STD-030** ⛔ — Tout changement de comportement arrive avec un test qui échouait avant (TDD),
+  écrit contre l'interface publique.
+- **STD-031** — Un test vérifie un comportement, pas une implémentation : pas d'assertion sur des
+  appels internes ; doubles de test seulement aux frontières qu'on ne possède pas.
+- **STD-032** ⛔ — Tests déterministes : pas de `sleep`, d'horloge réelle, d'ordre implicite ni de
+  réseau non simulé.
+- **STD-033** — Un bug corrigé laisse un test de régression nommé d'après le symptôme.
+- **STD-034** ⛔ — Une assertion existante n'est jamais affaiblie pour faire passer un test.
+- **STD-035** — Un test est nommé par le comportement observé (« une réponse rejoint le fil
+  parent »), pas par la fonction ; il montre tout son setup, sans hooks partagés.
+- **STD-036** — Un état impossible à créer par l'interface s'obtient par une fabrique de test du
+  projet, jamais en écrivant directement dans le stockage.
+
+## Sécurité de base
+- **STD-040** ⛔ — Aucun secret dans le code, les tests, les logs ou les messages d'erreur ;
+  configuration par variables d'environnement, `.env.example` à jour.
+- **STD-041** ⛔ — Entrée non fiable ⇒ requêtes paramétrées, échappement à la sortie, jamais de
+  commande shell construite par concaténation, chemins canonisés et confinés.
+- **STD-042** ⛔ — L'autorisation est vérifiée côté serveur à chaque accès à une ressource, pas
+  seulement l'authentification.
+- **STD-043** — Toute dépendance ajoutée est justifiée dans la PR (besoin, maintenance, licence) ;
+  pas de dépendance pour moins de ~20 lignes de code.
+- **STD-044** ⛔ — Bases de données et services internes ne sont jamais exposés publiquement :
+  écoute sur loopback ou réseau privé, accès public uniquement via une couche authentifiée.

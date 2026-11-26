@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# agent-guard — garde-fous mécaniques transverses (`just guard` : pre-commit, workflows, CI).
+# Compare la branche courante (commits + index + arbre de travail + fichiers non suivis) à sa
+# base, et échoue si le diff :
+#   1. désactive ou isole un test                                   → jamais levable ;
+#   2. touche une config lint/types sans entrée dans docs/lint-opt-outs.md → jamais levable ;
+#   3. supprime un fichier de test                                  ┐
+#   4. ajoute une suppression inline de lint/types                  │ levables par
+#   5. modifie un fichier protégé (garde-fous, CI, hooks, configs)  │ ALLOW_GUARD_CHANGES=1
+#   6. modifie ou supprime une ADR existante (append-only)          │
+#   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   ┘
+# ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »), jamais un agent.
+# Env : AGENT_GUARD_BASE (défaut : main ; origin/<base> est préféré s'il existe) ;
+#       AGENT_GUARD_PROTECTED_EXTRA (motifs protégés en plus, posés par le justfile).
+# Sorties : 0 = OK, 1 = violation, 2 = base introuvable.
+# Syntaxe POSIX volontaire (vérifiée par `sh -n` et `bash -n`) ; bash requis pour pipefail.
+set -euo pipefail
+
+base=${AGENT_GUARD_BASE:-main}
+allow=${ALLOW_GUARD_CHANGES:-}
+optouts=docs/lint-opt-outs.md
+
+say() { printf 'agent-guard: %s\n' "$*" >&2; }
+tmpd=$(mktemp -d)
+trap 'rm -rf "$tmpd"' EXIT
+
+# ── Motifs (ERE, un par ligne) ──────────────────────────────────────────────────
+# Configs lint / format / types / tests. [TODO: CUSTOMIZE] ajouter celles propres à la stack
+# (ex. pyproject.toml si ruff/mypy y vivent, build.gradle si checkstyle y vit).
+lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]*$
+(^|/)(tsconfig|jsconfig)[^/]*\.json$
+(^|/)(jest|vitest|playwright|cypress|karma)\.config\.[^/]*$
+(^|/)(\.?ruff|mypy|pyrightconfig|pytest|tox|setup|\.coveragerc|\.flake8|\.pylintrc)(\.(toml|ini|cfg|json))?$
+(^|/)\.golangci\.ya?ml$
+(^|/)\.?(clippy|rustfmt)\.toml$
+(^|/)(phpstan|psalm|phpunit)[^/]*\.(neon|xml)(\.dist)?$
+(^|/)\.rubocop[^/]*\.yml$
+(^|/)\.editorconfig$
+(^|/)(Directory\.Build\.props|\.globalconfig|detekt[^/]*\.ya?ml)$'
+
+# Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
+protected="(^|/)agent-guard[^/]*\$
+(^|/)scripts/(check|canaries)\\.sh\$
+(^|/)canaries/
+(^|/)\\.githooks/
+(^|/)\\.claude/settings\\.json\$
+(^|/)\\.(github|forgejo|gitea)/workflows/
+(^|/)\\.gitlab-ci\\.yml\$
+(^|/)justfile\$
+$lintcfg"
+if [ -n "${AGENT_GUARD_PROTECTED_EXTRA:-}" ]; then protected="$protected
+$AGENT_GUARD_PROTECTED_EXTRA"; fi
+
+tests='(^|/)(tests?|__tests__|specs?|e2e)/|(\.|_)(test|spec)s?\.[A-Za-z0-9]+$|(^|/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|php)$'
+adr='(^|/)docs/adr/[0-9]{4}-[^/]*\.md$'
+
+# Tests désactivés ou isolés (JS/TS, Python, JVM, .NET, Go, Rust, PHP, Swift, Dart).
+w='[^A-Za-z0-9_$]'
+disabled="(^|$w)(describe|context|suite|it|test|bench)(\.[A-Za-z]+)*\.(skip|only|todo|fixme|skipIf|runIf)($w|$)
+(^|$w)(xit|xtest|xdescribe|xcontext|xsuite|xspecify|fit|fdescribe|fcontext)[[:space:]]*\(
+pytest\.mark\.(skip|skipif|xfail)|pytest\.skip[[:space:]]*\(|unittest\.skip|raise[[:space:]]+(unittest\.)?SkipTest
+@(skip|skipIf|skipUnless|Disabled[A-Za-z]*|Ignore)($w|$)
+\[[[:space:]]*(Skip|Ignore|Explicit)($w|$)|(Fact|Theory|Test)[[:space:]]*\([^)]*Skip[[:space:]]*=
+(^|$w)(t|b|f|s)\.Skip(f|Now)?[[:space:]]*\(
+#\[ignore
+markTestSkipped|markTestIncomplete|XCTSkip
+skip:[[:space:]]*(true|\")"
+
+suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-expect-error
+#[[:space:]]*type:[[:space:]]*ignore|#[[:space:]]*noqa|#[[:space:]]*pylint:[[:space:]]*disable|#[[:space:]]*pyright:[[:space:]]*ignore
+//[[:space:]]*nolint|#!?\[allow\(|@SuppressWarnings|rubocop:disable|phpstan-ignore|@phpstan-ignore|#pragma warning disable'
+
+pkg_scripts='^[+-][[:space:]]*"(lint|format|typecheck|type-check|check|test)[^"]*"[[:space:]]*:'
+
+# Non scannés : prose, le guard et ses canaries (ils contiennent les motifs exprès).
+skip_scan='^[^:]*\.(md|mdx|txt|rst):|^([^:]*/)?agent-guard[^/:]*:|^canaries/'
+# Non scannés pour le glossaire : données et configs (seul le code porte le langage du domaine).
+gloss_skip='^[^:]*(\.(lock|lockb|snap|svg|csv|json|jsonc|ya?ml|toml|ini|cfg|xml|html?)|-lock\.[^/:]*):'
+
+# ── Base ────────────────────────────────────────────────────────────────────────
+ref=''
+for candidate in "origin/$base" "$base"; do
+  if git rev-parse -q --verify "$candidate^{commit}" >/dev/null 2>&1; then ref=$candidate; break; fi
+done
+if [ -z "$ref" ]; then
+  say "base '$base' introuvable : git fetch origin $base, ou fixer AGENT_GUARD_BASE."
+  exit 2
+fi
+mb=$(git merge-base "$ref" HEAD) || { say "aucun ancêtre commun entre HEAD et $ref."; exit 2; }
+
+hard=''   # jamais levable
+soft=''   # levable par un humain
+add_hard() { hard="$hard$1
+"; }
+add_soft() { soft="$soft$1
+"; }
+matches() { printf '%s\n' "$1" | grep -Eq "$2"; }
+
+# ── Fichiers changés ────────────────────────────────────────────────────────────
+tab=$(printf '\t')
+status=$(git diff --name-status -M --no-color "$mb" --)
+untracked=$(git ls-files --others --exclude-standard)
+changed=''
+lint_touched=''
+
+while IFS=$tab read -r st p1 p2; do
+  [ -n "$st" ] || continue
+  for p in "$p1" ${p2:+"$p2"}; do
+    changed="$changed$p
+"
+    if matches "$p" "$protected"; then add_soft "fichier protégé modifié : $p"; fi
+    if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
+  done
+  case $st in
+    D) if matches "$p1" "$tests"; then add_soft "fichier de test supprimé : $p1"; fi ;;
+  esac
+  case $st in
+    M|D|R*) if matches "$p1" "$adr"; then add_soft "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : $p1"; fi ;;
+  esac
+done <<EOF
+$status
+EOF
+
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  changed="$changed$p
+"
+  if matches "$p" "$protected"; then add_soft "fichier protégé ajouté : $p"; fi
+  if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
+done <<EOF
+$untracked
+EOF
+
+# ── Lignes ajoutées (diff suivi + contenu des fichiers non suivis) ─────────────
+added=$(git diff -U0 --no-color --no-ext-diff "$mb" -- | awk '
+  /^\+\+\+ /   { f = substr($0, 7); next }
+  /^\+/        { print f ":+" substr($0, 2) }')
+while IFS= read -r p; do
+  [ -n "$p" ] && [ -f "$p" ] || continue
+  added="$added
+$(grep -I -n '' "$p" 2>/dev/null | sed "s|^[0-9]*:|$p:+|" || true)"
+done <<EOF
+$untracked
+EOF
+scanned=$(printf '%s\n' "$added" | grep -Ev "$skip_scan" | grep -v '^$' || true)
+
+hits=$(printf '%s\n' "$scanned" | grep -E "$disabled" || true)
+[ -z "$hits" ] || add_hard "test désactivé/isolé ajouté :
+$hits"
+
+hits=$(printf '%s\n' "$scanned" | grep -E "$suppress" || true)
+[ -z "$hits" ] || add_soft "suppression inline lint/types ajoutée :
+$hits"
+
+hits=$(git diff -U0 --no-color "$mb" -- package.json '**/package.json' 2>/dev/null | grep -E "$pkg_scripts" || true)
+if [ -n "$hits" ]; then
+  add_soft "scripts de vérification de package.json modifiés :
+$hits"
+  lint_touched="$lint_touched package.json"
+fi
+
+# Toute évolution de config lint/types se documente (règle coupée, assouplie ou ajoutée, et pourquoi).
+if [ -n "$lint_touched" ] && [ -f "$optouts" ] && ! printf '%s' "$changed" | grep -qx "$optouts"; then
+  add_hard "config lint/types modifiée ($lint_touched ) sans entrée dans $optouts"
+fi
+
+# ── Glossaire : un terme « _Avoid_ » n'apparaît pas dans le code (camelCase/snake_case découpés) ──
+if [ -f GLOSSARY.md ] && [ -n "$scanned" ]; then
+  sed -nE 's/^_(Avoid|À éviter|Éviter)_[[:space:]]*:[[:space:]]*//p' GLOSSARY.md | tr ',' '\n' \
+    | sed -E 's/\(.*//; s/^[[:space:]]+//; s/[[:space:]]+$//' | LC_ALL=C grep -v '[^ -~]' \
+    | sed -E 's/[^A-Za-z0-9]+/ /g; s/^ +//; s/ +$//' | tr '[:upper:]' '[:lower:]' | sed '/^$/d' > "$tmpd/terms" || true
+  printf '%s\n' "$scanned" | grep -Ev "$gloss_skip" > "$tmpd/lines" || true
+  if [ -s "$tmpd/terms" ] && [ -s "$tmpd/lines" ]; then
+    sed -E 's/^[^:]*:\+//; s/([a-z0-9])([A-Z])/\1 \2/g; s/[^A-Za-z0-9]+/ /g' "$tmpd/lines" | tr '[:upper:]' '[:lower:]' > "$tmpd/norm"
+    us=$(printf '\037')
+    hits=$(paste -d "$us" "$tmpd/lines" "$tmpd/norm" | awk -F "$us" '
+      NR == FNR { t[NR] = " " $0 " "; n = NR; next }
+      { s = " " $2 " "; for (i = 1; i <= n; i++) if (index(s, t[i])) { print $1 "  ← à éviter :" t[i]; break } }' "$tmpd/terms" -)
+    [ -z "$hits" ] || add_soft "terme à éviter du GLOSSARY.md employé :
+$hits"
+  fi
+fi
+
+# ── Verdict ─────────────────────────────────────────────────────────────────────
+if [ -n "$soft" ] && [ "$allow" = 1 ]; then
+  say "ALLOW_GUARD_CHANGES=1 — levée HUMAINE de :"
+  printf '%s' "$soft" >&2
+  soft=''
+fi
+if [ -n "$hard$soft" ]; then
+  say "ÉCHEC (base $ref @ $(git rev-parse --short "$mb"))"
+  printf '%s%s' "$hard" "$soft" >&2
+  say "corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine."
+  exit 1
+fi
+say "OK (base $ref @ $(git rev-parse --short "$mb"))"

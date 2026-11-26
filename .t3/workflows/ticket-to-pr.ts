@@ -1,0 +1,173 @@
+/**
+ * ticket-to-pr — adapter T3 Code. Un ticket clair → une PR ; l'humain n'intervient qu'au gate final
+ * ou sur escalade. Séquence et verdicts : harness/core.ts (indépendant du moteur). Ce fichier n'ajoute
+ * que la durabilité T3 : étapes journalisées, threads d'agents, questions, store.
+ *
+ * Lancer : t3 workflow start ticket-to-pr --key <projet>/<ticket> \
+ *            --input '{"repoPath":"<projet>","ticketPath":"docs/tickets/<ticket>.md"}'
+ * Contrat du repo cible (posé par /init-project) : `just guard`, `just check`, skill `verify`,
+ * repo enregistré comme projet T3 (`t3 project add <chemin>`).
+ */
+import * as core from "../../harness/core.ts";
+import * as brief from "../../harness/briefs.ts";
+import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
+
+const { workflow, step, agent, ask, stop, title, tags, store } = T3;
+
+const WIP = 2; // runs simultanés
+const MAX_GATE_FIXES = 3;
+const MAX_REVIEW_ROUNDS = 3;
+
+const Payload = Schema.Struct({
+  repoPath: Schema.String, // nom de la table ## Projets, ou chemin
+  ticketPath: Schema.String, // relatif au repo, ou absolu
+  baseBranch: Schema.optional(Schema.String),
+  allowGuardChanges: Schema.optional(Schema.Boolean), // levée HUMAINE (ex. durcissement validé en weekly-retro)
+});
+
+export default workflow(
+  "ticket-to-pr",
+  { version: 1, payload: Payload, concurrency: WIP, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  Effect.fn(function* (input, run) {
+    const allow = input.allowGuardChanges === true;
+
+    // 0. Contrat du projet + worktree isolé.
+    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch)));
+    if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
+    const r = resolved.value;
+    yield* title(`${r.name} · ${r.ticketTitle}`);
+    yield* tags(["ticket-to-pr", r.name]);
+    const wt = yield* step("worktree", { returns: Worktree, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createWorktree(r, run.id)));
+    const where = {
+      project: r.repo,
+      workspace: { type: "existing_worktree", worktreePath: wt.path, branch: wt.branch },
+      runtimeMode: "full-access",
+    };
+
+    // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
+    const impl = yield* agent("implement", { ...where, title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
+    const author = impl.thread;
+
+    // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain.
+    const green = (label: string) =>
+      Effect.gen(function* () {
+        for (let attempt = 0; ; attempt++) {
+          const gate = yield* step(`gate/${label}/${attempt}`, { returns: Gate }, io(() => core.runGate(r, wt, allow)));
+          if (gate.ok) return gate.head;
+          if (attempt < MAX_GATE_FIXES) {
+            yield* agent(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
+            continue;
+          }
+          const answer = yield* ask(`gate-blocked/${label}/${attempt}`, {
+            kind: "blocked",
+            title: `${r.name} : guard/check rouges après ${MAX_GATE_FIXES} corrections`,
+            data: { worktree: wt.path, branch: wt.branch, stderr: gate.stderr },
+            choices: [{ value: "Re-tester", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+          });
+          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`gate ${label} abandonné`);
+        }
+      });
+    let head = yield* green("implement");
+
+    // 3. Preuve /verify par un vérificateur frais : 1 correction, puis humain.
+    const proveOnce = (label: string, sha: string) =>
+      Effect.gen(function* () {
+        const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
+        const v = yield* agent(`verify/${label}`, { ...where, title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
+        return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha)));
+      });
+    const proven = (label: string) =>
+      Effect.gen(function* () {
+        let v = yield* proveOnce(`${label}/1`, head);
+        if (v.passed) return v;
+        yield* agent(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+        head = yield* green(`verify-fix/${label}`);
+        v = yield* proveOnce(`${label}/2`, head);
+        for (let n = 1; !v.passed; n++) {
+          const answer = yield* ask(`verify-blocked/${label}/${n}`, {
+            kind: "blocked",
+            title: `${r.name} : /verify échoue après correction`,
+            data: { worktree: wt.path, proof: v },
+            choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+          });
+          if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
+          head = yield* green(`verify-human/${label}/${n}`);
+          v = yield* proveOnce(`${label}/human-${n}`, head);
+        }
+        return v;
+      });
+    let proof = yield* proven("implement");
+
+    // 4. Review : reviewers frais, plafond dur ; registre tenu par le cœur.
+    let ledger: ReadonlyArray<core.Tracked> = [];
+    let lastReviewedSha = wt.baseSha;
+    let authorNote = "";
+    let rounds = 0;
+    for (let round = 1; round <= MAX_REVIEW_ROUNDS; round++) {
+      if (round > 1) {
+        const blockers = core.openBlockers(ledger);
+        if (blockers.length === 0) break;
+        const fix = yield* agent(`review-fix/${round}`, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
+        authorNote = String(fix.value);
+        head = yield* green(`review-fix/${round}`);
+      }
+      const review = yield* agent(`review/${round}`, {
+        ...where,
+        title: `review ${round} · ${r.ticketTitle}`,
+        brief: brief.review(r, round, `${lastReviewedSha}..${head}`, ledger, authorNote),
+        returns: Review,
+        timeout: "45 minutes",
+      });
+      yield* step(`review-untouched/${round}`, { returns: Schema.Array(Schema.String) }, io(() => core.restoreIfTouched(wt, head)));
+      ledger = core.mergeReview(ledger, review.value, round);
+      lastReviewedSha = head;
+      rounds = round;
+    }
+    const stillOpen = core.openBlockers(ledger);
+    if (stillOpen.length > 0) {
+      const answer = yield* ask("review-blocked", {
+        kind: "blocked",
+        title: `${r.name} : ${MAX_REVIEW_ROUNDS} passes échouées — approche à revoir`,
+        data: { worktree: wt.path, blockers: stillOpen },
+        choices: [{ value: "Abandonner", requireReason: true }, { value: "Continuer vers le gate PR", description: "Je prends en charge les blockers ouverts" }],
+      });
+      if (Option.isNone(answer) || answer.value.choice !== "Continuer vers le gate PR") return yield* stop("review non convergente");
+    }
+    if (proof.sha !== head) proof = yield* proven("final"); // la preuve porte sur le commit livré
+
+    yield* step(
+      "record-findings",
+      { returns: Schema.Void },
+      Effect.suspend(() =>
+        store.entry(`review-findings/${r.name}/${run.id}`, ReviewRecord).set({
+          repo: r.name,
+          ticket: core.ticketRelative(r),
+          finishedAt: new Date().toISOString(), // horloge lue dans le step : journalisée
+          rounds,
+          findings: ledger,
+        }),
+      ),
+    );
+
+    // 5. Gate humain avant tout effet externe.
+    const decision = yield* ask("open-pr", {
+      kind: "gate",
+      title: `Ouvrir la PR « ${impl.value.prTitle} » sur ${r.name} ?`,
+      data: {
+        ticket: { file: core.ticketRelative(r), title: r.ticketTitle, excerpt: r.ticket.slice(0, 1_500) },
+        summary: impl.value.summary,
+        branch: wt.branch,
+        head,
+        verify: proof,
+        review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
+        allowGuardChanges: allow,
+      },
+      choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
+    });
+    if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
+
+    const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
+    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
+    return { pr, branch: wt.branch, head };
+  }),
+);

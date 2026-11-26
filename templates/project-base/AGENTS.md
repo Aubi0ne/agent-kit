@@ -1,0 +1,44 @@
+# [TODO: CUSTOMIZE] Nom du projet
+
+[TODO: CUSTOMIZE] Une phrase : ce que fait le projet, pour qui.
+
+## Préséance
+Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` ne se négocient pas ici.
+
+## Commandes
+| Commande | Rôle |
+| :--- | :--- |
+| `just setup` | Une fois après le clone : active le pre-commit (`.githooks/`). |
+| `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
+| `just check` | Rapide : lint, types, tests unitaires, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
+| `just test` | Suite complète (CI). |
+| `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |
+
+Terminé = `just guard && just check` verts **et** preuve `/verify` sur le même commit.
+Ne lance jamais `just fix` : commite, le pre-commit corrige et n'affiche que le reste.
+
+## Interdits
+- Désactiver, isoler ou supprimer un test ; affaiblir une assertion.
+- Toucher une config lint/types sans entrée dans `docs/lint-opt-outs.md` ; suppression inline.
+- Réécrire une ADR : en écrire une nouvelle qui la remplace (« Supersedes ADR-NNNN »).
+- Un terme `_Avoid_` de `GLOSSARY.md` dans le code.
+- `--no-verify`, push forcé, modifier CI, hooks ou guard pour passer au vert.
+
+## Pointeurs
+- Langage du domaine : `GLOSSARY.md`. Décisions : `docs/adr/` (append-only).
+- Architecture, frontières, propriétaires, invariants : `docs/ARCHITECTURE.md`.
+- Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.
+
+## Règles locales
+[TODO: CUSTOMIZE] Uniquement ce qu'aucun outil ne vérifie, une règle par ligne, citable `AGENTS.md#<mot-clé>`.
+
+## Agent skills
+
+### Issue tracker
+Markdown local : specs dans `docs/specs/`, tickets dans `docs/tickets/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+Rôles canoniques, inchangés. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+Single-context : `GLOSSARY.md` + `docs/adr/` à la racine. See `docs/agents/domain.md`.

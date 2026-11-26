@@ -1,0 +1,5 @@
+interface:
+  display_name: "Init Project"
+  short_description: "Pose le socle agentique dans un dépôt"
+policy:
+  allow_implicit_invocation: false

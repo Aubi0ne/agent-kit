@@ -1,0 +1,77 @@
+// Schémas Effect de l'adapter T3 : la validation que T3 applique aux sorties d'agents et au journal.
+// Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
+// `Schema` est le global injecté par T3 : ne jamais importer `effect`.
+import { BUG_CLASSES, SEVERITIES } from "../../../harness/core.ts";
+
+const findingFields = {
+  id: Schema.String,
+  severity: Schema.Literals(SEVERITIES),
+  bugClass: Schema.Literals(BUG_CLASSES),
+  file: Schema.String,
+  line: Schema.Number,
+  rule: Schema.String,
+  summary: Schema.String,
+};
+const proofFields = {
+  passed: Schema.Boolean,
+  proofSummary: Schema.String,
+  artifacts: Schema.Array(Schema.String),
+};
+
+export const Finding = Schema.Struct(findingFields);
+export const Review = Schema.Struct({
+  standardsIssues: Schema.Array(Finding),
+  specIssues: Schema.Array(Finding),
+  resolvedIds: Schema.Array(Schema.String),
+});
+export const Tracked = Schema.Struct({
+  ...findingFields,
+  axis: Schema.Literals(["standards", "spec"]),
+  round: Schema.Number,
+  status: Schema.Literals(["open", "resolved"]),
+});
+export const ReviewRecord = Schema.Struct({
+  repo: Schema.String,
+  ticket: Schema.String,
+  finishedAt: Schema.String,
+  rounds: Schema.Number,
+  findings: Schema.Array(Tracked),
+});
+
+export const Resolved = Schema.Struct({
+  name: Schema.String,
+  repo: Schema.String,
+  remote: Schema.String,
+  base: Schema.String,
+  ticketFile: Schema.String,
+  ticket: Schema.String,
+  ticketTitle: Schema.String,
+});
+export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
+export const Gate = Schema.Struct({ ok: Schema.Boolean, stderr: Schema.String, head: Schema.String });
+export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
+export const Proof = Schema.Struct(proofFields);
+export const Checked = Schema.Struct({ ...proofFields, problems: Schema.Array(Schema.String), sha: Schema.String });
+
+export const Proposal = Schema.Struct({
+  id: Schema.String,
+  repo: Schema.String,
+  target: Schema.Literals(["standards", "lint", "guard", "verify"]),
+  file: Schema.String,
+  change: Schema.String,
+  rationale: Schema.String,
+  evidence: Schema.Array(Schema.String),
+});
+export const Analysis = Schema.Struct({ summary: Schema.String, proposals: Schema.Array(Proposal) });
+export const RetroFacts = Schema.Struct({
+  since: Schema.String,
+  dir: Schema.String,
+  file: Schema.String,
+  prs: Schema.Number,
+  findings: Schema.Number,
+  skipped: Schema.Array(Schema.String),
+});
+
+/** Promesse du cœur → Effect T3 ; un rejet fait échouer l'étape (pause, ou `outcome: failed` en `.try`). */
+export const io = <A>(f: () => Promise<A>) =>
+  Effect.tryPromise({ try: f, catch: (e) => (e instanceof Error ? e : new Error(String(e))) });

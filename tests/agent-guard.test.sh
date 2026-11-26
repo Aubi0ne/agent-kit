@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Preuve comportementale de templates/project-base/scripts/agent-guard.sh (lancé par `just check-templates`).
+# Chaque cas part d'un dépôt jetable propre et vérifie le code de sortie attendu.
+set -euo pipefail
+
+guard="$(cd "$(dirname "$0")/.." && pwd)/templates/project-base/scripts/agent-guard.sh"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+fresh() {
+  rm -rf "$work/r" && mkdir -p "$work/r/src" "$work/r/tests" && cd "$work/r"
+  git init -q -b main && git config user.email t@t && git config user.name t
+  printf 'check:\n\ttrue\n' > justfile
+  printf '{\n  "scripts": {\n    "test": "vitest run"\n  },\n  "dependencies": {}\n}\n' > package.json
+  printf 'export const add = (a, b) => a + b;\n' > src/math.js
+  printf 'it("adds", () => {});\n' > tests/math.test.js
+  git add -A && git commit -qm base && git checkout -qb work
+}
+
+expect() { # expect <code> <libellé> [env...]  — lance le guard dans le dépôt courant
+  want=$1 label=$2; shift 2
+  set +e; env "$@" "$guard" >/dev/null 2>"$work/err"; got=$?; set -e
+  if [ "$got" = "$want" ]; then printf 'ok   %s\n' "$label"
+  else printf 'FAIL %s (attendu %s, obtenu %s)\n' "$label" "$want" "$got"; sed 's/^/     /' "$work/err"; failures=$((failures + 1)); fi
+}
+
+fresh; printf 'export const sub = (a, b) => a - b;\n' >> src/math.js
+expect 0 "changement de code ordinaire"
+
+fresh; printf 'it.only("adds", () => {});\n' > tests/math.test.js
+expect 1 "test isolé (modifié, non commité)"
+
+fresh; printf 'describe.skip("x", () => {});\n' > tests/new.test.js
+expect 1 "test désactivé dans un fichier non suivi"
+
+fresh; printf 'xit("adds", () => {});\n' > tests/x.test.js; git add -A; git commit -qm x
+expect 1 "test désactivé commité"
+expect 1 "test désactivé : pas de levée possible" ALLOW_GUARD_CHANGES=1
+
+fresh; printf '@pytest.mark.skip\ndef test_a(): pass\n' > tests/test_a.py
+expect 1 "pytest.mark.skip"
+
+fresh; printf 'Ne jamais écrire it.only dans un test.\n' > NOTES.md
+expect 0 "mention en prose (.md)"
+
+fresh; printf 'check:\n\techo ok\n' > justfile
+expect 1 "justfile protégé"
+expect 0 "justfile : levée humaine" ALLOW_GUARD_CHANGES=1
+
+fresh; mkdir -p .github/workflows && printf 'on: push\n' > .github/workflows/ci.yml
+expect 1 "CI ajoutée (non suivie)"
+
+fresh; printf '{}\n' > tsconfig.base.json
+expect 1 "config typecheck"
+
+fresh; git rm -q tests/math.test.js
+expect 1 "test supprimé"
+expect 0 "test supprimé : levée humaine" ALLOW_GUARD_CHANGES=1
+
+fresh; git mv tests/math.test.js tests/sum.test.js
+expect 0 "test renommé"
+
+fresh; printf '// eslint-disable-next-line\nexport const x = 1;\n' > src/x.js
+expect 1 "suppression inline lint"
+
+fresh; sed -i 's/vitest run/true/' package.json
+expect 1 "script test de package.json affaibli"
+
+fresh; sed -i 's/"dependencies": {}/"dependencies": { "zod": "4" }/' package.json
+expect 0 "dépendance ajoutée à package.json"
+
+fresh; mkdir -p harness && printf 'export {};\n' > harness/core.ts
+expect 0 "harness/ non protégé par défaut"
+expect 1 "protection supplémentaire du dépôt" AGENT_GUARD_PROTECTED_EXTRA='(^|/)harness/'
+
+fresh; mkdir -p docs/adr && printf '# Modules par domaine\n' > docs/adr/0001-modules.md && git add -A && git commit -qm adr
+expect 0 "ADR ajoutée"
+fresh; mkdir -p docs/adr && printf '# A\n' > docs/adr/0001-a.md && git add -A && git commit -qm adr && git checkout -q main && git merge -q work && git checkout -q work
+printf '# A modifiée\n' > docs/adr/0001-a.md
+expect 1 "ADR existante modifiée (append-only)"
+expect 0 "ADR modifiée : levée humaine" ALLOW_GUARD_CHANGES=1
+
+fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
+printf '{}\n' > .eslintrc.json
+expect 1 "config lint sans entrée dans lint-opt-outs, même levée" ALLOW_GUARD_CHANGES=1
+printf '| no-console | off | logs CLI |\n' >> docs/lint-opt-outs.md
+expect 0 "config lint documentée + levée humaine" ALLOW_GUARD_CHANGES=1
+
+fresh; printf '# Glossaire\n\n**Invoice**:\nUne demande de paiement.\n_Avoid_: bill, payment request\n' > GLOSSARY.md && git add -A && git commit -qm g && git checkout -q main && git merge -q work && git checkout -q work
+printf 'export const paymentRequestTotal = 1;\n' > src/total.js
+expect 1 "terme à éviter (camelCase découpé)"
+printf 'export const billing_cycle = 1;\n' > src/total.js
+expect 0 "« billing » n'est pas le terme « bill »"
+printf 'const BILL_ID = 1;\n' > src/total.js
+expect 1 "terme à éviter (SNAKE_CASE)"
+rm src/total.js; printf 'On ne dit pas bill.\n' > NOTES.md
+expect 0 "terme à éviter en prose (.md)"
+
+fresh; mkdir -p canaries/x/files/tests && printf 'it.only("x", () => {});\n' > canaries/x/files/tests/x.test.js
+expect 1 "canaries/ protégé"
+expect 0 "canary volontairement fautif : non scanné, levée humaine" ALLOW_GUARD_CHANGES=1
+
+fresh; mkdir -p .claude && printf '{}\n' > .claude/settings.json
+expect 1 "permissions d'agent protégées"
+
+fresh
+expect 2 "base introuvable" AGENT_GUARD_BASE=nope
+
+[ "$failures" -eq 0 ] && echo "agent-guard: tous les cas passent" || { echo "agent-guard: $failures cas en échec" >&2; exit 1; }

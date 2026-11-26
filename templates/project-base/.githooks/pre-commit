@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Pre-commit (activé par `just setup`) : corrige à la place de l'agent, puis n'affiche que ce qui
+# reste à corriger à la main. Un agent ne lance jamais `just fix` lui-même : il commite.
+set -euo pipefail
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+# Un fichier à moitié indexé serait reformaté en entier, puis réindexé en entier : refusé.
+partial=$(comm -12 <(printf '%s\n' "$staged" | sort) <(git diff --name-only | sort))
+if [ -n "$partial" ]; then
+  printf 'pre-commit: fichiers partiellement indexés refusés (indexer tout ou rien) :\n%s\n' "$partial" >&2
+  exit 1
+fi
+
+mapfile -t files <<<"$staged"
+just fix "${files[@]}" >/dev/null 2>&1 || true
+existing=()
+for f in "${files[@]}"; do [ -e "$f" ] && existing+=("$f"); done
+[ "${#existing[@]}" -eq 0 ] || git add -- "${existing[@]}"
+
+for recipe in guard lint; do
+  if ! out=$(just "$recipe" 2>&1); then
+    printf 'pre-commit: reste à corriger (just %s) :\n%s\n' "$recipe" "$out" >&2
+    exit 1
+  fi
+done

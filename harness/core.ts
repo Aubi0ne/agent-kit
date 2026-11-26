@@ -1,0 +1,427 @@
+/**
+ * Cœur déterministe du harness, indépendant de tout moteur de workflows.
+ *
+ * Un moteur n'apporte que la durabilité : journal des étapes, threads d'agents, questions à
+ * l'humain, stockage. Tous les verdicts sont calculés ici. Adapter fourni : T3 Code (.t3/workflows/).
+ * Un autre moteur (Archon, Temporal, CI, simple boucle shell…) réimplémente seulement la séquence :
+ *
+ * ticket-to-pr
+ *   resolveTicket → createWorktree → agent « implement » (TDD, dans le worktree)
+ *   → runGate ; rouge ⇒ stderr seul à l'auteur, 3 corrections max, puis humain
+ *   → agent « verify » frais → checkProof ; échec ⇒ 1 correction + gate + re-verify, puis humain
+ *   → review, 3 tours max : agent frais → restoreIfTouched → mergeReview ;
+ *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
+ *   → re-verify si HEAD a bougé → humain (gate PR) → openPullRequest
+ * weekly-retro
+ *   collectRetroFacts → agent « analyse » en lecture seule → humain → writeRetroTicket → ticket-to-pr
+ *
+ * TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Racine du Home Repo : HOME_REPO, sinon le parent de ce dossier (chemin réel, liens résolus). */
+export const HOME_REPO: string = process.env.HOME_REPO ?? resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
+
+/** État local des runs (preuves, faits de rétro), hors de tout dépôt. */
+export const stateDir = (): string => join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "home-repo");
+
+export const tail = (text: string, max = 8_000): string =>
+  text.length <= max ? text : `[… ${text.length - max} caractères tronqués]\n${text.slice(-max)}`;
+
+// ── Processus ──────────────────────────────────────────────────────────────────
+
+export interface Exec {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+export interface ExecOptions {
+  readonly cwd: string;
+  readonly env?: Record<string, string>;
+  readonly timeoutMs?: number;
+}
+
+/** Lance une commande sans shell. Code ≠ 0 et timeout (code 124) sont des données ; seul un échec de lancement rejette. */
+export const exec = (cmd: string, args: ReadonlyArray<string>, opts: ExecOptions): Promise<Exec> =>
+  new Promise((done, fail) => {
+    const timeout = opts.timeoutMs ?? 30 * 60_000;
+    execFile(cmd, [...args], { cwd: opts.cwd, env: { ...process.env, ...opts.env }, timeout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error === null) return done({ code: 0, stdout, stderr });
+      if (typeof error.code === "number") return done({ code: error.code, stdout, stderr });
+      if (error.killed) return done({ code: 124, stdout, stderr: `${stderr}\n[timeout après ${timeout / 1000}s]` });
+      fail(new Error(`${cmd} : ${error.message}`));
+    });
+  });
+
+/** Comme `exec`, mais rejette si le code ≠ 0 ; rend stdout sans espaces de bord. */
+export const sh = async (cmd: string, args: ReadonlyArray<string>, opts: ExecOptions): Promise<string> => {
+  const r = await exec(cmd, args, opts);
+  if (r.code !== 0) throw new Error(`${cmd} ${args.join(" ")} → ${r.code}\n${tail(r.stderr, 2_000)}`);
+  return r.stdout.trim();
+};
+
+// ── Projets (table « ## Projets » de l'AGENTS.md maître) ───────────────────────
+
+export interface Project {
+  readonly name: string;
+  readonly path: string; // absolu
+  readonly remote: string; // "" si aucun
+  readonly base: string;
+  readonly status: string; // actif | en pause | archivé
+}
+
+const toPath = (p: string, home: string): string => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(home, p));
+
+/** Colonnes : Nom | Chemin (relatif au Home Repo, `~/…` ou absolu) | Remote | Base | Statut. */
+export const readProjects = (home: string = HOME_REPO): ReadonlyArray<Project> => {
+  const md = readFileSync(join(home, "AGENTS.md"), "utf8");
+  const section = md.split(/^## /m).find((s) => s.startsWith("Projets"));
+  if (section === undefined) throw new Error(`section « ## Projets » absente de ${home}/AGENTS.md`);
+  return section
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .slice(2)
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim().replace(/^`(.*)`$/, "$1")))
+    .map(([name = "", path = "", remote = "", base = "", status = ""]) => ({
+      name,
+      path: toPath(path, home),
+      remote: remote === "—" || remote === "-" ? "" : remote,
+      base: base || "main",
+      status,
+    }));
+};
+
+/** Un nom de la table, ou un chemin (absolu ou relatif au Home Repo). */
+export const resolveProject = (nameOrPath: string, home: string = HOME_REPO): Project => {
+  const projects = readProjects(home);
+  const found = projects.find((p) => p.name === nameOrPath || p.path === toPath(nameOrPath, home));
+  if (found !== undefined) return found;
+  if (!nameOrPath.includes("/")) throw new Error(`projet « ${nameOrPath} » absent de la table ## Projets (${projects.map((p) => p.name).join(", ")})`);
+  const path = toPath(nameOrPath, home);
+  return { name: basename(path), path, remote: "", base: "main", status: "hors table" };
+};
+
+// ── ticket-to-pr ───────────────────────────────────────────────────────────────
+
+export interface Resolved {
+  readonly name: string;
+  readonly repo: string;
+  readonly remote: string;
+  readonly base: string;
+  readonly ticketFile: string;
+  readonly ticket: string;
+  readonly ticketTitle: string;
+}
+
+/** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
+export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home: string = HOME_REPO): Promise<Resolved> => {
+  const project = resolveProject(repoPath, home);
+  const repo = project.path;
+  if (!existsSync(join(repo, ".git"))) throw new Error(`${repo} absent ou non git : le cloner (AGENTS.md § Session)`);
+  const recipes = (await sh("just", ["--summary"], { cwd: repo })).split(/\s+/);
+  const missing = ["guard", "check"].filter((r) => !recipes.includes(r));
+  if (missing.length > 0) throw new Error(`recettes just absentes (${missing.join(", ")}) : lancer /init-project en retrofit`);
+  if (!existsSync(join(repo, ".agents/skills/verify/SKILL.md"))) throw new Error("skill /verify absent : lancer /init-project");
+  const ticketFile = isAbsolute(ticketPath) ? ticketPath : join(repo, ticketPath);
+  if (!existsSync(ticketFile)) throw new Error(`ticket introuvable : ${ticketFile}`);
+  const ticket = readFileSync(ticketFile, "utf8");
+  return {
+    name: project.name,
+    repo,
+    remote: project.remote,
+    base: baseBranch ?? project.base,
+    ticketFile,
+    ticket,
+    ticketTitle: /^#\s+(.+)$/m.exec(ticket)?.[1]?.trim() ?? basename(ticketFile),
+  };
+};
+
+export const ticketRelative = (r: Resolved): string => relative(r.repo, r.ticketFile);
+
+export interface Worktree {
+  readonly path: string;
+  readonly branch: string;
+  readonly baseSha: string;
+  readonly artifacts: string;
+}
+
+/** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
+export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
+  const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
+  const slug = basename(r.ticketFile, ".md").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  const branch = `agent/${slug}-${id}`;
+  const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
+  if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
+  const start = hasOrigin ? `origin/${r.base}` : r.base;
+  const listed = await sh("git", ["worktree", "list", "--porcelain"], { cwd: r.repo });
+  if (!listed.split("\n").includes(`worktree ${path}`)) await sh("git", ["worktree", "add", "-b", branch, path, start], { cwd: r.repo });
+  const artifacts = join(stateDir(), "runs", id);
+  mkdirSync(artifacts, { recursive: true });
+  return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
+};
+
+export interface Gate {
+  readonly ok: boolean;
+  readonly stderr: string; // seul retour fait à l'agent auteur
+  readonly head: string;
+}
+
+/** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au guard. */
+export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
+  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "" };
+  const errors: Array<string> = [];
+  const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
+  if (dirty !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
+  for (const recipe of ["guard", "check"]) {
+    const out = await exec("just", [recipe], { cwd: wt.path, env });
+    if (out.code !== 0) errors.push(`just ${recipe} → code ${out.code}\n${out.stderr}`);
+  }
+  return { ok: errors.length === 0, stderr: tail(errors.join("\n\n")), head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }) };
+};
+
+/**
+ * Vérificateurs et reviewers n'écrivent pas dans le worktree. S'ils l'ont fait, on le remet exactement
+ * dans l'état audité (worktree jetable du run ; fichiers ignorés conservés) et on le signale.
+ */
+export const restoreIfTouched = async (wt: Worktree, expected: string): Promise<Array<string>> => {
+  const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+  const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
+  if (head === expected && dirty === "") return [];
+  await sh("git", ["reset", "--quiet", "--hard", expected], { cwd: wt.path });
+  await sh("git", ["clean", "-fdq"], { cwd: wt.path });
+  return [`worktree modifié (HEAD ${head.slice(0, 8)}, ${dirty.split("\n").filter(Boolean).length} fichier(s)) : restauré à ${expected.slice(0, 8)}`];
+};
+
+export interface Proof {
+  readonly passed: boolean;
+  readonly proofSummary: string;
+  readonly artifacts: ReadonlyArray<string>;
+}
+export interface Checked extends Proof {
+  readonly problems: ReadonlyArray<string>; // constats mécaniques qui invalident la preuve
+  readonly sha: string; // commit vérifié
+}
+
+/** Dossier de preuves d'une vérification, créé avant de lancer l'agent. */
+export const proofDir = (wt: Worktree, label: string): string => {
+  const dir = join(wt.artifacts, "verify", label.replace(/\//g, "-"));
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+/** Contrôle mécanique d'une preuve /verify : worktree intact, artefacts absolus présents et non vides. */
+export const checkProof = async (wt: Worktree, v: Proof, sha: string): Promise<Checked> => {
+  const problems = await restoreIfTouched(wt, sha);
+  const missing = v.artifacts.filter((a) => !isAbsolute(a) || !existsSync(a) || statSync(a).size === 0);
+  if (v.artifacts.length === 0) problems.push("aucun artefact rendu");
+  if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
+  return { ...v, passed: v.passed && problems.length === 0, problems, sha };
+};
+
+// ── Review (alignée sur standards/CODING_STANDARDS.md) ─────────────────────────
+
+export const SEVERITIES = ["blocker", "warning", "nit"] as const;
+export const BUG_CLASSES = [
+  "logic",
+  "error-handling",
+  "boundary",
+  "contract",
+  "data-integrity",
+  "concurrency",
+  "security",
+  "test-gap",
+  "spec-drift",
+  "performance",
+  "maintainability",
+] as const;
+
+export interface Finding {
+  readonly id: string;
+  readonly severity: (typeof SEVERITIES)[number];
+  readonly bugClass: (typeof BUG_CLASSES)[number];
+  readonly file: string;
+  readonly line: number;
+  readonly rule: string; // STD-xxx | AGENTS.md#… | INV-xx (standards) — AC-n (spec)
+  readonly summary: string;
+}
+export interface Review {
+  readonly standardsIssues: ReadonlyArray<Finding>;
+  readonly specIssues: ReadonlyArray<Finding>;
+  readonly resolvedIds: ReadonlyArray<string>; // blockers précédents corrigés par le diff audité
+}
+export interface Tracked extends Finding {
+  readonly axis: "standards" | "spec";
+  readonly round: number;
+  readonly status: "open" | "resolved";
+}
+
+/**
+ * Fusion déterministe d'une review dans le registre : seuls des blockers ouverts peuvent être résolus
+ * (ids inconnus ignorés) ; un finding au même endroit (fichier, ligne, classe) qu'un finding connu est
+ * écarté ; les nouveaux reçoivent un id stable `R<tour>-<n>`.
+ */
+export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, round: number): ReadonlyArray<Tracked> => {
+  const resolved = new Set(review.resolvedIds);
+  const updated = ledger.map((f) => (f.status === "open" && f.severity === "blocker" && resolved.has(f.id) ? { ...f, status: "resolved" as const } : f));
+  const fresh = [
+    ...review.standardsIssues.map((f) => ({ ...f, axis: "standards" as const })),
+    ...review.specIssues.map((f) => ({ ...f, axis: "spec" as const })),
+  ]
+    .filter((f) => !ledger.some((k) => k.file === f.file && k.line === f.line && k.bugClass === f.bugClass))
+    .map((f, i) => ({ ...f, id: `R${round}-${i + 1}`, round, status: "open" as const }));
+  return [...updated, ...fresh];
+};
+
+export const openBlockers = (ledger: ReadonlyArray<Tracked>): ReadonlyArray<Tracked> =>
+  ledger.filter((f) => f.status === "open" && f.severity === "blocker");
+
+export interface PrBodyInput {
+  readonly summary: string;
+  readonly ticket: string;
+  readonly proof: Checked;
+  readonly rounds: number;
+  readonly ledger: ReadonlyArray<Tracked>;
+  readonly allowGuardChanges: boolean;
+  readonly runRef: string; // ex. « T3 run_123 »
+}
+
+export const prBody = (p: PrBodyInput): string => {
+  const open = openBlockers(p.ledger);
+  const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
+  return [
+    `## Résumé\n${p.summary}\n\nTicket : \`${p.ticket}\``,
+    `## Preuve /verify (${p.proof.sha.slice(0, 8)})\n${p.proof.proofSummary}\n\nArtefacts (machine du run) :\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}`,
+    `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${p.ledger.filter((f) => f.status === "resolved").length} · ouverts : ${open.length}\n` +
+      listed.map((f) => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`).join("\n"),
+    p.allowGuardChanges ? "> ⚠ Levée du guard approuvée par un humain dans le workflow : poser le label `allow-guard-changes` pour la CI." : "",
+    `${p.runRef} · ticket-to-pr`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+};
+
+// ── Forge (seule implémentation fournie : GitHub via `gh`) ─────────────────────
+// Ajouter une forge = deux fonctions de plus ici (PR ouverte, PRs mergées) ; rien d'autre ne change.
+
+export const githubSlug = (remote: string): string | undefined => /github\.com[:/]([^/]+\/[^/]+?)(\.git)?$/.exec(remote)?.[1];
+const unsupported = (remote: string) => new Error(`forge non prise en charge (${remote || "aucun remote"}) : seul GitHub (gh) est implémenté dans harness/core.ts`);
+
+/** Push + PR, idempotent (une PR existante pour la branche est réutilisée). Rend l'URL. */
+export const openPullRequest = async (r: Resolved, wt: Worktree, title: string, body: string): Promise<string> => {
+  if (githubSlug(r.remote) === undefined) throw unsupported(r.remote);
+  await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  const existing = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
+  if (existing.code === 0 && existing.stdout.trim() !== "") return existing.stdout.trim();
+  const bodyFile = join(wt.artifacts, "pr-body.md");
+  writeFileSync(bodyFile, body);
+  return sh("gh", ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", title, "--body-file", bodyFile], { cwd: wt.path });
+};
+
+const clip = (text: unknown, max = 600) => tail(String(text ?? ""), max);
+
+/** PRs mergées depuis `since`, avec reviews, commentaires et commentaires inline (tronqués). */
+export const mergedPullRequests = async (remote: string, since: string): Promise<Array<Record<string, unknown>>> => {
+  const slug = githubSlug(remote);
+  if (slug === undefined) throw unsupported(remote);
+  const opts = { cwd: HOME_REPO, timeoutMs: 120_000 };
+  const fields = "number,title,url,mergedAt,reviews,comments";
+  const prs: Array<any> = JSON.parse(await sh("gh", ["pr", "list", "--repo", slug, "--state", "merged", "--search", `merged:>=${since.slice(0, 10)}`, "--limit", "50", "--json", fields], opts));
+  for (const pr of prs) {
+    const inline = await exec("gh", ["api", `repos/${slug}/pulls/${pr.number}/comments?per_page=100`], opts);
+    pr.inlineComments = inline.code === 0 ? JSON.parse(inline.stdout).map((c: any) => ({ path: c.path, line: c.line, author: c.user?.login, body: clip(c.body) })) : [];
+    pr.reviews = (pr.reviews ?? []).map((v: any) => ({ state: v.state, author: v.author?.login, body: clip(v.body) }));
+    pr.comments = (pr.comments ?? []).map((c: any) => ({ author: c.author?.login, body: clip(c.body) }));
+  }
+  return prs;
+};
+
+// ── weekly-retro ───────────────────────────────────────────────────────────────
+
+export interface RecordedReview {
+  readonly repo: string;
+  readonly ticket: string;
+  readonly finishedAt: string;
+  readonly rounds: number;
+  readonly findings: ReadonlyArray<Tracked>;
+}
+export interface RetroFacts {
+  readonly since: string;
+  readonly dir: string;
+  readonly file: string;
+  readonly prs: number;
+  readonly findings: number;
+  readonly skipped: ReadonlyArray<string>;
+}
+
+/** Faits de la semaine pour les projets `actif`, écrits sur disque (le brief de l'analyste reste court). */
+export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<RecordedReview>, home: string = HOME_REPO): Promise<RetroFacts> => {
+  const since = new Date(Date.parse(until) - 7 * 86_400_000).toISOString();
+  const dir = join(stateDir(), "retro", until.slice(0, 10));
+  const skipped: Array<string> = [];
+  const repos: Array<unknown> = [];
+  let prs = 0;
+  for (const project of readProjects(home).filter((p) => p.status === "actif")) {
+    try {
+      const merged = await mergedPullRequests(project.remote, since);
+      prs += merged.length;
+      repos.push({ name: project.name, path: project.path, prs: merged });
+    } catch (error) {
+      skipped.push(`${project.name} : ${clip((error as Error).message, 300)}`);
+    }
+  }
+  const findings = recorded.filter((r) => r.finishedAt >= since);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "facts.json");
+  writeFileSync(file, JSON.stringify({ since, until, repos, findings }, null, 2));
+  return { since, dir, file, prs, findings: findings.length, skipped };
+};
+
+/** Empreinte (HEAD + status) du Home Repo, pour constater qu'un agent en lecture seule n'y a rien écrit. */
+export const homeState = (home: string = HOME_REPO): Promise<string> =>
+  sh("bash", ["-c", "git rev-parse HEAD 2>/dev/null; git status --porcelain"], { cwd: home });
+
+export interface Proposal {
+  readonly id: string;
+  readonly repo: string; // nom de la table ## Projets
+  readonly target: "standards" | "lint" | "guard" | "verify";
+  readonly file: string;
+  readonly change: string;
+  readonly rationale: string;
+  readonly evidence: ReadonlyArray<string>;
+}
+
+/** Ticket (format du template) regroupant les durcissements validés pour un dépôt. Rend son chemin. */
+export const writeRetroTicket = (facts: RetroFacts, repo: string, proposals: ReadonlyArray<Proposal>): string => {
+  const dir = join(facts.dir, "tickets");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${repo}.md`);
+  writeFileSync(
+    file,
+    `# chore(harness): durcissements de la rétro du ${facts.since.slice(0, 10)}
+
+## Contexte
+Durcissements validés par un humain en weekly-retro, à partir des retours de review de la semaine.
+
+## Critères d'acceptation vérifiables
+${proposals.map((p, i) => `- [ ] AC-${i + 1} (${p.id}, ${p.target}) : \`${p.file}\` — ${p.change}\n  Pourquoi : ${p.rationale} Preuves : ${p.evidence.join(", ")}`).join("\n")}
+
+## Fichiers probables
+${[...new Set(proposals.map((p) => p.file))].map((f) => `- \`${f}\``).join("\n")}
+
+## Hors périmètre
+- Toute correction du code existant que la nouvelle règle signalerait : tickets séparés.
+
+## Preuve /verify attendue
+- Pour chaque règle lint/guard ajoutée : un cas qui la viole est rejeté et le code actuel passe.
+`,
+  );
+  return file;
+};
+
+/** Les cibles lint/guard touchent des fichiers protégés : leur levée découle de la validation humaine. */
+export const needsGuardOverride = (proposals: ReadonlyArray<Proposal>): boolean => proposals.some((p) => p.target === "lint" || p.target === "guard");

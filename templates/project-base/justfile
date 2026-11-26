@@ -1,0 +1,53 @@
+# Contrat attendu par le Home Repo (workflows), le pre-commit et la CI. Fichier protégé par le guard.
+#   setup · fix · guard · check · test · verify · canaries
+# check/test passent par scripts/check.sh, qui affiche « RESULT: PASS » ou « RESULT: FAIL (<recette>) ».
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# Une fois après le clone : active les hooks versionnés (.githooks/pre-commit).
+setup:
+    git config core.hooksPath .githooks
+
+# Corrections automatiques (format + lint --fix) des fichiers donnés, tout le dépôt sinon.
+# Lancé par le pre-commit ; un agent ne l'appelle jamais lui-même.
+fix *files:
+    @echo "just fix : [TODO: CUSTOMIZE]" >&2; exit 1
+
+# Garde-fous transverses : diff vs base (AGENT_GUARD_BASE, défaut main). Ne jamais contourner.
+guard:
+    @./scripts/agent-guard.sh
+
+# Rapide, exigé avant tout commit agentique.
+check:
+    @./scripts/check.sh lint typecheck unit canaries
+
+# Suite complète, exigée par la CI.
+test:
+    @./scripts/check.sh check integration
+
+# Lint + format:check + frontières de modules (sans correction).
+lint:
+    @echo "just lint : [TODO: CUSTOMIZE]" >&2; exit 1
+
+typecheck:
+    @echo "just typecheck : [TODO: CUSTOMIZE]" >&2; exit 1
+
+# Tests rapides, par l'interface publique.
+unit:
+    @echo "just unit : [TODO: CUSTOMIZE]" >&2; exit 1
+
+# Tests lents : vraie base, navigateur, e2e.
+integration:
+    @echo "just integration : [TODO: CUSTOMIZE]" >&2; exit 1
+
+# Chaque garde-fou mord : voir canaries/.
+canaries:
+    @./scripts/canaries.sh
+
+# Démarre l'app/service et joue le scénario de .agents/skills/verify/SKILL.md.
+# Preuves dans ${VERIFY_ARTIFACTS_DIR:-/tmp/verify}, jamais dans le dépôt.
+verify:
+    @echo "just verify : [TODO: CUSTOMIZE]" >&2; exit 1

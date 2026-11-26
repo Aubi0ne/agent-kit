@@ -1,0 +1,130 @@
+// Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import * as core from "../harness/core.ts";
+
+const root = mkdtempSync(join(tmpdir(), "core-test-"));
+process.env.XDG_STATE_HOME = join(root, "state");
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" }).trim();
+const commit = (cwd: string, file: string, content: string) => {
+  mkdirSync(dirname(join(cwd, file)), { recursive: true });
+  writeFileSync(join(cwd, file), content);
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-qm", `chore: ${file}`);
+};
+
+/** Home Repo jetable + projet frère issu du template, `check` vert seulement si FIXED existe. */
+const fixture = (name: string, { verifySkill = true } = {}) => {
+  const home = join(root, name, "home");
+  const repo = join(root, name, "app");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n");
+  cpSync(join(core.HOME_REPO, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
+  writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f FIXED || { echo "FIXED manquant" >&2; exit 1; }\n');
+  if (!verifySkill) rmSync(join(repo, ".agents/skills/verify"), { recursive: true });
+  writeFileSync(join(repo, "docs/tickets/0001-hello.md"), "# feat(hello): saluer\n\n- [ ] AC-1 : affiche Bonjour\n");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base");
+  return { home, repo };
+};
+
+test("table ## Projets : chemins relatifs au Home Repo, erreurs explicites", () => {
+  const { home, repo } = fixture("projects");
+  assert.equal(core.resolveProject("app", home).path, repo);
+  assert.equal(core.resolveProject("self", home).path, home);
+  assert.equal(core.resolveProject("../app", home).name, "app");
+  assert.equal(core.resolveProject("/elsewhere/x", home).status, "hors table");
+  assert.throws(() => core.resolveProject("inconnu", home), /absent de la table.*app, self/);
+});
+
+test("contrat : un projet sans skill verify est refusé avec la consigne", async () => {
+  const { home } = fixture("contract", { verifySkill: false });
+  await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), /init-project/);
+});
+
+test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () => {
+  const { home, repo } = fixture("pipeline");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  assert.equal(r.ticketTitle, "feat(hello): saluer");
+
+  const wt = await core.createWorktree(r, "run_abc123");
+  assert.equal(wt.path, join(dirname(repo), ".worktrees", "app", "0001-hello-unabc123"));
+  assert.match(git(wt.path, "branch", "--show-current"), /^agent\/0001-hello-/);
+  assert.deepEqual(await core.createWorktree(r, "run_abc123"), wt, "rejouer l'étape retrouve le même worktree");
+  assert.equal(git(repo, "branch", "--show-current"), "main", "checkout principal intact");
+
+  commit(wt.path, "src/hello.js", "console.log('Bonjour');\n");
+  let gate = await core.runGate(r, wt, false);
+  assert.equal(gate.ok, false);
+  assert.match(gate.stderr, /just check → code 1[\s\S]*FIXED manquant/);
+
+  commit(wt.path, "tests/hello.test.js", "it.skip('salue', () => {});\n");
+  commit(wt.path, "FIXED", "1\n");
+  gate = await core.runGate(r, wt, true);
+  assert.match(gate.stderr, /test désactivé\/isolé ajouté/, "un test désactivé n'est jamais levable, même avec la levée humaine");
+
+  commit(wt.path, "tests/hello.test.js", "it('salue', () => {});\n");
+  gate = await core.runGate(r, wt, false);
+  assert.deepEqual([gate.ok, gate.stderr], [true, ""]);
+
+  writeFileSync(join(wt.path, "junk.tmp"), "écrit par un reviewer");
+  commit(wt.path, "src/hello.js", "// réécrit par un reviewer\n");
+  const touched = await core.restoreIfTouched(wt, gate.head);
+  assert.match(touched[0] ?? "", /restauré/);
+  assert.equal(git(wt.path, "rev-parse", "HEAD"), gate.head);
+  assert.equal(existsSync(join(wt.path, "junk.tmp")), false);
+  assert.deepEqual(await core.restoreIfTouched(wt, gate.head), []);
+
+  const dir = core.proofDir(wt, "implement/1");
+  assert.ok(existsSync(dir) && dir.startsWith(join(root, "state")), "preuves hors du dépôt, dossier créé d'avance");
+  const missing = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: ["/nulle/part.log"] }, gate.head);
+  assert.equal(missing.passed, false, "un artefact absent invalide une preuve déclarée verte");
+  writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
+  const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
+  assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
+});
+
+test("registre de review : résolution, anti-répétition, ids stables", () => {
+  const f = (over: Partial<core.Finding>): core.Finding => ({ id: "x", severity: "blocker", bugClass: "logic", file: "a.ts", line: 1, rule: "STD-010", summary: "s", ...over });
+  let ledger = core.mergeReview([], { standardsIssues: [f({})], specIssues: [f({ severity: "nit", bugClass: "spec-drift", rule: "AC-1" })], resolvedIds: [] }, 1);
+  assert.deepEqual(ledger.map((t) => [t.id, t.axis, t.status]), [["R1-1", "standards", "open"], ["R1-2", "spec", "open"]]);
+  assert.equal(core.openBlockers(ledger).length, 1);
+  ledger = core.mergeReview(ledger, { standardsIssues: [f({ summary: "répété" }), f({ line: 9 })], specIssues: [], resolvedIds: ["R1-1", "R1-2", "inconnu"] }, 2);
+  assert.deepEqual(ledger.map((t) => [t.id, t.status]), [["R1-1", "resolved"], ["R1-2", "open"], ["R2-1", "open"]], "nit non « résolvable », doublon écarté");
+});
+
+test("rétro : faits de la forge + findings de la semaine, ticket au format du template", async () => {
+  const { home } = fixture("retro");
+  const bin = join(root, "retro", "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+case "$1 $2" in
+  "pr list") echo '[{"number":7,"title":"feat: x","url":"https://github.com/o/self/pull/7","reviews":[{"state":"CHANGES_REQUESTED","author":{"login":"r"},"body":"erreur avalée"}],"comments":[]}]' ;;
+  "api "*) echo '[{"path":"a.ts","line":3,"user":{"login":"r"},"body":"catch vide"}]' ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  const recorded = [
+    { repo: "app", ticket: "t", finishedAt: "2026-11-25T10:00:00.000Z", rounds: 1, findings: [] },
+    { repo: "app", ticket: "vieux", finishedAt: "2026-11-01T10:00:00.000Z", rounds: 1, findings: [] },
+  ];
+  const facts = await core.collectRetroFacts("2026-11-30T09:00:00.000Z", recorded, home);
+  assert.deepEqual([facts.prs, facts.findings], [1, 1]);
+  assert.match(facts.skipped.join(), /app : forge non prise en charge/);
+  const written = JSON.parse(readFileSync(facts.file, "utf8"));
+  assert.equal(written.repos[0].prs[0].inlineComments[0].body, "catch vide");
+
+  const proposals: Array<core.Proposal> = [{ id: "P1", repo: "app", target: "lint", file: ".oxlintrc.json", change: "no-empty: error", rationale: "catch vides", evidence: ["#7"] }];
+  const ticket = readFileSync(core.writeRetroTicket(facts, "app", proposals), "utf8");
+  assert.match(ticket, /AC-1 \(P1, lint\)/);
+  assert.match(ticket, /## Preuve \/verify attendue/);
+  assert.equal(core.needsGuardOverride(proposals), true);
+});

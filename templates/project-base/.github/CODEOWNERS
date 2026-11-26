@@ -1,0 +1,10 @@
+# Relecteurs obligatoires (avec la protection de branche « Require review from Code Owners »).
+# Les garde-fous et la CI ont un propriétaire humain : un agent ne les change pas seul.
+# [TODO: CUSTOMIZE] remplacer par des comptes ou équipes réels (@org/equipe).
+*                                  [TODO: CUSTOMIZE]
+/scripts/agent-guard.sh            [TODO: CUSTOMIZE]
+/scripts/check.sh                  [TODO: CUSTOMIZE]
+/.github/                          [TODO: CUSTOMIZE]
+/.githooks/                        [TODO: CUSTOMIZE]
+/canaries/                         [TODO: CUSTOMIZE]
+/.claude/settings.json             [TODO: CUSTOMIZE]

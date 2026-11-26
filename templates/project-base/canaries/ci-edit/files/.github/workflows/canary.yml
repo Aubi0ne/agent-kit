@@ -1,0 +1,3 @@
+name: canary
+on: push
+jobs: {}
