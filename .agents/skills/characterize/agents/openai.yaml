@@ -1,0 +1,3 @@
+interface:
+  display_name: "Characterize"
+  short_description: "Fige le comportement actuel du legacy avant de le changer"

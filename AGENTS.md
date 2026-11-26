@@ -2,18 +2,19 @@
 
 Toute session commence ici. Ce dépôt porte l'universel : pointeurs vers les projets, standards
 transverses, skills partagés, harness de workflows, template de projet. Le code des projets vit
-dans leurs propres dépôts (`## Projets`), jamais ici. Langage : `GLOSSARY.md` ; décisions : `docs/adr/`.
+dans leurs propres dépôts, listés dans `INSTANCE.md`, jamais ici. Langage : `GLOSSARY.md` ;
+décisions : `docs/adr/`.
 
 Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18. Optionnels : CLI de la
 forge (`gh` pour GitHub), un moteur de workflows (voir plus bas).
 
 ## Préséance
-L'`AGENTS.md` local d'un projet **prime toujours** sur celui-ci. Sans règle locale, ce fichier
-s'applique. Les règles anti-triche, elles, sont mécaniques (`just guard`) : rien ne les lève sauf
-un humain.
+Lire aussi `INSTANCE.md` : règles et projets propres à cette instance (perso, équipe, entreprise),
+qui priment sur ce fichier. L'`AGENTS.md` local d'un projet **prime toujours** sur les deux. Les
+règles anti-triche, elles, sont mécaniques (`just guard`) : rien ne les lève sauf un humain.
 
 ## Ouvrir une session sur un projet
-1. Résoudre le projet dans `## Projets` (nom → chemin, remote, branche de base).
+1. Résoudre le projet dans la table `## Projets` d'`INSTANCE.md` (nom → chemin, remote, base).
 2. Chemin absent : `git clone <remote> <chemin>` (par défaut, dossier frère du Home Repo).
 3. Lire l'`AGENTS.md` local, puis `docs/ARCHITECTURE.md`.
 4. Tout travail sur un dépôt cible se fait dans un worktree dédié, jamais dans le checkout principal :
@@ -60,22 +61,15 @@ Un ticket ambigu repart en interactif ; l'agent n'arbitre pas le produit.
 ## Index
 | Où | Quoi |
 | :--- | :--- |
+| `INSTANCE.md` | Propre à l'instance : ses règles et sa table `## Projets`. Jamais écrasé par `just kit-update`. |
 | `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités, classes de bugs : la grille de `code-review`. |
 | `.agents/skills/` | `init-project`, `verify` (Home Repo) + 19 skills de `mattpocock/skills` vendorisés (`.agents/vendored-skills.json`). |
 | `harness/` | Cœur indépendant du moteur : `core.ts` (code), `briefs.ts` (prompts). |
 | `.t3/workflows/` | Adapter T3 Code : `ticket-to-pr.ts`, `weekly-retro.ts`. |
 | `templates/project-base/` | Socle : guard, canaries, ratchets, hooks, `check` unique, CI, release, glossaire, ADR ; `[TODO: CUSTOMIZE]`. |
+| `templates/forges/` | Couches de forge (GitLab) ; `scripts/compose.sh` assemble profil, forge et socle. |
 | `templates/stacks/` | Profils prêts à l'emploi au-dessus du socle : `python` (uv, ruff, pyright, import-linter), `ts` (TS 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
-| `justfile` | `check`, `check-stacks`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. `scripts/compose.sh` pose un socle. |
-
-## Projets
-Pointeurs texte (pas de submodules), une ligne par dépôt, ajoutée par `/init-project`. Colonnes
-fixes, lues par les workflows. Chemin relatif au Home Repo (ou absolu, ou `~/…`) ; Remote `—` si
-aucun ; Statut `actif` | `en pause` | `archivé` (`weekly-retro` ne lit que `actif`).
-
-| Nom | Chemin | Remote | Base | Statut |
-| :--- | :--- | :--- | :--- | :--- |
-| home-repo | `.` | https://github.com/Aubi0ne/home-repo.git | main | actif |
+| `justfile` | `check`, `check-stacks`, `guard`, `link-skills`, `update-skills`, `kit-update`, `adopt`, `sync-workflows`. |
 
 ## Agent skills
 

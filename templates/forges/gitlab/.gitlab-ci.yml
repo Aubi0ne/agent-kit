@@ -1,0 +1,35 @@
+# GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`). Fichier protégé par le guard.
+# Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
+# Squash merge : le titre de MR devient le commit de la branche par défaut, donc le CHANGELOG.
+
+variables:
+  GIT_DEPTH: "0" # le guard et les ratchets lisent la base
+
+default:
+  # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne
+  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24 avec `corepack enable` ou `npm i -g pnpm@11`)
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to /usr/local/bin
+    - just ci-setup
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+check:
+  script:
+    - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; esac
+    - just guard
+    - just check
+    - just test
+
+mr-title:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  before_script: []
+  script:
+    - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | ./scripts/conventional.sh

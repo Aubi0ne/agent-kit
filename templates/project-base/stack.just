@@ -2,6 +2,10 @@
 # fournit ce fichier tout prêt ; sinon, remplacer chaque [TODO: CUSTOMIZE]. Fichier protégé par le guard.
 # Les recettes lint et unit se limitent à $CHANGED_FILES quand il est défini (`just check-changed`).
 
+# CI (toutes forges) : installation verrouillée des dépendances, après la toolchain.
+ci-setup:
+    @echo "just ci-setup : [TODO: CUSTOMIZE]" >&2; exit 1
+
 # Corrections automatiques (format + lint --fix) des fichiers donnés, tout le dépôt sinon.
 # Lancé par le pre-commit ; un agent ne l'appelle jamais lui-même.
 fix *files:

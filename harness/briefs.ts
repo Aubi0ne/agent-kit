@@ -70,7 +70,7 @@ Réponds : pour chaque id, corrigé (comment) ou contesté (pourquoi).`;
 
 export const analyse = (facts: RetroFacts, maxProposals: number): string => `Tu es l'analyste de la rétro hebdomadaire. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier, dans aucun dépôt.
 Faits de la semaine (PRs mergées, reviews, commentaires inline, findings de ticket-to-pr avec bugClass) : ${facts.file}
-Projets et chemins : table « ## Projets » de ${HOME_REPO}/AGENTS.md (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
+Projets et chemins : table « ## Projets » de ${HOME_REPO}/INSTANCE.md (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
 
 Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et propose au plus ${maxProposals} durcissements concrets, du plus mécanique au moins mécanique :
 1. lint : une règle de linter du projet qui rend le problème impossible (clé de config exacte) ;

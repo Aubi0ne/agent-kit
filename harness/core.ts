@@ -64,7 +64,7 @@ export const sh = async (cmd: string, args: ReadonlyArray<string>, opts: ExecOpt
   return r.stdout.trim();
 };
 
-// ── Projets (table « ## Projets » de l'AGENTS.md maître) ───────────────────────
+// ── Projets (table « ## Projets » d'INSTANCE.md, propre à chaque instance) ───────
 
 export interface Project {
   readonly name: string;
@@ -78,9 +78,9 @@ const toPath = (p: string, home: string): string => (p.startsWith("~/") ? join(h
 
 /** Colonnes : Nom | Chemin (relatif au Home Repo, `~/…` ou absolu) | Remote | Base | Statut. */
 export const readProjects = (home: string = HOME_REPO): ReadonlyArray<Project> => {
-  const md = readFileSync(join(home, "AGENTS.md"), "utf8");
+  const md = readFileSync(join(home, "INSTANCE.md"), "utf8");
   const section = md.split(/^## /m).find((s) => s.startsWith("Projets"));
-  if (section === undefined) throw new Error(`section « ## Projets » absente de ${home}/AGENTS.md`);
+  if (section === undefined) throw new Error(`section « ## Projets » absente de ${home}/INSTANCE.md`);
   return section
     .split("\n")
     .filter((line) => line.startsWith("|"))
@@ -100,7 +100,7 @@ export const resolveProject = (nameOrPath: string, home: string = HOME_REPO): Pr
   const projects = readProjects(home);
   const found = projects.find((p) => p.name === nameOrPath || p.path === toPath(nameOrPath, home));
   if (found !== undefined) return found;
-  if (!nameOrPath.includes("/")) throw new Error(`projet « ${nameOrPath} » absent de la table ## Projets (${projects.map((p) => p.name).join(", ")})`);
+  if (!nameOrPath.includes("/")) throw new Error(`projet « ${nameOrPath} » absent de la table ## Projets d'INSTANCE.md (${projects.map((p) => p.name).join(", ")})`);
   const path = toPath(nameOrPath, home);
   return { name: basename(path), path, remote: "", base: "main", status: "hors table" };
 };

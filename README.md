@@ -22,7 +22,8 @@ dépôt existant. Prérequis : `git`, `bash`, [`just`](https://just.systems), No
 
 | Dossier | Rôle |
 | :--- | :--- |
-| `AGENTS.md` | Consignes des agents, table des projets. `CLAUDE.md` l'importe. |
+| `AGENTS.md` | Consignes des agents (le kit). `CLAUDE.md` l'importe. |
+| `INSTANCE.md` | Propre à l'instance : règles et table des projets. |
 | `standards/` | Règles `STD-xxx` citées par la review. |
 | `.agents/skills/` | Skills : les nôtres et ceux de [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), vendorisés à un commit précis. |
 | `templates/project-base/` | Socle d'un projet : garde-fous, canaries, ratchets de dette et de couverture, hooks, CI, release (git-cliff), glossaire, ADR, `/verify`. |
@@ -30,6 +31,26 @@ dépôt existant. Prérequis : `git`, `bash`, [`just`](https://just.systems), No
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
 | `docs/adr/` | Décisions du Home Repo. |
+
+## Projets existants (brownfield, legacy)
+
+`/init-project` en retrofit pose le socle sans réécrire le dépôt : ni code d'exemple, manifestes et
+hooks existants préservés (husky, lefthook, pre-commit enchaînés), chemins adaptés en tête de
+`stack.just`, format vérifié sur les seuls fichiers touchés, dette existante (lint, types,
+frontières, dépendances, code mort) enregistrée une fois par un humain : elle peut baisser, jamais
+monter. Avant de toucher du code sans tests : skill `characterize`. GitLab : `compose.sh --forge gitlab`.
+
+## Adopter le kit (équipe, entreprise)
+
+```sh
+git clone <url du kit> home-repo && cd home-repo
+just adopt <url du dépôt de l'instance> <nom>   # l'origine devient upstream, INSTANCE.md repart vierge
+git push -u origin main
+just kit-update                                   # plus tard : récupérer les évolutions du kit
+```
+
+Tout ce qui est propre à l'instance (règles, projets) vit dans `INSTANCE.md`, jamais écrasé par
+`kit-update` ; ses skills tiers internes, dans `.agents/vendored-skills.local.json`.
 
 ## Mettre à jour les skills tiers
 

@@ -14,4 +14,4 @@ runs:
         enable-cache: true
     - name: Install dependencies
       shell: bash
-      run: uv sync --frozen
+      run: just ci-setup
