@@ -12,7 +12,7 @@ default:
   # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24 avec `corepack enable` ou `npm i -g pnpm@11`)
   image: ghcr.io/astral-sh/uv:python3.12-bookworm
   before_script:
-    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to /usr/local/bin
+    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
     - just ci-setup
 
 workflow:
@@ -48,7 +48,7 @@ mr-title:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   before_script:
-    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to /usr/local/bin
+    - curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to /usr/local/bin
     - just ci-setup
     - git config user.name "gitlab-ci" && git config user.email "gitlab-ci@localhost"
     - git remote set-url origin "https://oauth2:${DEPLOY_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
