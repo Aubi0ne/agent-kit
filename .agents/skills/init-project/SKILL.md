@@ -1,6 +1,6 @@
 ---
 name: init-project
-description: Pose le socle agentique du Home Repo (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets, preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
+description: Pose le socle agentique du Home Repo (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets d'INSTANCE.md, preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
 disable-model-invocation: true
 ---
 
@@ -29,28 +29,42 @@ et `TARGET` désigne désormais ce worktree.
 
 ## 2. Copie non destructive
 ```bash
-"$HOME_REPO/scripts/compose.sh" "$STACK" "$TARGET"   # profil puis socle, n'écrase jamais rien
+# neuf : profil + socle ; retrofit : --retrofit (ni code d'exemple ni canaries de stack) ; GitLab : --forge gitlab
+"$HOME_REPO/scripts/compose.sh" [--retrofit] [--forge github|gitlab] "$STACK" "$TARGET"
 ```
-Pour chaque `CONFLIT` affiché : montrer `diff -u`, proposer une fusion qui garde l'existant (`AGENTS.md`,
-`GLOSSARY.md`, `README.md` : ajouter les sections manquantes ; CI : ajouter `just guard`, `just check`,
-`just test`) et **attendre une confirmation explicite**. Refus = fichier inchangé, noté au compte rendu.
-ADR déjà numérotées : renommer `docs/adr/0001-forme-des-modules.md` au prochain numéro libre et mettre
-à jour le canary `canaries/adr-edit/` en conséquence.
+Rien n'est écrasé ; un `.gitignore` existant reçoit seulement les lignes manquantes. Pour chaque
+`CONFLIT` : montrer `diff -u`, proposer une fusion qui garde l'existant et **attendre une confirmation
+explicite** (refus = fichier inchangé, noté au compte rendu). Cas fréquents :
+- manifeste existant (`pyproject.toml`, `package.json`) : ajouter les outils aux versions exactes du
+  profil (`uv add --dev …` ; `pnpm add -D …`), sans toucher aux dépendances du projet ;
+- CI existante (GitLab, Jenkins, Azure…) : y appeler `just ci-setup`, `just guard`, `just check`, `just test` ;
+- hooks existants (husky, lefthook, pre-commit) : rien à faire, `.githooks/` les enchaîne ;
+- ADR déjà numérotées : renommer `docs/adr/0001-forme-des-modules.md` au prochain numéro libre et
+  mettre à jour `canaries/adr-edit/`.
 Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts) ; commiter le lockfile.
 
 ## 3. Spécialisation
 Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant :
 - Avec un profil : `stack.just`, configs, frontières et canaries sont prêts ; adapter le nom du projet,
   la recette `verify` et le squelette d'exemple (`greeting`) au vrai domaine.
-- Sans profil : écrire `stack.just` (`fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
+- Sans profil : écrire `stack.just` (`ci-setup`, `fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
   faisant passer lint et types par `scripts/ratchet.sh debt`, la couverture par `ratchet.sh floor` ;
   frontières dans `lint` avec les 4 règles de base (TS : dependency-cruiser ; Python : import-linter ;
   JVM : ArchUnit ; Go : depguard ; .NET : NetArchTest) ; un canary par garde-fou de la stack ;
   `lintcfg` du guard complété ; `.github/actions/setup/action.yml` (toolchain + install verrouillée).
 - API exposée : recette `contract` = `./scripts/drift.sh <générateur>` (ex. FastAPI : export
   `openapi.json` puis `openapi-typescript` vers le client du front) ; les artefacts générés sont commités.
-- Retrofit : `just debt-init` enregistre la dette existante de lint et de types, `just coverage-raise` le
-  plancher ; décisions humaines, commitées avec la levée (`ALLOW_GUARD_CHANGES=1`).
+- Retrofit, dans cet ordre :
+  1. en tête de `stack.just` : `src`, `pkgs` (python), `format_scope := "changed"` sauf si l'humain
+     choisit de tout reformater d'un coup (commit `style:` seul, listé dans `.git-blame-ignore-revs`) ;
+  2. chemins des configs vers le vrai code (python : `pyrightconfig.json`, `.importlinter`,
+     `.coveragerc`, `pytest.ini` ; ts : `knip.json`, `vitest.config.ts`, `biome.json`,
+     `.dependency-cruiser.cjs`) ; dossier de tests absent : le créer vide ;
+  3. un canary par garde-fou de la stack, écrit sur le vrai code, avec son `match` (modèles :
+     `templates/stacks/<stack>/canaries/`) ;
+  4. `ALLOW_GUARD_CHANGES=1 just debt-init` (lint, types, frontières, dépendances, code mort) puis
+     `just coverage-raise` : décisions humaines, commitées avec la levée ;
+  5. avant de toucher du code non couvert : skill `characterize`.
 - `.github/workflows/ci.yml` et `release.yml` : branche, runner. Garder `fetch-depth: 0`.
 - `AGENTS.md` (< 80 lignes), `README.md` (variables d'env comprises), `.github/CODEOWNERS`.
 - `GLOSSARY.md` : 3 à 10 termes du domaine validés par l'humain, chacun avec ses `_Avoid_`
@@ -64,7 +78,7 @@ Sortie : `grep -rn "TODO: CUSTOMIZE" "$TARGET" --exclude-dir=.git` ne renvoie ri
 
 ## 4. Enregistrement
 Ajouter (ou mettre à jour, jamais dupliquer) la ligne du projet en fin de table `## Projets` de
-`$HOME_REPO/AGENTS.md`, chemin du checkout principal relatif au Home Repo :
+`$HOME_REPO/INSTANCE.md`, chemin du checkout principal relatif au Home Repo :
 `| NAME | \`<chemin relatif, ex. ../NAME>\` | REMOTE | BASE | actif |`
 Moteur de workflows utilisé : y enregistrer aussi le dépôt (T3 Code : `t3 project add <chemin>`).
 `just check` reste vert dans le Home Repo.

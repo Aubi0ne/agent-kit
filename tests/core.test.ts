@@ -24,7 +24,7 @@ const fixture = (name: string, { verifySkill = true } = {}) => {
   const home = join(root, name, "home");
   const repo = join(root, name, "app");
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n");
+  writeFileSync(join(home, "INSTANCE.md"), "# Instance\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n");
   cpSync(join(core.HOME_REPO, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
   writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f FIXED || { echo "FIXED manquant" >&2; exit 1; }\n');
   if (!verifySkill) rmSync(join(repo, ".agents/skills/verify"), { recursive: true });

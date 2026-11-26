@@ -1,4 +1,5 @@
-// Vendorise des skills tiers à un commit précis, avec leur licence, d'après .agents/vendored-skills.json.
+// Vendorise des skills tiers à un commit précis, avec leur licence, d'après .agents/vendored-skills.json
+// (kit) et .agents/vendored-skills.local.json (optionnel, propre à l'instance : skills internes).
 // Une mise à jour est un diff relu et commité, jamais un changement silencieux de prompts exécutés par des agents.
 //   node scripts/vendor-skills.mjs           réinstalle chaque source à son `ref`
 //   node scripts/vendor-skills.mjs latest    avance chaque source au HEAD distant, puis réinstalle
@@ -10,15 +11,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const manifestPath = join(root, ".agents/vendored-skills.json");
-const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const manifests = [".agents/vendored-skills.json", ".agents/vendored-skills.local.json"]
+  .map((rel) => join(root, rel))
+  .filter((path) => existsSync(path))
+  .map((path) => ({ path, data: JSON.parse(readFileSync(path, "utf8")) }));
 const advance = process.argv[2] === "latest";
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 
-const owners = new Map();
-for (const source of manifest.sources) for (const name of Object.keys(source.skills)) owners.set(name, source.repo);
-
-for (const source of manifest.sources) {
+for (const { data } of manifests) for (const source of data.sources) {
   const tmp = mkdtempSync(join(tmpdir(), "vendor-skills-"));
   try {
     git(tmp, "clone", "--quiet", "--filter=blob:none", "--no-checkout", source.repo, "src");
@@ -43,5 +43,5 @@ for (const source of manifest.sources) {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
-writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+for (const { path, data } of manifests) writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
 console.log("Relire le diff avant de commiter : git diff --stat .agents/");
