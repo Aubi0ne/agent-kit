@@ -11,6 +11,7 @@ que les jugements (`standards/CODING_STANDARDS.md`).
 
 ```sh
 just check          # vérifie le Home Repo lui-même
+just check-stacks   # prouve chaque profil de stack sur un vrai projet (réseau, uv et pnpm)
 just link-skills    # rend ses skills disponibles dans toutes les sessions (Claude Code, Codex…)
 ```
 
@@ -24,7 +25,8 @@ dépôt existant. Prérequis : `git`, `bash`, [`just`](https://just.systems), No
 | `AGENTS.md` | Consignes des agents, table des projets. `CLAUDE.md` l'importe. |
 | `standards/` | Règles `STD-xxx` citées par la review. |
 | `.agents/skills/` | Skills : les nôtres et ceux de [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), vendorisés à un commit précis. |
-| `templates/project-base/` | Socle d'un projet : garde-fous, canaries, pre-commit, CI, glossaire, ADR, `/verify`. |
+| `templates/project-base/` | Socle d'un projet : garde-fous, canaries, ratchets de dette et de couverture, hooks, CI, release (git-cliff), glossaire, ADR, `/verify`. |
+| `templates/stacks/` | Profils prêts à l'emploi : `python` (uv, ruff, pyright strict, import-linter, deptry, pytest) et `ts` (TypeScript 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
 | `docs/adr/` | Décisions du Home Repo. |

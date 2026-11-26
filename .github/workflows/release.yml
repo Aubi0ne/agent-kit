@@ -1,0 +1,39 @@
+# Release déclenchée par un humain : version SemVer et CHANGELOG (Keep a Changelog) calculés par
+# git-cliff depuis les Conventional Commits, commit « chore(release) », tag, release GitHub.
+# Branche protégée : autoriser ce workflow à pousser, ou passer par une PR de release.
+# Forgejo : remplacer l'étape `gh release` par l'API Forgejo. Fichier protégé par le guard.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install git-cliff
+        run: pipx install git-cliff==2.14.2
+      - name: Version, CHANGELOG, tag, release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(git cliff --bumped-version)
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "Rien à publier : $version existe déjà (aucun commit visible depuis)." >&2
+            exit 0
+          fi
+          git cliff --bump --output CHANGELOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "chore(release): $version"
+          git tag -a "$version" -m "$version"
+          git push origin HEAD "$version"
+          git cliff --latest --strip all > "$RUNNER_TEMP/notes.md"
+          gh release create "$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md"

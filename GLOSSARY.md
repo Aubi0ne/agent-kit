@@ -16,6 +16,13 @@ Un dépôt cible listé dans la table `## Projets`, outillé par `/init-project`
 Le contenu de `templates/project-base/` une fois posé et spécialisé dans un **Projet**.
 _Avoid_: boilerplate, scaffold
 
+**Profil**:
+Un dossier de `templates/stacks/` qui fournit, au-dessus du **Socle**, les recettes, configs et canaries d'une stack.
+_Avoid_: preset, flavor
+
+**Ratchet**:
+Une vérification dont la référence ne fait que se durcir (dette qui baisse, couverture qui monte), lue sur la branche de base.
+
 **Harness**:
 Le code déterministe de `harness/` qui calcule chaque verdict d'un workflow, sans moteur.
 _Avoid_: framework, orchestrator

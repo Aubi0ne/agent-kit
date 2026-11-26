@@ -64,8 +64,9 @@ Un ticket ambigu repart en interactif ; l'agent n'arbitre pas le produit.
 | `.agents/skills/` | `init-project`, `verify` (Home Repo) + 19 skills de `mattpocock/skills` vendorisés (`.agents/vendored-skills.json`). |
 | `harness/` | Cœur indépendant du moteur : `core.ts` (code), `briefs.ts` (prompts). |
 | `.t3/workflows/` | Adapter T3 Code : `ticket-to-pr.ts`, `weekly-retro.ts`. |
-| `templates/project-base/` | Socle copié par `/init-project` (guard, canaries, pre-commit, CI, glossaire, ADR) ; `[TODO: CUSTOMIZE]`. |
-| `justfile` | `check`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
+| `templates/project-base/` | Socle : guard, canaries, ratchets, hooks, `check` unique, CI, release, glossaire, ADR ; `[TODO: CUSTOMIZE]`. |
+| `templates/stacks/` | Profils prêts à l'emploi au-dessus du socle : `python` (uv, ruff, pyright, import-linter), `ts` (TS 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
+| `justfile` | `check`, `check-stacks`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. `scripts/compose.sh` pose un socle. |
 
 ## Projets
 Pointeurs texte (pas de submodules), une ligne par dépôt, ajoutée par `/init-project`. Colonnes
