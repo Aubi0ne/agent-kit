@@ -2,6 +2,8 @@
 # Preuve comportementale de templates/project-base/scripts/agent-guard.sh (lancé par `just check-templates`).
 # Chaque cas part d'un dépôt jetable propre et vérifie le code de sortie attendu.
 set -euo pipefail
+# Les variables du guard héritées (ex. posées par la CI pour le dépôt réel) faussent les dépôts jetables.
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA
 
 guard="$(cd "$(dirname "$0")/.." && pwd)/templates/project-base/scripts/agent-guard.sh"
 work=$(mktemp -d)

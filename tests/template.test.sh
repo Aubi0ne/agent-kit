@@ -2,6 +2,8 @@
 # Preuve comportementale des scripts du template (check.sh, canaries.sh, pre-commit) sur un projet
 # jetable issu de templates/project-base, recettes [TODO: CUSTOMIZE] remplacées par des commandes simples.
 set -euo pipefail
+# Les variables du guard héritées (ex. posées par la CI pour le dépôt réel) faussent les dépôts jetables.
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA
 
 tpl="$(cd "$(dirname "$0")/.." && pwd)/templates/project-base"
 work=$(mktemp -d)
