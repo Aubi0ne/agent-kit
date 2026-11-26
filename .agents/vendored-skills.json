@@ -1,0 +1,32 @@
+{
+  "sources": [
+    {
+      "repo": "https://github.com/mattpocock/skills.git",
+      "ref": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
+      "date": "2026-11-25",
+      "license": "MIT",
+      "licenseFile": ".agents/licenses/mattpocock-skills.txt",
+      "skills": {
+        "code-review": "skills/engineering/code-review",
+        "codebase-design": "skills/engineering/codebase-design",
+        "diagnosing-bugs": "skills/engineering/diagnosing-bugs",
+        "domain-modeling": "skills/engineering/domain-modeling",
+        "grill-me": "skills/productivity/grill-me",
+        "grill-with-docs": "skills/engineering/grill-with-docs",
+        "grilling": "skills/productivity/grilling",
+        "implement": "skills/engineering/implement",
+        "improve-codebase-architecture": "skills/engineering/improve-codebase-architecture",
+        "pr": "skills/engineering/pr",
+        "prototype": "skills/engineering/prototype",
+        "research": "skills/engineering/research",
+        "setup-matt-pocock-skills": "skills/engineering/setup-matt-pocock-skills",
+        "setup-ts-deep-modules": "skills/in-progress/setup-ts-deep-modules",
+        "tdd": "skills/engineering/tdd",
+        "to-spec": "skills/engineering/to-spec",
+        "to-tickets": "skills/engineering/to-tickets",
+        "triage": "skills/engineering/triage",
+        "wayfinder": "skills/engineering/wayfinder"
+      }
+    }
+  ]
+}
