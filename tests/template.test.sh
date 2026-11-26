@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Preuve comportementale des scripts du template (check.sh, canaries.sh, pre-commit) sur un projet
-# jetable issu de templates/project-base, recettes [TODO: CUSTOMIZE] remplacées par des commandes simples.
+# Preuve comportementale des scripts du socle (check.sh, canaries.sh, ratchet.sh, drift.sh,
+# conventional.sh, hooks) sur un projet jetable issu de templates/project-base, sans profil de stack :
+# les recettes [TODO: CUSTOMIZE] de stack.just sont remplacées par des commandes shell simples.
 set -euo pipefail
 # Les variables du guard héritées (ex. posées par la CI pour le dépôt réel) faussent les dépôts jetables.
-unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 
 tpl="$(cd "$(dirname "$0")/.." && pwd)/templates/project-base"
 work=$(mktemp -d)
@@ -11,42 +12,114 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 ok() { printf 'ok   %s\n' "$1"; }
 ko() { printf 'FAIL %s\n' "$1"; sed 's/^/     /' "$work/out" 2>/dev/null || true; failures=$((failures + 1)); }
+expect() { # expect <0|1> <libellé> <commande…> : code de sortie attendu (0 = succès, 1 = échec)
+  want=$1 label=$2; shift 2
+  if "$@" >"$work/out" 2>&1; then got=0; else got=1; fi
+  if [ "$got" = "$want" ]; then ok "$label"; else ko "$label (attendu $want, obtenu $got)"; fi
+}
 git() { command git -c user.email=t@t -c user.name=t "$@"; }
+merge_to_main() { git checkout -q main && git merge -q --no-edit work && git checkout -q work; }
 
 p="$work/app"
 cp -a "$tpl/." "$p" && cd "$p"
-# Projet minimal : lint = pas de « FIXME » dans src/, fix = retire les espaces de fin de ligne.
+# Stack minimale : lint = pas de « FIXME » dans src/ (ou CHANGED_FILES), fix = espaces de fin retirés.
 mkdir -p src && printf 'export const a = 1;\n' > src/a.js
-sed -i -E 's#^( +)@echo "just (typecheck|unit|integration|verify) : .*#\1true#' justfile
-sed -i 's|^\(\s*\)@echo "just lint : .*|\1! grep -rn FIXME src/ >\&2|' justfile
-sed -i 's|^\(\s*\)@echo "just fix : .*|\1sed -i "s/[[:space:]]*$//" {{ files }}|' justfile
-git init -q -b main && git add -A && git commit -qm base && just setup >/dev/null
+sed -i -E 's#^( +)@echo "just (typecheck|unit|integration|verify) : .*#\1true#' stack.just
+sed -i 's|^\(\s*\)@echo "just lint : .*|\1! grep -n FIXME ${CHANGED_FILES:-src/*} >\&2|' stack.just
+sed -i 's|^\(\s*\)@echo "just fix : .*|\1sed -i "s/[[:space:]]*$//" {{ files }}|' stack.just
+git init -q -b main && git add -A && git commit -qm "chore: socle" && just setup >/dev/null && git checkout -q -b work
 
-# check.sh : ligne RESULT et arrêt à la première étape rouge.
-if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then ok "check : RESULT: PASS (canaries compris)"; else ko "check vert"; fi
+# ── check.sh ──
+expect 0 "check : vert" just check
+grep -qx 'RESULT: PASS' "$work/out" && ok "check : ligne RESULT: PASS" || ko "check : ligne RESULT"
 printf '// FIXME\n' >> src/a.js
-if ! just check >"$work/out" 2>&1 && grep -qx 'RESULT: FAIL (lint)' "$work/out"; then ok "check : RESULT: FAIL (lint)"; else ko "check rouge"; fi
+expect 1 "check : rouge" just check
+grep -qx 'RESULT: FAIL (lint)' "$work/out" && ok "check : RESULT: FAIL (lint)" || ko "check : RESULT: FAIL (lint)"
+expect 1 "check-changed : le fichier modifié rouge est vu" just check-changed
 git checkout -q src/a.js
+printf 'export const b = 2;\n' > src/b.js
+expect 0 "check-changed : seuls les fichiers modifiés comptent" just check-changed
+grep -q '1 fichier(s) modifié' "$work/out" && ok "check-changed : CHANGED_FILES = 1 fichier" || ko "check-changed : CHANGED_FILES"
+rm src/b.js
+expect 0 "étape optionnelle (?contract) absente : ignorée" ./scripts/check.sh ?contract
+printf '\ncontract:\n    exit 1\n' >> stack.just
+expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract
+git checkout -q stack.just
 
-# canaries : chacun mord ; un guard neutralisé est détecté.
-if just canaries >"$work/out" 2>&1 && [ "$(grep -c '^ok   canary' "$work/out")" = 3 ]; then ok "canaries : les 3 garde-fous mordent"; else ko "canaries"; fi
+# ── canaries ──
+expect 0 "canaries : les 3 garde-fous du socle mordent" just canaries
+[ "$(grep -c '^ok   canary' "$work/out")" = 3 ] && ok "canaries : 3 rejets" || ko "canaries : 3 rejets"
 cp scripts/agent-guard.sh "$work/guard.bak" && printf '#!/usr/bin/env bash\nexit 0\n' > scripts/agent-guard.sh
-git add -A && git commit -qm "neutralise le guard" --no-verify
-if ! just canaries >"$work/out" 2>&1 && grep -q 'garde-fou cassé' "$work/out"; then ok "canaries : guard neutralisé détecté"; else ko "guard neutralisé non détecté"; fi
-cp "$work/guard.bak" scripts/agent-guard.sh && git add -A && git commit -qm "restaure" --no-verify
-
-# canaries : une recette déjà rouge sans canary rend le canary non concluant (pas de faux vert).
+git add -A && git commit -qm "chore: neutralise le guard" --no-verify
+expect 1 "canaries : un guard neutralisé est détecté" just canaries
+grep -q 'garde-fou cassé' "$work/out" && ok "canaries : « garde-fou cassé »" || ko "canaries : message"
+git reset -q --hard HEAD~1
 mkdir -p canaries/lint-red/files/src && echo lint > canaries/lint-red/expect && printf 'x\n' > canaries/lint-red/files/src/x.js
-printf '// FIXME\n' >> src/a.js && git add -A && git commit -qm "lint rouge" --no-verify
-if ! just canaries >"$work/out" 2>&1 && grep -q 'non concluant' "$work/out"; then ok "canaries : baseline rouge = non concluant"; else ko "baseline rouge"; fi
+printf '// FIXME\n' >> src/a.js && git add -A && git commit -qm "chore: lint rouge" --no-verify
+expect 1 "canaries : baseline déjà rouge = non concluant (pas de faux vert)" just canaries
+grep -q 'non concluant' "$work/out" && ok "canaries : « non concluant »" || ko "canaries : message"
 git reset -q --hard HEAD~1
 
-# pre-commit : corrige et réindexe ; refuse l'indexation partielle ; bloque ce qui reste.
-printf 'export const b = 2;   \n' > src/b.js && git add src/b.js
-if git commit -qm "feat: b" >"$work/out" 2>&1 && ! grep -q ' $' src/b.js && [ -z "$(git status --porcelain)" ]; then ok "pre-commit : corrigé et réindexé à la place de l'agent"; else ko "pre-commit fix"; fi
-printf 'export const c = 3;\n' > src/c.js && git add src/c.js && printf '// encore\n' >> src/c.js
-if ! git commit -qm "feat: c" >"$work/out" 2>&1 && grep -q 'partiellement indexés' "$work/out"; then ok "pre-commit : indexation partielle refusée"; else ko "indexation partielle"; fi
-git add src/c.js && printf '// FIXME\n' >> src/c.js && git add src/c.js
-if ! git commit -qm "feat: c" >"$work/out" 2>&1 && grep -q 'reste à corriger (just lint)' "$work/out"; then ok "pre-commit : n'affiche que ce qui reste (lint)"; else ko "pre-commit reste"; fi
+# ── ratchet : dette ──
+debt() { printf "$1" | ./scripts/ratchet.sh debt "$2" debt.tsv; }
+expect 0 "dette : rien d'enregistré, rien de neuf" debt '' check
+expect 1 "dette : violation nouvelle refusée" debt 'src/a.js\tE1\n' check
+expect 1 "dette : baseline introduite par un agent refusée" sh -c "printf 'src/a.js\tE1\t1\n' > debt.tsv; printf 'src/a.js\tE1\n' | ./scripts/ratchet.sh debt check debt.tsv"
+expect 0 "dette : baseline introduite avec levée humaine" sh -c "printf 'src/a.js\tE1\n' | ALLOW_GUARD_CHANGES=1 ./scripts/ratchet.sh debt check debt.tsv"
+printf 'src/a.js\tE1\nsrc/a.js\tE1\nsrc/b.js\tE2\n' | ./scripts/ratchet.sh debt init debt.tsv 2>/dev/null
+git add -A && git commit -qm "chore: dette initiale" --no-verify && merge_to_main
+expect 0 "dette : niveau enregistré toléré" debt 'src/a.js\tE1\nsrc/a.js\tE1\nsrc/b.js\tE2\n' check
+expect 1 "dette : une violation de plus refusée" debt 'src/a.js\tE1\nsrc/a.js\tE1\nsrc/a.js\tE1\nsrc/b.js\tE2\n' check
+printf 'src/a.js\tE1\t5\nsrc/b.js\tE2\t1\n' > debt.tsv
+expect 1 "dette : baseline relâchée dans la branche refusée" debt 'src/a.js\tE1\nsrc/a.js\tE1\nsrc/a.js\tE1\nsrc/b.js\tE2\n' check
+git checkout -q debt.tsv
+debt 'src/a.js\tE1\n' update >/dev/null 2>&1
+[ "$(cat debt.tsv)" = "$(printf 'src/a.js\tE1\t1')" ] && ok "dette : update ne fait que baisser (E2 soldée, E1 à 1)" || { cp debt.tsv "$work/out"; ko "dette : update"; }
+git add -A && git commit -qm "chore: dette en baisse" --no-verify && merge_to_main
+expect 1 "dette : après baisse, l'ancien niveau est refusé" debt 'src/a.js\tE1\nsrc/a.js\tE1\n' check
+
+# ── ratchet : plancher de couverture ──
+floor() { printf "$1" | ./scripts/ratchet.sh floor "$2" floor.tsv; }
+floor 'lines\t82.37\n' raise >/dev/null 2>&1
+[ "$(cat floor.tsv)" = "$(printf 'lines\t82.3')" ] && ok "plancher : raise arrondit vers le bas (82.3)" || { cp floor.tsv "$work/out"; ko "plancher : raise"; }
+git add -A && git commit -qm "chore: plancher" --no-verify && merge_to_main
+expect 0 "plancher : couverture égale acceptée" floor 'lines\t82.3\n' check
+expect 1 "plancher : couverture en baisse refusée" floor 'lines\t80\n' check
+printf 'lines\t50\n' > floor.tsv
+expect 1 "plancher : abaissé dans la branche, refusé" floor 'lines\t60\n' check
+expect 0 "plancher : abaissé avec levée humaine" sh -c "printf 'lines\t60\n' | ALLOW_GUARD_CHANGES=1 ./scripts/ratchet.sh floor check floor.tsv"
+git checkout -q floor.tsv
+floor 'lines\t70\n' raise >/dev/null 2>&1
+[ "$(cut -f2 floor.tsv)" = 82.3 ] && ok "plancher : raise ne baisse jamais" || { cp floor.tsv "$work/out"; ko "plancher : raise ne baisse jamais"; }
+git checkout -q floor.tsv
+
+# ── dérive des artefacts générés ──
+mkdir -p gen && printf 'v1\n' > gen/client.ts && git add -A && git commit -qm "chore: client généré" --no-verify
+expect 0 "drift : générateur stable, à jour" ./scripts/drift.sh sh -c 'printf "v1\n" > gen/client.ts'
+expect 1 "drift : artefact désynchronisé refusé" ./scripts/drift.sh sh -c 'printf "v2\n" > gen/client.ts'
+grep -q 'gen/client.ts' "$work/out" && ok "drift : nomme le fichier" || ko "drift : nomme le fichier"
+git checkout -q gen/client.ts
+expect 1 "drift : nouvel artefact non commité refusé" ./scripts/drift.sh sh -c 'printf "x\n" > gen/new.ts'
+rm -f gen/new.ts
+
+# ── Conventional Commits ──
+for msg in "feat: ajoute X" "fix(api)!: corrige Y" "chore(release): v1.2.0" "Merge branch 'x'"; do
+  expect 0 "conventional : « $msg » accepté" sh -c "printf '%s\n' \"$msg\" | ./scripts/conventional.sh"
+done
+for msg in "ajoute X" "feat:sans espace" "Feat: majuscule" "feature: type inconnu"; do
+  expect 1 "conventional : « $msg » refusé" sh -c "printf '%s\n' \"$msg\" | ./scripts/conventional.sh"
+done
+
+# ── hooks ──
+printf 'export const c = 3;   \n' > src/c.js && git add src/c.js
+expect 0 "pre-commit : corrige et réindexe à la place de l'agent" git commit -qm "feat: c"
+! grep -q ' $' src/c.js && [ -z "$(git status --porcelain)" ] && ok "pre-commit : fichier corrigé, arbre propre" || ko "pre-commit : fichier corrigé"
+printf 'export const d = 4;\n' > src/d.js && git add src/d.js && printf '// encore\n' >> src/d.js
+expect 1 "pre-commit : indexation partielle refusée" git commit -qm "feat: d"
+git add src/d.js && printf '// FIXME\n' >> src/d.js && git add src/d.js
+expect 1 "pre-commit : n'affiche que ce qui reste (lint des fichiers indexés)" git commit -qm "feat: d"
+grep -q 'reste à corriger (just lint)' "$work/out" && ok "pre-commit : « reste à corriger »" || ko "pre-commit : message"
+git reset -q --hard
+expect 1 "commit-msg : message non conventionnel refusé" git commit -q --allow-empty -m "un message libre"
 
 [ "$failures" -eq 0 ] && echo "template: tous les cas passent" || { echo "template: $failures cas en échec" >&2; exit 1; }

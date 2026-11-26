@@ -106,6 +106,14 @@ expect 0 "canary volontairement fautif : non scanné, levée humaine" ALLOW_GUAR
 fresh; mkdir -p .claude && printf '{}\n' > .claude/settings.json
 expect 1 "permissions d'agent protégées"
 
+fresh; printf 'lint:\n\ttrue\n' > stack.just
+expect 1 "recettes de stack (stack.just) protégées"
+fresh; mkdir -p .github/actions/setup && printf 'runs: {}\n' > .github/actions/setup/action.yml
+expect 1 "action composite de CI protégée"
+fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
+printf 'module.exports = {};\n' > .dependency-cruiser.cjs
+expect 1 "règles de frontières sans entrée dans lint-opt-outs, même levée" ALLOW_GUARD_CHANGES=1
+
 fresh
 expect 2 "base introuvable" AGENT_GUARD_BASE=nope
 

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# commit-msg (activé par `just setup`) : le message doit être un Conventional Commit.
+exec ./scripts/conventional.sh "$1"

@@ -1,11 +1,11 @@
 # Lu tel quel par GitHub Actions et par Forgejo Actions (qui lit .github/workflows/ à défaut de .forgejo/).
-# Fichier protégé par scripts/agent-guard.sh.
+# Toolchain : .github/actions/setup (fournie par le profil de stack). Fichier protégé par le guard.
 name: ci
 
 on:
   pull_request:
-    # labeled/unlabeled : poser ou retirer « allow-guard-changes » relance le guard.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # labeled/unlabeled : poser ou retirer « allow-guard-changes » relance le guard ; edited : le titre.
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main] # [TODO: CUSTOMIZE] branche de base
 
@@ -17,20 +17,23 @@ jobs:
     runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner (Forgejo : ex. docker)
     env:
       AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
-      # Levée humaine du guard : label « allow-guard-changes » posé par un humain sur la PR.
+      # Levée humaine du guard et des ratchets : label « allow-guard-changes » posé par un humain.
       ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # le guard a besoin de la base pour son merge-base
-
-      - name: Install just
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # [TODO: CUSTOMIZE] toolchain de la stack (action setup-* officielle) + installation verrouillée des dépendances
-
+          fetch-depth: 0 # le guard et les ratchets lisent la base
+      - uses: ./.github/actions/setup
       - run: just guard
       - run: just check
       - run: just test
+
+  # Squash merge : le titre de PR devient le commit de main, donc le CHANGELOG et la version.
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$TITLE" | ./scripts/conventional.sh

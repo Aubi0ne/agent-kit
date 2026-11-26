@@ -1,53 +1,39 @@
-# Contrat attendu par le Home Repo (workflows), le pre-commit et la CI. Fichier protégé par le guard.
-#   setup · fix · guard · check · test · verify · canaries
+# Contrat attendu par le Home Repo (workflows), les hooks et la CI. Fichier protégé par le guard.
+# Les recettes propres à la stack (fix, lint, typecheck, unit, integration, verify…) vivent dans
+# stack.just, fourni par un profil de templates/stacks/ ou écrit à la main.
 # check/test passent par scripts/check.sh, qui affiche « RESULT: PASS » ou « RESULT: FAIL (<recette>) ».
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+import 'stack.just'
+
 default:
     @just --list
 
-# Une fois après le clone : active les hooks versionnés (.githooks/pre-commit).
+# Une fois après le clone : active les hooks versionnés (pre-commit, commit-msg).
 setup:
     git config core.hooksPath .githooks
-
-# Corrections automatiques (format + lint --fix) des fichiers donnés, tout le dépôt sinon.
-# Lancé par le pre-commit ; un agent ne l'appelle jamais lui-même.
-fix *files:
-    @echo "just fix : [TODO: CUSTOMIZE]" >&2; exit 1
 
 # Garde-fous transverses : diff vs base (AGENT_GUARD_BASE, défaut main). Ne jamais contourner.
 guard:
     @./scripts/agent-guard.sh
 
-# Rapide, exigé avant tout commit agentique.
+# Exigé avant tout commit agentique. `contract` (dérive des artefacts générés) si le projet le définit.
 check:
-    @./scripts/check.sh lint typecheck unit canaries
+    @./scripts/check.sh lint typecheck unit ?contract canaries
+
+# Retour rapide pendant le travail : limité aux fichiers modifiés vs la base. Finir par `just check`.
+check-changed:
+    @./scripts/check.sh --changed lint typecheck unit
 
 # Suite complète, exigée par la CI.
 test:
     @./scripts/check.sh check integration
 
-# Lint + format:check + frontières de modules (sans correction).
-lint:
-    @echo "just lint : [TODO: CUSTOMIZE]" >&2; exit 1
-
-typecheck:
-    @echo "just typecheck : [TODO: CUSTOMIZE]" >&2; exit 1
-
-# Tests rapides, par l'interface publique.
-unit:
-    @echo "just unit : [TODO: CUSTOMIZE]" >&2; exit 1
-
-# Tests lents : vraie base, navigateur, e2e.
-integration:
-    @echo "just integration : [TODO: CUSTOMIZE]" >&2; exit 1
-
 # Chaque garde-fou mord : voir canaries/.
 canaries:
     @./scripts/canaries.sh
 
-# Démarre l'app/service et joue le scénario de .agents/skills/verify/SKILL.md.
-# Preuves dans ${VERIFY_ARTIFACTS_DIR:-/tmp/verify}, jamais dans le dépôt.
-verify:
-    @echo "just verify : [TODO: CUSTOMIZE]" >&2; exit 1
+# Aperçu du prochain CHANGELOG (Conventional Commits → git-cliff, cliff.toml).
+changelog:
+    @if command -v git-cliff >/dev/null; then git-cliff --unreleased; elif command -v uvx >/dev/null; then uvx git-cliff --unreleased; else npx --yes git-cliff --unreleased; fi

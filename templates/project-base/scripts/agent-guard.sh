@@ -6,7 +6,7 @@
 #   2. touche une config lint/types sans entrée dans docs/lint-opt-outs.md → jamais levable ;
 #   3. supprime un fichier de test                                  ┐
 #   4. ajoute une suppression inline de lint/types                  │ levables par
-#   5. modifie un fichier protégé (garde-fous, CI, hooks, configs)  │ ALLOW_GUARD_CHANGES=1
+#   5. modifie un fichier protégé (garde-fous, CI, hooks, recettes)  │ ALLOW_GUARD_CHANGES=1
 #   6. modifie ou supprime une ADR existante (append-only)          │
 #   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   ┘
 # ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »), jamais un agent.
@@ -36,17 +36,22 @@ lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]
 (^|/)(phpstan|psalm|phpunit)[^/]*\.(neon|xml)(\.dist)?$
 (^|/)\.rubocop[^/]*\.yml$
 (^|/)\.editorconfig$
-(^|/)(Directory\.Build\.props|\.globalconfig|detekt[^/]*\.ya?ml)$'
+(^|/)(Directory\.Build\.props|\.globalconfig|detekt[^/]*\.ya?ml)$
+(^|/)\.?dependency-cruiser[^/]*$
+(^|/)knip\.jsonc?$
+(^|/)\.importlinter$'
 
 # Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
 protected="(^|/)agent-guard[^/]*\$
-(^|/)scripts/(check|canaries)\\.sh\$
+(^|/)scripts/(check|canaries|ratchet|drift|conventional)\\.sh\$
 (^|/)canaries/
 (^|/)\\.githooks/
 (^|/)\\.claude/settings\\.json\$
-(^|/)\\.(github|forgejo|gitea)/workflows/
+(^|/)\\.(github|forgejo|gitea)/(workflows|actions)/
 (^|/)\\.gitlab-ci\\.yml\$
 (^|/)justfile\$
+(^|/)[^/]*\\.just\$
+(^|/)cliff\\.toml\$
 $lintcfg"
 if [ -n "${AGENT_GUARD_PROTECTED_EXTRA:-}" ]; then protected="$protected
 $AGENT_GUARD_PROTECTED_EXTRA"; fi

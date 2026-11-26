@@ -19,7 +19,12 @@ existing=()
 for f in "${files[@]}"; do [ -e "$f" ] && existing+=("$f"); done
 [ "${#existing[@]}" -eq 0 ] || git add -- "${existing[@]}"
 
-for recipe in guard lint; do
+# Lint limité aux fichiers indexés (les recettes qui savent le faire lisent CHANGED_FILES).
+export CHANGED_FILES="$staged"
+recipes='guard lint'
+# Tout premier commit du dépôt (bootstrap) : aucune base à comparer, seul le lint s'applique.
+git rev-parse -q --verify HEAD >/dev/null || recipes='lint'
+for recipe in $recipes; do
   if ! out=$(just "$recipe" 2>&1); then
     printf 'pre-commit: reste à corriger (just %s) :\n%s\n' "$recipe" "$out" >&2
     exit 1

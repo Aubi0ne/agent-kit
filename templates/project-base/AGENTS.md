@@ -8,14 +8,19 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 ## Commandes
 | Commande | Rôle |
 | :--- | :--- |
-| `just setup` | Une fois après le clone : active le pre-commit (`.githooks/`). |
+| `just setup` | Une fois après le clone : active les hooks (`pre-commit`, `commit-msg`). |
+| `just check-changed` | Retour rapide pendant le travail : lint et tests limités aux fichiers modifiés. |
+| `just check` | Avant de rendre la main : lint, types, tests, `contract`, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
-| `just check` | Rapide : lint, types, tests unitaires, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
 | `just test` | Suite complète (CI). |
 | `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |
+| `just debt-update` / `just coverage-raise` | Après amélioration : baisser la dette enregistrée, monter le plancher de couverture. |
 
 Terminé = `just guard && just check` verts **et** preuve `/verify` sur le même commit.
 Ne lance jamais `just fix` : commite, le pre-commit corrige et n'affiche que le reste.
+La dette (`*-baseline.tsv`) ne monte jamais et la couverture (`coverage-floor.tsv`) ne baisse jamais :
+la référence est la branche de base, les modifier dans ta branche n'y change rien.
+Commits et titres de PR : Conventional Commits (`type(portée): sujet`), source du CHANGELOG et de la version.
 
 ## Interdits
 - Désactiver, isoler ou supprimer un test ; affaiblir une assertion.
