@@ -117,30 +117,56 @@ export interface Resolved {
   readonly ticketTitle: string;
 }
 
+/** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
+const loadTicket = async (
+  repo: string,
+  remote: string,
+  recipes: ReadonlyArray<string>,
+  ref: string,
+): Promise<{ ticketFile: string; ticket: string; ticketTitle: string }> => {
+  const file = isAbsolute(ref) ? ref : join(repo, ref);
+  if (existsSync(file)) {
+    const ticket = readFileSync(file, "utf8");
+    return { ticketFile: file, ticket, ticketTitle: /^#\s+(.+)$/m.exec(ticket)?.[1]?.trim() ?? basename(file) };
+  }
+  if (recipes.includes("ticket")) {
+    const ticket = await sh("just", ["ticket", ref], { cwd: repo, timeoutMs: 60_000 });
+    return { ticketFile: ref, ticket, ticketTitle: /^#\s+(.+)$/m.exec(ticket)?.[1]?.trim() ?? ref };
+  }
+  const num = /^(?:#|https?:\/\/.+\/issues\/)?(\d+)$/.exec(ref.trim())?.[1];
+  if (num !== undefined) {
+    const forge = forgeOf(remote);
+    if (forge?.kind === "github") {
+      const raw = JSON.parse(await sh("gh", ["issue", "view", num, "--repo", forge.slug, "--json", "title,body,url"], { cwd: repo, timeoutMs: 60_000 }));
+      const ticketTitle = String(raw.title ?? `#${num}`).trim();
+      const ticket = `# ${ticketTitle}\n\nSource : ${raw.url ?? `#${num}`}\n\n${String(raw.body ?? "").trim()}\n`;
+      return { ticketFile: `#${num}`, ticket, ticketTitle };
+    }
+    if (forge?.kind === "gitlab") {
+      const raw = await glabApi(forge.host, `${project(forge.path)}/issues/${num}`);
+      const ticketTitle = String(raw.title ?? `#${num}`).trim();
+      const ticket = `# ${ticketTitle}\n\nSource : ${raw.web_url ?? `#${num}`}\n\n${String(raw.description ?? "").trim()}\n`;
+      return { ticketFile: `#${num}`, ticket, ticketTitle };
+    }
+  }
+  throw new Error(`ticket introuvable : ${ref} (fichier local, issue #N de la forge, ou recette « just ticket »)`);
+};
+
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
 export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home: string = HOME_REPO): Promise<Resolved> => {
-  const project = resolveProject(repoPath, home);
-  const repo = project.path;
+  const proj = resolveProject(repoPath, home);
+  const repo = proj.path;
   if (!existsSync(join(repo, ".git"))) throw new Error(`${repo} absent ou non git : le cloner (AGENTS.md § Session)`);
   const recipes = (await sh("just", ["--summary"], { cwd: repo })).split(/\s+/);
   const missing = ["guard", "check"].filter((r) => !recipes.includes(r));
   if (missing.length > 0) throw new Error(`recettes just absentes (${missing.join(", ")}) : lancer /init-project en retrofit`);
   if (!existsSync(join(repo, ".agents/skills/verify/SKILL.md"))) throw new Error("skill /verify absent : lancer /init-project");
-  const ticketFile = isAbsolute(ticketPath) ? ticketPath : join(repo, ticketPath);
-  if (!existsSync(ticketFile)) throw new Error(`ticket introuvable : ${ticketFile}`);
-  const ticket = readFileSync(ticketFile, "utf8");
-  return {
-    name: project.name,
-    repo,
-    remote: project.remote,
-    base: baseBranch ?? project.base,
-    ticketFile,
-    ticket,
-    ticketTitle: /^#\s+(.+)$/m.exec(ticket)?.[1]?.trim() ?? basename(ticketFile),
-  };
+  const remote = proj.remote || (await exec("git", ["remote", "get-url", "origin"], { cwd: repo })).stdout.trim();
+  const loaded = await loadTicket(repo, remote, recipes, ticketPath);
+  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, ...loaded };
 };
 
-export const ticketRelative = (r: Resolved): string => relative(r.repo, r.ticketFile);
+export const ticketRelative = (r: Resolved): string => (isAbsolute(r.ticketFile) ? relative(r.repo, r.ticketFile) : r.ticketFile);
 
 export interface Worktree {
   readonly path: string;
@@ -152,7 +178,8 @@ export interface Worktree {
 /** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
 export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
   const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
-  const slug = basename(r.ticketFile, ".md").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  const rawSlug = /^#\d+$/.test(r.ticketFile) ? `issue-${r.ticketFile.slice(1)}-${r.ticketTitle}` : basename(r.ticketFile, ".md");
+  const slug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   const branch = `agent/${slug}-${id}`;
   const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
   const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
@@ -296,7 +323,7 @@ export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
   return [
-    `## Résumé\n${p.summary}\n\nTicket : \`${p.ticket}\``,
+    `## Résumé\n${p.summary}\n\nTicket : \`${p.ticket}\`${/^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : ""}`,
     `## Preuve /verify (${p.proof.sha.slice(0, 8)})\n${p.proof.proofSummary}\n\nArtefacts (machine du run) :\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}`,
     `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${p.ledger.filter((f) => f.status === "resolved").length} · ouverts : ${open.length}\n` +
       listed.map((f) => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`).join("\n"),

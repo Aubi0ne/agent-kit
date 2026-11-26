@@ -199,3 +199,49 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
 });
+
+test("resolveTicket : issue GitHub (#N), issue GitLab (#N) et tracker externe (just ticket)", async () => {
+  const { home, repo } = fixture("trackers");
+  writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  const bin = join(root, "trackers", "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+if [ "$1 $2 $3" = "issue view 6" ]; then
+  echo '{"title":"feat(auth): connexion","body":"- [ ] AC-1 : login","url":"https://github.com/o/app/issues/6"}'
+else exit 1; fi\n`);
+  writeFileSync(join(bin, "glab"), `#!/usr/bin/env bash
+case "$2" in
+  *"issues/12") echo '{"title":"fix(api): timeout","description":"AC-1 : retry","web_url":"https://gitlab.example.com/grp/app/-/issues/12"}' ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  chmodSync(join(bin, "glab"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const gh = await core.resolveTicket("app", "#6", undefined, home);
+    assert.equal(gh.ticketTitle, "feat(auth): connexion");
+    assert.equal(core.ticketRelative(gh), "#6");
+    assert.match(gh.ticket, /AC-1 : login/);
+    const wt = await core.createWorktree(gh, "run_gh0006");
+    assert.match(wt.branch, /^agent\/issue-6-feat-auth-connexion-/);
+    const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
+    assert.match(body, /Closes #6/);
+
+    writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+    const gl = await core.resolveTicket("app", "12", undefined, home);
+    assert.equal(gl.ticketTitle, "fix(api): timeout");
+    assert.equal(core.ticketRelative(gl), "#12");
+    assert.match(gl.ticket, /AC-1 : retry/);
+
+    writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\nticket ref:\n    printf "# Jira {{ ref }}\\n\\nAC-1 : fait\\n"\n');
+    git(repo, "add", "justfile");
+    git(repo, "commit", "-qm", "chore: recette ticket");
+    const jira = await core.resolveTicket("app", "PROJ-42", undefined, home);
+    assert.equal(jira.ticketTitle, "Jira PROJ-42");
+    assert.equal(core.ticketRelative(jira), "PROJ-42");
+    assert.match(jira.ticket, /AC-1 : fait/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
