@@ -17,3 +17,4 @@ aucun ; Statut `actif` | `en pause` | `archivé` (`weekly-retro` ne lit que `act
 | Nom | Chemin | Remote | Base | Statut |
 | :--- | :--- | :--- | :--- | :--- |
 | home-repo | `.` | https://github.com/Aubi0ne/home-repo.git | main | actif |
+| maisonnee | `../maisonnee` | https://github.com/Aubi0ne/maisonnee.git | main | actif |
