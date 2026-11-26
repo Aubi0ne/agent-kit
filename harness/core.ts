@@ -15,7 +15,7 @@
  * weekly-retro
  *   collectRetroFacts → agent « analyse » en lecture seule → humain → writeRetroTicket → ticket-to-pr
  *
- * TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
+ * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -305,16 +305,53 @@ export const prBody = (p: PrBodyInput): string => {
     .join("\n\n");
 };
 
-// ── Forge (seule implémentation fournie : GitHub via `gh`) ─────────────────────
-// Ajouter une forge = deux fonctions de plus ici (PR ouverte, PRs mergées) ; rien d'autre ne change.
+// ── Forges : GitHub (`gh`) et GitLab (`glab`, gitlab.com ou auto-hébergé) ─────────
+// Seules deux opérations dépendent de la forge : ouvrir la PR/MR, lister les PR/MR mergées.
+// GitLab auto-hébergé : hôte contenant « gitlab », sinon le déclarer dans GITLAB_HOSTS (séparés par
+// des espaces ou des virgules). `glab` doit être authentifié sur cet hôte.
 
-export const githubSlug = (remote: string): string | undefined => /github\.com[:/]([^/]+\/[^/]+?)(\.git)?$/.exec(remote)?.[1];
-const unsupported = (remote: string) => new Error(`forge non prise en charge (${remote || "aucun remote"}) : seul GitHub (gh) est implémenté dans harness/core.ts`);
+export type Forge =
+  | { readonly kind: "github"; readonly slug: string }
+  | { readonly kind: "gitlab"; readonly host: string; readonly path: string };
 
-/** Push + PR, idempotent (une PR existante pour la branche est réutilisée). Rend l'URL. */
+/** Forge d'un remote (https://hôte/chemin.git ou git@hôte:chemin.git), ou undefined. */
+export const forgeOf = (remote: string): Forge | undefined => {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/]+@)([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/.exec(remote.trim());
+  if (m === null) return undefined;
+  const host = m[1] ?? "";
+  const path = m[2] ?? "";
+  if (host === "github.com") return { kind: "github", slug: path };
+  const gitlabHosts = (process.env.GITLAB_HOSTS ?? "").split(/[\s,]+/).filter(Boolean);
+  if (host.includes("gitlab") || gitlabHosts.includes(host)) return { kind: "gitlab", host, path };
+  return undefined;
+};
+
+export const githubSlug = (remote: string): string | undefined => {
+  const f = forgeOf(remote);
+  return f?.kind === "github" ? f.slug : undefined;
+};
+
+const unsupported = (remote: string) =>
+  new Error(`forge non reconnue (${remote || "aucun remote"}) : GitHub (gh) ou GitLab (glab) ; GitLab auto-hébergé sans « gitlab » dans l'hôte → GITLAB_HOSTS`);
+const forgeOrFail = (remote: string): Forge => forgeOf(remote) ?? (() => { throw unsupported(remote); })();
+
+/** `glab api` sur l'hôte du projet ; rend le JSON décodé. */
+const glabApi = async (host: string, endpoint: string, fields: Record<string, string> = {}, method = "GET"): Promise<any> => {
+  const args = ["api", endpoint, "--method", method, ...Object.entries(fields).flatMap(([k, v]) => ["-f", `${k}=${v}`])];
+  return JSON.parse(await sh("glab", args, { cwd: HOME_REPO, env: { GITLAB_HOST: host }, timeoutMs: 120_000 }));
+};
+const project = (path: string) => `projects/${encodeURIComponent(path)}`;
+
+/** Push + PR (GitHub) ou MR (GitLab), idempotent : une PR/MR ouverte pour la branche est réutilisée. Rend l'URL. */
 export const openPullRequest = async (r: Resolved, wt: Worktree, title: string, body: string): Promise<string> => {
-  if (githubSlug(r.remote) === undefined) throw unsupported(r.remote);
+  const forge = forgeOrFail(r.remote);
   await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  if (forge.kind === "gitlab") {
+    const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
+    if (open.length > 0) return String(open[0].web_url);
+    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
+    return String(mr.web_url);
+  }
   const existing = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
   if (existing.code === 0 && existing.stdout.trim() !== "") return existing.stdout.trim();
   const bodyFile = join(wt.artifacts, "pr-body.md");
@@ -324,10 +361,27 @@ export const openPullRequest = async (r: Resolved, wt: Worktree, title: string, 
 
 const clip = (text: unknown, max = 600) => tail(String(text ?? ""), max);
 
-/** PRs mergées depuis `since`, avec reviews, commentaires et commentaires inline (tronqués). */
+/** PR/MR mergées depuis `since`, même forme pour les deux forges : reviews, commentaires et commentaires inline (tronqués). */
 export const mergedPullRequests = async (remote: string, since: string): Promise<Array<Record<string, unknown>>> => {
-  const slug = githubSlug(remote);
-  if (slug === undefined) throw unsupported(remote);
+  const forge = forgeOrFail(remote);
+  if (forge.kind === "gitlab") {
+    const mrs: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=merged&updated_after=${encodeURIComponent(since)}&per_page=50`);
+    const out: Array<Record<string, unknown>> = [];
+    for (const mr of mrs.filter((m) => String(m.merged_at ?? "") >= since)) {
+      const notes: Array<any> = (await glabApi(forge.host, `${project(forge.path)}/merge_requests/${mr.iid}/notes?per_page=100`)).filter((n: any) => !n.system);
+      out.push({
+        number: mr.iid,
+        title: mr.title,
+        url: mr.web_url,
+        mergedAt: mr.merged_at,
+        reviews: [],
+        comments: notes.filter((n) => !n.position).map((n) => ({ author: n.author?.username, body: clip(n.body) })),
+        inlineComments: notes.filter((n) => n.position).map((n) => ({ path: n.position.new_path, line: n.position.new_line, author: n.author?.username, body: clip(n.body) })),
+      });
+    }
+    return out;
+  }
+  const slug = forge.slug;
   const opts = { cwd: HOME_REPO, timeoutMs: 120_000 };
   const fields = "number,title,url,mergedAt,reviews,comments";
   const prs: Array<any> = JSON.parse(await sh("gh", ["pr", "list", "--repo", slug, "--state", "merged", "--search", `merged:>=${since.slice(0, 10)}`, "--limit", "50", "--json", fields], opts));

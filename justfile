@@ -114,6 +114,11 @@ check-docs:
 guard:
     AGENT_GUARD_PROTECTED_EXTRA=$'(^|/)harness/\n(^|/)\\.t3/\n^tests/\n^scripts/\n^\\.agents/vendored-skills\\.json$\n^templates/stacks/[^/]+/canaries/' ./{{ guard_script }}
 
+# Indépendance de la forge : pipelines GitLab valides (profils et Home Repo), release.sh avec git-cliff (réseau ; uv requis).
+check-forges:
+    bash tests/gitlab-ci.test.sh
+    bash tests/release.test.sh
+
 # Modèle kit / instance : adopt puis kit-update gardent INSTANCE.md et les skills locaux.
 check-kit:
     bash tests/kit.test.sh

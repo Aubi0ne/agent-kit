@@ -40,8 +40,8 @@ git add -A && git commit -qm "legacy" --no-verify
 git checkout -q -b chore/agent-harness
 "$repo/scripts/compose.sh" --retrofit --forge gitlab "$stack" . >"$work/out"
 manifest=$([ "$stack" = python ] && echo pyproject.toml || echo package.json)
-if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github/workflows ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ]; then
-  ok "compose --retrofit --forge gitlab : manifeste existant préservé, ni exemple ni CI GitHub, canaries du socle posés"
+if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ]; then
+  ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, CODEOWNERS dans .gitlab/, canaries posés"
 else ko "compose --retrofit"; fi
 
 # ── 3. Spécialisation (ce que fait /init-project) : dépendances, chemins, dette existante ──
@@ -81,8 +81,8 @@ else ko "commit du socle"; fi
 git checkout -q main && git merge -q --ff-only chore/agent-harness && git checkout -q -b feature
 
 # ── 4. Ensuite : vert sans toucher au legacy, rouge dès qu'une dette nouvelle apparaît ──
-if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 4 ]; then
-  ok "just check vert sur le legacy intact (format limité aux fichiers modifiés, 4 canaries)"
+if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 5 ]; then
+  ok "just check vert sur le legacy intact (format limité aux fichiers modifiés, 5 canaries : socle, GitLab, stack)"
 else ko "just check sur le legacy"; fi
 case $stack in
   python) printf 'def nouveau(x):\n    return x\n' > billing/nouveau.py ;;

@@ -1,0 +1,53 @@
+# CI du Home Repo quand l'instance vit sur GitLab : mêmes vérifications que .github/workflows/check.yml.
+# Images et téléchargements : à pointer vers le registre et les miroirs internes de l'entreprise.
+# Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
+
+variables:
+  GIT_DEPTH: "0"
+  JUST_VERSION: "1.59.0"
+  PNPM_VERSION: "11.8.0"
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+default:
+  image: node:24-bookworm
+  before_script:
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
+
+check:
+  script:
+    - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; esac
+    - just guard
+    - just check
+
+# Chaque profil de stack, pour de vrai : projet neuf puis retrofit d'un dépôt legacy.
+stacks:
+  parallel:
+    matrix:
+      - STACK: [python, ts]
+  script:
+    - command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - command -v pnpm >/dev/null || npm install --global "pnpm@$PNPM_VERSION"
+    - git config --global user.email ci@localhost && git config --global user.name ci
+    - bash tests/stacks.test.sh "$STACK"
+    - bash tests/retrofit.test.sh "$STACK"
+
+# Indépendance de la forge : pipelines GitLab valides, release.sh avec git-cliff.
+forges:
+  script:
+    - command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - just check-forges
+
+mr-title:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  before_script: []
+  script:
+    - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | ./templates/project-base/scripts/conventional.sh

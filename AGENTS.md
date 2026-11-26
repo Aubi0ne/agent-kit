@@ -6,7 +6,8 @@ dans leurs propres dépôts, listés dans `INSTANCE.md`, jamais ici. Langage : `
 décisions : `docs/adr/`.
 
 Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18. Optionnels : CLI de la
-forge (`gh` pour GitHub), un moteur de workflows (voir plus bas).
+forge (`gh` pour GitHub, `glab` pour GitLab), un moteur de workflows (voir plus bas).
+Forges : GitHub et GitLab (gitlab.com ou interne) à égalité ; tout le reste ne dépend que de git (ADR 0008).
 
 ## Préséance
 Lire aussi `INSTANCE.md` : règles et projets propres à cette instance (perso, équipe, entreprise),
@@ -36,6 +37,7 @@ Un ticket ambigu repart en interactif ; l'agent n'arbitre pas le produit.
 ## Moteurs de workflows (optionnels, interchangeables)
 - `harness/` : tout le déterministe (worktree, gate, preuve, registre de review, rétro, forge) et les
   briefs des agents, sans dépendance. La séquence de référence est en tête de `harness/core.ts`.
+  GitLab interne dont l'hôte ne contient pas « gitlab » : le déclarer dans `GITLAB_HOSTS`.
 - Un moteur n'apporte que la durabilité (journal, threads d'agents, questions, stockage). Adapter
   fourni : **T3 Code**, `.t3/workflows/` (`just sync-workflows`, puis `t3 project add <chemin>` par dépôt).
 - Autre moteur : écrire son adapter sur `harness/` en suivant la même séquence.
@@ -67,9 +69,9 @@ Un ticket ambigu repart en interactif ; l'agent n'arbitre pas le produit.
 | `harness/` | Cœur indépendant du moteur : `core.ts` (code), `briefs.ts` (prompts). |
 | `.t3/workflows/` | Adapter T3 Code : `ticket-to-pr.ts`, `weekly-retro.ts`. |
 | `templates/project-base/` | Socle : guard, canaries, ratchets, hooks, `check` unique, CI, release, glossaire, ADR ; `[TODO: CUSTOMIZE]`. |
-| `templates/forges/` | Couches de forge (GitLab) ; `scripts/compose.sh` assemble profil, forge et socle. |
+| `templates/forges/` | Couche GitLab (CI, CODEOWNERS, modèle de MR) ; `scripts/compose.sh --forge gitlab`. |
 | `templates/stacks/` | Profils prêts à l'emploi au-dessus du socle : `python` (uv, ruff, pyright, import-linter), `ts` (TS 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
-| `justfile` | `check`, `check-stacks`, `guard`, `link-skills`, `update-skills`, `kit-update`, `adopt`, `sync-workflows`. |
+| `justfile` | `check`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `kit-update`, `adopt`, `sync-workflows`. |
 
 ## Agent skills
 

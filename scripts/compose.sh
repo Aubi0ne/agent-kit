@@ -8,7 +8,7 @@
 # Usage : scripts/compose.sh [--retrofit] [--forge github|gitlab] <stack|none> <cible>
 #   --retrofit   dépôt existant : ni le code d'exemple ni les canaries de la stack (listés dans
 #                templates/stacks/<stack>/.example-files) ; ils sont à réécrire sur le vrai code.
-#   --forge      github (défaut, compatible Forgejo) ou gitlab : la CI GitHub n'est alors pas posée.
+#   --forge      github (défaut, compatible Forgejo) ou gitlab : rien n'est alors posé sous .github/.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,7 +25,7 @@ stack=${1:?stack ou none} target=${2:?cible}
 layers=() excludes=() forge_exclude='^$'
 case $forge in
   github) ;;
-  gitlab) forge_exclude='^\.github/(workflows|actions)/' ;;
+  gitlab) forge_exclude='^\.github/' ;;
   *) echo "forge inconnue : $forge (github, gitlab)" >&2; exit 2 ;;
 esac
 if [ "$stack" != none ]; then

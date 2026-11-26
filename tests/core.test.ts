@@ -118,7 +118,7 @@ esac\n`);
   ];
   const facts = await core.collectRetroFacts("2026-11-30T09:00:00.000Z", recorded, home);
   assert.deepEqual([facts.prs, facts.findings], [1, 1]);
-  assert.match(facts.skipped.join(), /app : forge non prise en charge/);
+  assert.match(facts.skipped.join(), /app : forge non reconnue/);
   const written = JSON.parse(readFileSync(facts.file, "utf8"));
   assert.equal(written.repos[0].prs[0].inlineComments[0].body, "catch vide");
 
@@ -127,4 +127,52 @@ esac\n`);
   assert.match(ticket, /AC-1 \(P1, lint\)/);
   assert.match(ticket, /## Preuve \/verify attendue/);
   assert.equal(core.needsGuardOverride(proposals), true);
+});
+
+test("forges : GitHub et GitLab reconnus depuis le remote, hôte interne via GITLAB_HOSTS", () => {
+  assert.deepEqual(core.forgeOf("https://github.com/o/app.git"), { kind: "github", slug: "o/app" });
+  assert.deepEqual(core.forgeOf("git@github.com:o/app.git"), { kind: "github", slug: "o/app" });
+  assert.deepEqual(core.forgeOf("https://gitlab.com/grp/sub/app.git"), { kind: "gitlab", host: "gitlab.com", path: "grp/sub/app" });
+  assert.deepEqual(core.forgeOf("ssh://git@gitlab.corp.example:2222/grp/app.git"), { kind: "gitlab", host: "gitlab.corp.example", path: "grp/app" });
+  assert.equal(core.forgeOf("https://git.corp.example/grp/app.git"), undefined);
+  process.env.GITLAB_HOSTS = "git.corp.example";
+  assert.deepEqual(core.forgeOf("https://git.corp.example/grp/app.git"), { kind: "gitlab", host: "git.corp.example", path: "grp/app" });
+  delete process.env.GITLAB_HOSTS;
+  assert.equal(core.forgeOf("/chemin/local.git"), undefined);
+});
+
+test("GitLab : faits de rétro et MR ouverte via glab api, même forme que GitHub", async () => {
+  const { home, repo } = fixture("gitlab");
+  writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+  const bin = join(root, "gitlab", "bin");
+  const log = join(root, "gitlab", "glab.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "glab"), `#!/usr/bin/env bash
+printf '%s|%s\\n' "$GITLAB_HOST" "$*" >> ${log}
+case "$2" in
+  *"merge_requests?state=merged"*) echo '[{"iid":3,"title":"feat: x","web_url":"https://gitlab.example.com/grp/app/-/merge_requests/3","merged_at":"2026-11-28T10:00:00Z"},{"iid":2,"title":"vieux","web_url":"u","merged_at":"2026-11-01T10:00:00Z"}]' ;;
+  *"merge_requests/3/notes"*) echo '[{"system":false,"body":"catch vide","author":{"username":"r"},"position":{"new_path":"a.py","new_line":3}},{"system":true,"body":"approved"},{"system":false,"body":"général","author":{"username":"r"}}]' ;;
+  *"state=opened"*) echo '[]' ;;
+  *) echo '{"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}' ;;
+esac\n`);
+  chmodSync(join(bin, "glab"), 0o755);
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+
+  const facts = await core.collectRetroFacts("2026-11-30T09:00:00.000Z", [], home);
+  const pr = JSON.parse(readFileSync(facts.file, "utf8")).repos[0].prs;
+  assert.equal(pr.length, 1, "seules les MR mergées dans la semaine");
+  assert.deepEqual([pr[0].number, pr[0].inlineComments[0].path, pr[0].inlineComments[0].body, pr[0].comments.length], [3, "a.py", "catch vide", 1]);
+
+  const bare = join(root, "gitlab", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_gl0001");
+  const url = await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR");
+  assert.equal(url, "https://gitlab.example.com/grp/app/-/merge_requests/9");
+  const calls = readFileSync(log, "utf8");
+  assert.match(calls, /^gitlab\.example\.com\|api projects\/grp%2Fapp\/merge_requests --method POST .*-f source_branch=agent\/0001-hello-/m);
+  assert.match(calls, /-f target_branch=main/);
+  assert.equal(git(bare, "branch", "--list", wt.branch).trim(), wt.branch, "la branche est poussée avant la MR");
 });

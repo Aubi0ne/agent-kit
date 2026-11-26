@@ -12,6 +12,7 @@ que les jugements (`standards/CODING_STANDARDS.md`).
 ```sh
 just check          # vérifie le Home Repo lui-même
 just check-stacks   # prouve chaque profil de stack sur un vrai projet (réseau, uv et pnpm)
+just check-forges   # pipelines GitLab valides, release.sh avec git-cliff (réseau, uv)
 just link-skills    # rend ses skills disponibles dans toutes les sessions (Claude Code, Codex…)
 ```
 
@@ -39,6 +40,23 @@ hooks existants préservés (husky, lefthook, pre-commit enchaînés), chemins a
 `stack.just`, format vérifié sur les seuls fichiers touchés, dette existante (lint, types,
 frontières, dépendances, code mort) enregistrée une fois par un humain : elle peut baisser, jamais
 monter. Avant de toucher du code sans tests : skill `characterize`. GitLab : `compose.sh --forge gitlab`.
+
+## Forges
+
+GitHub et GitLab sont pris en charge à égalité ; le cœur (garde-fous, ratchets, hooks, livraison,
+release) ne dépend que de git et `just`.
+
+| | GitHub | GitLab (gitlab.com ou interne) |
+| :--- | :--- | :--- |
+| CI des projets | `.github/workflows/` (défaut) | `compose.sh --forge gitlab` : `.gitlab-ci.yml` |
+| Revue | `.github/CODEOWNERS`, modèle de PR | `.gitlab/CODEOWNERS`, modèle de MR |
+| Levée humaine | label `allow-guard-changes` | label `allow-guard-changes` sur la MR |
+| Livraison | environnements protégés, `promote` | environnements protégés, jobs manuels |
+| Release | `scripts/release.sh` + `gh release` | `scripts/release.sh` + API Releases |
+| Workflows agents | `gh` | `glab` (hôte interne : `GITLAB_HOSTS`) |
+| CI du Home Repo | `.github/workflows/check.yml` | `.gitlab-ci.yml` |
+
+Forgejo lit les workflows GitHub ; seule sa page de release reste à brancher.
 
 ## Adopter le kit (équipe, entreprise)
 

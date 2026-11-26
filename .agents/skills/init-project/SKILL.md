@@ -15,6 +15,8 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - `TARGET` : chemin absolu du dépôt (par défaut, dossier frère du Home Repo : `$HOME_REPO/../<nom>`) ;
   `NAME` = son nom de dossier (ou celui demandé) ;
 - `REMOTE` (`git -C "$TARGET" remote get-url origin`, ou `—`) et `BASE` (branche par défaut, sinon demander) ;
+- `FORGE` : `github` ou `gitlab` (d'après le remote ; GitLab interne sans « gitlab » dans l'hôte :
+  l'ajouter à `GITLAB_HOSTS`) ; workflows agents : `gh` ou `glab` authentifié sur l'hôte ;
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
   `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
@@ -30,7 +32,7 @@ et `TARGET` désigne désormais ce worktree.
 ## 2. Copie non destructive
 ```bash
 # neuf : profil + socle ; retrofit : --retrofit (ni code d'exemple ni canaries de stack) ; GitLab : --forge gitlab
-"$HOME_REPO/scripts/compose.sh" [--retrofit] [--forge github|gitlab] "$STACK" "$TARGET"
+"$HOME_REPO/scripts/compose.sh" [--retrofit] --forge "$FORGE" "$STACK" "$TARGET"
 ```
 Rien n'est écrasé ; un `.gitignore` existant reçoit seulement les lignes manquantes. Pour chaque
 `CONFLIT` : montrer `diff -u`, proposer une fusion qui garde l'existant et **attendre une confirmation
