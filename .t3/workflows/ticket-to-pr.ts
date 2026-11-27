@@ -8,8 +8,9 @@
  * Contrat du repo cible (posé par /init-project) : `just guard`, `just check`, skill `verify`,
  * repo enregistré comme projet T3 (`t3 project add <chemin>`).
  *
- * T3 v0.1.12 n'accepte pas d'option `concurrency` : la clé de run (`<projet>/<ticket>`) déduplique,
- * mais le nombre de runs simultanés n'est pas borné par le moteur.
+ * T3 v0.1.13 borne les runs simultanés (`concurrency: 2`, file FIFO) ; la clé de run
+ * (`<projet>/<ticket>`) reste la déduplication. Un run qui attend un humain garde sa place :
+ * le plafond compte donc aussi les gates ouverts (passer à `within` pour relâcher avant `ask`).
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
@@ -29,7 +30,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 1, payload: Payload, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 1, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     const allow = input.allowGuardChanges === true;
 
