@@ -17,6 +17,10 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - `REMOTE` (`git -C "$TARGET" remote get-url origin`, ou `—`) et `BASE` (branche par défaut, sinon demander) ;
 - `FORGE` : `github` ou `gitlab` (d'après le remote ; GitLab interne sans « gitlab » dans l'hôte :
   l'ajouter à `GITLAB_HOSTS`) ; workflows agents : `gh` ou `glab` authentifié sur l'hôte ;
+- `TRACKER` (détecté automatiquement) : lire `docs/agents/issue-tracker.md` s'il existe ; sinon
+  vérifier les issues/templates de la forge (`gh issue list --limit 1` / `.github/ISSUE_TEMPLATE/`),
+  ou des indices Jira/Linear (clés `PROJ-123` dans l'historique, config CLI) ; à défaut `markdown`
+  (`docs/tickets/`). Ne demander à l'humain qu'en cas d'ambiguïté ;
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
   `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
@@ -82,7 +86,9 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
 - `docs/ARCHITECTURE.md` : arborescence réelle, modules, propriétaires uniques, invariants `INV-xx`.
 - `.agents/skills/verify/SKILL.md` : avec l'humain, le **vrai** scénario (démarrage, parcours par
   l'interface publique, artefacts, critères d'échec), joué une fois pour de vrai.
-- Tracker : markdown local par défaut ; GitHub ou GitLab → skill `setup-matt-pocock-skills`.
+- Tracker : `markdown` (`docs/tickets/`) par défaut ; `github` / `gitlab` → natif dans `resolveTicket`
+  (`#N` + `Closes #N`) et skill `setup-matt-pocock-skills` ; tracker externe (Jira, Linear…) → ajouter
+  une recette `just ticket <ref>` dans `stack.just` / `justfile` qui sort le ticket en Markdown sur stdout.
 
 Sortie : `grep -rn "TODO: CUSTOMIZE" "$TARGET" --exclude-dir=.git` ne renvoie rien.
 
