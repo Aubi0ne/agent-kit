@@ -1,6 +1,6 @@
 # Contrat de capacités du harness
 
-**Statut :** proposé (à valider avant implémentation)
+**Statut :** validé le 2026-11-27 (arbitrages ci-dessous)
 **Portée :** Home Repo (`harness/`, `.t3/workflows/`, `templates/`, `scripts/compose.sh`)
 **Décisions liées :** ADR 0001 (harness indépendant du moteur), 0008 (indépendance de la forge), 0009 (contrats dans l'adapter)
 
@@ -13,11 +13,18 @@ Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures 
 1. **Un contrat par dépôt, versionné : `harness.json`.** Lu par `harness/capabilities.ts`. Absent, il produit les défauts actuels : ticket fichier, pas de shots, pas de CI, pas de dispatch. Un dépôt existant ne change donc pas de comportement.
 2. **Un `kind` n'existe que s'il a un adaptateur testé.** Pas de valeur d'enum sans code derrière. `recipe` est le point d'extension pour tout le reste.
 3. **Port ticket explicite** : `listReady`, `fetch`, `isDone`, `claim`, `release`, `linkPr`. `Resolved.ticketFile` devient optionnel, `ticketUrl` apparaît ; le corps de PR pointe l'URL quand elle existe.
-4. **Dispatcher pur** (`harness/dispatch.ts`) + déclencheur dans l'adapter. Le WIP compte les runs actifs **et** les PR `agent` ouvertes. Ordre imposé : `claim` d'abord, `start` ensuite (un échec de claim ne doit pas relancer le même ticket à chaque tick).
+4. **Dispatcher pur** (`harness/dispatch.ts`) + déclencheur dans l'adapter. Le WIP compte les runs actifs **et** les PR `agent` ouvertes. Un run qui attend un humain (`ask`) libère sa place : le plafond est relâché avant la question. Ordre imposé : `claim` d'abord, `start` ensuite (un échec de claim ne doit pas relancer le même ticket à chaque tick).
 5. **Port moteur en types** (`harness/port.ts`) : `step`, `try`, `agent`, `ask`, `stop`, `skip`, `title`, `tags`, `store`. `.t3/workflows/` en est la seule implémentation. Aucun import de moteur dans `harness/`, vérifié mécaniquement.
 6. **`/init-project` écrit le contrat** (détection forge/CI/shots, questions tracker/cadence/WIP). `compose.sh` restant non destructif, `kit-update` ne l'écrase jamais.
 7. **Le périmètre du dispatch appartient à l'instance, pas au dépôt.** `INSTANCE.md` déclare quels projets sont dispatchés (colonne ou section `Dispatch`) ; `harness.json` ne porte que la cadence et le WIP. Un dépôt ne décide pas qu'on le lance.
 8. **Validation croisée au resolve** : `tickets.kind` / `ci.kind` sont confrontés au remote et à la présence des recettes ; une incohérence échoue avant le worktree, avec le correctif attendu.
+
+## Arbitrages validés (2026-11-27)
+
+- **WIP et gates** : un run qui attend un humain libère sa place (plafond relâché avant `ask`) ; seuls les runs actifs comptent.
+- **Tickets Maisonnée** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `docs/tickets/06-foyer-passkey.md` disparaît au profit de l'issue et de son URL dans la PR.
+- **Emplacement du contrat** : `harness.json` versionné dans chaque dépôt cible, jamais dans `INSTANCE.md`.
+- **Ordre** : implémentation après la reprise du run #6 en pause au gate `open-pr` ; aucun changement de `harness/core.ts` avant.
 
 ## Où vit quoi
 
