@@ -9,6 +9,7 @@
   "ignoreDependencies": [
     "@biomejs/biome",
     "@swc/core",
-    "oxlint"
+    "oxlint",
+    "oxlint-tsgolint"
   ]
 }
