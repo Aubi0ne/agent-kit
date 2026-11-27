@@ -37,7 +37,7 @@ for (const file of files) {
   }
 }
 
-// ── Définitions : le moteur refuse une option inconnue au chargement (T3 Code v0.1.12).
+// ── Définitions : le moteur refuse une option inconnue au chargement (T3 Code v0.1.13).
 // On charge les vrais fichiers avec les globals que T3 injecte, puis on contrôle les options de
 // `workflow(...)` contre le contrat de l'adapter (`.t3/workflows/lib/t3-workflow-options.json`,
 // recopié du message d'erreur de `checkOptions` ; à mettre à jour avec la version de T3).
@@ -46,7 +46,7 @@ for (const file of files) {
 const WORKFLOW_OPTIONS = JSON.parse(readFileSync(join(root, ".t3/workflows/lib/t3-workflow-options.json"), "utf8"));
 const definitionProblems = (definition) => {
   const unknown = Object.keys(definition.options).filter((key) => !WORKFLOW_OPTIONS.includes(key));
-  return unknown.length === 0 ? [] : [`workflow("${definition.name}") : option(s) refusée(s) par T3 v0.1.12 : ${unknown.join(", ")}`];
+  return unknown.length === 0 ? [] : [`workflow("${definition.name}") : option(s) refusée(s) par T3 v0.1.13 : ${unknown.join(", ")}`];
 };
 const stub = () => ({});
 globalThis.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub };
@@ -72,8 +72,9 @@ globalThis.T3 = {
 };
 
 // Canary : sans lui, une liste d'options cassée ferait passer le contrôle pour de bon.
+// 1. Une option inconnue doit être détectée.
 const canaryFile = join(scratch, "canary-workflow.ts");
-writeFileSync(canaryFile, 'export default T3.workflow("canary", { version: 1, payload: Schema.String, concurrency: 1 }, Effect.fn(function* () {}));\n');
+writeFileSync(canaryFile, 'export default T3.workflow("canary", { version: 1, payload: Schema.String, optionInconnue: 1 }, Effect.fn(function* () {}));\n');
 const canaryBefore = loaded.length;
 let canaryError;
 try {
@@ -84,8 +85,24 @@ try {
 const canary = loaded.slice(canaryBefore);
 if (canaryError !== undefined || canary.length !== 1 || definitionProblems(canary[0]).length === 0) {
   failed++;
-  console.error(`FAIL canary : une option refusée par T3 (concurrency) n'est pas détectée${canaryError === undefined ? "" : ` (${canaryError.message.split("\n")[0]})`}`);
-} else console.log("ok   canary : une option refusée par T3 est détectée");
+  console.error(`FAIL canary : une option inconnue (optionInconnue) n'est pas détectée${canaryError === undefined ? "" : ` (${canaryError.message.split("\n")[0]})`}`);
+} else console.log("ok   canary : une option inconnue est détectée");
+
+// 2. `concurrency` (T3 v0.1.13) doit être acceptée : une régression du contrat se voit ici.
+const acceptedFile = join(scratch, "canary-accepted.ts");
+writeFileSync(acceptedFile, 'export default T3.workflow("canary-accepted", { version: 1, payload: Schema.String, concurrency: 1 }, Effect.fn(function* () {}));\n');
+const acceptedBefore = loaded.length;
+let acceptedError;
+try {
+  await import(pathToFileURL(acceptedFile).href);
+} catch (error) {
+  acceptedError = error;
+}
+const accepted = loaded.slice(acceptedBefore);
+if (acceptedError !== undefined || accepted.length !== 1 || definitionProblems(accepted[0]).length > 0) {
+  failed++;
+  console.error(`FAIL canary : concurrency est refusée${acceptedError === undefined ? "" : ` (${acceptedError.message.split("\n")[0]})`}`);
+} else console.log("ok   canary : concurrency est acceptée");
 
 const workflowDir = join(root, ".t3/workflows");
 for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {

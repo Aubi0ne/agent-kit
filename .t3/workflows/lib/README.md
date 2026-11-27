@@ -1,7 +1,7 @@
 # Contrat T3 de l'adapter
 
-`t3-workflow-options.json` liste les options que T3 Code v0.1.12 accepte sur `workflow(...)`.
-Source : message d'erreur de `checkOptions` du moteur ; à mettre à jour avec la version de T3.
+`t3-workflow-options.json` liste les options que T3 Code v0.1.13 accepte sur `workflow(...)`.
+Source : `checkOptions` de `apps/server/src/workflows/workflow.ts` ; à mettre à jour avec la version de T3.
 
 Consommé par `tests/check-workflows.mjs` : les définitions sont chargées avec les globals T3, puis
 leurs options sont comparées à cette liste, avec un canary qui prouve que le contrôle mord.
