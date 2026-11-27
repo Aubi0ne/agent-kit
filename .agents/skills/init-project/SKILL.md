@@ -1,18 +1,20 @@
 ---
 name: init-project
-description: Pose le socle agentique du Home Repo (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets d'INSTANCE.md, preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
+description: Pose le socle agentique du kit (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets du Home Repo ($AGENT_HOME/AGENTS.md), preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
 disable-model-invocation: true
 ---
 
 # /init-project
 
-`HOME_REPO` = le dépôt qui contient ce skill (`readlink -f` de ce fichier, puis 3 niveaux au-dessus :
-il peut être lié depuis `~/.claude/skills`). Socle : `templates/project-base/` + un profil `templates/stacks/<stack>/`.
+`KIT_ROOT` = le dépôt qui contient ce skill (`readlink -f` de ce fichier, puis 3 niveaux au-dessus :
+il peut être lié depuis `~/.claude/skills`). `AGENT_HOME` = le Home Repo courant (variable
+`AGENT_HOME`, sinon le dossier courant s'il porte `<!-- home-schema: 1 -->`). Socle :
+`templates/project-base/` + un profil `templates/stacks/<stack>/`.
 Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'humain, ne jamais deviner.
 
 ## 1. Détection
 Établir et afficher avant d'agir :
-- `TARGET` : chemin absolu du dépôt (par défaut, dossier frère du Home Repo : `$HOME_REPO/../<nom>`) ;
+- `TARGET` : chemin absolu du dépôt (par défaut, dossier frère du Home Repo ou du kit : `${AGENT_HOME:-$KIT_ROOT}/../<nom>`) ;
   `NAME` = son nom de dossier (ou celui demandé) ;
 - `REMOTE` (`git -C "$TARGET" remote get-url origin`, ou `—`) et `BASE` (branche par défaut, sinon demander) ;
 - `FORGE` : `github` ou `gitlab` (d'après le remote ; GitLab interne sans « gitlab » dans l'hôte :
@@ -24,7 +26,7 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
   `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
-- `STACK` : un profil de `$HOME_REPO/templates/stacks/` (`python`, `ts`) s'il correspond, sinon `none`
+- `STACK` : un profil de `$KIT_ROOT/templates/stacks/` (`python`, `ts`) s'il correspond, sinon `none`
   (recettes de `stack.just` à écrire). Full-stack Python + React : `python` à la racine, `ts` dans le
   dossier du front (`web/`), chacun avec ses recettes.
 
@@ -36,7 +38,7 @@ et `TARGET` désigne désormais ce worktree.
 ## 2. Copie non destructive
 ```bash
 # neuf : profil + socle ; retrofit : --retrofit (ni code d'exemple ni canaries de stack) ; GitLab : --forge gitlab
-"$HOME_REPO/scripts/compose.sh" [--retrofit] --forge "$FORGE" "$STACK" "$TARGET"
+"$KIT_ROOT/scripts/compose.sh" [--retrofit] --forge "$FORGE" "$STACK" "$TARGET"
 ```
 Rien n'est écrasé ; un `.gitignore` existant reçoit seulement les lignes manquantes. Pour chaque
 `CONFLIT` : montrer `diff -u`, proposer une fusion qui garde l'existant et **attendre une confirmation
@@ -55,7 +57,7 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   la recette `verify` et le squelette d'exemple (`greeting`) au vrai domaine.
 - Adapter T3 Code : si le dépôt cible a `.t3/workflows/` **et** oxlint, ajouter une règle custom
   `t3-workflow-options` (options littérales de `workflow(...)`) générée depuis
-  `$HOME_REPO/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le
+  `$KIT_ROOT/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le
   check de chargement de l'adapter et `/verify`. Ne jamais poser cette règle dans le profil `ts`
   générique : il doit rester utilisable sans T3.
 - Sans profil : écrire `stack.just` (`ci-setup`, `fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
@@ -94,10 +96,10 @@ Sortie : `grep -rn "TODO: CUSTOMIZE" "$TARGET" --exclude-dir=.git` ne renvoie ri
 
 ## 4. Enregistrement
 Ajouter (ou mettre à jour, jamais dupliquer) la ligne du projet en fin de table `## Projets` de
-`$HOME_REPO/INSTANCE.md`, chemin du checkout principal relatif au Home Repo :
+`$AGENT_HOME/AGENTS.md`, chemin du checkout principal relatif au Home Repo :
 `| NAME | \`<chemin relatif, ex. ../NAME>\` | REMOTE | BASE | actif |`
 Moteur de workflows utilisé : y enregistrer aussi le dépôt (T3 Code : `t3 project add <chemin>`).
-`just check` reste vert dans le Home Repo.
+`just check` reste vert dans `$AGENT_HOME` (via `just check-home` du kit).
 
 ## 5. Preuve
 Dans `TARGET` : `just setup`, puis

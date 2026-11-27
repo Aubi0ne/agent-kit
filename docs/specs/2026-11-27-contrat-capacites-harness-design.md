@@ -1,8 +1,8 @@
 # Contrat de capacités du harness
 
 **Statut :** validé le 2026-11-27 (arbitrages ci-dessous)
-**Portée :** Home Repo (`harness/`, `.t3/workflows/`, `templates/`, `scripts/compose.sh`)
-**Décisions liées :** ADR 0001 (harness indépendant du moteur), 0008 (indépendance de la forge), 0009 (contrats dans l'adapter)
+**Portée :** Kit (`harness/`, `.t3/workflows/`, `templates/`, `scripts/compose.sh`)
+**Décisions liées :** ADR 0001 (harness indépendant du moteur), 0008 (indépendance de la forge), 0009 (contrats dans l'adapter), 0010 (kit et homes séparés)
 
 ## Problème
 
@@ -15,26 +15,26 @@ Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures 
 3. **Port ticket explicite** : `listReady`, `fetch`, `isDone`, `claim`, `release`, `linkPr`. `Resolved.ticketFile` devient optionnel, `ticketUrl` apparaît ; le corps de PR pointe l'URL quand elle existe.
 4. **Dispatcher pur** (`harness/dispatch.ts`) + déclencheur dans l'adapter. Le WIP compte les runs actifs **et** les PR `agent` ouvertes. Un run qui attend un humain (`ask`) libère sa place : le plafond est relâché avant la question. Ordre imposé : `claim` d'abord, `start` ensuite (un échec de claim ne doit pas relancer le même ticket à chaque tick).
 5. **Port moteur en types** (`harness/port.ts`) : `step`, `try`, `agent`, `ask`, `stop`, `skip`, `title`, `tags`, `store`. `.t3/workflows/` en est la seule implémentation. Aucun import de moteur dans `harness/`, vérifié mécaniquement.
-6. **`/init-project` écrit le contrat** (détection forge/CI/shots, questions tracker/cadence/WIP). `compose.sh` restant non destructif, `kit-update` ne l'écrase jamais.
-7. **Le périmètre du dispatch appartient à l'instance, pas au dépôt.** `INSTANCE.md` déclare quels projets sont dispatchés (colonne ou section `Dispatch`) ; `harness.json` ne porte que la cadence et le WIP. Un dépôt ne décide pas qu'on le lance.
+6. **`/init-project` écrit le contrat** (détection forge/CI/shots, questions tracker/cadence/WIP). `compose.sh` restant non destructif, la montée de tag `kit_ref` (`just setup`) ne l'écrase jamais.
+7. **Le périmètre du dispatch appartient au Home Repo, pas au dépôt.** `$AGENT_HOME/AGENTS.md` déclare quels projets sont dispatchés (colonne ou section `Dispatch`) ; `harness.json` ne porte que la cadence et le WIP. Un dépôt ne décide pas qu'on le lance.
 8. **Validation croisée au resolve** : `tickets.kind` / `ci.kind` sont confrontés au remote et à la présence des recettes ; une incohérence échoue avant le worktree, avec le correctif attendu.
 
 ## Arbitrages validés (2026-11-27)
 
 - **WIP et gates** : un run qui attend un humain libère sa place (plafond relâché avant `ask`) ; seuls les runs actifs comptent.
 - **Tickets Maisonnée** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `docs/tickets/06-foyer-passkey.md` disparaît au profit de l'issue et de son URL dans la PR.
-- **Emplacement du contrat** : `harness.json` versionné dans chaque dépôt cible, jamais dans `INSTANCE.md`.
-- **Ordre** : implémentation après la reprise du run #6 en pause au gate `open-pr` ; aucun changement de `harness/core.ts` avant.
+- **Emplacement du contrat** : `harness.json` versionné dans chaque dépôt cible, jamais dans le Home Repo (`$AGENT_HOME/AGENTS.md`).
+- **Ordre** : run #6 terminé et ADR 0010 posé ; implémentation après la séparation `agent-kit` / `home-perso`.
 
 ## Où vit quoi
 
-« Lancer une session depuis le Home Repo » ne veut pas dire « y stocker la config ». Le Home Repo est un outil : `/init-project` s'exécute là et **écrit dans le dépôt cible**.
+« Lancer une session depuis le Home Repo » ne veut pas dire « y stocker la config ». Le Home Repo pointe vers les projets et porte les règles du contexte ; `/init-project` (fourni par le kit) **écrit dans le dépôt cible**.
 
 | Où | Quoi | Pourquoi là |
 | :--- | :--- | :--- |
-| Home Repo (kit) | défauts, templates, harness, standards, skills | générique, mis à jour par `kit-update` |
-| `INSTANCE.md` | projets (pointeur), périmètre de dispatch, règles d'instance, secrets d'environnement | propre à la personne/équipe, jamais écrasé |
-| Dépôt cible | `harness.json`, `docs/agents/issue-tracker.md`, `AGENTS.md`, `.agents/skills/verify`, recette `shots` | survit au Home Repo (CI, autre agent, clone nu) ; évolue dans la PR qui la motive ; préséance locale |
+| Kit (`agent-kit`) | défauts, templates, harness, standards, skills | générique, consommé sur tag `kit_ref` (`just setup`) |
+| Home Repo (`$AGENT_HOME`) | `AGENTS.md` (projets, périmètre de dispatch), `global/AGENTS.md` (règles globales symlinkées), `justfile`, skills de contexte, secrets d'env (`service.env`) | propre à la personne/équipe, séparé du kit (ADR 0010) |
+| Dépôt cible | `harness.json`, `docs/agents/issue-tracker.md`, `AGENTS.md`, `.agents/skills/verify`, recette `shots` | survit au kit et au home (CI, autre agent, clone nu) ; évolue dans la PR qui la motive ; préséance locale |
 
 Corollaires : les secrets des recettes viennent de l'environnement du runner, jamais d'un dépôt ; un `.env` n'est jamais copié par `compose.sh`.
 
@@ -114,10 +114,10 @@ Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
 
 ## Migration Maisonnée
 
-0. `INSTANCE.md` : marquer Maisonnée comme dispatchée (home-repo reste manuel ou archivé pour le dispatch).
+0. `$AGENT_HOME/AGENTS.md` (`home-perso`) : marquer Maisonnée comme dispatchée (`agent-kit` reste manuel ou hors dispatch).
 1. `harness.json` : `github`, `shots` (recipe `shots`, `orphan-branch`), `ci: github-actions`, `dispatch { every: "2 minutes", wip: 1 }`.
 2. Le `docs/tickets/06-….md` fabriqué à la main devient inutile : avec `kind: github`, le ticket vient de l'issue et le corps de PR pointe son URL.
-3. Ne pas modifier `core.ts` tant que le run #6 en pause n'a pas repris : une reprise exécute le code du harness au moment de la reprise.
+3. Le run #6 en pause est terminé : `core.ts` et `agent-kit` peuvent évoluer avant d'implémenter ce contrat.
 
 ## Adaptateurs futurs (Jira, Jenkins)
 
@@ -131,4 +131,4 @@ Second moteur, adaptateurs Jira/GitLab/Jenkins en TypeScript, configuration MCP,
 
 - +1 fichier par dépôt, +2 modules (`capabilities.ts`, `dispatch.ts`), +1 port (`tickets/`), +1 trigger T3.
 - Risque : dérive entre le contrat et le réel → atténué par la validation au resolve, les défauts, et `/init-project`.
-- Décision durable à consigner : ADR 0010 « contrat de capacités », la spec portant le détail.
+- Décision durable à consigner : ADR 0011 « contrat de capacités », la spec portant le détail.

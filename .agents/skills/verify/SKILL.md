@@ -1,9 +1,9 @@
 ---
 name: verify
-description: Preuve comportementale d'un changement du Home Repo lui-même (guard du template, harness et adapters de workflows, standards, skills). Utiliser après `just guard && just check` sur le Home Repo, et quand ticket-to-pr demande /verify sur home-repo.
+description: Preuve comportementale d'un changement du kit lui-même (guard du template, harness et adapters de workflows, standards, skills). Utiliser après `just guard && just check` sur le kit, et quand ticket-to-pr demande /verify sur agent-kit.
 ---
 
-# /verify — Home Repo
+# /verify — Agent Kit
 
 Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dépôt.
 
