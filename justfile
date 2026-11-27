@@ -86,7 +86,8 @@ check-stacks:
 check-core:
     node --test tests/core.test.ts
 
-# harness/ + adapters : TypeScript effaçable uniquement (type stripping de Node), aucun import d'effect.
+# harness/ + adapters : TypeScript effaçable uniquement (type stripping de Node), aucun import d'effect ;
+# définitions chargées avec les globals T3, options de workflow(...) contrôlées contre celles du moteur.
 check-workflows:
     node tests/check-workflows.mjs
 
