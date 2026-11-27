@@ -1,7 +1,7 @@
 # Release : scripts/release.sh (indépendant de la forge : git-cliff, tag sur le commit publié,
 # CHANGELOG commité sur main), puis la page de release GitHub. Appelée par `promote` en prod (ref = commit promu) ; à la main pour une
 # librairie (ref vide = tête de main). Branche protégée : autoriser ce workflow à pousser.
-# Forgejo : remplacer l'étape `gh release` par l'API Forgejo. Fichier protégé par le guard.
+# Fichier protégé par le guard.
 name: release
 
 on:

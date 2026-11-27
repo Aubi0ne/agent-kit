@@ -1,4 +1,4 @@
-# Toolchain CI du profil Python (GitHub et Forgejo Actions). Fichier protégé par le guard.
+# Toolchain CI du profil Python (GitHub Actions). Fichier protégé par le guard.
 name: setup
 description: just + uv + dépendances verrouillées (uv.lock)
 runs:

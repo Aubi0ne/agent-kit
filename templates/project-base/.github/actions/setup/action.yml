@@ -1,4 +1,4 @@
-# Toolchain du projet pour la CI (GitHub et Forgejo Actions). Un profil de templates/stacks/ fournit
+# Toolchain du projet pour la CI (GitHub Actions). Un profil de templates/stacks/ fournit
 # sa version ; sinon, compléter. Fichier protégé par le guard.
 name: setup
 description: just + toolchain de la stack + dépendances verrouillées

@@ -56,8 +56,6 @@ release) ne dépend que de git et `just`.
 | Workflows agents | `gh` | `glab` (hôte interne : `GITLAB_HOSTS`) |
 | CI du Home Repo | `.github/workflows/check.yml` | `.gitlab-ci.yml` |
 
-Forgejo lit les workflows GitHub ; seule sa page de release reste à brancher.
-
 ## Adopter le kit (équipe, entreprise)
 
 ```sh
