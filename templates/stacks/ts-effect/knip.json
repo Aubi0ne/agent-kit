@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.ts",
+    "src/server/main.ts"
+  ],
+  "project": [
+    "src/**/*.ts"
+  ],
+  "ignoreDependencies": [
+    "@biomejs/biome",
+    "@swc/core",
+    "oxlint",
+    "oxlint-tsgolint"
+  ]
+}

@@ -1,0 +1,4 @@
+# Retrofit (compose.sh --retrofit) : non posés dans un dépôt existant. Un motif ERE par ligne.
+# S'ajoute à celui de ts (profil étendu). Page et ADR qui décrit l'exemple.
+index\.html$
+docs/adr/0002-

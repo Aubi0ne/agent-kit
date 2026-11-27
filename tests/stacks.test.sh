@@ -5,7 +5,7 @@
 set -euo pipefail
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 
-stack=${1:?python|ts|ts-web}
+stack=${1:?python|ts|ts-web|ts-effect}
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -20,7 +20,7 @@ cd "$p"
 git init -q -b main
 case $stack in
   python) uv lock --quiet && uv sync --frozen --quiet ;;
-  ts | ts-web) pnpm install --silent >/dev/null 2>&1 ;;
+  ts | ts-web | ts-effect) pnpm install --silent >/dev/null 2>&1 ;;
 esac
 [ ! -d e2e ] || node_modules/.bin/playwright install chromium >/dev/null
 just setup >/dev/null
@@ -38,7 +38,7 @@ else ko "just check"; fi
 git checkout -q -b work
 case $stack in
   python) printf 'def sans_annotation(x):\n    return x\n' > src/app/greeting/_lib/extra.py ;;
-  ts | ts-web) printf 'export function canary(): void {\n  debugger;\n}\n' > src/modules/greeting/lib/extra.ts ;;
+  ts | ts-web | ts-effect) printf 'export function canary(): void {\n  debugger;\n}\n' > src/modules/greeting/lib/extra.ts ;;
 esac
 if ! just check-changed >"$work/out" 2>&1 && grep -qx 'RESULT: FAIL (lint)' "$work/out" && grep -q '1 fichier(s) modifié' "$work/out"; then
   ok "check-changed : limité au fichier modifié, RESULT: FAIL (lint) par le ratchet"
