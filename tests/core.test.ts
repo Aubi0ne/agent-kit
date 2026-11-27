@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import * as core from "../harness/core.ts";
 import * as brief from "../harness/briefs.ts";
+import * as capabilities from "../harness/capabilities.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -353,4 +354,108 @@ test("validateHome : schéma v1, erreurs actionnables et tolérance legacy INSTA
   assert.equal(legRes.ok, true);
   assert.equal(legRes.schemaVersion, null);
   assert.match(legRes.warnings.join("\n"), /legacy INSTANCE\.md/);
+});
+
+test("capacités : fichier absent → défauts, partiel → fusion, kind ou version inconnus → erreur actionnable", () => {
+  const dir = join(root, "capabilities");
+  mkdirSync(dir, { recursive: true });
+
+  const absent = capabilities.readCapabilities(dir);
+  assert.equal(absent.ok, true);
+  assert.equal(absent.source, "défauts");
+  assert.deepEqual(absent.capabilities, capabilities.DEFAULT_CAPABILITIES);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, ci: { kind: "github-actions" } }));
+  const partial = capabilities.readCapabilities(dir);
+  assert.equal(partial.ok, true);
+  assert.equal(partial.capabilities?.ci.kind, "github-actions");
+  assert.equal(partial.capabilities?.tickets.kind, "files");
+  assert.equal(partial.capabilities?.shots.kind, "none");
+  assert.equal(partial.capabilities?.dispatch, undefined);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 2 }));
+  const future = capabilities.readCapabilities(dir);
+  assert.equal(future.ok, false);
+  assert.match(future.errors.join(" "), /version 2 inconnue.*version 1/);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "jira" } }));
+  const unknown = capabilities.readCapabilities(dir);
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.errors.join(" "), /tickets\.kind.*jira.*files, github, recipe/);
+});
+
+test("capacités : recettes complètes, labels fusionnés et dispatch validé", () => {
+  const dir = join(root, "capabilities-full");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: {
+        kind: "recipe",
+        label: "ready",
+        blockedBy: "Bloqué :",
+        labels: { inProgress: "wip" },
+        list: "just tickets-list {out}",
+        fetch: "just tickets-fetch {ref} {out}",
+        isDone: "just tickets-is-done {ref} {out}",
+        claim: "just tickets-claim {ref}",
+        release: "just tickets-release {ref} {reasonFile}",
+        linkPr: "just tickets-link-pr {ref} {url}",
+      },
+      shots: { kind: "recipe", run: "shots", publish: "orphan-branch" },
+      ci: { kind: "recipe", status: "just ci-status {sha} {out}", logs: "just ci-logs {sha}" },
+      dispatch: { every: "2 minutes", wip: 1 },
+    }),
+  );
+
+  const read = capabilities.readCapabilities(dir);
+  assert.equal(read.ok, true);
+  assert.deepEqual(read.capabilities?.tickets.labels, {
+    inProgress: "wip",
+    prOpen: "agent:pr-open",
+    failed: "agent:failed",
+  });
+  assert.equal(read.capabilities?.tickets.kind, "recipe");
+  if (read.capabilities?.tickets.kind === "recipe") {
+    assert.equal(read.capabilities.tickets.recipe.claim, "just tickets-claim {ref}");
+  }
+  assert.deepEqual(read.capabilities?.dispatch, { every: "2 minutes", wip: 1 });
+  if (read.capabilities?.shots.kind === "recipe") {
+    assert.equal(read.capabilities.shots.publish, "orphan-branch");
+  }
+  if (read.capabilities?.ci.kind === "recipe") {
+    assert.equal(read.capabilities.ci.status, "just ci-status {sha} {out}");
+  }
+});
+
+test("capacités : une recette incomplète ou un dispatch invalide est refusé avant le worktree", () => {
+  const dir = join(root, "capabilities-errors");
+  mkdirSync(dir, { recursive: true });
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, tickets: { kind: "recipe", list: "just list {out}" } }),
+  );
+  const tickets = capabilities.readCapabilities(dir);
+  assert.equal(tickets.ok, false);
+  assert.match(tickets.errors.join(" "), /manquantes : fetch, isDone, claim, release, linkPr/);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, shots: { kind: "recipe" } }));
+  const shots = capabilities.readCapabilities(dir);
+  assert.equal(shots.ok, false);
+  assert.match(shots.errors.join(" "), /shots\.kind.*recipe.*run/);
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, dispatch: { every: "2 minutes", wip: 0 } }),
+  );
+  const dispatch = capabilities.readCapabilities(dir);
+  assert.equal(dispatch.ok, false);
+  assert.match(dispatch.errors.join(" "), /dispatch\.wip.*entier ≥ 1/);
+
+  writeFileSync(join(dir, "harness.json"), "{");
+  const broken = capabilities.readCapabilities(dir);
+  assert.equal(broken.ok, false);
+  assert.match(broken.errors.join(" "), /illisible/);
 });
