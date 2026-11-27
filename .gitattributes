@@ -1,2 +1,0 @@
-# Propre à chaque instance : une mise à jour du kit garde la version locale (driver posé par `just setup`).
-INSTANCE.md merge=ours

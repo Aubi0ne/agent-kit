@@ -1,7 +1,13 @@
-# Home Repo
+# Agent Kit
 
-Un point d'entrée unique pour travailler avec des agents de code sur plusieurs dépôts : consignes,
-skills, standards de review, harness de workflows et template de projet, au même endroit.
+Outillage générique pour travailler avec des agents de code sur plusieurs dépôts : consignes,
+skills, standards de review, harness de workflows et templates, séparés des dépôts personnels ou
+professionnels (ADR 0010) en trois couches :
+
+1. **Kit** (`agent-kit`, ce dépôt) : outillage universel, sans aucun projet privé.
+2. **Home Repo** (`home-perso`, `home-pro`, modèle `templates/home/`) : pointeurs `## Projets`, règles
+   globales (`global/AGENTS.md`) et skills propres au contexte. Consomme le kit sur un tag (`kit_ref`).
+3. **Projets** : dépôts autonomes dotés de `AGENTS.md`, `just guard`/`just check` et `/verify`.
 
 Principe : une règle qu'aucune machine ne vérifie n'existe pas pour un agent. Le dépôt encode donc
 ses règles en garde-fous mécaniques (`just guard`), chacun prouvé par un canary, et ne garde en prose
@@ -10,28 +16,28 @@ que les jugements (`standards/CODING_STANDARDS.md`).
 ## Démarrer
 
 ```sh
-just check          # vérifie le Home Repo lui-même
-just check-stacks   # prouve chaque profil de stack sur un vrai projet (réseau, uv et pnpm)
-just check-forges   # pipelines GitLab valides, release.sh avec git-cliff (réseau, uv)
-just link-skills    # rend ses skills disponibles dans toutes les sessions (Claude Code, Codex…)
+just check                # vérifie le kit lui-même
+just check-home <chemin>  # vérifie le contrat d'un Home Repo externe
+just check-stacks         # prouve chaque profil de stack sur un vrai projet (réseau, uv et pnpm)
+just check-forges         # pipelines GitLab valides, release.sh avec git-cliff (réseau, uv)
+just link-skills          # rend les skills du kit disponibles dans toutes les sessions
 ```
 
-Puis, dans une session d'agent ouverte ici : `/init-project` pour créer un projet ou outiller un
-dépôt existant. Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18.
+Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18.
 
 ## Contenu
 
 | Dossier | Rôle |
 | :--- | :--- |
-| `AGENTS.md` | Consignes des agents (le kit). `CLAUDE.md` l'importe. |
-| `INSTANCE.md` | Propre à l'instance : règles et table des projets. |
+| `AGENTS.md` | Consignes du kit. `CLAUDE.md` l'importe. |
 | `standards/` | Règles `STD-xxx` citées par la review. |
 | `.agents/skills/` | Skills : les nôtres et ceux de [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), vendorisés à un commit précis. |
 | `templates/project-base/` | Socle d'un projet : garde-fous, canaries, ratchets de dette et de couverture, hooks, CI, release (git-cliff), glossaire, ADR, `/verify`. |
 | `templates/stacks/` | Profils prêts à l'emploi : `python` (uv, ruff, pyright strict, import-linter, deptry, pytest) et `ts` (TypeScript 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
+| `templates/home/` | Socle d'un Home Repo (`AGENTS.md`, `global/AGENTS.md`, `justfile` épinglé sur un tag `kit_ref`). |
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
-| `docs/adr/` | Décisions du Home Repo. |
+| `docs/adr/` | Décisions du kit. |
 
 ## Projets existants (brownfield, legacy)
 
@@ -54,19 +60,20 @@ release) ne dépend que de git et `just`.
 | Livraison | environnements protégés, `promote` | environnements protégés, jobs manuels |
 | Release | `scripts/release.sh` + `gh release` | `scripts/release.sh` + API Releases |
 | Workflows agents | `gh` | `glab` (hôte interne : `GITLAB_HOSTS`) |
-| CI du Home Repo | `.github/workflows/check.yml` | `.gitlab-ci.yml` |
+| CI du Kit | `.github/workflows/check.yml` | `.gitlab-ci.yml` |
 
-## Adopter le kit (équipe, entreprise)
+## Créer un Home Repo (perso, équipe, entreprise)
 
 ```sh
-git clone <url du kit> home-repo && cd home-repo
-just adopt <url du dépôt de l'instance> <nom>   # l'origine devient upstream, INSTANCE.md repart vierge
-git push -u origin main
-just kit-update                                   # plus tard : récupérer les évolutions du kit
+git clone <url du kit> agent-kit
+cp -a agent-kit/templates/home/. home-perso && cd home-perso
+git init -b main && git add -A && git commit -m "chore: init home-perso"
+just setup   # checkout sur kit_ref, check-home, liens skills + global/AGENTS.md + workflows T3, AGENT_HOME dans service.env
 ```
 
-Tout ce qui est propre à l'instance (règles, projets) vit dans `INSTANCE.md`, jamais écrasé par
-`kit-update` ; ses skills tiers internes, dans `.agents/vendored-skills.local.json`.
+- **Monter de version** : changer `kit_ref` dans le `justfile` du home puis relancer `just setup` (un simple `git checkout <tag>`, jamais de `git merge`).
+- **Règles globales** : les règles qui doivent aussi s'appliquer aux workflows dans les worktrees projet vivent dans `global/AGENTS.md` du home (lié dans `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`…).
+- **Étanchéité perso / pro** : 1 serveur T3 = 1 home ; utiliser une machine, un utilisateur OS ou un devcontainer dédié pour isoler les contextes.
 
 ## Mettre à jour les skills tiers
 

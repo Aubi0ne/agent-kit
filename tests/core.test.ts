@@ -25,7 +25,11 @@ const fixture = (name: string, { verifySkill = true } = {}) => {
   const home = join(root, name, "home");
   const repo = join(root, name, "app");
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "INSTANCE.md"), "# Instance\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n",
+  );
+  writeFileSync(join(home, "CLAUDE.md"), "@AGENTS.md\n");
   cpSync(join(core.KIT_ROOT, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
   writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f FIXED || { echo "FIXED manquant" >&2; exit 1; }\n');
   if (!verifySkill) rmSync(join(repo, ".agents/skills/verify"), { recursive: true });
@@ -144,7 +148,7 @@ test("forges : GitHub et GitLab reconnus depuis le remote, hôte interne via GIT
 
 test("GitLab : faits de rétro et MR ouverte via glab api, même forme que GitHub", async () => {
   const { home, repo } = fixture("gitlab");
-  writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
   const bin = join(root, "gitlab", "bin");
   const log = join(root, "gitlab", "glab.log");
   mkdirSync(bin);
@@ -202,7 +206,7 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
 
 test("resolveTicket : issue GitHub (#N), issue GitLab (#N) et tracker externe (just ticket)", async () => {
   const { home, repo } = fixture("trackers");
-  writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
   const bin = join(root, "trackers", "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
@@ -228,7 +232,7 @@ esac\n`);
     const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
     assert.match(body, /Closes #6/);
 
-    writeFileSync(join(home, "INSTANCE.md"), "## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+    writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
     const gl = await core.resolveTicket("app", "12", undefined, home);
     assert.equal(gl.ticketTitle, "fix(api): timeout");
     assert.equal(core.ticketRelative(gl), "#12");

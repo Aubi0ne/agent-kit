@@ -1,5 +1,5 @@
-// Vendorise des skills tiers à un commit précis, avec leur licence, d'après .agents/vendored-skills.json
-// (kit) et .agents/vendored-skills.local.json (optionnel, propre à l'instance : skills internes).
+// Vendorise des skills tiers à un commit précis, avec leur licence, d'après .agents/vendored-skills.json.
+// Les skills propres à un contexte (perso, équipe, entreprise) vivent dans son Home Repo.
 // Une mise à jour est un diff relu et commité, jamais un changement silencieux de prompts exécutés par des agents.
 //   node scripts/vendor-skills.mjs           réinstalle chaque source à son `ref`
 //   node scripts/vendor-skills.mjs latest    avance chaque source au HEAD distant, puis réinstalle
@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const manifests = [".agents/vendored-skills.json", ".agents/vendored-skills.local.json"]
+const manifests = [".agents/vendored-skills.json"]
   .map((rel) => join(root, rel))
   .filter((path) => existsSync(path))
   .map((path) => ({ path, data: JSON.parse(readFileSync(path, "utf8")) }));

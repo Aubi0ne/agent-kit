@@ -1,25 +1,22 @@
-# Home Repo
+# Agent Kit
 
-Point d'entrée unique des sessions agentiques : consignes, skills, harness de workflows et template
-de projet partagés par tous les dépôts d'une personne ou d'une équipe.
+Outillage générique des sessions agentiques : consignes, skills, harness de workflows et templates
+de projets et de homes partagés sans mélange entre contextes perso et pro.
 
 ## Language
 
-**Home Repo**:
-Le dépôt central qui porte l'universel et pointe vers les **Projets** ; jamais leur code.
-_Avoid_: monorepo, meta repo
-
 **Kit**:
-Tout le **Home Repo** sauf ce qui est propre à une **Instance** ; il évolue par `just kit-update`.
+Ce dépôt générique (`agent-kit`), consommé par chaque **Home Repo** via un clone voisin taggé (ADR 0010).
 
-**Instance**:
-Un **Home Repo** adopté par une personne, une équipe ou une entreprise ; ce qui lui est propre vit dans `INSTANCE.md`.
+**Home Repo**:
+Le dépôt privé d'un contexte (perso, pro) qui consomme le **Kit** sur un tag figé, porte les règles globales et pointe vers ses **Projets** ; jamais leur code.
+_Avoid_: monorepo, meta repo
 
 **Retrofit**:
 La pose du **Socle** dans un **Projet** existant : la dette existante est enregistrée, pas réécrite.
 
 **Projet**:
-Un dépôt cible listé dans la table `## Projets`, outillé par `/init-project`.
+Un dépôt cible listé dans la table `## Projets` du **Home Repo**, outillé par `/init-project`.
 
 **Socle**:
 Le contenu de `templates/project-base/` une fois posé et spécialisé dans un **Projet**.
@@ -68,6 +65,6 @@ Un ticket dont chaque critère `AC-n` est observable et dont la **Preuve** atten
 
 ## Relationships
 
-- Le **Home Repo** liste des **Projets** ; chacun reçoit un **Socle**.
+- Un **Home Repo** consomme le **Kit** sur un tag figé et liste des **Projets** ; chacun reçoit un **Socle**.
 - Un **Adapter** n'apporte que la durabilité ; le **Harness** décide.
 - Un **Finding** de sévérité blocker est un **Blocker**.
