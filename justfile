@@ -1,4 +1,4 @@
-# Home Repo — recettes mécaniques. `just check` est exigé pour tout changement du Home Repo.
+# Agent Kit — recettes mécaniques. `just check` est exigé pour tout changement du kit.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -25,35 +25,7 @@ sync-workflows:
       case "$(readlink "$link")" in "$src"/*) rm "$link" && echo "retiré  $link (lien mort)" ;; esac
     done
 
-# Une fois après le clone : pilote de fusion « ours », qui garde INSTANCE.md local (voir .gitattributes).
-setup:
-    git config merge.ours.driver true
-
-# Nouvelle instance du kit (équipe, entreprise) : l'origine actuelle devient `upstream`, <url> devient
-# `origin`, INSTANCE.md repart du modèle vierge avec cette seule ligne. Ensuite : `just kit-update`.
-adopt url name="home-repo" base="main":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if git remote get-url upstream >/dev/null 2>&1; then echo "upstream existe déjà : instance déjà adoptée" >&2; exit 1; fi
-    git remote rename origin upstream
-    git remote add origin "{{ url }}"
-    git config merge.ours.driver true
-    cp templates/instance/INSTANCE.md INSTANCE.md
-    printf '| %s | `.` | %s | %s | actif |\n' "{{ name }}" "{{ url }}" "{{ base }}" >> INSTANCE.md
-    git add INSTANCE.md
-    git commit --quiet -m "chore: instance {{ name }}"
-    echo "Instance créée. Compléter INSTANCE.md (règles), puis : git push -u origin {{ base }}" >&2
-
-# Récupère les évolutions du kit ; INSTANCE.md garde la version de l'instance. Puis : just check.
-kit-update remote="upstream" branch="main":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    git config merge.ours.driver true
-    git fetch --quiet {{ remote }} {{ branch }}
-    git merge --no-edit -m "chore: mise à jour du kit depuis {{ remote }}/{{ branch }}" "{{ remote }}/{{ branch }}"
-    echo "Kit à jour. Vérifier : just check" >&2
-
-# Rend les skills du Home Repo disponibles dans toutes les sessions (liens dans ~/.claude/skills et ~/.agents/skills).
+# Rend les skills du kit disponibles dans toutes les sessions (liens dans ~/.claude/skills et ~/.agents/skills).
 link-skills:
     ./scripts/link-skills.sh
 
@@ -106,34 +78,33 @@ check-skills:
       grep -qx "name: $name" "$d/SKILL.md" || { echo "$d : « name: $name » absent de SKILL.md" >&2; exit 1; }
       grep -q '^description: ' "$d/SKILL.md" || { echo "$d : description absente" >&2; exit 1; }
     done
-    node -e 'const fs = require("fs"); for (const f of [".agents/vendored-skills.json", ".agents/vendored-skills.local.json"].filter(fs.existsSync)) for (const s of JSON.parse(fs.readFileSync(f)).sources) { fs.accessSync(s.licenseFile); for (const n of Object.keys(s.skills)) fs.accessSync(`.agents/skills/${n}/.vendored`); }'
+    node -e 'const fs = require("fs"); for (const s of JSON.parse(fs.readFileSync(".agents/vendored-skills.json")).sources) { fs.accessSync(s.licenseFile); for (const n of Object.keys(s.skills)) fs.accessSync(`.agents/skills/${n}/.vendored`); }'
     bash tests/link-skills.test.sh
     bash tests/link-global-rules.test.sh
 
-# Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; INSTANCE.md ; templates/home.
+# Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; absence d'INSTANCE.md ; templates/home.
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
     test "$(wc -l < templates/project-base/AGENTS.md)" -lt 80 || { echo "template AGENTS.md ≥ 80 lignes" >&2; exit 1; }
     grep -qx '@AGENTS.md' templates/project-base/CLAUDE.md || { echo "template CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
-    grep -qx '@AGENTS.md' CLAUDE.md && grep -qx '@INSTANCE.md' CLAUDE.md || { echo "CLAUDE.md doit importer @AGENTS.md et @INSTANCE.md" >&2; exit 1; }
-    grep -q '^## Projets' INSTANCE.md && grep -q '^## Projets' templates/instance/INSTANCE.md || { echo "INSTANCE.md : section ## Projets absente" >&2; exit 1; }
+    grep -qx '@AGENTS.md' CLAUDE.md || { echo "CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
+    test ! -e INSTANCE.md || { echo "INSTANCE.md interdit dans le kit (ADR 0010)" >&2; exit 1; }
     test "$(wc -l < templates/home/AGENTS.md)" -lt 120 || { echo "templates/home/AGENTS.md ≥ 120 lignes" >&2; exit 1; }
     grep -q '<!-- home-schema: 1 -->' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : marqueur home-schema absent" >&2; exit 1; }
     grep -q '^## Projets' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : section ## Projets absente" >&2; exit 1; }
     grep -qx '@AGENTS.md' templates/home/CLAUDE.md || { echo "templates/home/CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
 
-# Garde-fous appliqués au Home Repo lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
+# Garde-fous appliqués au kit lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
 guard:
     AGENT_GUARD_PROTECTED_EXTRA=$'(^|/)harness/\n(^|/)\\.t3/\n^tests/\n^scripts/\n^\\.agents/vendored-skills\\.json$\n^templates/stacks/[^/]+/canaries/' ./{{ guard_script }}
 
-# Indépendance de la forge : pipelines GitLab valides (profils et Home Repo), release.sh avec git-cliff (réseau ; uv requis).
+# Indépendance de la forge : pipelines GitLab valides (profils et kit), release.sh avec git-cliff (réseau ; uv requis).
 check-forges:
     bash tests/gitlab-ci.test.sh
     bash tests/release.test.sh
 
-# Modèles kit / instance et kit / home : contrat vérifié de bout en bout.
+# Modèle kit / home : contrat vérifié de bout en bout.
 check-kit:
-    bash tests/kit.test.sh
     bash tests/home-template.test.sh
 
 check: check-templates check-core check-workflows check-skills check-docs check-kit
