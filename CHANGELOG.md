@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-11-27
+
+### Added
+
+- **harness:** Résolution générique des tickets (fichier, issues forge, just ticket) (#5)
+- **t3:** Borne les runs via la concurrence native de T3 v0.1.13 (#7)
+
+### Removed
+
+- **t3:** Retire concurrency et fige le contrat d'adapter (#6)
+
+### Fixed
+
+- **harness:** Ci-setup dans createWorktree, briefs et AGENTS.md allégés (#4)
+
 ## [1.2.0] - 2026-11-26
 
 ### Added
