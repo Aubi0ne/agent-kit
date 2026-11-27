@@ -5,7 +5,7 @@
 set -euo pipefail
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 
-stack=${1:?python|ts}
+stack=${1:?python|ts|ts-web}
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -20,7 +20,7 @@ cd "$p"
 git init -q -b main
 case $stack in
   python) uv lock --quiet && uv sync --frozen --quiet ;;
-  ts) pnpm install --silent >/dev/null 2>&1 ;;
+  ts | ts-web) pnpm install --silent >/dev/null 2>&1 ;;
 esac
 just setup >/dev/null
 if uvx --quiet --from actionlint-py actionlint >"$work/out" 2>&1; then ok "workflows CI valides (actionlint : ci, promote, release)"; else ko "actionlint"; fi
@@ -29,14 +29,15 @@ git add -A
 if git commit -q -m "chore: socle" >"$work/out" 2>&1; then ok "premier commit à travers les hooks (fix, lint)"; else ko "premier commit"; fi
 if ! git commit -q --allow-empty -m "socle sans type" >"$work/out" 2>&1 && grep -q 'Conventional Commit' "$work/out"; then ok "commit-msg refuse un message non conventionnel"; else ko "commit-msg"; fi
 
-if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 6 ]; then
-  ok "just check : RESULT: PASS, 6 canaries rejetés (3 du socle, 3 de la stack)"
+canaries=$(find canaries -mindepth 1 -maxdepth 1 -type d | wc -l)
+if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = "$canaries" ] && [ "$canaries" -ge 6 ]; then
+  ok "just check : RESULT: PASS, $canaries canaries rejetés (3 du socle, le reste de la stack)"
 else ko "just check"; fi
 
 git checkout -q -b work
 case $stack in
   python) printf 'def sans_annotation(x):\n    return x\n' > src/app/greeting/_lib/extra.py ;;
-  ts) printf 'export function canary(): void {\n  debugger;\n}\n' > src/modules/greeting/lib/extra.ts ;;
+  ts | ts-web) printf 'export function canary(): void {\n  debugger;\n}\n' > src/modules/greeting/lib/extra.ts ;;
 esac
 if ! just check-changed >"$work/out" 2>&1 && grep -qx 'RESULT: FAIL (lint)' "$work/out" && grep -q '1 fichier(s) modifié' "$work/out"; then
   ok "check-changed : limité au fichier modifié, RESULT: FAIL (lint) par le ratchet"

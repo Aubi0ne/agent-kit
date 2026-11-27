@@ -23,7 +23,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 | `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
 | `.agents/skills/` | `init-project`, `verify` + skills vendorisés (`.agents/vendored-skills.json`). |
 | `harness/` · `.t3/workflows/` | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`). |
-| `templates/` | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`). |
+| `templates/` | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` qui étend `ts`, ADR 0011). |
 | `justfile` | `check`, `check-home`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
 
 ## Agent skills

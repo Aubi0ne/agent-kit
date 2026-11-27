@@ -1,0 +1,19 @@
+# Lint opt-outs
+
+Chaque changement de configuration lint, format ou types (règle coupée, assouplie, ajoutée) a sa
+ligne ici, dans le même commit : `just guard` refuse sinon, même avec la levée humaine. Une règle
+n'est coupée que si elle en contredit une autre ou bloque un cas légitime nommé.
+
+| Date | Outil | Règle | Changement | Portée | Pourquoi | ADR |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-26 | oxlint | catégories `pedantic`, `style`, `restriction`, `nursery` | non activées | tout | Départ sur `correctness`, `suspicious`, `perf` ; à activer une par une, avec le ratchet pour l'existant | — |
+| 2026-11-26 | Biome | linter | coupé | tout | oxlint est le linter ; Biome ne sert qu'au format | — |
+| 2026-11-26 | knip | `ignoreDependencies` : Biome, oxlint, @swc/core | ajout | `package.json` | Outils appelés par `just` (et parser de dependency-cruiser), pas par des scripts npm | — |
+| 2026-11-27 | oxlint | lint type-aware (`--type-aware`, oxlint-tsgolint) : `no-floating-promises`, `no-misused-promises`, `await-thenable`, `only-throw-error`, `no-unnecessary-condition`, `switch-exhaustiveness-check`, `restrict-template-expressions`, `no-unsafe-*` | ajout (error) | tout | Les bugs que seuls les types révèlent (promesse oubliée, `any` qui se propage, `switch` incomplet) | — |
+| 2026-11-27 | oxlint | `no-explicit-any`, `no-non-null-assertion`, `consistent-type-imports`, `eqeqeq`, `no-console`, `no-param-reassign`, `unicorn/prefer-node-protocol` | ajout (error) | tout | Règles ciblées des catégories `pedantic` et `restriction`, une par une plutôt que les catégories entières | — |
+| 2026-11-27 | knip | `ignoreDependencies` : oxlint-tsgolint | ajout | `package.json` | Chargé par oxlint (`--type-aware`), jamais importé | — |
+| 2026-11-27 | oxlint | plugins `react`, `jsx-a11y` | ajout | tout | Profil web : règles React (hooks, clés, JSX) et accessibilité | — |
+| 2026-11-27 | oxlint | plugin `react-perf` | non activé | tout | Ses règles (`jsx-no-new-function-as-prop`…) imposent `useCallback`/`useMemo` partout ; React 19 et le React Compiler rendent ces mémoïsations manuelles inutiles | — |
+| 2026-11-27 | oxlint | `react/react-in-jsx-scope` | coupé | tout | Runtime JSX automatique (`"jsx": "react-jsx"`) : `import React` n'est plus nécessaire, la règle contredit la config TypeScript | — |
+| 2026-11-27 | knip | `project` : `e2e/**` ; `entry` : `src/main.ts` (chargé par `index.html`) | ajout | tout | Tests Playwright et point d'entrée de la page | — |
+| 2026-11-27 | Biome | `files.includes` : `e2e/**`, `index.html` | ajout | tout | Format des tests navigateur et de la page | — |

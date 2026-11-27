@@ -33,7 +33,7 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18.
 | `standards/` | Règles `STD-xxx` citées par la review. |
 | `.agents/skills/` | Skills : les nôtres et ceux de [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), vendorisés à un commit précis. |
 | `templates/project-base/` | Socle d'un projet : garde-fous, canaries, ratchets de dette et de couverture, hooks, CI, release (git-cliff), glossaire, ADR, `/verify`. |
-| `templates/stacks/` | Profils prêts à l'emploi : `python` (uv, ruff, pyright strict, import-linter, deptry, pytest) et `ts` (TypeScript 7, oxlint, Biome, dependency-cruiser, knip, Vitest). |
+| `templates/stacks/` | Profils prêts à l'emploi : `python` (uv, ruff, pyright strict, import-linter, deptry, pytest) `ts` (TypeScript 7, oxlint type-aware, Biome, dependency-cruiser, knip, Vitest) et `ts-web` (étend `ts` : React, Vite, Vitest jsdom, Playwright). |
 | `templates/home/` | Socle d'un Home Repo (`AGENTS.md`, `global/AGENTS.md`, `justfile` épinglé sur un tag `kit_ref`). |
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
