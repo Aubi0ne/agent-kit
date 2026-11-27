@@ -49,6 +49,11 @@ Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts) ; commite
 Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant :
 - Avec un profil : `stack.just`, configs, frontières et canaries sont prêts ; adapter le nom du projet,
   la recette `verify` et le squelette d'exemple (`greeting`) au vrai domaine.
+- Adapter T3 Code : si le dépôt cible a `.t3/workflows/` **et** oxlint, ajouter une règle custom
+  `t3-workflow-options` (options littérales de `workflow(...)`) générée depuis
+  `$HOME_REPO/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le
+  check de chargement de l'adapter et `/verify`. Ne jamais poser cette règle dans le profil `ts`
+  générique : il doit rester utilisable sans T3.
 - Sans profil : écrire `stack.just` (`ci-setup`, `fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
   faisant passer lint et types par `scripts/ratchet.sh debt`, la couverture par `ratchet.sh floor` ;
   frontières dans `lint` avec les 4 règles de base (TS : dependency-cruiser ; Python : import-linter ;

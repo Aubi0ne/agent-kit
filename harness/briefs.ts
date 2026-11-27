@@ -74,7 +74,7 @@ Faits de la semaine (PRs mergées, reviews, commentaires inline, findings de tic
 Projets et chemins : table « ## Projets » de ${HOME_REPO}/INSTANCE.md (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
 
 Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et propose au plus ${maxProposals} durcissements concrets, du plus mécanique au moins mécanique :
-1. lint : une règle de linter du projet qui rend le problème impossible (clé de config exacte) ;
+1. lint : une règle d'un linter DÉJÀ présent dans le projet qui rend le problème impossible (clé de config exacte) ; jamais installer un nouveau linter ;
 2. guard : un motif ou un fichier protégé de plus dans scripts/agent-guard.sh du projet ;
 3. verify : une étape ou un critère d'échec de plus dans .agents/skills/verify/SKILL.md du projet ;
 4. standards : une règle STD-xxx nouvelle ou précisée (jamais pour ce qu'un outil peut vérifier).

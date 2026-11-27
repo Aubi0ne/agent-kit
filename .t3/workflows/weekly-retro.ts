@@ -7,6 +7,9 @@
  * Manuel : t3 workflow start weekly-retro --key retro/<AAAA-MM-JJ> --input '{"scheduledAt":"<ISO 8601>"}'
  * Prérequis : CLI de la forge authentifiée (gh) pour l'utilisateur du serveur T3 ; Home Repo enregistré
  * comme projet T3.
+ *
+ * T3 v0.1.12 n'accepte pas d'option `concurrency` : la clé `retro/<date>` rend un rejeu idempotent
+ * (pas de seconde rétro le même jour).
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
@@ -22,7 +25,7 @@ const Dispatched = Schema.Array(Schema.Struct({ repo: Schema.String, ticket: Sch
 
 export default workflow(
   "weekly-retro",
-  { version: 1, payload: Tick, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })], concurrency: 1 },
+  { version: 1, payload: Tick, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
   Effect.fn(function* (tick) {
     yield* title(`Rétro du ${tick.scheduledAt.slice(0, 10)}`);
 
