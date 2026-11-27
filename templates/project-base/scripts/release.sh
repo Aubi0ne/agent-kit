@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Release indépendante de la forge : version SemVer et notes calculées par git-cliff (cliff.toml)
 # depuis les Conventional Commits, tag annoté sur le commit publié, CHANGELOG commité sur la branche
-# de base, poussés sur origin. La forge n'ajoute que sa page de release (gh, API GitLab, Forgejo…).
+# de base, poussés sur origin. La forge n'ajoute que sa page de release (gh, API GitLab…).
 # Usage : release.sh [sha]   (défaut : la tête de la branche courante, qui doit être la base).
 # Écrit la version sur stdout et les notes dans $RELEASE_NOTES (défaut : .release-notes.md) ;
 # rien sur stdout s'il n'y a rien à publier (aucun commit visible depuis la dernière version).

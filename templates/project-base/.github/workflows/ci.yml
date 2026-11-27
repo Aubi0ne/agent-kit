@@ -1,4 +1,4 @@
-# Lu tel quel par GitHub Actions et par Forgejo Actions (qui lit .github/workflows/ à défaut de .forgejo/).
+# Lu par GitHub Actions.
 # Toolchain : .github/actions/setup (fournie par le profil de stack). Fichier protégé par le guard.
 name: ci
 
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner (Forgejo : ex. docker)
+    runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner (ex. self-hosted)
     env:
       AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
       # Levée humaine du guard et des ratchets : label « allow-guard-changes » posé par un humain.

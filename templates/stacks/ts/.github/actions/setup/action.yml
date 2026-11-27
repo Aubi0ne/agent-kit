@@ -1,4 +1,4 @@
-# Toolchain CI du profil TypeScript (GitHub et Forgejo Actions). Fichier protégé par le guard.
+# Toolchain CI du profil TypeScript (GitHub Actions). Fichier protégé par le guard.
 name: setup
 description: just + pnpm + Node + dépendances verrouillées (pnpm-lock.yaml)
 runs:

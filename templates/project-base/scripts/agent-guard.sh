@@ -47,7 +47,7 @@ protected="(^|/)agent-guard[^/]*\$
 (^|/)canaries/
 (^|/)\\.githooks/
 (^|/)\\.claude/settings\\.json\$
-(^|/)\\.(github|forgejo|gitea)/(workflows|actions)/
+(^|/)\\.github/(workflows|actions)/
 (^|/)\\.gitlab-ci\\.yml\$
 (^|/)justfile\$
 (^|/)[^/]*\\.just\$

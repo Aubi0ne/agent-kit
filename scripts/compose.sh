@@ -8,7 +8,7 @@
 # Usage : scripts/compose.sh [--retrofit] [--forge github|gitlab] <stack|none> <cible>
 #   --retrofit   dépôt existant : ni le code d'exemple ni les canaries de la stack (listés dans
 #                templates/stacks/<stack>/.example-files) ; ils sont à réécrire sur le vrai code.
-#   --forge      github (défaut, compatible Forgejo) ou gitlab : rien n'est alors posé sous .github/.
+#   --forge      github (défaut) ou gitlab : rien n'est alors posé sous .github/.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
