@@ -1,0 +1,127 @@
+# Contrat de capacités du harness
+
+**Statut :** proposé (à valider avant implémentation)
+**Portée :** Home Repo (`harness/`, `.t3/workflows/`, `templates/`, `scripts/compose.sh`)
+**Décisions liées :** ADR 0001 (harness indépendant du moteur), 0008 (indépendance de la forge), 0009 (contrats dans l'adapter)
+
+## Problème
+
+Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures d'écran, la CI distante et le dispatch, et laisse chaque adapter de moteur coder en dur ce qu'un dépôt sait faire. Or un dépôt cible peut être sur GitHub, GitLab ou Jira, avec ou sans UI, avec ou sans CI, avec ou sans file d'attente. Le kit doit rester clonable et vérifiable sans installation (ADR 0009) tout en laissant chaque dépôt déclarer ses capacités.
+
+## Décisions
+
+1. **Un contrat par dépôt, versionné : `harness.json`.** Lu par `harness/capabilities.ts`. Absent, il produit les défauts actuels : ticket fichier, pas de shots, pas de CI, pas de dispatch. Un dépôt existant ne change donc pas de comportement.
+2. **Un `kind` n'existe que s'il a un adaptateur testé.** Pas de valeur d'enum sans code derrière. `recipe` est le point d'extension pour tout le reste.
+3. **Port ticket explicite** : `listReady`, `fetch`, `isDone`, `claim`, `release`, `linkPr`. `Resolved.ticketFile` devient optionnel, `ticketUrl` apparaît ; le corps de PR pointe l'URL quand elle existe.
+4. **Dispatcher pur** (`harness/dispatch.ts`) + déclencheur dans l'adapter. Le WIP compte les runs actifs **et** les PR `agent` ouvertes. Ordre imposé : `claim` d'abord, `start` ensuite (un échec de claim ne doit pas relancer le même ticket à chaque tick).
+5. **Port moteur en types** (`harness/port.ts`) : `step`, `try`, `agent`, `ask`, `stop`, `skip`, `title`, `tags`, `store`. `.t3/workflows/` en est la seule implémentation. Aucun import de moteur dans `harness/`, vérifié mécaniquement.
+6. **`/init-project` écrit le contrat** (détection forge/CI/shots, questions tracker/cadence/WIP). `compose.sh` restant non destructif, `kit-update` ne l'écrase jamais.
+7. **Le périmètre du dispatch appartient à l'instance, pas au dépôt.** `INSTANCE.md` déclare quels projets sont dispatchés (colonne ou section `Dispatch`) ; `harness.json` ne porte que la cadence et le WIP. Un dépôt ne décide pas qu'on le lance.
+8. **Validation croisée au resolve** : `tickets.kind` / `ci.kind` sont confrontés au remote et à la présence des recettes ; une incohérence échoue avant le worktree, avec le correctif attendu.
+
+## Où vit quoi
+
+« Lancer une session depuis le Home Repo » ne veut pas dire « y stocker la config ». Le Home Repo est un outil : `/init-project` s'exécute là et **écrit dans le dépôt cible**.
+
+| Où | Quoi | Pourquoi là |
+| :--- | :--- | :--- |
+| Home Repo (kit) | défauts, templates, harness, standards, skills | générique, mis à jour par `kit-update` |
+| `INSTANCE.md` | projets (pointeur), périmètre de dispatch, règles d'instance, secrets d'environnement | propre à la personne/équipe, jamais écrasé |
+| Dépôt cible | `harness.json`, `docs/agents/issue-tracker.md`, `AGENTS.md`, `.agents/skills/verify`, recette `shots` | survit au Home Repo (CI, autre agent, clone nu) ; évolue dans la PR qui la motive ; préséance locale |
+
+Corollaires : les secrets des recettes viennent de l'environnement du runner, jamais d'un dépôt ; un `.env` n'est jamais copié par `compose.sh`.
+
+## Le fichier
+
+```json
+{
+  "version": 1,
+  "tickets": {
+    "kind": "github",
+    "label": "ready-for-agent",
+    "blockedBy": "Bloqué par :",
+    "labels": { "inProgress": "agent:in-progress", "prOpen": "agent:pr-open", "failed": "agent:failed" }
+  },
+  "shots": { "kind": "recipe", "run": "shots", "publish": "orphan-branch" },
+  "ci": { "kind": "github-actions" },
+  "dispatch": { "every": "2 minutes", "wip": 1 }
+}
+```
+
+| Champ | Valeurs | Défaut |
+| :--- | :--- | :--- |
+| `version` | `1` | obligatoire si le fichier existe |
+| `tickets.kind` | `files`, `github`, `recipe` | `files` |
+| `tickets.label` / `blockedBy` / `labels` | chaînes | `ready-for-agent` / `Bloqué par :` / `agent:*` |
+| `shots.kind` | `none`, `recipe` | `none` |
+| `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
+| `ci.kind` | `none`, `github-actions`, `recipe` | `none` |
+| `dispatch` | absent = manuel, ou `{ every, wip }` | manuel |
+
+Hors contrat, par choix : la forge (détectée du remote, ADR 0008), les recettes `guard`/`check`/`verify` (imposées par `/init-project`), le modèle et le runtime (côté moteur).
+
+## Protocole `recipe`
+
+Les commandes écrivent un **fichier JSON** dont le chemin est passé en argument ; le code de sortie ne signifie que « la commande a réussi ». Stdout = journal humain. Timeout par commande (60 s par défaut). Les secrets viennent de l'environnement du harness, jamais du fichier.
+
+Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
+
+```json
+"tickets": {
+  "kind": "recipe",
+  "list":    "just tickets-list {out}",
+  "fetch":   "just tickets-fetch {ref} {out}",
+  "claim":   "just tickets-claim {ref}",
+  "release": "just tickets-release {ref} {reasonFile}",
+  "linkPr":  "just tickets-link-pr {ref} {url}",
+  "isDone":  "just tickets-is-done {ref} {out}"
+}
+```
+
+- `list` → `[{ "ref": "PROJ-12", "title": "…", "blockedBy": ["PROJ-9"] }]`
+- `fetch` → `{ "title", "body", "url" }`
+- `isDone` → `{ "done": true }`
+
+```json
+"ci": { "kind": "recipe", "status": "just ci-status {sha} {out}", "logs": "just ci-logs {sha}" }
+```
+
+- `status` → `{ "state": "green" | "red" | "pending", "url": "…" }`
+- `logs` → texte libre sur stdout, lu par l'agent correcteur.
+
+## Dégradation
+
+- `kind` inconnu, `version` future, recette manquante → **erreur au resolve**, avant le worktree, avec le correctif attendu.
+- Capacité absente (`shots: none`, `ci: none`) → étape **sautée** avec une raison explicite dans le journal du run ; jamais un échec.
+- CI absente → le run s'arrête à la PR ouverte (comportement actuel de l'adapter T3).
+- Dispatch absent → démarrage manuel uniquement.
+
+## Tests
+
+- `capabilities` : fichier absent → défauts ; partiel → fusion ; `kind` inconnu / `version: 2` → erreur actionnable.
+- `dispatch` : ordre, blockers, WIP atteint, claim avant start.
+- `tickets/files` : parsing `**Status:**` / `**Blocked by:**`, `claim`/`release` idempotents.
+- `tickets/github` : commandes construites (pas d'appel réseau dans les tests).
+- `recipe` : fixture avec un faux script qui écrit le JSON attendu, et un canary qui échoue si un `kind` n'a pas d'adaptateur.
+- Contrôle mécanique : `harness/` n'importe jamais T3 ; `just check-workflows` continue de charger les définitions réelles.
+
+## Migration Maisonnée
+
+0. `INSTANCE.md` : marquer Maisonnée comme dispatchée (home-repo reste manuel ou archivé pour le dispatch).
+1. `harness.json` : `github`, `shots` (recipe `shots`, `orphan-branch`), `ci: github-actions`, `dispatch { every: "2 minutes", wip: 1 }`.
+2. Le `docs/tickets/06-….md` fabriqué à la main devient inutile : avec `kind: github`, le ticket vient de l'issue et le corps de PR pointe son URL.
+3. Ne pas modifier `core.ts` tant que le run #6 en pause n'a pas repris : une reprise exécute le code du harness au moment de la reprise.
+
+## Adaptateurs futurs (Jira, Jenkins)
+
+Règle : **harnais = CLI/REST, agent = MCP, skill = méthode**. Un skill (même officiel) ne peut pas servir `listReady()` ; le MCP Atlassian est excellent pour le contexte d'un agent, pas pour un dispatcher déterministe. Jira et Jenkins passent donc par `recipe` (REST + `JIRA_TOKEN`, ou `acli` s'il est présent sur le runner) tant qu'aucun dépôt ne justifie un adaptateur TypeScript. Aucun skill ni MCP n'est vendorisé par le kit.
+
+## Hors périmètre
+
+Second moteur, adaptateurs Jira/GitLab/Jenkins en TypeScript, configuration MCP, auto-merge, interface de dispatch multi-dépôts.
+
+## Conséquences
+
+- +1 fichier par dépôt, +2 modules (`capabilities.ts`, `dispatch.ts`), +1 port (`tickets/`), +1 trigger T3.
+- Risque : dérive entre le contrat et le réel → atténué par la validation au resolve, les défauts, et `/init-project`.
+- Décision durable à consigner : ADR 0010 « contrat de capacités », la spec portant le détail.
