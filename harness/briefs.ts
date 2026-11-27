@@ -1,9 +1,9 @@
 // Briefs des étapes agentiques, indépendants du moteur. Un agent ne voit que son brief et son projet :
 // chaque brief est donc autosuffisant et borné (rôle, périmètre, interdits, forme de la sortie).
 import { join } from "node:path";
-import { HOME_REPO, ticketRelative, type Checked, type Resolved, type RetroFacts, type Tracked, type Worktree } from "./core.ts";
+import { KIT_ROOT, agentHome, projectsFile, ticketRelative, type Checked, type Resolved, type RetroFacts, type Tracked, type Worktree } from "./core.ts";
 
-export const STANDARDS = join(HOME_REPO, "standards/CODING_STANDARDS.md");
+export const STANDARDS = join(KIT_ROOT, "standards/CODING_STANDARDS.md");
 
 const RULES = `Règles non négociables :
 - L'AGENTS.md du dépôt prime sur tout le reste.
@@ -69,9 +69,11 @@ Corrige chacun (test d'abord si c'est un comportement), sans rien changer d'autr
 ${RULES}
 Réponds : pour chaque id, corrigé (comment) ou contesté (pourquoi).`;
 
-export const analyse = (facts: RetroFacts, maxProposals: number): string => `Tu es l'analyste de la rétro hebdomadaire. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier, dans aucun dépôt.
+export const analyse = (facts: RetroFacts, maxProposals: number, home?: string): string => {
+  const table = projectsFile(agentHome(home));
+  return `Tu es l'analyste de la rétro hebdomadaire. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier, dans aucun dépôt.
 Faits de la semaine (PRs mergées, reviews, commentaires inline, findings de ticket-to-pr avec bugClass) : ${facts.file}
-Projets et chemins : table « ## Projets » de ${HOME_REPO}/INSTANCE.md (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
+Projets et chemins : table « ## Projets » de ${table} (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
 
 Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et propose au plus ${maxProposals} durcissements concrets, du plus mécanique au moins mécanique :
 1. lint : une règle d'un linter DÉJÀ présent dans le projet qui rend le problème impossible (clé de config exacte) ; jamais installer un nouveau linter ;
@@ -79,3 +81,4 @@ Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/d
 3. verify : une étape ou un critère d'échec de plus dans .agents/skills/verify/SKILL.md du projet ;
 4. standards : une règle STD-xxx nouvelle ou précisée (jamais pour ce qu'un outil peut vérifier).
 Lis les fichiers visés avant de proposer ; \`change\` doit être applicable tel quel ; \`evidence\` cite les URLs ou ids de findings. Rien de récurrent ⇒ proposals : [].`;
+};

@@ -61,14 +61,20 @@ link-skills:
 update-skills ref="latest":
     node scripts/vendor-skills.mjs {{ ref }}
 
-# Scripts du socle : exécutables, syntaxe valide (sh et bash pour le guard), comportement prouvé.
+# Valide le contrat d'un Home Repo externe (schéma, AGENTS.md, table ## Projets).
+check-home path="":
+    node scripts/check-home.mjs {{ path }}
+
+# Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé.
 check-templates:
     #!/usr/bin/env bash
     set -euo pipefail
-    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh; do
+    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh scripts/link-skills.sh scripts/link-global-rules.sh; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
+    test -x scripts/check-home.mjs || { echo "scripts/check-home.mjs n'est pas exécutable" >&2; exit 1; }
+    node --check scripts/check-home.mjs
     sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh
@@ -102,14 +108,19 @@ check-skills:
     done
     node -e 'const fs = require("fs"); for (const f of [".agents/vendored-skills.json", ".agents/vendored-skills.local.json"].filter(fs.existsSync)) for (const s of JSON.parse(fs.readFileSync(f)).sources) { fs.accessSync(s.licenseFile); for (const n of Object.keys(s.skills)) fs.accessSync(`.agents/skills/${n}/.vendored`); }'
     bash tests/link-skills.test.sh
+    bash tests/link-global-rules.test.sh
 
-# Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; INSTANCE.md.
+# Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; INSTANCE.md ; templates/home.
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
     test "$(wc -l < templates/project-base/AGENTS.md)" -lt 80 || { echo "template AGENTS.md ≥ 80 lignes" >&2; exit 1; }
     grep -qx '@AGENTS.md' templates/project-base/CLAUDE.md || { echo "template CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
     grep -qx '@AGENTS.md' CLAUDE.md && grep -qx '@INSTANCE.md' CLAUDE.md || { echo "CLAUDE.md doit importer @AGENTS.md et @INSTANCE.md" >&2; exit 1; }
     grep -q '^## Projets' INSTANCE.md && grep -q '^## Projets' templates/instance/INSTANCE.md || { echo "INSTANCE.md : section ## Projets absente" >&2; exit 1; }
+    test "$(wc -l < templates/home/AGENTS.md)" -lt 120 || { echo "templates/home/AGENTS.md ≥ 120 lignes" >&2; exit 1; }
+    grep -q '<!-- home-schema: 1 -->' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : marqueur home-schema absent" >&2; exit 1; }
+    grep -q '^## Projets' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : section ## Projets absente" >&2; exit 1; }
+    grep -qx '@AGENTS.md' templates/home/CLAUDE.md || { echo "templates/home/CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
 
 # Garde-fous appliqués au Home Repo lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
 guard:
@@ -120,8 +131,9 @@ check-forges:
     bash tests/gitlab-ci.test.sh
     bash tests/release.test.sh
 
-# Modèle kit / instance : adopt puis kit-update gardent INSTANCE.md et les skills locaux.
+# Modèles kit / instance et kit / home : contrat vérifié de bout en bout.
 check-kit:
     bash tests/kit.test.sh
+    bash tests/home-template.test.sh
 
 check: check-templates check-core check-workflows check-skills check-docs check-kit

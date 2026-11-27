@@ -26,7 +26,7 @@ const fixture = (name: string, { verifySkill = true } = {}) => {
   const repo = join(root, name, "app");
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, "INSTANCE.md"), "# Instance\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| self | `.` | https://github.com/o/self.git | main | actif |\n");
-  cpSync(join(core.HOME_REPO, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
+  cpSync(join(core.KIT_ROOT, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
   writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f FIXED || { echo "FIXED manquant" >&2; exit 1; }\n');
   if (!verifySkill) rmSync(join(repo, ".agents/skills/verify"), { recursive: true });
   writeFileSync(join(repo, "docs/tickets/0001-hello.md"), "# feat(hello): saluer\n\n- [ ] AC-1 : affiche Bonjour\n");
@@ -244,4 +244,109 @@ esac\n`);
   } finally {
     process.env.PATH = oldPath;
   }
+});
+
+test("agentHome : AGENT_HOME obligatoire, explicite prioritaire", () => {
+  const prev = process.env.AGENT_HOME;
+  try {
+    delete process.env.AGENT_HOME;
+    assert.throws(() => core.agentHome(), /AGENT_HOME non défini/);
+    process.env.AGENT_HOME = "   ";
+    assert.throws(() => core.agentHome(), /AGENT_HOME non défini/);
+    const h1 = join(root, "env-home");
+    const h2 = join(root, "arg-home");
+    process.env.AGENT_HOME = h1;
+    assert.equal(core.agentHome(), h1);
+    assert.equal(core.agentHome(h2), h2);
+  } finally {
+    if (prev === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = prev;
+  }
+});
+
+test("readProjects et brief : format AGENTS.md v1, fichier custom et AGENT_HOME_PROJECTS_FILE", () => {
+  const base = join(root, "home-formats");
+  const home = join(base, "home");
+  const repo = join(base, "app");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+  );
+  writeFileSync(
+    join(home, "CUSTOM.md"),
+    "# Custom\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| custom | `../app` | — | develop | en pause |\n",
+  );
+
+  assert.equal(core.projectsFile(home), join(home, "AGENTS.md"));
+  assert.equal(core.resolveProject("app", home).path, repo);
+  assert.equal(core.resolveProject("custom", home, "CUSTOM.md").base, "develop");
+
+  const prev = process.env.AGENT_HOME_PROJECTS_FILE;
+  try {
+    process.env.AGENT_HOME_PROJECTS_FILE = "CUSTOM.md";
+    assert.equal(core.projectsFile(home), join(home, "CUSTOM.md"));
+    assert.equal(core.readProjects(home)[0]?.name, "custom");
+  } finally {
+    if (prev === undefined) delete process.env.AGENT_HOME_PROJECTS_FILE;
+    else process.env.AGENT_HOME_PROJECTS_FILE = prev;
+  }
+
+  assert.equal(brief.STANDARDS, join(core.KIT_ROOT, "standards/CODING_STANDARDS.md"));
+  const prompt = brief.analyse({ since: "2026-11-20T00:00:00Z", dir: base, file: join(base, "facts.json"), prs: 1, findings: 0, skipped: [] }, 5, home);
+  assert.ok(prompt.includes(join(home, "AGENTS.md")));
+  assert.doesNotMatch(prompt, /INSTANCE\.md/);
+});
+
+test("validateHome : schéma v1, erreurs actionnables et tolérance legacy INSTANCE.md", () => {
+  const missing = core.validateHome(join(root, "absent-home"));
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join("\n"), /dossier home introuvable/);
+
+  const valid = join(root, "valid-home");
+  mkdirSync(valid, { recursive: true });
+  writeFileSync(
+    join(valid, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n| old | `../old` | — | main | archivé |\n",
+  );
+  writeFileSync(join(valid, "CLAUDE.md"), "@AGENTS.md\n");
+  const ok = core.validateHome(valid);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.schemaVersion, 1);
+  assert.deepEqual(ok.warnings, []);
+  assert.equal(ok.projects.length, 2);
+
+  const future = join(root, "future-home");
+  mkdirSync(future, { recursive: true });
+  writeFileSync(join(future, "AGENTS.md"), "# Home\n\n<!-- home-schema: 99 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n");
+  assert.equal(core.validateHome(future).ok, false);
+  assert.match(core.validateHome(future).errors.join("\n"), /non supportée \(v99/);
+
+  const bad = join(root, "bad-home");
+  mkdirSync(bad, { recursive: true });
+  writeFileSync(
+    join(bad, "AGENTS.md"),
+    `${"# Home\n".repeat(120)}## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| a | \`../a\` | — | main | actif |\n| a | \`\` | — | main | inconnu |\n`,
+  );
+  writeFileSync(join(bad, "CLAUDE.md"), "sans import\n");
+  const badRes = core.validateHome(bad);
+  assert.equal(badRes.ok, false);
+  const msg = badRes.errors.join("\n");
+  assert.match(msg, /marqueur <!-- home-schema: 1 --> absent/);
+  assert.match(msg, /AGENTS\.md trop long/);
+  assert.match(msg, /CLAUDE\.md doit importer @AGENTS\.md/);
+  assert.match(msg, /projet en doublon.*: a/);
+  assert.match(msg, /chemin manquant/);
+  assert.match(msg, /statut invalide.*inconnu/);
+
+  const legacy = join(root, "legacy-home");
+  mkdirSync(legacy, { recursive: true });
+  writeFileSync(join(legacy, "AGENTS.md"), "# Legacy\n");
+  writeFileSync(join(legacy, "CLAUDE.md"), "@AGENTS.md\n");
+  writeFileSync(join(legacy, "INSTANCE.md"), "# Instance\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n");
+  const legRes = core.validateHome(legacy);
+  assert.equal(legRes.ok, true);
+  assert.equal(legRes.schemaVersion, null);
+  assert.match(legRes.warnings.join("\n"), /legacy INSTANCE\.md/);
 });
