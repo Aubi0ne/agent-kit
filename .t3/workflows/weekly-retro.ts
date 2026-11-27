@@ -5,8 +5,8 @@
  *   facts (step) → analyse (agent, lecture seule) → approve (ask) → dispatch (step : ticket-to-pr)
  *
  * Manuel : t3 workflow start weekly-retro --key retro/<AAAA-MM-JJ> --input '{"scheduledAt":"<ISO 8601>"}'
- * Prérequis : CLI de la forge authentifiée (gh) pour l'utilisateur du serveur T3 ; Home Repo enregistré
- * comme projet T3.
+ * Prérequis : CLI de la forge authentifiée (gh) pour l'utilisateur du serveur T3 ; AGENT_HOME défini
+ * (service.env) et Home Repo enregistré comme projet T3.
  *
  * T3 v0.1.13 : `concurrency: 1` sérialise les rétros ; la clé `retro/<date>` rend un rejeu
  * idempotent (pas de seconde rétro le même jour).
@@ -27,6 +27,7 @@ export default workflow(
   "weekly-retro",
   { version: 1, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
   Effect.fn(function* (tick) {
+    const home = core.agentHome();
     yield* title(`Rétro du ${tick.scheduledAt.slice(0, 10)}`);
 
     const facts = yield* step(
@@ -34,22 +35,22 @@ export default workflow(
       { returns: RetroFacts, retry: { times: 2, schedule: Schedule.exponential("1 minute") } },
       Effect.gen(function* () {
         const recorded = (yield* store.entries("review-findings/", ReviewRecord)).map((e) => e.value);
-        return yield* io(() => core.collectRetroFacts(tick.scheduledAt, recorded));
+        return yield* io(() => core.collectRetroFacts(tick.scheduledAt, recorded, home));
       }),
     );
     if (facts.prs === 0 && facts.findings === 0) return yield* skip("aucune PR mergée ni finding cette semaine");
 
-    const before = yield* step("home-before", { returns: Schema.String }, io(() => core.homeState()));
+    const before = yield* step("home-before", { returns: Schema.String }, io(() => core.homeState(home)));
     const analysis = yield* agent("analyse", {
-      project: core.HOME_REPO,
+      project: home,
       runtimeMode: "full-access",
       title: `rétro ${tick.scheduledAt.slice(0, 10)}`,
-      brief: brief.analyse(facts, MAX_PROPOSALS),
+      brief: brief.analyse(facts, MAX_PROPOSALS, home),
       returns: Analysis,
       timeout: "1 hour",
     });
     // Lecture seule : on constate, sans rien annuler du travail local de l'humain.
-    const after = yield* step("home-after", { returns: Schema.String }, io(() => core.homeState()));
+    const after = yield* step("home-after", { returns: Schema.String }, io(() => core.homeState(home)));
     const warnings = [...facts.skipped, ...(after === before ? [] : ["⚠ l'analyste a modifié le Home Repo : vérifier git status"])];
 
     const proposals = analysis.value.proposals.slice(0, MAX_PROPOSALS);
@@ -80,7 +81,7 @@ export default workflow(
           const mine = approved.filter((p) => p.repo === repo);
           const ticket = core.writeRetroTicket(facts, repo, mine);
           const input = JSON.stringify({ repoPath: repo, ticketPath: ticket, allowGuardChanges: core.needsGuardOverride(mine) });
-          const res = await core.exec("t3", ["workflow", "start", "ticket-to-pr", "--key", `retro/${facts.since.slice(0, 10)}/${repo}`, "--input", input], { cwd: core.HOME_REPO, timeoutMs: 60_000 });
+          const res = await core.exec("t3", ["workflow", "start", "ticket-to-pr", "--key", `retro/${facts.since.slice(0, 10)}/${repo}`, "--input", input], { cwd: home, timeoutMs: 60_000 });
           out.push({ repo, ticket, start: res.code === 0 ? core.tail(res.stdout, 200) : `ÉCHEC : ${core.tail(res.stderr, 300)}` });
         }
         return out;

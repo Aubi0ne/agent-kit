@@ -23,8 +23,18 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Racine du Home Repo : HOME_REPO, sinon le parent de ce dossier (chemin réel, liens résolus). */
-export const HOME_REPO: string = process.env.HOME_REPO ?? resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
+/** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
+export const KIT_ROOT: string = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
+
+export const HOME_SCHEMA_VERSION = 1;
+export const HOME_STATUSES = ["actif", "en pause", "archivé"] as const;
+
+/** Racine du Home Repo actif : argument explicite, sinon `AGENT_HOME` (évalué à l'exécution). */
+export const agentHome = (explicit?: string): string => {
+  const value = explicit?.trim() || process.env.AGENT_HOME?.trim();
+  if (!value) throw new Error("AGENT_HOME non défini : fixer AGENT_HOME=<chemin du home> (ex. dans ~/.t3/service.env) ou passer le chemin du home");
+  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(value);
+};
 
 /** État local des runs (preuves, faits de rétro), hors de tout dépôt. */
 export const stateDir = (): string => join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "home-repo");
@@ -64,7 +74,7 @@ export const sh = async (cmd: string, args: ReadonlyArray<string>, opts: ExecOpt
   return r.stdout.trim();
 };
 
-// ── Projets (table « ## Projets » d'INSTANCE.md, propre à chaque instance) ───────
+// ── Projets et validation du Home Repo ─────────────────────────────────────────
 
 export interface Project {
   readonly name: string;
@@ -74,34 +84,149 @@ export interface Project {
   readonly status: string; // actif | en pause | archivé
 }
 
+export interface HomeCheck {
+  readonly ok: boolean;
+  readonly home: string;
+  readonly file: string;
+  readonly schemaVersion: number | null;
+  readonly projects: ReadonlyArray<Project>;
+  readonly errors: ReadonlyArray<string>;
+  readonly warnings: ReadonlyArray<string>;
+}
+
 const toPath = (p: string, home: string): string => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(home, p));
 
+const cells = (line: string): Array<string> =>
+  line
+    .split("|")
+    .slice(1, -1)
+    .map((cell) => cell.trim().replace(/^`(.*)`$/, "$1"));
+
+const projectsSection = (md: string): string | undefined => md.split(/^## /m).find((s) => /^Projets\b/.test(s));
+
+const rowToProject = ([name = "", rawPath = "", remote = "", base = "", status = ""]: ReadonlyArray<string>, dir: string): Project => ({
+  name,
+  path: toPath(rawPath, dir),
+  remote: remote === "—" || remote === "-" ? "" : remote,
+  base: base || "main",
+  status,
+});
+
+/** Fichier portant `## Projets` : nom configuré, sinon `AGENTS.md` (si `## Projets`), sinon `INSTANCE.md`. */
+export const projectsFile = (home?: string, fileName?: string): string => {
+  const dir = agentHome(home);
+  const configured = fileName?.trim() || process.env.AGENT_HOME_PROJECTS_FILE?.trim();
+  if (configured) return isAbsolute(configured) ? configured : join(dir, configured);
+  const agentsMd = join(dir, "AGENTS.md");
+  if (existsSync(agentsMd) && projectsSection(readFileSync(agentsMd, "utf8")) !== undefined) return agentsMd;
+  const instanceMd = join(dir, "INSTANCE.md");
+  if (existsSync(instanceMd)) return instanceMd;
+  return agentsMd;
+};
+
 /** Colonnes : Nom | Chemin (relatif au Home Repo, `~/…` ou absolu) | Remote | Base | Statut. */
-export const readProjects = (home: string = HOME_REPO): ReadonlyArray<Project> => {
-  const md = readFileSync(join(home, "INSTANCE.md"), "utf8");
-  const section = md.split(/^## /m).find((s) => s.startsWith("Projets"));
-  if (section === undefined) throw new Error(`section « ## Projets » absente de ${home}/INSTANCE.md`);
+export const readProjects = (home?: string, fileName?: string): ReadonlyArray<Project> => {
+  const dir = agentHome(home);
+  const file = projectsFile(dir, fileName);
+  if (!existsSync(file)) throw new Error(`fichier projets introuvable : ${file}`);
+  const md = readFileSync(file, "utf8");
+  const section = projectsSection(md);
+  if (section === undefined) throw new Error(`section « ## Projets » absente de ${file}`);
   return section
-    .split("\n")
+    .split(/\r?\n/)
     .filter((line) => line.startsWith("|"))
     .slice(2)
-    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim().replace(/^`(.*)`$/, "$1")))
-    .map(([name = "", path = "", remote = "", base = "", status = ""]) => ({
-      name,
-      path: toPath(path, home),
-      remote: remote === "—" || remote === "-" ? "" : remote,
-      base: base || "main",
-      status,
-    }));
+    .map((line) => rowToProject(cells(line), dir));
+};
+
+/** Contrôle le contrat du Home Repo : existence, schéma, longueur AGENTS.md, import CLAUDE.md, table ## Projets. */
+export const validateHome = (home?: string, fileName?: string): HomeCheck => {
+  const dir = agentHome(home);
+  const errors: Array<string> = [];
+  const warnings: Array<string> = [];
+  if (!existsSync(dir)) {
+    errors.push(`dossier home introuvable : ${dir}`);
+    return { ok: false, home: dir, file: "", schemaVersion: null, projects: [], errors, warnings };
+  }
+  const file = projectsFile(dir, fileName);
+  if (!existsSync(file)) {
+    errors.push(`fichier projets introuvable : ${file}`);
+    return { ok: false, home: dir, file, schemaVersion: null, projects: [], errors, warnings };
+  }
+
+  const content = readFileSync(file, "utf8");
+  const marker = /<!--\s*home-schema:\s*(\d+)\s*-->/.exec(content);
+  const schemaVersion = marker === null ? null : Number(marker[1]);
+  if (schemaVersion !== null && schemaVersion !== HOME_SCHEMA_VERSION) {
+    errors.push(`version de schéma home non supportée (v${schemaVersion}, le kit attend v${HOME_SCHEMA_VERSION}) : aligner kit_ref ou migrer le home`);
+  } else if (schemaVersion === null) {
+    if (basename(file) === "INSTANCE.md") {
+      warnings.push(`format legacy INSTANCE.md sans marqueur <!-- home-schema: ${HOME_SCHEMA_VERSION} --> (migrer vers templates/home/)`);
+    } else {
+      errors.push(`marqueur <!-- home-schema: ${HOME_SCHEMA_VERSION} --> absent de ${file}`);
+    }
+  }
+
+  const agentsPath = join(dir, "AGENTS.md");
+  if (existsSync(agentsPath)) {
+    const agentsMd = file === agentsPath ? content : readFileSync(agentsPath, "utf8");
+    const lines = (agentsMd.match(/\n/g) ?? []).length;
+    if (lines >= 120) errors.push(`AGENTS.md trop long (${lines} lignes, max 119)`);
+  }
+
+  const claudePath = join(dir, "CLAUDE.md");
+  if (existsSync(claudePath)) {
+    const claudeMd = readFileSync(claudePath, "utf8");
+    if (!claudeMd.split(/\r?\n/).includes("@AGENTS.md")) errors.push("CLAUDE.md doit importer @AGENTS.md");
+  }
+
+  const projects: Array<Project> = [];
+  const section = projectsSection(content);
+  if (section === undefined) {
+    errors.push(`section « ## Projets » absente de ${file}`);
+  } else {
+    const tableLines = section.split(/\r?\n/).filter((line) => line.startsWith("|"));
+    if (tableLines.length < 2) {
+      errors.push(`table « ## Projets » incomplète dans ${file}`);
+    } else {
+      const header = cells(tableLines[0] ?? "").map((h) => h.toLowerCase());
+      const expected = ["nom", "chemin", "remote", "base", "statut"];
+      if (expected.some((col, i) => header[i] !== col)) {
+        errors.push(`en-tête de table invalide dans ${file} : attendu « ${expected.join(" | ")} »`);
+      }
+      const sep = cells(tableLines[1] ?? "");
+      if (sep.length < 5 || sep.slice(0, 5).some((c) => !/^:?-+:?$/.test(c))) {
+        errors.push(`séparateur de table markdown invalide dans ${file}`);
+      }
+      const seen = new Set<string>();
+      for (const line of tableLines.slice(2)) {
+        const cols = cells(line);
+        const [name = "", rawPath = "", , , status = ""] = cols;
+        if (!name) errors.push(`ligne sans nom dans ## Projets de ${file}`);
+        else if (seen.has(name)) errors.push(`projet en doublon dans ## Projets : ${name}`);
+        if (name) seen.add(name);
+        if (!rawPath) errors.push(`chemin manquant pour « ${name || "?"} » dans ## Projets`);
+        if (!HOME_STATUSES.includes(status as (typeof HOME_STATUSES)[number])) {
+          errors.push(`statut invalide pour « ${name || "?"} » (${status || "vide"}) : attendu ${HOME_STATUSES.join(" | ")}`);
+        }
+        projects.push(rowToProject(cols, dir));
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
 };
 
 /** Un nom de la table, ou un chemin (absolu ou relatif au Home Repo). */
-export const resolveProject = (nameOrPath: string, home: string = HOME_REPO): Project => {
-  const projects = readProjects(home);
-  const found = projects.find((p) => p.name === nameOrPath || p.path === toPath(nameOrPath, home));
+export const resolveProject = (nameOrPath: string, home?: string, fileName?: string): Project => {
+  const dir = agentHome(home);
+  const projects = readProjects(dir, fileName);
+  const found = projects.find((p) => p.name === nameOrPath || p.path === toPath(nameOrPath, dir));
   if (found !== undefined) return found;
-  if (!nameOrPath.includes("/")) throw new Error(`projet « ${nameOrPath} » absent de la table ## Projets d'INSTANCE.md (${projects.map((p) => p.name).join(", ")})`);
-  const path = toPath(nameOrPath, home);
+  if (!nameOrPath.includes("/")) {
+    throw new Error(`projet « ${nameOrPath} » absent de la table ## Projets de ${projectsFile(dir, fileName)} (${projects.map((p) => p.name).join(", ")})`);
+  }
+  const path = toPath(nameOrPath, dir);
   return { name: basename(path), path, remote: "", base: "main", status: "hors table" };
 };
 
@@ -153,7 +278,7 @@ const loadTicket = async (
 };
 
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
-export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home: string = HOME_REPO): Promise<Resolved> => {
+export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home?: string): Promise<Resolved> => {
   const proj = resolveProject(repoPath, home);
   const repo = proj.path;
   if (!existsSync(join(repo, ".git"))) throw new Error(`${repo} absent ou non git : le cloner (AGENTS.md § Session)`);
@@ -367,7 +492,7 @@ const forgeOrFail = (remote: string): Forge => forgeOf(remote) ?? (() => { throw
 /** `glab api` sur l'hôte du projet ; rend le JSON décodé. */
 const glabApi = async (host: string, endpoint: string, fields: Record<string, string> = {}, method = "GET"): Promise<any> => {
   const args = ["api", endpoint, "--method", method, ...Object.entries(fields).flatMap(([k, v]) => ["-f", `${k}=${v}`])];
-  return JSON.parse(await sh("glab", args, { cwd: HOME_REPO, env: { GITLAB_HOST: host }, timeoutMs: 120_000 }));
+  return JSON.parse(await sh("glab", args, { cwd: KIT_ROOT, env: { GITLAB_HOST: host }, timeoutMs: 120_000 }));
 };
 const project = (path: string) => `projects/${encodeURIComponent(path)}`;
 
@@ -411,7 +536,7 @@ export const mergedPullRequests = async (remote: string, since: string): Promise
     return out;
   }
   const slug = forge.slug;
-  const opts = { cwd: HOME_REPO, timeoutMs: 120_000 };
+  const opts = { cwd: KIT_ROOT, timeoutMs: 120_000 };
   const fields = "number,title,url,mergedAt,reviews,comments";
   const prs: Array<any> = JSON.parse(await sh("gh", ["pr", "list", "--repo", slug, "--state", "merged", "--search", `merged:>=${since.slice(0, 10)}`, "--limit", "50", "--json", fields], opts));
   for (const pr of prs) {
@@ -442,13 +567,14 @@ export interface RetroFacts {
 }
 
 /** Faits de la semaine pour les projets `actif`, écrits sur disque (le brief de l'analyste reste court). */
-export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<RecordedReview>, home: string = HOME_REPO): Promise<RetroFacts> => {
+export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<RecordedReview>, home?: string): Promise<RetroFacts> => {
+  const homeDir = agentHome(home);
   const since = new Date(Date.parse(until) - 7 * 86_400_000).toISOString();
   const dir = join(stateDir(), "retro", until.slice(0, 10));
   const skipped: Array<string> = [];
   const repos: Array<unknown> = [];
   let prs = 0;
-  for (const project of readProjects(home).filter((p) => p.status === "actif")) {
+  for (const project of readProjects(homeDir).filter((p) => p.status === "actif")) {
     try {
       const merged = await mergedPullRequests(project.remote, since);
       prs += merged.length;
@@ -465,8 +591,8 @@ export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<R
 };
 
 /** Empreinte (HEAD + status) du Home Repo, pour constater qu'un agent en lecture seule n'y a rien écrit. */
-export const homeState = (home: string = HOME_REPO): Promise<string> =>
-  sh("bash", ["-c", "git rev-parse HEAD 2>/dev/null; git status --porcelain"], { cwd: home });
+export const homeState = (home?: string): Promise<string> =>
+  sh("bash", ["-c", "git rev-parse HEAD 2>/dev/null; git status --porcelain"], { cwd: agentHome(home) });
 
 export interface Proposal {
   readonly id: string;

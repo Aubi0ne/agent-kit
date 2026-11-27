@@ -25,4 +25,15 @@ check "idempotent" '[ "$(grep -c "^lié" "$work/out")" = "$(grep -c "^lié" "$wo
 ln -s "$repo" "$work/piege"
 check "refuse un dossier cible qui pointe dans le Home Repo" '! SKILL_DIRS="$work/piege" "$repo/scripts/link-skills.sh" >/dev/null 2>&1'
 
+# Source externe (home) : ses skills sont liés en priorité et le kit ne les écrase pas.
+mkdir -p "$work/home-ext/.agents/skills/perso-note" "$work/home-ext/.agents/skills/init-project" "$work/ext-a" "$work/ext-b" "$work/empty-home"
+printf -- '---\nname: perso-note\ndescription: Note perso.\n---\n' > "$work/home-ext/.agents/skills/perso-note/SKILL.md"
+printf -- '---\nname: init-project\ndescription: Surcharge locale.\n---\n' > "$work/home-ext/.agents/skills/init-project/SKILL.md"
+SKILL_DIRS="$work/ext-a $work/ext-b" "$repo/scripts/link-skills.sh" "$work/home-ext" >"$work/ext-out" 2>&1
+SKILL_DIRS="$work/ext-a $work/ext-b" "$repo/scripts/link-skills.sh" >"$work/kit-out" 2>&1
+check "skill d'un home externe lié" '[ "$(readlink "$work/ext-a/perso-note")" = "$work/home-ext/.agents/skills/perso-note" ]'
+check "skill du home non écrasé par le kit" '[ "$(readlink "$work/ext-a/init-project")" = "$work/home-ext/.agents/skills/init-project" ]'
+check "skills du kit liés à côté de ceux du home" '[ "$(readlink "$work/ext-b/grill-me")" = "$repo/.agents/skills/grill-me" ]'
+check "source externe sans dossier skills : succès silencieux" 'SKILL_DIRS="$work/ext-a" "$repo/scripts/link-skills.sh" "$work/empty-home"'
+
 [ "$failures" -eq 0 ] && echo "link-skills: tous les cas passent" || { echo "link-skills: $failures cas en échec" >&2; exit 1; }

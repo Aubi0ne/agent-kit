@@ -1,0 +1,53 @@
+# Home Repo — point d'entrée de l'instance locale (consomme le kit via clone voisin taggé).
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+kit_dir := env("AGENT_KIT_DIR", parent_directory(justfile_directory()) / "agent-kit")
+kit_ref := "v0.1.0"
+service_env := env("T3CODE_SERVICE_ENV", env("T3CODE_HOME", home_directory() / ".t3") / "service.env")
+global_rule_targets := env("GLOBAL_RULE_TARGETS", home_directory() / ".claude/CLAUDE.md " + home_directory() / ".codex/AGENTS.md")
+
+default:
+    @just --list
+
+# Valide ce home contre le contrat du kit.
+check:
+    just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" check-home "{{ justfile_directory() }}"
+
+# Aligne le kit sur `kit_ref`, vérifie le contrat, lie skills, règles globales et workflows T3, fixe AGENT_HOME.
+setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    home="{{ justfile_directory() }}"
+    kit="{{ kit_dir }}"
+    ref="{{ kit_ref }}"
+    svc="{{ service_env }}"
+
+    [ -d "$kit/.git" ] || { echo "kit introuvable dans $kit (cloner agent-kit ou fixer AGENT_KIT_DIR)" >&2; exit 1; }
+    if [ -n "$(git -C "$kit" status --porcelain)" ]; then
+      echo "refus : $kit a des modifications non commitées" >&2
+      exit 1
+    fi
+    if git -C "$kit" remote get-url origin >/dev/null 2>&1; then
+      git -C "$kit" fetch --quiet --tags origin
+    fi
+    git -C "$kit" checkout --quiet "$ref"
+
+    just --justfile "$home/justfile" --working-directory "$home" check
+
+    if [ -d "$home/.agents/skills" ]; then
+      "$kit/scripts/link-skills.sh" "$home"
+    fi
+    "$kit/scripts/link-skills.sh"
+    if [ -f "$home/global/AGENTS.md" ]; then
+      GLOBAL_RULE_TARGETS="{{ global_rule_targets }}" "$kit/scripts/link-global-rules.sh" "$home/global/AGENTS.md"
+    fi
+    just --justfile "$kit/justfile" --working-directory "$kit" sync-workflows
+
+    mkdir -p "$(dirname "$svc")"
+    tmp=$(mktemp)
+    if [ -f "$svc" ]; then
+      grep -v '^AGENT_HOME=' "$svc" > "$tmp" || true
+    fi
+    printf 'AGENT_HOME=%s\n' "$home" >> "$tmp"
+    mv "$tmp" "$svc"
+    echo "ok   AGENT_HOME=$home -> $svc"
