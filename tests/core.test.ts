@@ -620,8 +620,16 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
         code: 0,
         stderr: "",
         stdout: JSON.stringify([
-          { number: 1, title: "un", url: "u1", body: "**Blocked by:** None" },
-          { number: 2, title: "deux", url: "u2", body: "**Blocked by:** #1" },
+          { number: 10, title: "dix", url: "u10", body: "**Blocked by:** None", labels: [] },
+          { number: 1, title: "un", url: "u1", body: "**Blocked by:** None", labels: [] },
+          { number: 2, title: "deux", url: "u2", body: "**Blocked by:** #1", labels: [] },
+          {
+            number: 11,
+            title: "onze",
+            url: "u11",
+            body: "**Blocked by:** None",
+            labels: [{ name: "agent:in-progress" }],
+          },
         ]),
       };
     }
@@ -642,7 +650,10 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
 
   assert.deepEqual(
     (await port.listReady("/repo")).map((ticket) => [ticket.ref, ticket.blockedBy.length]),
-    [["#1", 0]],
+    [
+      ["#1", 0],
+      ["#10", 0],
+    ],
   );
   assert.deepEqual(calls[0], [
     "gh",
@@ -656,7 +667,7 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
       "--state",
       "open",
       "--json",
-      "number,title,url,body",
+      "number,title,url,body,labels",
     ],
   ]);
 
@@ -671,7 +682,20 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
   assert.deepEqual(
     calls.map(([command, args]) => [command, [...args]]),
     [
-      ["gh", ["issue", "edit", "1", "--repo", "o/r", "--add-label", "agent:in-progress"]],
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "1",
+          "--repo",
+          "o/r",
+          "--add-label",
+          "agent:in-progress",
+          "--remove-label",
+          "ready-for-agent",
+        ],
+      ],
       [
         "gh",
         [

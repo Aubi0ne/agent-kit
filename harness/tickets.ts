@@ -198,17 +198,30 @@ export const githubTicketPort = (
           "--state",
           "open",
           "--json",
-          "number,title,url,body",
+          "number,title,url,body,labels",
         ]),
       ) as ReadonlyArray<Record<string, unknown>>;
-      return raw
-        .map((issue) => ({
-          ref: `#${String(issue.number)}`,
-          title: String(issue.title ?? ""),
-          url: String(issue.url ?? ""),
-          blockedBy: blockedByOf(String(issue.body ?? "")),
-        }))
-        .filter((issue) => issue.blockedBy.length === 0);
+      return [...raw]
+        .sort((a, b) => Number(a.number) - Number(b.number))
+        .map((issue) => {
+          const labels = Array.isArray(issue.labels)
+            ? issue.labels.map((label) => String((label as { name?: unknown }).name ?? label))
+            : [];
+          return {
+            ref: `#${String(issue.number)}`,
+            title: String(issue.title ?? ""),
+            url: String(issue.url ?? ""),
+            blockedBy: blockedByOf(String(issue.body ?? "")),
+            labels,
+          };
+        })
+        .filter((issue) => issue.blockedBy.length === 0)
+        .filter(
+          (issue) =>
+            !issue.labels.includes(capabilities.labels.inProgress) &&
+            !issue.labels.includes(capabilities.labels.failed),
+        )
+        .map(({ ref, title, url, blockedBy }) => ({ ref, title, url, blockedBy }));
     },
     async fetch(repo, ref) {
       const issue = await view(repo, ref, "number,title,body,url,state");
@@ -235,6 +248,8 @@ export const githubTicketPort = (
         options.slug,
         "--add-label",
         capabilities.labels.inProgress,
+        "--remove-label",
+        capabilities.label,
       ]);
     },
     async release(repo, ticket, _reason) {
