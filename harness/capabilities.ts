@@ -2,7 +2,7 @@
  * Contrat de capacités d'un dépôt cible (`harness.json`), lu par le harness.
  *
  * Absent, le fichier produit les défauts historiques : ticket fichier, pas de shots, pas de CI,
- * dispatch manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
+ * gate humain avant PR, dispatch manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
  * future ou recette incomplète sont des erreurs actionnables, rendues avant le worktree.
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
@@ -24,6 +24,10 @@ export type ShotsPublish = (typeof SHOTS_PUBLISH)[number];
 
 export const CI_KINDS = ["none", "github-actions", "recipe"] as const;
 export type CiKind = (typeof CI_KINDS)[number];
+
+/** `human` : validation avant toute PR. `auto` : PR ouverte seule, l'humain garde le merge. */
+export const PR_GATES = ["human", "auto"] as const;
+export type PrGate = (typeof PR_GATES)[number];
 
 export interface TicketLabels {
   readonly inProgress: string;
@@ -61,6 +65,10 @@ export type CiCapabilities =
   | { readonly kind: "github-actions" }
   | { readonly kind: "recipe"; readonly status: string; readonly logs?: string };
 
+export interface PrCapabilities {
+  readonly gate: PrGate;
+}
+
 export interface DispatchCapabilities {
   readonly every: string;
   readonly wip: number;
@@ -71,6 +79,7 @@ export interface Capabilities {
   readonly tickets: TicketsCapabilities;
   readonly shots: ShotsCapabilities;
   readonly ci: CiCapabilities;
+  readonly pr: PrCapabilities;
   /** Absent = démarrage manuel uniquement. */
   readonly dispatch?: DispatchCapabilities;
 }
@@ -94,6 +103,7 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
   tickets: { kind: "files", label: "ready-for-agent", blockedBy: "Bloqué par :", labels: DEFAULT_LABELS },
   shots: { kind: "none" },
   ci: { kind: "none" },
+  pr: { gate: "human" },
 };
 
 const TICKET_RECIPE_COMMANDS = ["list", "fetch", "isDone", "claim", "release", "linkPr"] as const;
@@ -225,6 +235,20 @@ const parseCi = (value: unknown, errors: Array<string>): CiCapabilities => {
   return { kind: "recipe", status: status ?? "", ...(logs === undefined ? {} : { logs }) };
 };
 
+const parsePr = (value: unknown, errors: Array<string>): PrCapabilities => {
+  if (value === undefined) return DEFAULT_CAPABILITIES.pr;
+  if (!isRecord(value)) {
+    errors.push('harness.json : "pr" doit être un objet');
+    return DEFAULT_CAPABILITIES.pr;
+  }
+  const gate = value.gate === undefined ? DEFAULT_CAPABILITIES.pr.gate : text(value.gate);
+  if (gate === undefined || !PR_GATES.includes(gate as PrGate)) {
+    errors.push(`harness.json : "pr.gate": "${String(value.gate)}" inconnu ; valeurs : ${PR_GATES.join(", ")}`);
+    return DEFAULT_CAPABILITIES.pr;
+  }
+  return { gate: gate as PrGate };
+};
+
 const parseDispatch = (value: unknown, errors: Array<string>): DispatchCapabilities | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) {
@@ -260,6 +284,7 @@ export const parseCapabilities = (raw: unknown, source = CAPABILITIES_FILE): Cap
     tickets: parseTickets(raw.tickets, errors),
     shots: parseShots(raw.shots, errors),
     ci: parseCi(raw.ci, errors),
+    pr: parsePr(raw.pr, errors),
     ...(raw.dispatch === undefined ? {} : { dispatch: parseDispatch(raw.dispatch, errors) }),
   };
   return errors.length === 0

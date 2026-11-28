@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCapabilities, type TicketsCapabilities } from "./capabilities.ts";
+import { readCapabilities, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -283,6 +283,8 @@ export interface Resolved {
   readonly ticketUrl?: string;
   readonly ticket: string;
   readonly ticketTitle: string;
+  /** `pr.gate` du contrat ; absent dans les runs journalisés avant son ajout = `human`. */
+  readonly prGate?: PrGate;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -364,7 +366,24 @@ export const resolveTicket = async (repoPath: string, ticketPath: string, baseBr
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
-  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, ...loaded };
+  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, ...loaded };
+};
+
+export interface PrGateFacts {
+  readonly openBlockers: number;
+  readonly allowGuardChanges: boolean;
+  /** La première preuve /verify a échoué et l'auteur a dû corriger. */
+  readonly verifyRetried: boolean;
+}
+
+/** Raisons de demander à un humain avant la PR ; vide = la PR s'ouvre seule (`pr.gate: auto`). */
+export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): ReadonlyArray<string> => {
+  if ((gate ?? "human") === "human") return ["pr.gate : human (validation avant toute PR)"];
+  const reasons: Array<string> = [];
+  if (facts.openBlockers > 0) reasons.push(`${facts.openBlockers} blocker(s) de review encore ouvert(s)`);
+  if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
+  if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
+  return reasons;
 };
 
 export const ticketRelative = (r: Resolved): string => {

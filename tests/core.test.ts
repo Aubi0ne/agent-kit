@@ -262,6 +262,11 @@ test("harness.json : files lit le ticket local par le port", async () => {
   assert.equal(r.ticketTitle, "feat(hello): saluer");
   assert.equal(core.ticketRelative(r), "docs/tickets/0001-hello.md");
   assert.equal(r.ticketUrl, undefined);
+  assert.equal(r.prGate, "human");
+
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" }, pr: { gate: "auto" } }));
+  const auto = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  assert.equal(auto.prGate, "auto");
 });
 
 test("harness.json : github utilise le port, expose l'URL et Closes #N", async () => {
@@ -484,6 +489,27 @@ test("capacités : fichier absent → défauts, partiel → fusion, kind ou vers
   const unknown = capabilities.readCapabilities(dir);
   assert.equal(unknown.ok, false);
   assert.match(unknown.errors.join(" "), /tickets\.kind.*jira.*files, github, recipe/);
+
+  assert.deepEqual(partial.capabilities?.pr, { gate: "human" });
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.pr, { gate: "auto" });
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "yolo" } }));
+  const badGate = capabilities.readCapabilities(dir);
+  assert.equal(badGate.ok, false);
+  assert.match(badGate.errors.join(" "), /pr\.gate.*yolo.*human, auto/);
+});
+
+test("gate PR : human demande toujours ; auto ouvre seul sauf blocker ouvert, levée du guard ou /verify corrigé", () => {
+  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false };
+  assert.equal(core.prGateReasons("human", clean).length, 1);
+  assert.match(core.prGateReasons("human", clean)[0] ?? "", /pr\.gate/);
+  assert.deepEqual(core.prGateReasons("auto", clean), []);
+  assert.match(core.prGateReasons("auto", { ...clean, openBlockers: 2 }).join(" "), /2 blocker/);
+  assert.match(core.prGateReasons("auto", { ...clean, allowGuardChanges: true }).join(" "), /guard/);
+  assert.match(core.prGateReasons("auto", { ...clean, verifyRetried: true }).join(" "), /verify/);
+  assert.equal(core.prGateReasons("auto", { openBlockers: 1, allowGuardChanges: true, verifyRetried: true }).length, 3);
 });
 
 test("capacités : recettes complètes, labels fusionnés et dispatch validé", () => {

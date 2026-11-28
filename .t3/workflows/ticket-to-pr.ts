@@ -1,6 +1,7 @@
 /**
  * ticket-to-pr — adapter T3 Code. Un ticket clair → une PR ; l'humain n'intervient qu'au gate final
- * ou sur escalade. Séquence et verdicts : harness/core.ts (indépendant du moteur). Ce fichier n'ajoute
+ * (`pr.gate: human` de harness.json, défaut) ou sur escalade ; en `auto`, la PR s'ouvre seule sauf
+ * raison de demander (core.prGateReasons) et l'humain garde le merge. Séquence et verdicts : harness/core.ts (indépendant du moteur). Ce fichier n'ajoute
  * que la durabilité T3 : étapes journalisées, threads d'agents, questions, store.
  *
  * Lancer : t3 workflow start ticket-to-pr --key <projet>/<ticket> \
@@ -11,6 +12,7 @@
  * T3 v0.1.13 borne les runs simultanés (`concurrency: 2`, file FIFO) ; la clé de run
  * (`<projet>/<ticket>`) reste la déduplication. Un run qui attend un humain garde sa place :
  * le plafond compte donc aussi les gates ouverts (passer à `within` pour relâcher avant `ask`).
+ * Le WIP du dispatch, lui, libère la place d'un run au gate et compte les PR agent ouvertes.
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
@@ -79,10 +81,12 @@ export default workflow(
         const v = yield* agent(`verify/${label}`, { ...where, title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha)));
       });
+    let verifyRetried = false; // une preuve corrigée suffit à redemander l'humain en pr.gate auto
     const proven = (label: string) =>
       Effect.gen(function* () {
         let v = yield* proveOnce(`${label}/1`, head);
         if (v.passed) return v;
+        verifyRetried = true;
         yield* agent(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
         head = yield* green(`verify-fix/${label}`);
         v = yield* proveOnce(`${label}/2`, head);
@@ -152,22 +156,26 @@ export default workflow(
       ),
     );
 
-    // 5. Gate humain avant tout effet externe.
-    const decision = yield* ask("open-pr", {
-      kind: "gate",
-      title: `Ouvrir la PR « ${impl.value.prTitle} » sur ${r.name} ?`,
-      data: {
-        ticket: { file: core.ticketRelative(r), title: r.ticketTitle, excerpt: r.ticket.slice(0, 1_500) },
-        summary: impl.value.summary,
-        branch: wt.branch,
-        head,
-        verify: proof,
-        review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
-        allowGuardChanges: allow,
-      },
-      choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
-    });
-    if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
+    // 5. Gate avant tout effet externe : humain si pr.gate le veut (human, ou auto avec une raison), sinon PR directe.
+    const reasons = core.prGateReasons(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried });
+    if (reasons.length > 0) {
+      const decision = yield* ask("open-pr", {
+        kind: "gate",
+        title: `Ouvrir la PR « ${impl.value.prTitle} » sur ${r.name} ?`,
+        data: {
+          reasons,
+          ticket: { file: core.ticketRelative(r), title: r.ticketTitle, excerpt: r.ticket.slice(0, 1_500) },
+          summary: impl.value.summary,
+          branch: wt.branch,
+          head,
+          verify: proof,
+          review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
+          allowGuardChanges: allow,
+        },
+        choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
+      });
+      if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
+    }
 
     const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
     const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
