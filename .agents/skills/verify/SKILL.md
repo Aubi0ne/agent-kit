@@ -20,13 +20,16 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
    Sorties dans `$VERIFY_ARTIFACTS_DIR/scratch-guard.log`.
 3. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
    réel (T3 Code : `just sync-workflows` puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
-   sans « workflow definitions file was not loaded »). Moteur absent : le dire dans `proofSummary`.
+   sans « workflow definitions file was not loaded »). Si `harness/core.ts` ou un module importé par un
+   workflow a changé, **redémarrer le serveur avant** (`systemctl --user restart t3code`) : le rechargement
+   à chaud ne rafraîchit pas les imports du cœur ; un run qui échoue sur « `<fonction> is not a function` »
+   le révèle. Moteur absent : le dire dans `proofSummary`.
 4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
 
 ## Échec si
-Une commande ne donne pas le code attendu, `engine-load.log` signale un fichier non chargé, ou un
-artefact listé manque.
+Une commande ne donne pas le code attendu, `engine-load.log` signale un fichier non chargé, un run
+échoue sur « `<fonction> is not a function` », ou un artefact listé manque.
 
 ## Rendre
 `{ passed, proofSummary, artifacts }` : `proofSummary` cite les codes de sortie observés ; `artifacts` =
