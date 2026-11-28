@@ -32,20 +32,29 @@ conventional_commits = true
 filter_unconventional = true
 # Conventional Commits → sections Keep a Changelog (Added, Changed, Deprecated, Removed, Fixed, Security).
 # refactor/docs/test/ci/build/style/chore : pas de changement visible, absents du changelog (sauf breaking).
+# Footer « BREAKING CHANGE: » → « ! » dans l'en-tête, pour que les règles ci-dessous le voient.
+commit_preprocessors = [
+    { pattern = "^([a-z]+(?:\\([^)]*\\))?):((?s:.*)\\n\\s*BREAKING[ -]CHANGE: )", replace = "${1}!:${2}" },
+]
 commit_parsers = [
     { message = "^chore\\(release\\)", skip = true },
+    # Breaking sur un type exclu : visible dans sa section Keep a Changelog (le footer est ramené à « ! » plus haut).
+    { message = "^(refactor|docs|test|ci|build|style|chore)(\\(.*\\))?!: (deprecate|déprécie)", group = "<!-- 2 -->⚠️ Deprecated" },
+    { message = "^(refactor|docs|test|ci|build|style|chore)(\\(.*\\))?!: (remove|drop|delete|supprime|retire)", group = "<!-- 3 -->🔥 Removed" },
+    { message = "^(refactor|docs|test|ci|build|style|chore)(\\(.*\\))?!:", group = "<!-- 1 -->♻️ Changed" },
     # Types sans changement visible exclus AVANT les règles par mot-clé (sinon « chore: drop … » → Removed).
     { message = "^(refactor|docs|test|ci|build|style|chore)", skip = true },
-    { field = "scope", pattern = "^security$", group = "<!-- 5 -->Security" },
-    { message = "^[a-z]+(\\(.*\\))?!?: (deprecate|déprécie)", group = "<!-- 2 -->Deprecated" },
-    { message = "^[a-z]+(\\(.*\\))?!?: (remove|drop|delete|supprime|retire)", group = "<!-- 3 -->Removed" },
-    { message = "^feat", group = "<!-- 0 -->Added" },
-    { message = "^fix", group = "<!-- 4 -->Fixed" },
-    { message = "^(perf|revert)", group = "<!-- 1 -->Changed" },
-    { message = "^[Rr]evert", group = "<!-- 1 -->Changed" },
+    { field = "scope", pattern = "^security$", group = "<!-- 5 -->🔒 Security" },
+    { message = "^[a-z]+(\\(.*\\))?!?: (deprecate|déprécie)", group = "<!-- 2 -->⚠️ Deprecated" },
+    { message = "^[a-z]+(\\(.*\\))?!?: (remove|drop|delete|supprime|retire)", group = "<!-- 3 -->🔥 Removed" },
+    { message = "^feat", group = "<!-- 0 -->✨ Added" },
+    { message = "^fix", group = "<!-- 4 -->🐛 Fixed" },
+    { message = "^(perf|revert)", group = "<!-- 1 -->♻️ Changed" },
+    { message = "^[Rr]evert", group = "<!-- 1 -->♻️ Changed" },
 ]
-# Un commit breaking n'est jamais exclu par les règles ci-dessus.
+# Un commit breaking n'est jamais exclu : règles « ! » avant l'exclusion, et filet git-cliff ci-dessous.
 filter_commits = false
+protect_breaking_commits = true
 tag_pattern = "v[0-9]+\\.[0-9]+\\.[0-9]+"
 topo_order = false
 sort_commits = "oldest"
