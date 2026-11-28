@@ -252,6 +252,106 @@ esac\n`);
   }
 });
 
+test("harness.json : files lit le ticket local par le port", async () => {
+  const { home, repo } = fixture("contract-files");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+
+  assert.equal(r.ticketTitle, "feat(hello): saluer");
+  assert.equal(core.ticketRelative(r), "docs/tickets/0001-hello.md");
+  assert.equal(r.ticketUrl, undefined);
+});
+
+test("harness.json : github utilise le port, expose l'URL et Closes #N", async () => {
+  const { home, repo } = fixture("contract-github");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  const bin = join(root, "contract-github", "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+if [ "$1 $2" = "issue view" ]; then
+  echo '{"number":6,"title":"feat(auth): connexion","body":"- [ ] AC-1 : login","url":"https://github.com/o/app/issues/6","state":"OPEN"}'
+else exit 1; fi
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const gh = await core.resolveTicket("app", "#6", undefined, home);
+
+    assert.equal(gh.ticketTitle, "feat(auth): connexion");
+    assert.equal(gh.ticketUrl, "https://github.com/o/app/issues/6");
+    assert.equal(core.ticketRelative(gh), "#6");
+    const body = core.prBody({
+      summary: "ok",
+      ticket: core.ticketRelative(gh),
+      ticketUrl: gh.ticketUrl,
+      proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+      rounds: 1,
+      ledger: [],
+      allowGuardChanges: false,
+      runRef: "test",
+    });
+    assert.match(body, /Ticket : https:\/\/github\.com\/o\/app\/issues\/6/);
+    assert.match(body, /Closes #6/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("harness.json : recipe résout un ticket externe par ses commandes", async () => {
+  const { home, repo } = fixture("contract-recipe");
+  writeFileSync(
+    join(repo, "ticket.sh"),
+    `#!/bin/sh
+set -eu
+case "$1" in
+  fetch) printf '%s\\n' '{"title":"Jira PROJ-42","body":"AC-1 : fait","url":"https://jira.example/PROJ-42"}' > "$3" ;;
+  *) exit 2 ;;
+esac
+`,
+  );
+  chmodSync(join(repo, "ticket.sh"), 0o755);
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: {
+        kind: "recipe",
+        list: "sh ticket.sh list {out}",
+        fetch: "sh ticket.sh fetch {ref} {out}",
+        isDone: "sh ticket.sh isDone {ref} {out}",
+        claim: "sh ticket.sh claim {ref}",
+        release: "sh ticket.sh release {ref} {reasonFile}",
+        linkPr: "sh ticket.sh linkPr {ref} {url}",
+      },
+    }),
+  );
+
+  const r = await core.resolveTicket("app", "PROJ-42", undefined, home);
+
+  assert.equal(r.ticketTitle, "Jira PROJ-42");
+  assert.equal(r.ticketUrl, "https://jira.example/PROJ-42");
+  assert.equal(core.ticketRelative(r), "PROJ-42");
+});
+
+test("harness.json invalide : resolveTicket refuse avec l'erreur du contrat", async () => {
+  const { home, repo } = fixture("contract-invalid");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 2 }));
+
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /version 2 inconnue/,
+  );
+});
+
 test("agentHome : AGENT_HOME obligatoire, explicite prioritaire", () => {
   const prev = process.env.AGENT_HOME;
   try {
