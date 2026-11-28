@@ -937,7 +937,10 @@ if [ "$1 $2" = "pr list" ]; then echo '[{"headRefName":"agent/x"},{"headRefName"
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> ${log}
 case "$1 $2 $3" in
-  "workflow list --json") echo '[{"tags":["app"],"status":"running"},{"tags":["app"],"status":"waiting"},{"tags":["app"],"status":"completed"},{"tags":["other"],"status":"running"}]' ;;
+  "workflow list --json") echo '[{"runId":"a","tags":["app"],"status":"running"},{"runId":"agent","tags":["app"],"status":"waiting"},{"runId":"gate","tags":["app"],"status":"waiting"},{"runId":"queued","tags":["app"],"status":"waiting"},{"runId":"p","tags":["app"],"status":"paused"},{"tags":["app"],"status":"completed"},{"tags":["app"],"status":"failed"},{"tags":["app"],"status":"cancelled"},{"tags":["other"],"status":"running"}]' ;;
+  "workflow show agent") echo '{"steps":[{"kind":"step","status":"completed"},{"kind":"agent","status":"running"}]}' ;;
+  "workflow show gate") echo '{"steps":[{"kind":"agent","status":"completed"},{"kind":"ask","status":"running"}]}' ;;
+  "workflow show queued") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
   "workflow start ticket-to-pr") echo "started" ;;
   *) exit 1 ;;
 esac
@@ -949,7 +952,8 @@ esac
   process.env.PATH = `${bin}:${oldPath}`;
   try {
     assert.equal(await core.openAgentPrs(repo, "https://github.com/o/app.git"), 1);
-    assert.equal(await core.activeDispatchRuns("app"), 1);
+    // Actif : running, paused, et waiting sur un agent ou en file. Un run au gate humain (ask) libère sa place.
+    assert.equal(await core.activeDispatchRuns("app"), 4);
     assert.equal(await core.startTicketRun("app", "#6", home), "started");
     assert.match(
       readFileSync(log, "utf8"),

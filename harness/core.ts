@@ -653,15 +653,31 @@ export const openAgentPrs = async (repo: string, remote: string): Promise<number
   return 0;
 };
 
-/** Runs T3 actifs (`running` ou `paused`) du projet ; `waiting` ne compte pas (place libérée avant ask). */
+/** Un run `waiting` arrêté sur une question humaine (gate, blocage) : son étape en cours est un `ask`. */
+const waitsOnHuman = async (runId: string): Promise<boolean> => {
+  const shown = JSON.parse(
+    await sh("t3", ["workflow", "show", runId, "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
+  ) as { steps?: ReadonlyArray<Record<string, unknown>> };
+  return (shown.steps ?? []).some((step) => step.kind === "ask" && step.status === "running");
+};
+
+/**
+ * Runs T3 du projet qui occupent une place de WIP : `running`, `paused`, et `waiting` sur un agent
+ * ou en file (T3 dit `waiting` dans les deux cas). Un run arrêté sur un `ask` libère sa place.
+ */
 export const activeDispatchRuns = async (project: string): Promise<number> => {
   const raw: Array<Record<string, unknown>> = JSON.parse(
     await sh("t3", ["workflow", "list", "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
   );
-  return raw.filter((run) => {
+  let active = 0;
+  for (const run of raw) {
     const tags = Array.isArray(run.tags) ? run.tags : [];
-    return tags.includes(project) && ["running", "paused"].includes(String(run.status));
-  }).length;
+    if (!tags.includes(project)) continue;
+    const status = String(run.status);
+    if (status === "running" || status === "paused") active++;
+    else if (status === "waiting" && !(await waitsOnHuman(String(run.runId)))) active++;
+  }
+  return active;
 };
 
 /** Démarre un run ticket-to-pr (clé idempotente `<projet>/<ref>`). */
