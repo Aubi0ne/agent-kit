@@ -9,6 +9,7 @@ import * as core from "../harness/core.ts";
 import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
 import * as tickets from "../harness/tickets.ts";
+import * as dispatch from "../harness/dispatch.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -780,4 +781,80 @@ test("tickets : chaque kind du contrat a un adaptateur (canary)", () => {
   for (const kind of capabilities.TICKET_KINDS) {
     assert.equal(ports[kind]?.().kind, kind, `adaptateur manquant pour ${kind}`);
   }
+});
+
+test("dispatch : absent = manuel, rien ne démarre", () => {
+  const plan = dispatch.planDispatch(
+    undefined,
+    [{ ref: "a", title: "a", blockedBy: [] }],
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+
+  assert.deepEqual(plan.actions, []);
+  assert.equal(plan.available, 0);
+  assert.deepEqual(plan.skipped.map((skip) => skip.reason), [
+    "dispatch manuel (harness.json sans dispatch)",
+  ]);
+});
+
+test("dispatch : WIP = runs actifs + PR agent, blockers et déjà en cours écartés", () => {
+  const ticket = (ref: string, blockedBy: ReadonlyArray<string> = []) => ({
+    ref,
+    title: ref,
+    blockedBy,
+  });
+  const plan = dispatch.planDispatch(
+    { every: "2 minutes", wip: 2 },
+    [ticket("a"), ticket("b"), ticket("c", ["#1"]), ticket("d")],
+    { activeRuns: 1, openAgentPrs: 0, running: ["d"] },
+  );
+
+  assert.equal(plan.available, 1);
+  assert.deepEqual(
+    plan.actions.map((action) => [action.type, action.ticket.ref]),
+    [
+      ["claim", "a"],
+      ["start", "a"],
+    ],
+  );
+  assert.deepEqual(plan.skipped.map((skip) => skip.ref), ["b", "c", "d"]);
+  assert.match(plan.skipped[0]?.reason ?? "", /WIP atteint/);
+  assert.match(plan.skipped[1]?.reason ?? "", /bloqué par #1/);
+  assert.match(plan.skipped[2]?.reason ?? "", /déjà en cours/);
+});
+
+test("dispatch : runs actifs + PR agent au plafond = aucun départ", () => {
+  const plan = dispatch.planDispatch(
+    { every: "2 minutes", wip: 1 },
+    [{ ref: "a", title: "a", blockedBy: [] }],
+    { activeRuns: 1, openAgentPrs: 1, running: [] },
+  );
+
+  assert.equal(plan.available, 0);
+  assert.deepEqual(plan.actions, []);
+  assert.match(plan.skipped[0]?.reason ?? "", /WIP atteint \(1 : 1 run\(s\) \+ 1 PR agent\)/);
+});
+
+test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket", async () => {
+  const calls: Array<string> = [];
+  const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
+  const plan = dispatch.planDispatch(
+    { every: "2 minutes", wip: 2 },
+    [ticket("a"), ticket("b")],
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+
+  const result = await dispatch.executeDispatch(plan, {
+    claim: async (t) => {
+      calls.push(`claim:${t.ref}`);
+      if (t.ref === "b") throw new Error("claim cassé");
+    },
+    start: async (t) => {
+      calls.push(`start:${t.ref}`);
+    },
+  });
+
+  assert.deepEqual(calls, ["claim:a", "start:a", "claim:b"]);
+  assert.deepEqual(result.started, ["a"]);
+  assert.deepEqual(result.failed, [{ ref: "b", step: "claim", error: "claim cassé" }]);
 });
