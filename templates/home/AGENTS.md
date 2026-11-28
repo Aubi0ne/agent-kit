@@ -20,3 +20,10 @@ Pointeurs texte (pas de submodules), une ligne par dépôt. Chemin relatif à ce
 
 | Nom | Chemin | Remote | Base | Statut |
 | :--- | :--- | :--- | :--- | :--- |
+
+## Dispatch
+Projets démarrés automatiquement par le harness, selon leur `harness.json` (cadence et WIP).
+Absent ou vide = démarrage manuel.
+
+| Nom |
+| :--- |

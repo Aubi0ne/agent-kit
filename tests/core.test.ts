@@ -858,3 +858,80 @@ test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket
   assert.deepEqual(result.started, ["a"]);
   assert.deepEqual(result.failed, [{ ref: "b", step: "claim", error: "claim cassé" }]);
 });
+
+test("dispatch : cadence humaine et échéance", () => {
+  assert.equal(dispatch.durationMs("1 hour"), 3_600_000);
+  assert.equal(dispatch.durationMs("2 minutes"), 120_000);
+  assert.equal(dispatch.durationMs("2 fortnights"), undefined);
+
+  assert.equal(dispatch.dispatchDue(undefined, "2 minutes", "2026-11-28T12:00:00Z"), true);
+  assert.equal(
+    dispatch.dispatchDue("2026-11-28T11:59:00Z", "2 minutes", "2026-11-28T12:00:00Z"),
+    false,
+  );
+  assert.equal(
+    dispatch.dispatchDue("2026-11-28T11:57:00Z", "2 minutes", "2026-11-28T12:00:00Z"),
+    true,
+  );
+  assert.equal(
+    dispatch.dispatchDue("2026-11-28T11:00:00Z", "n'importe quoi", "2026-11-28T12:00:00Z"),
+    false,
+  );
+});
+
+test("dispatch : la section ## Dispatch du home liste les projets", () => {
+  const { home } = fixture("dispatch-projects");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n| self |\n`,
+  );
+
+  assert.deepEqual(core.readDispatchProjects(home), ["app", "self"]);
+  assert.deepEqual(core.readDispatchProjects(join(root, "dispatch-projects", "absent")), []);
+});
+
+test("dispatch : l'état local retient la dernière passe", () => {
+  assert.equal(core.lastDispatch("state-test"), undefined);
+  core.recordDispatch("state-test", "2026-11-28T12:00:00Z");
+  assert.equal(core.lastDispatch("state-test"), "2026-11-28T12:00:00Z");
+});
+
+test("dispatch : comptage des PR agent et runs T3, démarrage idempotent", async () => {
+  const { home, repo } = fixture("dispatch-cli");
+  const bin = join(root, "dispatch-cli", "bin");
+  const log = join(root, "dispatch-cli", "calls.log");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+if [ "$1 $2" = "pr list" ]; then echo '[{"headRefName":"agent/x"},{"headRefName":"feat/y"}]'; else exit 1; fi
+`,
+  );
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json") echo '[{"tags":["app"],"status":"running"},{"tags":["app"],"status":"waiting"},{"tags":["app"],"status":"completed"},{"tags":["other"],"status":"running"}]' ;;
+  "workflow start ticket-to-pr") echo "started" ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.equal(await core.openAgentPrs(repo, "https://github.com/o/app.git"), 1);
+    assert.equal(await core.activeDispatchRuns("app"), 1);
+    assert.equal(await core.startTicketRun("app", "#6", home), "started");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow start ticket-to-pr --key app\/#6 --input \{"repoPath":"app","ticketPath":"#6"\}/,
+    );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});

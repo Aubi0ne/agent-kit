@@ -134,3 +134,26 @@ export const executeDispatch = async (
   }
   return { started, failed, skipped: plan.skipped };
 };
+
+const DURATION = /^(\d+)\s*(second|minute|hour|day)s?$/i;
+
+/** Durée humaine (`30 seconds`, `2 minutes`, `1 hour`, `1 day`) en millisecondes, ou `undefined`. */
+export const durationMs = (value: string): number | undefined => {
+  const match = DURATION.exec(value.trim());
+  if (match === null) return undefined;
+  const amount = Number(match[1]);
+  const unit = (match[2] ?? "").toLowerCase();
+  const factor =
+    unit === "second" ? 1_000 : unit === "minute" ? 60_000 : unit === "hour" ? 3_600_000 : 86_400_000;
+  return Number.isFinite(amount) ? amount * factor : undefined;
+};
+
+/** `true` si la cadence est due depuis `last` ; une cadence invalide ne déclenche rien. */
+export const dispatchDue = (last: string | undefined, every: string, now: string): boolean => {
+  if (last === undefined) return true;
+  const interval = durationMs(every);
+  if (interval === undefined) return false;
+  const lastMs = Date.parse(last);
+  const nowMs = Date.parse(now);
+  return Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs - lastMs >= interval;
+};
