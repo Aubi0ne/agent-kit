@@ -1,0 +1,136 @@
+/**
+ * Dispatcher pur : choisit les tickets prêts à démarrer et impose l'ordre `claim` puis `start`.
+ *
+ * Le WIP vient du dépôt (`harness.json`), diminué des runs actifs et des PR `agent` ouvertes.
+ * Un run qui attend un humain ne compte pas : l'adapter le retire des runs actifs avant d'appeler.
+ * `dispatch` absent = démarrage manuel uniquement.
+ *
+ * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
+ */
+import type { DispatchCapabilities } from "./capabilities.ts";
+import type { TicketRef } from "./tickets.ts";
+
+export interface DispatchState {
+  /** Runs actifs, hors runs en attente d'un humain (la place est libérée avant `ask`). */
+  readonly activeRuns: number;
+  /** PR ouvertes dont la branche commence par `agent/`. */
+  readonly openAgentPrs: number;
+  /** Réfs déjà réservées ou en cours : jamais relancées. */
+  readonly running: ReadonlyArray<string>;
+}
+
+export interface DispatchSkip {
+  readonly ref: string;
+  readonly reason: string;
+}
+
+export type DispatchAction =
+  | { readonly type: "claim"; readonly ticket: TicketRef }
+  | { readonly type: "start"; readonly ticket: TicketRef };
+
+export interface DispatchPlan {
+  readonly actions: ReadonlyArray<DispatchAction>;
+  readonly skipped: ReadonlyArray<DispatchSkip>;
+  /** Places libres après déduction des runs actifs et des PR `agent`. */
+  readonly available: number;
+}
+
+/** Plan déterministe : candidats dans l'ordre reçu, `claim` puis `start` par ticket retenu. */
+export const planDispatch = (
+  dispatch: DispatchCapabilities | undefined,
+  candidates: ReadonlyArray<TicketRef>,
+  state: DispatchState,
+): DispatchPlan => {
+  if (dispatch === undefined) {
+    return {
+      actions: [],
+      skipped: candidates.map((ticket) => ({
+        ref: ticket.ref,
+        reason: "dispatch manuel (harness.json sans dispatch)",
+      })),
+      available: 0,
+    };
+  }
+  const available = Math.max(0, dispatch.wip - state.activeRuns - state.openAgentPrs);
+  const actions: Array<DispatchAction> = [];
+  const skipped: Array<DispatchSkip> = [];
+  let used = 0;
+  for (const ticket of candidates) {
+    if (state.running.includes(ticket.ref)) {
+      skipped.push({ ref: ticket.ref, reason: "déjà en cours" });
+      continue;
+    }
+    if (ticket.blockedBy.length > 0) {
+      skipped.push({ ref: ticket.ref, reason: `bloqué par ${ticket.blockedBy.join(", ")}` });
+      continue;
+    }
+    if (used >= available) {
+      skipped.push({
+        ref: ticket.ref,
+        reason: `WIP atteint (${dispatch.wip} : ${state.activeRuns} run(s) + ${state.openAgentPrs} PR agent)`,
+      });
+      continue;
+    }
+    actions.push({ type: "claim", ticket }, { type: "start", ticket });
+    used++;
+  }
+  return { actions, skipped, available };
+};
+
+export interface DispatchHandlers {
+  readonly claim: (ticket: TicketRef) => Promise<void>;
+  readonly start: (ticket: TicketRef) => Promise<void>;
+}
+
+export interface DispatchFailure {
+  readonly ref: string;
+  readonly step: "claim" | "start";
+  readonly error: string;
+}
+
+export interface DispatchExecution {
+  readonly started: ReadonlyArray<string>;
+  readonly failed: ReadonlyArray<DispatchFailure>;
+  readonly skipped: ReadonlyArray<DispatchSkip>;
+}
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Exécute un plan : `claim` puis `start` par ticket. Un `claim` en échec ne lance pas le ticket ;
+ * l'échec est rendu à l'adapter, qui décide de le signaler ou de libérer la réservation.
+ */
+export const executeDispatch = async (
+  plan: DispatchPlan,
+  handlers: DispatchHandlers,
+): Promise<DispatchExecution> => {
+  if (plan.actions.length % 2 !== 0) {
+    throw new Error("plan de dispatch invalide : actions non appariées");
+  }
+  const started: Array<string> = [];
+  const failed: Array<DispatchFailure> = [];
+  for (let index = 0; index < plan.actions.length; index += 2) {
+    const claim = plan.actions[index];
+    const start = plan.actions[index + 1];
+    if (
+      claim?.type !== "claim" ||
+      start?.type !== "start" ||
+      claim.ticket.ref !== start.ticket.ref
+    ) {
+      throw new Error("plan de dispatch invalide : claim puis start attendus");
+    }
+    try {
+      await handlers.claim(claim.ticket);
+    } catch (error) {
+      failed.push({ ref: claim.ticket.ref, step: "claim", error: message(error) });
+      continue;
+    }
+    try {
+      await handlers.start(start.ticket);
+      started.push(start.ticket.ref);
+    } catch (error) {
+      failed.push({ ref: start.ticket.ref, step: "start", error: message(error) });
+    }
+  }
+  return { started, failed, skipped: plan.skipped };
+};
