@@ -22,6 +22,7 @@ case $stack in
   python) uv lock --quiet && uv sync --frozen --quiet ;;
   ts | ts-web) pnpm install --silent >/dev/null 2>&1 ;;
 esac
+[ ! -d e2e ] || node_modules/.bin/playwright install chromium >/dev/null
 just setup >/dev/null
 if uvx --quiet --from actionlint-py actionlint >"$work/out" 2>&1; then ok "workflows CI valides (actionlint : ci, promote, release)"; else ko "actionlint"; fi
 
