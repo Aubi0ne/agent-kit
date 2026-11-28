@@ -5,7 +5,8 @@ import { HttpApiClient } from "effect/http-api";
 import { GreetingApi, NameTooLong, Salutation } from "./api.ts";
 
 // Toute l'I/O du navigateur passe par ce service, dérivé du contrat : aucune URL ni JSON écrits à la
-// main. Les tests fournissent une autre implémentation (Layer), sans réseau.
+// main. Pour tester sans réseau : fournir un autre Layer de GreetingClient à GetGreeting.layer, ou un
+// HttpClient factice au composant (qui fige layerHttp) ; la Scene, elle, pilote l'état de la Query.
 export class GreetingClient extends Context.Service<
   GreetingClient,
   { greet(name: string): Effect.Effect<Salutation, NameTooLong> }

@@ -50,12 +50,15 @@ integration:
     @{{ x }}vitest run --project integration --passWithNoTests
 
 # Serveur Effect (rechargé à chaque modification) et page Vite qui relaie /api vers lui.
+# Un seul port d'API (API_PORT, défaut 3001) pour le serveur et le relais ; Ctrl-C arrête les deux.
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
-    node --watch {{ src }}/server/main.ts &
-    trap 'kill $!' EXIT
-    {{ x }}vite
+    port=${API_PORT:-3001}
+    PORT=$port node --watch {{ src }}/server/main.ts & server=$!
+    API_PORT=$port {{ x }}vite & page=$!
+    trap 'kill "$server" "$page" 2>/dev/null || true; wait 2>/dev/null || true' EXIT INT TERM
+    wait -n
 
 # [TODO: CUSTOMIZE] scénario réel de .agents/skills/verify/SKILL.md ; celui-ci démarre le vrai serveur,
 # interroge l'API par HTTP (succès et erreur typée), puis construit la page.
@@ -65,14 +68,20 @@ verify:
     dir=$(realpath -m "${VERIFY_ARTIFACTS_DIR:-/tmp/verify}")
     mkdir -p "$dir"
     port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
-    PORT=$port node {{ src }}/server/main.ts >"$dir/server.log" 2>&1 &
-    trap 'kill $!' EXIT
-    for _ in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$port/api/greeting?name=x" && break; sleep 0.1; done
+    PORT=$port node {{ src }}/server/main.ts >"$dir/server.log" 2>&1 & server=$!
+    trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+    ready=0
+    for _ in $(seq 100); do
+      kill -0 "$server" 2>/dev/null || break
+      if curl -sf -o /dev/null "http://127.0.0.1:$port/api/greeting?name=x"; then ready=1; break; fi
+      sleep 0.1
+    done
+    [ "$ready" = 1 ] || { echo "serveur injoignable sur le port $port :" >&2; cat "$dir/server.log" >&2; exit 1; }
     {
-      curl -sS "http://127.0.0.1:$port/api/greeting?name=Ada"; echo
+      curl -sS -w ' %{http_code}' "http://127.0.0.1:$port/api/greeting?name=Ada"; echo
       curl -sS -w ' %{http_code}' "http://127.0.0.1:$port/api/greeting?name=$(printf 'x%.0s' $(seq 41))"; echo
     } | tee "$dir/scenario.log"
-    grep -q '"message":"Bonjour, Ada !"' "$dir/scenario.log"
+    grep -q '"message":"Bonjour, Ada !"} 200$' "$dir/scenario.log"
     grep -q '"_tag":"NameTooLong".* 422$' "$dir/scenario.log"
     {{ x }}vite build --logLevel warn --emptyOutDir --outDir "$dir/dist"
 
