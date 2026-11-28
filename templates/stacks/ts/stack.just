@@ -1,4 +1,4 @@
-# Profil TypeScript : pnpm · TypeScript 7 (tsc natif, strict) · oxlint · Biome (format seul) ·
+# Profil TypeScript : pnpm · TypeScript 7 (tsc natif, strict) · oxlint type-aware (oxlint-tsgolint) · Biome (format seul) ·
 # dependency-cruiser (frontières) · knip (code mort) · Vitest (+ couverture V8). Protégé par le guard.
 # Tout contrôle passe par le ratchet (scripts/ratchet.sh) : lint, frontières et code mort dans
 # lint-baseline.tsv, types dans typecheck-baseline.tsv, couverture dans coverage-floor.tsv.
@@ -21,7 +21,7 @@ fix *files:
     targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' || true)
     [ -n "{{ files }}" ] || targets='{{ src }} *.ts'
     [ -n "$targets" ] || exit 0
-    {{ x }}oxlint --fix --quiet $targets || true
+    {{ x }}oxlint --type-aware --fix --quiet $targets || true
     {{ x }}biome format --write --no-errors-on-unmatched $targets
 
 lint:
@@ -93,7 +93,7 @@ _lint-report:
     set -euo pipefail
     targets=$(just _targets)
     if [ -n "$targets" ]; then
-      { {{ x }}oxlint --format json $targets || [ $? -eq 1 ]; } \
+      { {{ x }}oxlint --type-aware --format json $targets || [ $? -eq 1 ]; } \
         | node -e 'let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => { for (const d of JSON.parse(s).diagnostics) console.log(`${d.filename}\t${d.code}`); });'
     fi
     { {{ x }}depcruise {{ src }} --config .dependency-cruiser.cjs --output-type json || true; } \

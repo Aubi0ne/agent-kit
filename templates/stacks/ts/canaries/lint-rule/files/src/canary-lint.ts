@@ -1,3 +1,5 @@
+const later = async (): Promise<void> => {};
+
 export function canary(): void {
-  debugger;
+  later();
 }
