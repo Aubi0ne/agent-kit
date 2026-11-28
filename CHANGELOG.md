@@ -5,9 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-11-28
+
+### 🐛 Fixed
+
+- **release:** Les breaking des types exclus font une MAJOR ; emojis dans les sections (#20)
+- **tickets:** Claim retire ready-for-agent et file FIFO (#19)
+
 ## [1.5.0] - 2026-11-28
 
-### Added
+### ✨ Added
 
 - **harness:** Lit le contrat de capacités d'un dépôt (#11)
 - **harness:** Port ticket avec adaptateurs files, github et recipe (#12)
@@ -20,28 +27,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.4.0] - 2026-11-27
 
-### Added
+### ✨ Added
 
 - **harness:** Sépare kit et homes (ADR 0010, check-home) (#9)
 
+### 🔥 Removed
+
+- **BREAKING** Retire le modèle kit+instance (ADR 0010) (#10)
+
 ## [1.3.0] - 2026-11-27
 
-### Added
+### ✨ Added
 
 - **harness:** Résolution générique des tickets (fichier, issues forge, just ticket) (#5)
 - **t3:** Borne les runs via la concurrence native de T3 v0.1.13 (#7)
 
-### Removed
+### 🔥 Removed
 
 - **t3:** Retire concurrency et fige le contrat d'adapter (#6)
 
-### Fixed
+### 🐛 Fixed
 
 - **harness:** Ci-setup dans createWorktree, briefs et AGENTS.md allégés (#4)
 
 ## [1.2.0] - 2026-11-26
 
-### Added
+### ✨ Added
 
 - **templates:** Mode brownfield — retrofit d'un dépôt legacy sans le réécrire
 - Kit et instance — INSTANCE.md, just adopt, just kit-update
@@ -50,22 +61,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0] - 2026-11-26
 
-### Added
+### ✨ Added
 
 - **templates:** Ratchets, check-changed, dérive et Conventional Commits dans le socle
 - **stacks:** Profils Python et TypeScript prouvés de bout en bout
 
-### Fixed
+### 🐛 Fixed
 
 - **ci:** Figer setup-uv et pnpm/action-setup à une version publiée
 
 ## [1.0.0] - 2026-11-26
 
-### Added
+### ✨ Added
 
 - Home Repo v1 — consignes, garde-fous, harness et template de projet
 
-### Fixed
+### 🐛 Fixed
 
 - **tests:** Neutraliser les variables du guard héritées de la CI
 
