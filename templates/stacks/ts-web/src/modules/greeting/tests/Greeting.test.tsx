@@ -6,3 +6,8 @@ it("affiche la salutation du nom donné", () => {
   render(<Greeting name="Ada" />);
   expect(screen.getByRole("heading").textContent).toBe("Bonjour, Ada !");
 });
+
+it("démonte le rendu précédent : un seul titre par test", () => {
+  render(<Greeting name="Grace" />);
+  expect(screen.getByRole("heading").textContent).toBe("Bonjour, Grace !");
+});

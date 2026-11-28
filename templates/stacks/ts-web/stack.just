@@ -12,19 +12,21 @@ format_scope := "all"  # "changed" : format vérifié sur les seuls fichiers mod
 
 x := "node_modules/.bin/"
 
-# CI (toutes forges) : installation verrouillée des dépendances, après la toolchain.
+# CI (toutes forges) : installation verrouillée des dépendances, puis Chromium pour les parcours
+# Playwright (paquets système compris : root, ou sudo sans mot de passe, requis).
 ci-setup:
     pnpm install --frozen-lockfile
+    [ ! -d {{ e2e }} ] || {{ x }}playwright install --with-deps chromium
 
 # Corrections automatiques des fichiers donnés (tout le code sinon). Lancé par le pre-commit.
 fix *files:
     #!/usr/bin/env bash
     set -euo pipefail
     targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' || true)
-    [ -n "{{ files }}" ] || targets="{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"
-    [ -n "$targets" ] || exit 0
-    {{ x }}oxlint --type-aware --fix --quiet $targets || true
-    {{ x }}biome format --write --no-errors-on-unmatched $targets
+    pages=$(printf '%s\n' {{ files }} | grep -E '\.html$' | grep -v '^canaries/' || true)
+    [ -n "{{ files }}" ] || { targets="{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"; pages=$(ls *.html 2>/dev/null || true); }
+    [ -z "$targets" ] || {{ x }}oxlint --type-aware --fix --quiet $targets || true
+    [ -z "$targets$pages" ] || {{ x }}biome format --write --no-errors-on-unmatched $targets $pages
 
 lint:
     #!/usr/bin/env bash
@@ -52,7 +54,7 @@ integration:
     #!/usr/bin/env bash
     set -euo pipefail
     {{ x }}vitest run --project integration --passWithNoTests
-    [ ! -d {{ e2e }} ] || {{ x }}playwright test
+    [ ! -d {{ e2e }} ] || PLAYWRIGHT_PORT=$(just _free-port) {{ x }}playwright test
 
 # Serveur de développement (rechargement à chaud).
 dev:
@@ -65,7 +67,7 @@ verify:
     set -euo pipefail
     dir=$(realpath -m "${VERIFY_ARTIFACTS_DIR:-/tmp/verify}")
     mkdir -p "$dir"
-    VERIFY_ARTIFACTS_DIR="$dir" {{ x }}playwright test --output "$dir/playwright" 2>&1 | tee "$dir/scenario.log"
+    PLAYWRIGHT_PORT=$(just _free-port) VERIFY_ARTIFACTS_DIR="$dir" {{ x }}playwright test --output "$dir/playwright" 2>&1 | tee "$dir/scenario.log"
     [ -s "$dir/accueil.png" ]
 
 # Monte le plancher de couverture au niveau atteint (jamais de baisse).
@@ -84,8 +86,14 @@ debt-init:
     @just _lint-report | ./scripts/ratchet.sh debt init lint-baseline.tsv
     @just _types-report | ./scripts/ratchet.sh debt init typecheck-baseline.tsv
 
+# Port TCP libre sur 127.0.0.1 : chaque lancement Playwright a son propre `vite preview`
+# (worktrees en parallèle, jamais un serveur d'un autre build réutilisé).
+_free-port:
+    @node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })'
+
 # Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/) ; pour le format avec
-# format_scope=changed, les fichiers modifiés depuis la base ; le code et la config sinon.
+# format_scope=changed, les fichiers modifiés depuis la base ; le code, la config et les pages
+# (*.html, format seulement) sinon.
 _targets scope="lint":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -94,8 +102,13 @@ _targets scope="lint":
       files=$(./scripts/changed-files.sh 2>/dev/null || true)
       [ -n "$files" ] || exit 0
     fi
-    if [ -z "$files" ]; then echo "{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"; exit 0; fi
-    printf '%s\n' "$files" | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
+    ext='\.[cm]?[jt]sx?$'
+    [ "{{ scope }}" != format ] || ext='(\.[cm]?[jt]sx?|\.html)$'
+    if [ -z "$files" ]; then
+      echo "{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts $([ "{{ scope }}" != format ] || ls *.html 2>/dev/null || true)"
+      exit 0
+    fi
+    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
 
 # Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser et knip (projet entier).
 # Une sortie JSON illisible (outil absent ou planté) fait échouer le rapport : jamais de faux vert.

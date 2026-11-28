@@ -17,3 +17,5 @@ n'est coupée que si elle en contredit une autre ou bloque un cas légitime nomm
 | 2026-11-27 | oxlint | `react/react-in-jsx-scope` | coupé | tout | Runtime JSX automatique (`"jsx": "react-jsx"`) : `import React` n'est plus nécessaire, la règle contredit la config TypeScript | — |
 | 2026-11-27 | knip | `project` : `e2e/**` ; `entry` : `src/main.ts` (chargé par `index.html`) | ajout | tout | Tests Playwright et point d'entrée de la page | — |
 | 2026-11-27 | Biome | `files.includes` : `e2e/**`, `index.html` | ajout | tout | Format des tests navigateur et de la page | — |
+| 2026-11-27 | TypeScript | `lib` : `dom`, `dom.iterable` ; `jsx` : `react-jsx` ; `types` : `vite/client` ; `include` : `e2e` | ajout | tout | Composants React dans le navigateur, servis par Vite, et tests Playwright typés | — |
+| 2026-11-28 | Vitest | `setupFiles` : `vitest.setup.ts` (`cleanup` après chaque test) | ajout | tout | Testing Library ne démonte seul le DOM qu'avec `globals: true` ; sans lui, deux tests d'un fichier voient deux rendus | — |

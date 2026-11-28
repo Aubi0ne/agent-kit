@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     // jsdom : les composants se testent sans navigateur ; les parcours réels vont dans e2e/ (Playwright).
     environment: "jsdom",
+    // Démonte le DOM après chaque test (Testing Library ne le fait seul qu'avec `globals: true`).
+    setupFiles: ["./vitest.setup.ts"],
     projects: [
       {
         extends: true,

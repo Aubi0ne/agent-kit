@@ -40,7 +40,8 @@ git add -A && git commit -qm "legacy" --no-verify
 git checkout -q -b chore/agent-harness
 "$repo/scripts/compose.sh" --retrofit --forge gitlab "$stack" . >"$work/out"
 manifest=$([ "$stack" = python ] && echo pyproject.toml || echo package.json)
-if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ]; then
+if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ] \
+  && [ ! -e index.html ] && [ ! -e e2e ] && [ ! -e canaries/a11y ]; then
   ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, CODEOWNERS dans .gitlab/, canaries posés"
 else ko "compose --retrofit"; fi
 
@@ -62,7 +63,7 @@ case $stack in
     dev=$(node -e 'const d = require("'"$repo"'/templates/stacks/'"$stack"'/package.json").devDependencies; console.log(Object.entries(d).filter(([n]) => n !== "@types/node").map(([n, v]) => `${n}@${v}`).join(" "))')
     pnpm add --silent -D $dev >/dev/null 2>&1
     sed -i 's/^src := .*/src := "lib"/; s/^format_scope := .*/format_scope := "changed"/' stack.just
-    sed -i 's#"entry": \[\s*"src/main.ts"\s*\]#"entry": ["lib/main.ts"]#; s#"src/\*\*/\*\.\(ts\|{ts,tsx}\)"#"lib/**/*.ts"#' knip.json
+    node -e 'const fs = require("node:fs"); const k = JSON.parse(fs.readFileSync("knip.json", "utf8")); k.entry = ["lib/main.ts"]; k.project = ["lib/**/*.ts"]; fs.writeFileSync("knip.json", JSON.stringify(k, null, 2) + "\n");'
     sed -i 's#src/\*\*#lib/**#g; s#"src/main.ts"#"lib/main.ts"#' vitest.config.ts
     sed -i 's#"src/\*\*"#"lib/**"#' biome.json
     mkdir -p canaries/lint-rule/files/lib && echo lint > canaries/lint-rule/expect && echo no-debugger > canaries/lint-rule/match

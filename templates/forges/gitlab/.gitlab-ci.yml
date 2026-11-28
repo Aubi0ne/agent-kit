@@ -20,7 +20,8 @@ workflow:
 
 default:
   # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne, `just` préinstallé
-  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm)
+  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm ; ts-web : idem,
+  # en root car `just ci-setup` installe Chromium et ses paquets système pour Playwright)
   image: ghcr.io/astral-sh/uv:python3.12-bookworm
   before_script:
     - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin

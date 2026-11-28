@@ -41,7 +41,7 @@ check-home path="":
 check-templates:
     #!/usr/bin/env bash
     set -euo pipefail
-    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh scripts/link-skills.sh scripts/link-global-rules.sh; do
+    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh scripts/compose.sh scripts/link-skills.sh scripts/link-global-rules.sh; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
@@ -50,6 +50,7 @@ check-templates:
     sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh
+    bash tests/profiles.test.sh
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).
 check-stacks:

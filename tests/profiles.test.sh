@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Héritage des profils (ADR 0011), sans réseau : compose.sh résout la chaîne `.extends` et ses cas
+# limites, et un profil enfant ne diverge pas de son parent sur ce qu'il recopie (versions des outils,
+# règles de lint, options strictes, opt-outs). Usage : profiles.test.sh
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+ok() { printf 'ok   profils : %s\n' "$1"; }
+ko() { printf 'FAIL profils : %s\n' "$1"; sed 's/^/     /' "$work/out" | tail -n 15; failures=$((failures + 1)); }
+
+# ── Composition réelle : ts-web étend ts ──
+"$repo/scripts/compose.sh" ts-web "$work/web" >"$work/out" 2>&1
+if [ -f "$work/web/index.html" ] && [ -d "$work/web/canaries/boundary" ] && [ -d "$work/web/canaries/a11y" ] \
+  && grep -q jsx-a11y "$work/web/.oxlintrc.json" && [ ! -e "$work/web/.extends" ] && [ ! -e "$work/web/.example-files" ]; then
+  ok "ts-web : sa couche prime, celle de ts complète, ni .extends ni .example-files posés"
+else ko "composition ts-web"; fi
+
+"$repo/scripts/compose.sh" --retrofit ts-web "$work/legacy" >"$work/out" 2>&1
+if [ ! -e "$work/legacy/src" ] && [ ! -e "$work/legacy/index.html" ] && [ ! -e "$work/legacy/e2e" ] \
+  && [ ! -e "$work/legacy/canaries/a11y" ] && [ ! -e "$work/legacy/canaries/boundary" ] \
+  && ! ls "$work/legacy/docs/adr/0003-"* >/dev/null 2>&1 && [ -f "$work/legacy/docs/adr/0002-livraison-continue.md" ] \
+  && [ -f "$work/legacy/stack.just" ]; then
+  ok "ts-web --retrofit : exemples de toute la chaîne retirés, ADR du socle et recettes posées"
+else ko "retrofit ts-web"; fi
+
+# ── Cas limites, sur une copie du kit avec des profils factices ──
+kit="$work/kit"
+mkdir -p "$kit/scripts" && cp "$repo/scripts/compose.sh" "$kit/scripts/" && cp -r "$repo/templates" "$kit/"
+stacks="$kit/templates/stacks"
+mkdir -p "$stacks/cyc-a" "$stacks/cyc-b" "$stacks/orphan" "$stacks/bare" "$stacks/two"
+echo cyc-b >"$stacks/cyc-a/.extends"
+echo cyc-a >"$stacks/cyc-b/.extends"
+echo absent >"$stacks/orphan/.extends"
+printf '# profil vide, tout vient de ts\nts\n' >"$stacks/bare/.extends"
+printf 'ts\npython\n' >"$stacks/two/.extends"
+
+refused() { ! "$kit/scripts/compose.sh" "$1" "$work/x-$2" >"$work/out" 2>&1 && grep -q "$3" "$work/out"; }
+if refused cyc-a cyc 'héritage circulaire'; then ok "héritage circulaire refusé"; else ko "cycle"; fi
+if refused orphan orphan 'profil inconnu : absent'; then ok "parent inconnu refusé"; else ko "parent inconnu"; fi
+if refused ../forges/gitlab dots 'profil inconnu'; then ok "nom de profil hors templates/stacks/ refusé"; else ko "chemin"; fi
+if refused two two "n'étend qu'un profil"; then ok ".extends à plusieurs parents refusé"; else ko ".extends multiple"; fi
+
+if "$kit/scripts/compose.sh" --retrofit bare "$work/bare" >"$work/out" 2>&1 && [ -f "$work/bare/stack.just" ] && [ ! -e "$work/bare/src" ]; then
+  ok "profil sans fichier propre ni .example-files : commentaire de .extends ignoré, chaîne posée"
+else ko "profil vide"; fi
+
+# ── Alignement d'un enfant sur son parent, pour ce qu'il recopie en entier ──
+if node - "$repo/templates/stacks" >"$work/out" 2>&1 <<'EOF'; then ok "enfants alignés sur leur parent (versions, lint, tsconfig, knip, opt-outs)"; else ko "alignement"; fi
+const fs = require("node:fs");
+const path = require("node:path");
+const root = process.argv[2];
+const read = (p, f) => { const file = path.join(root, p, f); return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined; };
+const json = (p, f) => { const s = read(p, f); return s === undefined ? undefined : JSON.parse(s); };
+const errors = [];
+for (const child of fs.readdirSync(root)) {
+  const ext = read(child, ".extends");
+  if (ext === undefined) continue;
+  const parent = ext.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
+  const pkg = [json(parent, "package.json"), json(child, "package.json")];
+  if (pkg[1]) {
+    if (pkg[1].packageManager !== pkg[0].packageManager) errors.push(`${child} : packageManager`);
+    for (const kind of ["dependencies", "devDependencies"])
+      for (const [name, v] of Object.entries(pkg[0][kind] ?? {})) {
+        const mine = pkg[1].dependencies?.[name] ?? pkg[1].devDependencies?.[name];
+        if (mine !== undefined && mine !== v) errors.push(`${child} : ${name} ${mine} ≠ ${parent} ${v}`);
+      }
+  }
+  const lint = [json(parent, ".oxlintrc.json"), json(child, ".oxlintrc.json")];
+  if (lint[1])
+    for (const [rule, v] of Object.entries(lint[0].rules ?? {}))
+      if (JSON.stringify(lint[1].rules?.[rule]) !== JSON.stringify(v)) errors.push(`${child} : règle oxlint ${rule}`);
+  const ts = [json(parent, "tsconfig.json"), json(child, "tsconfig.json")];
+  if (ts[1])
+    for (const [opt, v] of Object.entries(ts[0].compilerOptions))
+      if (!["lib", "types", "jsx"].includes(opt) && JSON.stringify(ts[1].compilerOptions[opt]) !== JSON.stringify(v))
+        errors.push(`${child} : tsconfig ${opt}`);
+  const knip = [json(parent, "knip.json"), json(child, "knip.json")];
+  if (knip[1])
+    for (const dep of knip[0].ignoreDependencies ?? [])
+      if (!(knip[1].ignoreDependencies ?? []).includes(dep)) errors.push(`${child} : knip ignoreDependencies ${dep}`);
+  const optOuts = [read(parent, "docs/lint-opt-outs.md"), read(child, "docs/lint-opt-outs.md")];
+  if (optOuts[1])
+    for (const row of optOuts[0].split("\n").filter((l) => /^\| \d{4}-/.test(l)))
+      if (!optOuts[1].includes(row)) errors.push(`${child} : opt-out absent : ${row.slice(0, 80)}`);
+}
+if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+EOF
+
+[ "$failures" -eq 0 ] && echo "profils : tous les cas passent" || { echo "profils : $failures cas en échec" >&2; exit 1; }

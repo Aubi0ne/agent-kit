@@ -31,16 +31,23 @@ case $forge in
   *) echo "forge inconnue : $forge (github, gitlab)" >&2; exit 2 ;;
 esac
 if [ "$stack" != none ]; then
+  # Lignes utiles d'un fichier de profil : ni commentaire ni ligne vide ; fichier absent : rien.
+  entries() { [ ! -f "$1" ] || sed 's/[[:space:]]*$//; /^[[:space:]]*#/d; /^$/d' "$1"; }
   chain=() profile=$stack
   while [ -n "$profile" ]; do
-    [ -d "$repo/templates/stacks/$profile" ] || { echo "profil inconnu : $profile (disponibles : $(ls "$repo/templates/stacks" | tr '\n' ' '))" >&2; exit 2; }
+    if ! [[ $profile =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || [ ! -d "$repo/templates/stacks/$profile" ]; then
+      echo "profil inconnu : $profile (disponibles : $(ls "$repo/templates/stacks" | tr '\n' ' '))" >&2; exit 2
+    fi
     case " ${chain[*]} " in *" $profile "*) echo "profil : héritage circulaire ($profile)" >&2; exit 2 ;; esac
     chain+=("$profile")
-    profile=$(cat "$repo/templates/stacks/$profile/.extends" 2>/dev/null | tr -d '[:space:]' || true)
+    parent=$(entries "$repo/templates/stacks/$profile/.extends")
+    [ "$(printf '%s' "$parent" | grep -c '')" -le 1 ] || { echo "profil $profile : .extends n'étend qu'un profil" >&2; exit 2; }
+    profile=$parent
   done
   stack_exclude='^$'
   if [ "$retrofit" = 1 ]; then
-    stack_exclude="^($(for p in "${chain[@]}"; do grep -v '^#' "$repo/templates/stacks/$p/.example-files"; done | sed '/^$/d' | sort -u | paste -sd '|' -))"
+    patterns=$(for p in "${chain[@]}"; do entries "$repo/templates/stacks/$p/.example-files"; done | sort -u | paste -sd '|' -)
+    [ -z "$patterns" ] || stack_exclude="^($patterns)"
   fi
   for p in "${chain[@]}"; do
     layers+=("$repo/templates/stacks/$p")
@@ -74,7 +81,7 @@ for i in "${!layers[@]}"; do
       cp -a "$layer/$f" "$target/$f"
     fi
   done <<EOF
-$(files "$layer" | grep -Ev '^\.(example-files|extends)$')
+$(files "$layer" | grep -Ev '^\.(example-files|extends)$' || true)
 EOF
 done
 comm -12 <(printf '%s\n' "$before") <(printf '%s' "$offered" | sort -u) | { grep -v '\(^\|/\)\.gitignore$' || true; } | sed '/^$/d; s/^/CONFLIT /'

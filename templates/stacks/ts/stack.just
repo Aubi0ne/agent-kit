@@ -52,7 +52,7 @@ integration:
 verify:
     #!/usr/bin/env bash
     set -euo pipefail
-    dir=${VERIFY_ARTIFACTS_DIR:-/tmp/verify}
+    dir=$(realpath -m "${VERIFY_ARTIFACTS_DIR:-/tmp/verify}")
     mkdir -p "$dir"
     node {{ src }}/main.ts Ada | tee "$dir/scenario.log"
     grep -qx 'Bonjour, Ada !' "$dir/scenario.log"
