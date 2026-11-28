@@ -43,7 +43,8 @@ export const Resolved = Schema.Struct({
   repo: Schema.String,
   remote: Schema.String,
   base: Schema.String,
-  ticketFile: Schema.String,
+  ticketFile: Schema.optional(Schema.String),
+  ticketUrl: Schema.optional(Schema.String),
   ticket: Schema.String,
   ticketTitle: Schema.String,
 });

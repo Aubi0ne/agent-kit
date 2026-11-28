@@ -22,6 +22,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readCapabilities, type TicketsCapabilities } from "./capabilities.ts";
+import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
 export const KIT_ROOT: string = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
@@ -237,7 +239,10 @@ export interface Resolved {
   readonly repo: string;
   readonly remote: string;
   readonly base: string;
-  readonly ticketFile: string;
+  /** Fichier local ou référence stable (`#N`, `PROJ-42`) ; absent si le ticket n'en a pas. */
+  readonly ticketFile?: string;
+  /** URL de la forge quand elle existe (issue GitHub/GitLab, recette) : le corps de PR la cite. */
+  readonly ticketUrl?: string;
   readonly ticket: string;
   readonly ticketTitle: string;
 }
@@ -277,6 +282,33 @@ const loadTicket = async (
   throw new Error(`ticket introuvable : ${ref} (fichier local, issue #N de la forge, ou recette « just ticket »)`);
 };
 
+/** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
+const loadTicketFromContract = async (
+  repo: string,
+  remote: string,
+  ref: string,
+  tickets: TicketsCapabilities,
+): Promise<{ ticketFile?: string; ticketUrl?: string; ticket: string; ticketTitle: string }> => {
+  let slug: string | undefined;
+  if (tickets.kind === "github") {
+    const forge = forgeOf(remote);
+    if (forge?.kind !== "github") {
+      throw new Error(
+        `tickets.kind "github" mais le remote n'est pas GitHub (${remote || "aucun"}) : corriger harness.json ou le remote`,
+      );
+    }
+    slug = forge.slug;
+  }
+  const port = ticketPort(tickets, slug === undefined ? {} : { slug });
+  const ticket = await port.fetch(repo, ref);
+  return {
+    ticketFile: ticket.ref,
+    ...(ticket.url === undefined ? {} : { ticketUrl: ticket.url }),
+    ticket: ticket.body,
+    ticketTitle: ticket.title,
+  };
+};
+
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
 export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home?: string): Promise<Resolved> => {
   const proj = resolveProject(repoPath, home);
@@ -287,11 +319,20 @@ export const resolveTicket = async (repoPath: string, ticketPath: string, baseBr
   if (missing.length > 0) throw new Error(`recettes just absentes (${missing.join(", ")}) : lancer /init-project en retrofit`);
   if (!existsSync(join(repo, ".agents/skills/verify/SKILL.md"))) throw new Error("skill /verify absent : lancer /init-project");
   const remote = proj.remote || (await exec("git", ["remote", "get-url", "origin"], { cwd: repo })).stdout.trim();
-  const loaded = await loadTicket(repo, remote, recipes, ticketPath);
+  const contract = readCapabilities(repo);
+  if (!contract.ok || contract.capabilities === undefined) {
+    throw new Error(contract.errors.join("\n"));
+  }
+  const loaded = existsSync(join(repo, "harness.json"))
+    ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
+    : await loadTicket(repo, remote, recipes, ticketPath);
   return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, ...loaded };
 };
 
-export const ticketRelative = (r: Resolved): string => (isAbsolute(r.ticketFile) ? relative(r.repo, r.ticketFile) : r.ticketFile);
+export const ticketRelative = (r: Resolved): string => {
+  const ref = r.ticketFile ?? r.ticketUrl ?? r.ticketTitle;
+  return isAbsolute(ref) ? relative(r.repo, ref) : ref;
+};
 
 export interface Worktree {
   readonly path: string;
@@ -303,7 +344,8 @@ export interface Worktree {
 /** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
 export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
   const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
-  const rawSlug = /^#\d+$/.test(r.ticketFile) ? `issue-${r.ticketFile.slice(1)}-${r.ticketTitle}` : basename(r.ticketFile, ".md");
+  const ref = r.ticketFile ?? r.ticketUrl ?? r.ticketTitle;
+  const rawSlug = /^#\d+$/.test(ref) ? `issue-${ref.slice(1)}-${r.ticketTitle}` : basename(ref, ".md");
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   const branch = `agent/${slug}-${id}`;
   const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
@@ -437,6 +479,7 @@ export const openBlockers = (ledger: ReadonlyArray<Tracked>): ReadonlyArray<Trac
 export interface PrBodyInput {
   readonly summary: string;
   readonly ticket: string;
+  readonly ticketUrl?: string;
   readonly proof: Checked;
   readonly rounds: number;
   readonly ledger: ReadonlyArray<Tracked>;
@@ -447,8 +490,10 @@ export interface PrBodyInput {
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
+  const ticketLine = p.ticketUrl === undefined ? `Ticket : \`${p.ticket}\`` : `Ticket : ${p.ticketUrl}`;
+  const closes = /^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : "";
   return [
-    `## Résumé\n${p.summary}\n\nTicket : \`${p.ticket}\`${/^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : ""}`,
+    `## Résumé\n${p.summary}\n\n${ticketLine}${closes}`,
     `## Preuve /verify (${p.proof.sha.slice(0, 8)})\n${p.proof.proofSummary}\n\nArtefacts (machine du run) :\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}`,
     `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${p.ledger.filter((f) => f.status === "resolved").length} · ouverts : ${open.length}\n` +
       listed.map((f) => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`).join("\n"),
