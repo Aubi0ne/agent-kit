@@ -1,0 +1,426 @@
+/**
+ * Port ticket du harness : `listReady`, `fetch`, `isDone`, `claim`, `release`, `linkPr`.
+ *
+ * Un adaptateur par `tickets.kind` du contrat de capacités :
+ * - `files` : tickets Markdown locaux (`docs/tickets/*.md`, `**Status:**` / `**Blocked by:**`) ;
+ * - `github` : commandes `gh` construites, runner injectable pour les tests (aucun réseau ici) ;
+ * - `recipe` : commandes déclarées dans `harness.json`, sortie JSON dans `{out}`.
+ *
+ * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, relative } from "node:path";
+import type { TicketsCapabilities } from "./capabilities.ts";
+
+export interface TicketRef {
+  readonly ref: string;
+  readonly title: string;
+  readonly url?: string;
+  readonly blockedBy: ReadonlyArray<string>;
+}
+
+export interface Ticket extends TicketRef {
+  readonly body: string;
+  readonly status: string;
+  /** Fichier local pour `files` ; absent pour `github` et `recipe`. */
+  readonly file?: string;
+}
+
+export interface TicketPort {
+  readonly kind: TicketsCapabilities["kind"];
+  listReady(repo: string): Promise<ReadonlyArray<TicketRef>>;
+  fetch(repo: string, ref: string): Promise<Ticket>;
+  isDone(repo: string, ticket: Ticket): Promise<boolean>;
+  claim(repo: string, ticket: Ticket): Promise<void>;
+  release(repo: string, ticket: Ticket, reason: string): Promise<void>;
+  linkPr(repo: string, ticket: Ticket, url: string): Promise<void>;
+}
+
+export interface CommandResult {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface CommandRunner {
+  (command: string, args: ReadonlyArray<string>, cwd: string): Promise<CommandResult>;
+}
+
+/** Runner par défaut : `execFile`, sans shell, timeout 60 s. */
+export const commandRunner: CommandRunner = (command, args, cwd) =>
+  new Promise((done, fail) => {
+    execFile(
+      command,
+      [...args],
+      { cwd, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error === null) return done({ code: 0, stdout, stderr });
+        if (typeof error.code === "number") return done({ code: error.code, stdout, stderr });
+        fail(error);
+      },
+    );
+  });
+
+// ── files ─────────────────────────────────────────────────────────────────────
+
+const TICKETS_DIR = "docs/tickets";
+const STATUS_LINE = /^\*\*Status:\*\*\s*(.*)$/m;
+const BLOCKED_LINE = /^\*\*Blocked by:\*\*\s*(.*)$/m;
+const PR_LINE = /^\*\*PR:\*\*\s*(.*)$/m;
+const DONE_STATUSES = new Set(["done", "closed", "terminé"]);
+const NO_BLOCKER = /^(none|aucun)\b/i;
+
+const titleOf = (body: string, fallback: string): string =>
+  /^#\s+(.+)$/m.exec(body)?.[1]?.trim() ?? fallback;
+
+const statusOf = (body: string): string => STATUS_LINE.exec(body)?.[1]?.trim() ?? "";
+
+const blockedByOf = (body: string): ReadonlyArray<string> => {
+  const raw = BLOCKED_LINE.exec(body)?.[1]?.trim() ?? "";
+  if (raw === "" || raw === "—" || raw === "-" || NO_BLOCKER.test(raw)) return [];
+  return raw
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+};
+
+const localTicket = (repo: string, ref: string): string => {
+  if (isAbsolute(ref)) return ref;
+  return ref.startsWith(`${TICKETS_DIR}/`) ? join(repo, ref) : join(repo, TICKETS_DIR, ref);
+};
+
+export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort => {
+  const read = (repo: string, ref: string): Ticket => {
+    const file = localTicket(repo, ref);
+    if (!existsSync(file)) throw new Error(`ticket introuvable : ${ref} (attendu ${file})`);
+    const body = readFileSync(file, "utf8");
+    return {
+      ref: relative(repo, file),
+      title: titleOf(body, basename(file)),
+      body,
+      status: statusOf(body),
+      blockedBy: blockedByOf(body),
+      file,
+    };
+  };
+  const fileOf = (ticket: Ticket): string => {
+    if (!ticket.file) throw new Error(`ticket ${ticket.ref} sans fichier local`);
+    return ticket.file;
+  };
+  const setStatus = (ticket: Ticket, status: string): void => {
+    if (ticket.status === status) return;
+    const file = fileOf(ticket);
+    const next = STATUS_LINE.test(ticket.body)
+      ? ticket.body.replace(STATUS_LINE, `**Status:** ${status}`)
+      : `**Status:** ${status}\n\n${ticket.body}`;
+    writeFileSync(file, next);
+  };
+  return {
+    kind: "files",
+    async listReady(repo) {
+      const dir = join(repo, TICKETS_DIR);
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir)
+        .filter((name) => name.endsWith(".md"))
+        .sort()
+        .map((name) => read(repo, join(TICKETS_DIR, name)))
+        .filter((ticket) => ticket.status === capabilities.label && ticket.blockedBy.length === 0)
+        .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
+    },
+    async fetch(repo, ref) {
+      return read(repo, ref);
+    },
+    async isDone(_repo, ticket) {
+      return DONE_STATUSES.has(ticket.status);
+    },
+    async claim(_repo, ticket) {
+      setStatus(ticket, capabilities.labels.inProgress);
+    },
+    async release(_repo, ticket, _reason) {
+      setStatus(ticket, capabilities.label);
+    },
+    async linkPr(_repo, ticket, url) {
+      if (PR_LINE.exec(ticket.body)?.[1]?.trim() === url) return;
+      const file = fileOf(ticket);
+      const next = PR_LINE.test(ticket.body)
+        ? ticket.body.replace(PR_LINE, `**PR:** ${url}`)
+        : `${ticket.body.trimEnd()}\n\n**PR:** ${url}\n`;
+      writeFileSync(file, next);
+    },
+  };
+};
+
+// ── github ────────────────────────────────────────────────────────────────────
+
+export interface GithubTicketOptions {
+  /** `owner/repo` de la forge. */
+  readonly slug: string;
+  readonly run?: CommandRunner;
+}
+
+const issueNumber = (ref: string): string => {
+  const number = /^(?:#|https?:\/\/.+\/issues\/)?(\d+)$/.exec(ref.trim())?.[1];
+  if (number === undefined) throw new Error(`référence d'issue invalide : ${ref} (attendu #N)`);
+  return number;
+};
+
+export const githubTicketPort = (
+  capabilities: TicketsCapabilities,
+  options: GithubTicketOptions,
+): TicketPort => {
+  const run = options.run ?? commandRunner;
+  const gh = async (repo: string, args: ReadonlyArray<string>): Promise<string> => {
+    const result = await run("gh", args, repo);
+    if (result.code !== 0) throw new Error(`gh ${args.join(" ")} → ${result.code}\n${result.stderr}`);
+    return result.stdout;
+  };
+  const view = async (
+    repo: string,
+    ref: string,
+    fields: string,
+  ): Promise<Record<string, unknown>> =>
+    JSON.parse(
+      await gh(repo, ["issue", "view", issueNumber(ref), "--repo", options.slug, "--json", fields]),
+    ) as Record<string, unknown>;
+  return {
+    kind: "github",
+    async listReady(repo) {
+      const raw = JSON.parse(
+        await gh(repo, [
+          "issue",
+          "list",
+          "--repo",
+          options.slug,
+          "--label",
+          capabilities.label,
+          "--state",
+          "open",
+          "--json",
+          "number,title,url,body",
+        ]),
+      ) as ReadonlyArray<Record<string, unknown>>;
+      return raw
+        .map((issue) => ({
+          ref: `#${String(issue.number)}`,
+          title: String(issue.title ?? ""),
+          url: String(issue.url ?? ""),
+          blockedBy: blockedByOf(String(issue.body ?? "")),
+        }))
+        .filter((issue) => issue.blockedBy.length === 0);
+    },
+    async fetch(repo, ref) {
+      const issue = await view(repo, ref, "number,title,body,url,state");
+      const body = String(issue.body ?? "");
+      return {
+        ref: `#${String(issue.number)}`,
+        title: String(issue.title ?? ""),
+        body,
+        url: String(issue.url ?? ""),
+        status: String(issue.state ?? ""),
+        blockedBy: blockedByOf(body),
+      };
+    },
+    async isDone(repo, ticket) {
+      const issue = await view(repo, ticket.ref, "state");
+      return String(issue.state).toUpperCase() === "CLOSED";
+    },
+    async claim(repo, ticket) {
+      await gh(repo, [
+        "issue",
+        "edit",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--add-label",
+        capabilities.labels.inProgress,
+      ]);
+    },
+    async release(repo, ticket, _reason) {
+      await gh(repo, [
+        "issue",
+        "edit",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--remove-label",
+        capabilities.labels.inProgress,
+        "--add-label",
+        capabilities.label,
+      ]);
+    },
+    async linkPr(repo, ticket, url) {
+      await gh(repo, [
+        "issue",
+        "edit",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--add-label",
+        capabilities.labels.prOpen,
+      ]);
+      await gh(repo, [
+        "issue",
+        "comment",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--body",
+        `PR : ${url}`,
+      ]);
+    },
+  };
+};
+
+// ── recipe ────────────────────────────────────────────────────────────────────
+
+export interface RecipeTicketOptions {
+  /** Runner shell ; par défaut `sh -c`, timeout 60 s. */
+  readonly run?: (command: string, cwd: string) => Promise<CommandResult>;
+  /** Racine des fichiers temporaires (tests) ; `tmpdir()` par défaut. */
+  readonly tmpRoot?: string;
+}
+
+const shellRunner = (command: string, cwd: string): Promise<CommandResult> =>
+  new Promise((done, fail) => {
+    execFile(
+      "sh",
+      ["-c", command],
+      { cwd, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error === null) return done({ code: 0, stdout, stderr });
+        if (typeof error.code === "number") return done({ code: error.code, stdout, stderr });
+        fail(error);
+      },
+    );
+  });
+
+const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+const substitute = (template: string, values: Record<string, string>): string =>
+  template.replace(/\{(out|ref|reasonFile|url|sha)\}/g, (_match, key: string) =>
+    quote(values[key] ?? ""),
+  );
+
+const withTempDir = async <T>(
+  root: string | undefined,
+  body: (dir: string) => Promise<T>,
+): Promise<T> => {
+  const dir = mkdtempSync(join(root ?? tmpdir(), "ticket-recipe-"));
+  try {
+    return await body(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+export const recipeTicketPort = (
+  capabilities: TicketsCapabilities,
+  options: RecipeTicketOptions = {},
+): TicketPort => {
+  if (capabilities.kind !== "recipe") throw new Error("recipeTicketPort : kind recipe attendu");
+  const recipe = capabilities.recipe;
+  const run = options.run ?? shellRunner;
+  const execute = async (
+    repo: string,
+    template: string,
+    values: Record<string, string>,
+  ): Promise<string> => {
+    const result = await run(substitute(template, values), repo);
+    if (result.code !== 0) throw new Error(`recette ticket → ${result.code}\n${result.stderr}`);
+    return result.stdout;
+  };
+  const readJson = async <T>(
+    repo: string,
+    template: string,
+    values: Record<string, string>,
+  ): Promise<T> =>
+    withTempDir(options.tmpRoot, async (dir) => {
+      const out = join(dir, "out.json");
+      await execute(repo, template, { ...values, out });
+      if (!existsSync(out)) throw new Error(`recette ticket : sortie JSON absente (${out})`);
+      return JSON.parse(readFileSync(out, "utf8")) as T;
+    });
+  return {
+    kind: "recipe",
+    async listReady(repo) {
+      const raw = await readJson<
+        ReadonlyArray<{ ref: string; title: string; blockedBy?: ReadonlyArray<string> }>
+      >(repo, recipe.list, {});
+      return raw.map((item) => ({
+        ref: item.ref,
+        title: item.title,
+        blockedBy: item.blockedBy ?? [],
+      }));
+    },
+    async fetch(repo, ref) {
+      const raw = await readJson<{ title: string; body: string; url?: string }>(
+        repo,
+        recipe.fetch,
+        { ref },
+      );
+      return {
+        ref,
+        title: raw.title,
+        body: raw.body,
+        ...(raw.url === undefined ? {} : { url: raw.url }),
+        status: "ready",
+        blockedBy: blockedByOf(raw.body),
+      };
+    },
+    async isDone(repo, ticket) {
+      const raw = await readJson<{ done: boolean }>(repo, recipe.isDone, { ref: ticket.ref });
+      return raw.done === true;
+    },
+    async claim(repo, ticket) {
+      await execute(repo, recipe.claim, { ref: ticket.ref });
+    },
+    async release(repo, ticket, reason) {
+      await withTempDir(options.tmpRoot, async (dir) => {
+        const reasonFile = join(dir, "reason.txt");
+        writeFileSync(reasonFile, reason);
+        await execute(repo, recipe.release, { ref: ticket.ref, reasonFile });
+      });
+    },
+    async linkPr(repo, ticket, url) {
+      await execute(repo, recipe.linkPr, { ref: ticket.ref, url });
+    },
+  };
+};
+
+// ── fabrique ──────────────────────────────────────────────────────────────────
+
+export interface TicketPortOptions {
+  /** `owner/repo` GitHub, requis pour `kind: github`. */
+  readonly slug?: string;
+  readonly run?: CommandRunner;
+  readonly shell?: (command: string, cwd: string) => Promise<CommandResult>;
+  readonly tmpRoot?: string;
+}
+
+/** Adaptateur du `kind` déclaré ; un kind sans adaptateur échoue explicitement (canary). */
+export const ticketPort = (
+  capabilities: TicketsCapabilities,
+  options: TicketPortOptions = {},
+): TicketPort => {
+  switch (capabilities.kind) {
+    case "files":
+      return filesTicketPort(capabilities);
+    case "github":
+      if (!options.slug) throw new Error("ticketPort github : slug du dépôt requis");
+      return githubTicketPort(capabilities, {
+        slug: options.slug,
+        ...(options.run === undefined ? {} : { run: options.run }),
+      });
+    case "recipe":
+      return recipeTicketPort(capabilities, {
+        ...(options.shell === undefined ? {} : { run: options.shell }),
+        ...(options.tmpRoot === undefined ? {} : { tmpRoot: options.tmpRoot }),
+      });
+    default:
+      throw new Error(
+        `ticketPort : kind sans adaptateur : ${String((capabilities as { kind?: string }).kind)}`,
+      );
+  }
+};

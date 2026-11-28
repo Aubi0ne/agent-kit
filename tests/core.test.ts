@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import * as core from "../harness/core.ts";
 import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
+import * as tickets from "../harness/tickets.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -458,4 +459,225 @@ test("capacités : une recette incomplète ou un dispatch invalide est refusé a
   const broken = capabilities.readCapabilities(dir);
   assert.equal(broken.ok, false);
   assert.match(broken.errors.join(" "), /illisible/);
+});
+
+test("tickets files : listReady, fetch, claim/release et linkPr idempotents", async () => {
+  const repo = join(root, "tickets-files");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(
+    join(repo, "docs/tickets/0001-a.md"),
+    "# feat(a): a\n\n**Status:** ready-for-agent\n**Blocked by:** None (#5 et #1 mergés)\n\nCorps\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0002-b.md"),
+    "# feat(b): b\n\n**Status:** ready-for-agent\n**Blocked by:** #1\n\nCorps\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0003-c.md"),
+    "# feat(c): c\n\n**Status:** done\n**Blocked by:** None\n",
+  );
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+
+  assert.deepEqual(
+    (await port.listReady(repo)).map((ticket) => [ticket.ref, ticket.title, ticket.blockedBy]),
+    [["docs/tickets/0001-a.md", "feat(a): a", []]],
+  );
+
+  const a = await port.fetch(repo, "docs/tickets/0001-a.md");
+  assert.equal(a.status, "ready-for-agent");
+  assert.deepEqual(a.blockedBy, []);
+
+  await port.claim(repo, a);
+  const claimed = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
+  assert.match(claimed, /\*\*Status:\*\* agent:in-progress/);
+  await port.claim(repo, await port.fetch(repo, "docs/tickets/0001-a.md"));
+  assert.equal(readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8"), claimed);
+
+  await port.release(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), "raison");
+  const released = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
+  assert.match(released, /\*\*Status:\*\* ready-for-agent/);
+  await port.release(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), "raison");
+  assert.equal(readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8"), released);
+
+  const url = "https://github.com/o/r/pull/9";
+  await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), url);
+  const linked = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
+  assert.match(linked, new RegExp(`\\*\\*PR:\\*\\* ${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), url);
+  assert.equal(readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8"), linked);
+
+  assert.equal(await port.isDone(repo, await port.fetch(repo, "docs/tickets/0003-c.md")), true);
+  assert.equal(await port.isDone(repo, await port.fetch(repo, "docs/tickets/0001-a.md")), false);
+});
+
+test("tickets github : commandes construites, blockers filtrés, aucun réseau", async () => {
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 1, title: "un", url: "u1", body: "**Blocked by:** None" },
+          { number: 2, title: "deux", url: "u2", body: "**Blocked by:** #1" },
+        ]),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view" && args.includes("number,title,body,url,state")) {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({ number: 1, title: "un", body: "corps", url: "u1", state: "OPEN" }),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ state: "CLOSED" }) };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  assert.deepEqual(
+    (await port.listReady("/repo")).map((ticket) => [ticket.ref, ticket.blockedBy.length]),
+    [["#1", 0]],
+  );
+  assert.deepEqual(calls[0], [
+    "gh",
+    [
+      "issue",
+      "list",
+      "--repo",
+      "o/r",
+      "--label",
+      "ready-for-agent",
+      "--state",
+      "open",
+      "--json",
+      "number,title,url,body",
+    ],
+  ]);
+
+  const issue = await port.fetch("/repo", "#1");
+  assert.deepEqual([issue.title, issue.status, issue.blockedBy], ["un", "OPEN", []]);
+  assert.equal(await port.isDone("/repo", issue), true);
+
+  calls.length = 0;
+  await port.claim("/repo", issue);
+  await port.release("/repo", issue, "raison");
+  await port.linkPr("/repo", issue, "https://github.com/o/r/pull/9");
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, [...args]]),
+    [
+      ["gh", ["issue", "edit", "1", "--repo", "o/r", "--add-label", "agent:in-progress"]],
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "1",
+          "--repo",
+          "o/r",
+          "--remove-label",
+          "agent:in-progress",
+          "--add-label",
+          "ready-for-agent",
+        ],
+      ],
+      ["gh", ["issue", "edit", "1", "--repo", "o/r", "--add-label", "agent:pr-open"]],
+      [
+        "gh",
+        ["issue", "comment", "1", "--repo", "o/r", "--body", "PR : https://github.com/o/r/pull/9"],
+      ],
+    ],
+  );
+});
+
+test("tickets recipe : JSON, placeholders et raison de libération", async () => {
+  const repo = join(root, "tickets-recipe");
+  const tmpRoot = join(repo, "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const script = join(repo, "recipe.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+set -eu
+mode=$1
+shift
+case "$mode" in
+  list) printf '%s\\n' '[{"ref":"PROJ-1","title":"un","blockedBy":[]},{"ref":"PROJ-2","title":"deux","blockedBy":["PROJ-1"]}]' > "$1" ;;
+  fetch) printf '%s\\n' '{"title":"un","body":"**Blocked by:** None","url":"https://forge/PROJ-1"}' > "$1" ;;
+  isDone) printf '%s\\n' '{"done":true}' > "$1" ;;
+  claim) printf 'claim %s\\n' "$1" >> "$LOG" ;;
+  release) printf 'release %s %s\\n' "$1" "$(cat "$2")" >> "$LOG" ;;
+  linkPr) printf 'linkPr %s %s\\n' "$1" "$2" >> "$LOG" ;;
+  *) exit 2 ;;
+esac
+`,
+  );
+  chmodSync(script, 0o755);
+  const log = join(repo, "calls.log");
+  const commands = {
+    list: `sh ${script} list {out}`,
+    fetch: `sh ${script} fetch {out}`,
+    isDone: `sh ${script} isDone {out}`,
+    claim: `LOG=${log} sh ${script} claim {ref}`,
+    release: `LOG=${log} sh ${script} release {ref} {reasonFile}`,
+    linkPr: `LOG=${log} sh ${script} linkPr {ref} {url}`,
+  };
+  const caps = {
+    ...capabilities.DEFAULT_CAPABILITIES.tickets,
+    kind: "recipe" as const,
+    recipe: commands,
+  };
+  const port = tickets.recipeTicketPort(caps, { tmpRoot });
+
+  assert.deepEqual(
+    (await port.listReady(repo)).map((ticket) => [ticket.ref, ticket.blockedBy]),
+    [
+      ["PROJ-1", []],
+      ["PROJ-2", ["PROJ-1"]],
+    ],
+  );
+  const ticket = await port.fetch(repo, "PROJ-1");
+  assert.deepEqual([ticket.title, ticket.url, ticket.blockedBy], [
+    "un",
+    "https://forge/PROJ-1",
+    [],
+  ]);
+  assert.equal(await port.isDone(repo, ticket), true);
+
+  await port.claim(repo, ticket);
+  await port.release(repo, ticket, "raison");
+  await port.linkPr(repo, ticket, "https://forge/PROJ-1/pr/9");
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+    "claim PROJ-1",
+    "release PROJ-1 raison",
+    "linkPr PROJ-1 https://forge/PROJ-1/pr/9",
+  ]);
+});
+
+test("tickets : chaque kind du contrat a un adaptateur (canary)", () => {
+  const base = capabilities.DEFAULT_CAPABILITIES.tickets;
+  const ports: Record<string, () => tickets.TicketPort> = {
+    files: () => tickets.ticketPort({ ...base, kind: "files" }),
+    github: () => tickets.ticketPort({ ...base, kind: "github" }, { slug: "o/r" }),
+    recipe: () =>
+      tickets.ticketPort({
+        ...base,
+        kind: "recipe",
+        recipe: {
+          list: "list {out}",
+          fetch: "fetch {ref} {out}",
+          isDone: "isDone {ref} {out}",
+          claim: "claim {ref}",
+          release: "release {ref} {reasonFile}",
+          linkPr: "linkPr {ref} {url}",
+        },
+      }),
+  };
+  for (const kind of capabilities.TICKET_KINDS) {
+    assert.equal(ports[kind]?.().kind, kind, `adaptateur manquant pour ${kind}`);
+  }
 });
