@@ -41,6 +41,28 @@ export const agentHome = (explicit?: string): string => {
 /** État local des runs (preuves, faits de rétro), hors de tout dépôt. */
 export const stateDir = (): string => join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "home-repo");
 
+const dispatchStateFile = (project: string): string =>
+  join(stateDir(), "dispatch", `${project.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+
+/** Dernière passe de dispatch d'un projet (ISO), ou `undefined` s'il n'a jamais été dispatché. */
+export const lastDispatch = (project: string): string | undefined => {
+  const file = dispatchStateFile(project);
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { at?: unknown };
+    return typeof raw.at === "string" ? raw.at : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Enregistre la dernière passe de dispatch d'un projet. */
+export const recordDispatch = (project: string, at: string): void => {
+  const file = dispatchStateFile(project);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ at }));
+};
+
 export const tail = (text: string, max = 8_000): string =>
   text.length <= max ? text : `[… ${text.length - max} caractères tronqués]\n${text.slice(-max)}`;
 
@@ -139,6 +161,22 @@ export const readProjects = (home?: string, fileName?: string): ReadonlyArray<Pr
     .filter((line) => line.startsWith("|"))
     .slice(2)
     .map((line) => rowToProject(cells(line), dir));
+};
+
+/** Projets de la section `## Dispatch` du home (table à une colonne `Nom`). Vide = dispatch manuel. */
+export const readDispatchProjects = (home?: string): ReadonlyArray<string> => {
+  const dir = agentHome(home);
+  const file = projectsFile(dir);
+  if (!existsSync(file)) return [];
+  const md = readFileSync(file, "utf8");
+  const section = md.split(/^## /m).find((s) => /^Dispatch\b/.test(s));
+  if (section === undefined) return [];
+  return section
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("|"))
+    .slice(2)
+    .map((line) => cells(line)[0] ?? "")
+    .filter((name) => name.length > 0);
 };
 
 /** Contrôle le contrat du Home Repo : existence, schéma, longueur AGENTS.md, import CLAUDE.md, table ## Projets. */
@@ -592,6 +630,55 @@ export const mergedPullRequests = async (remote: string, since: string): Promise
   }
   return prs;
 };
+
+/** PR/MR ouvertes dont la branche commence par `agent/` : elles comptent dans le WIP du dispatch. */
+export const openAgentPrs = async (repo: string, remote: string): Promise<number> => {
+  const forge = forgeOf(remote);
+  if (forge?.kind === "github") {
+    const raw: Array<Record<string, unknown>> = JSON.parse(
+      await sh("gh", ["pr", "list", "--repo", forge.slug, "--state", "open", "--json", "headRefName"], {
+        cwd: repo,
+        timeoutMs: 60_000,
+      }),
+    );
+    return raw.filter((pr) => String(pr.headRefName ?? "").startsWith("agent/")).length;
+  }
+  if (forge?.kind === "gitlab") {
+    const raw: Array<Record<string, unknown>> = await glabApi(
+      forge.host,
+      `${project(forge.path)}/merge_requests?state=opened&per_page=100`,
+    );
+    return raw.filter((mr) => String(mr.source_branch ?? "").startsWith("agent/")).length;
+  }
+  return 0;
+};
+
+/** Runs T3 actifs (`running` ou `paused`) du projet ; `waiting` ne compte pas (place libérée avant ask). */
+export const activeDispatchRuns = async (project: string): Promise<number> => {
+  const raw: Array<Record<string, unknown>> = JSON.parse(
+    await sh("t3", ["workflow", "list", "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
+  );
+  return raw.filter((run) => {
+    const tags = Array.isArray(run.tags) ? run.tags : [];
+    return tags.includes(project) && ["running", "paused"].includes(String(run.status));
+  }).length;
+};
+
+/** Démarre un run ticket-to-pr (clé idempotente `<projet>/<ref>`). */
+export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> =>
+  sh(
+    "t3",
+    [
+      "workflow",
+      "start",
+      "ticket-to-pr",
+      "--key",
+      `${project}/${ref}`,
+      "--input",
+      JSON.stringify({ repoPath: project, ticketPath: ref }),
+    ],
+    { cwd: agentHome(home), timeoutMs: 60_000 },
+  );
 
 // ── weekly-retro ───────────────────────────────────────────────────────────────
 

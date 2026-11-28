@@ -68,6 +68,7 @@ globalThis.T3 = {
   tags: stub,
   store: {},
   daily: stub,
+  every: stub,
   Tick: stub(),
 };
 
