@@ -1,0 +1,16 @@
+# Lint opt-outs
+
+Chaque changement de configuration lint, format ou types (règle coupée, assouplie, ajoutée) a sa
+ligne ici, dans le même commit : `just guard` refuse sinon, même avec la levée humaine. Une règle
+n'est coupée que si elle en contredit une autre ou bloque un cas légitime nommé.
+
+| Date | Outil | Règle | Changement | Portée | Pourquoi | ADR |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-26 | oxlint | catégories `pedantic`, `style`, `restriction`, `nursery` | non activées | tout | Départ sur `correctness`, `suspicious`, `perf` ; à activer une par une, avec le ratchet pour l'existant | — |
+| 2026-11-26 | Biome | linter | coupé | tout | oxlint est le linter ; Biome ne sert qu'au format | — |
+| 2026-11-26 | knip | `ignoreDependencies` : Biome, oxlint, @swc/core | ajout | `package.json` | Outils appelés par `just` (et parser de dependency-cruiser), pas par des scripts npm | — |
+| 2026-11-27 | oxlint | lint type-aware (`--type-aware`, oxlint-tsgolint) : `no-floating-promises`, `no-misused-promises`, `await-thenable`, `only-throw-error`, `no-unnecessary-condition`, `switch-exhaustiveness-check`, `restrict-template-expressions`, `no-unsafe-*` | ajout (error) | tout | Les bugs que seuls les types révèlent (promesse oubliée, `any` qui se propage, `switch` incomplet) | — |
+| 2026-11-27 | oxlint | `no-explicit-any`, `no-non-null-assertion`, `consistent-type-imports`, `eqeqeq`, `no-console`, `no-param-reassign`, `unicorn/prefer-node-protocol` | ajout (error) | tout | Règles ciblées des catégories `pedantic` et `restriction`, une par une plutôt que les catégories entières | — |
+| 2026-11-27 | knip | `ignoreDependencies` : oxlint-tsgolint | ajout | `package.json` | Chargé par oxlint (`--type-aware`), jamais importé | — |
+| 2026-11-27 | knip | `entry` : `src/server/main.ts` (serveur), `src/main.ts` (page, chargée par `index.html`) | ajout | tout | Deux points d'entrée : le serveur Effect et la page Effect UI | — |
+| 2026-11-27 | TypeScript | `lib` : `dom`, `dom.iterable` ; `types` : `vite/client` | ajout | tout | La page tourne dans le navigateur (Effect UI `html`), servie par Vite | — |
