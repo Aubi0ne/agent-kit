@@ -1,0 +1,6 @@
+# Retrofit (compose.sh --retrofit) : non posés dans un dépôt existant. Un motif ERE par ligne.
+# S'ajoute à celui de ts (profil étendu). Page, composant, tests navigateur et canaries qui les visent.
+index\.html$
+e2e/
+canaries/a11y/
+docs/adr/0003-

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Pose le socle dans un dépôt cible sans jamais écraser un fichier existant. Couches, dans l'ordre
-# de priorité : profil de stack (templates/stacks/<stack>/), forge (templates/forges/<forge>/),
+# de priorité : profil de stack (templates/stacks/<stack>/), puis le profil qu'il étend (son fichier
+# .extends : nom d'un autre profil, ex. ts-web étend ts), forge (templates/forges/<forge>/),
 # puis templates/project-base/. Affiche « CONFLIT <fichier> » pour chaque fichier qui existait déjà
 # dans la cible : il est laissé tel quel, à fusionner à la main ; un .gitignore existant reçoit les
 # lignes manquantes (fusion additive). Utilisé par /init-project et les tests.
 #
 # Usage : scripts/compose.sh [--retrofit] [--forge github|gitlab] <stack|none> <cible>
 #   --retrofit   dépôt existant : ni le code d'exemple ni les canaries de la stack (listés dans
-#                templates/stacks/<stack>/.example-files) ; ils sont à réécrire sur le vrai code.
+#                templates/stacks/<stack>/.example-files, et ceux des profils étendus) ; ils sont à
+#                réécrire sur le vrai code.
 #   --forge      github (défaut) ou gitlab : rien n'est alors posé sous .github/.
 set -euo pipefail
 
@@ -29,13 +31,28 @@ case $forge in
   *) echo "forge inconnue : $forge (github, gitlab)" >&2; exit 2 ;;
 esac
 if [ "$stack" != none ]; then
-  [ -d "$repo/templates/stacks/$stack" ] || { echo "profil inconnu : $stack (disponibles : $(ls "$repo/templates/stacks" | tr '\n' ' '))" >&2; exit 2; }
-  layers+=("$repo/templates/stacks/$stack")
+  # Lignes utiles d'un fichier de profil : ni commentaire ni ligne vide ; fichier absent : rien.
+  entries() { [ ! -f "$1" ] || sed 's/[[:space:]]*$//; /^[[:space:]]*#/d; /^$/d' "$1"; }
+  chain=() profile=$stack
+  while [ -n "$profile" ]; do
+    if ! [[ $profile =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || [ ! -d "$repo/templates/stacks/$profile" ]; then
+      echo "profil inconnu : $profile (disponibles : $(ls "$repo/templates/stacks" | tr '\n' ' '))" >&2; exit 2
+    fi
+    case " ${chain[*]} " in *" $profile "*) echo "profil : héritage circulaire ($profile)" >&2; exit 2 ;; esac
+    chain+=("$profile")
+    parent=$(entries "$repo/templates/stacks/$profile/.extends")
+    [ "$(printf '%s' "$parent" | grep -c '')" -le 1 ] || { echo "profil $profile : .extends n'étend qu'un profil" >&2; exit 2; }
+    profile=$parent
+  done
   stack_exclude='^$'
   if [ "$retrofit" = 1 ]; then
-    stack_exclude="^($(grep -v '^#' "$repo/templates/stacks/$stack/.example-files" | sed '/^$/d' | paste -sd '|' -))"
+    patterns=$(for p in "${chain[@]}"; do entries "$repo/templates/stacks/$p/.example-files"; done | sort -u | paste -sd '|' -)
+    [ -z "$patterns" ] || stack_exclude="^($patterns)"
   fi
-  excludes+=("$stack_exclude|$forge_exclude")
+  for p in "${chain[@]}"; do
+    layers+=("$repo/templates/stacks/$p")
+    excludes+=("$stack_exclude|$forge_exclude")
+  done
 fi
 if [ "$forge" != github ]; then layers+=("$repo/templates/forges/$forge"); excludes+=("$forge_exclude"); fi
 layers+=("$repo/templates/project-base")
@@ -64,7 +81,7 @@ for i in "${!layers[@]}"; do
       cp -a "$layer/$f" "$target/$f"
     fi
   done <<EOF
-$(files "$layer" | grep -v '^\.example-files$')
+$(files "$layer" | grep -Ev '^\.(example-files|extends)$' || true)
 EOF
 done
 comm -12 <(printf '%s\n' "$before") <(printf '%s' "$offered" | sort -u) | { grep -v '\(^\|/\)\.gitignore$' || true; } | sed '/^$/d; s/^/CONFLIT /'

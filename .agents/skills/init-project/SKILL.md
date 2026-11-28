@@ -26,9 +26,9 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
   `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
-- `STACK` : un profil de `$KIT_ROOT/templates/stacks/` (`python`, `ts`) s'il correspond, sinon `none`
-  (recettes de `stack.just` à écrire). Full-stack Python + React : `python` à la racine, `ts` dans le
-  dossier du front (`web/`), chacun avec ses recettes.
+- `STACK` : un profil de `$KIT_ROOT/templates/stacks/` (`python`, `ts`, `ts-web` pour une app web React) s'il correspond, sinon `none`
+  (recettes de `stack.just` à écrire). Full-stack Python + React : `python` à la racine, `ts-web` dans
+  le dossier du front (`web/`), chacun avec ses recettes.
 
 Neuf : `git clone "$REMOTE" "$TARGET"` (ou `git init -b "$BASE" "$TARGET"`), puis travailler sur `BASE`.
 Retrofit : jamais dans le checkout principal —
@@ -49,7 +49,7 @@ explicite** (refus = fichier inchangé, noté au compte rendu). Cas fréquents :
 - hooks existants (husky, lefthook, pre-commit) : rien à faire, `.githooks/` les enchaîne ;
 - ADR déjà numérotées : renommer `docs/adr/0001-forme-des-modules.md` au prochain numéro libre et
   mettre à jour `canaries/adr-edit/`.
-Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts) ; commiter le lockfile.
+Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts, ts-web) ; commiter le lockfile.
 
 ## 3. Spécialisation
 Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant :
@@ -74,7 +74,7 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
      `.coveragerc`, `pytest.ini` ; ts : `knip.json`, `vitest.config.ts`, `biome.json`,
      `.dependency-cruiser.cjs`) ; dossier de tests absent : le créer vide ;
   3. un canary par garde-fou de la stack, écrit sur le vrai code, avec son `match` (modèles :
-     `templates/stacks/<stack>/canaries/`) ;
+     `templates/stacks/<stack>/canaries/` et ceux des profils qu'il étend, fichier `.extends`) ;
   4. `ALLOW_GUARD_CHANGES=1 just debt-init` (lint, types, frontières, dépendances, code mort) puis
      `just coverage-raise` : décisions humaines, commitées avec la levée ;
   5. avant de toucher du code non couvert : skill `characterize`.

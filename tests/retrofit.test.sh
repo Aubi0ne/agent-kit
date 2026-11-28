@@ -2,11 +2,11 @@
 # Preuve de bout en bout d'un retrofit (dépôt existant, legacy) avec un profil de stack, en suivant
 # les étapes de /init-project : socle posé sans code d'exemple, dépendances fusionnées, chemins
 # adaptés, dette existante enregistrée par un humain, puis le ratchet bloque toute dette nouvelle
-# sans exiger de toucher au legacy. Réseau requis (registres). Usage : retrofit.test.sh <python|ts>
+# sans exiger de toucher au legacy. Réseau requis (registres). Usage : retrofit.test.sh <python|ts|ts-web>
 set -euo pipefail
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 
-stack=${1:?python|ts}
+stack=${1:?python|ts|ts-web}
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -25,7 +25,7 @@ case $stack in
     printf 'from billing.customers import lookup\ndef total(lines):\n    try:\n        return sum( l["amount"] for l in lines )\n    except:\n        return 0\n' > billing/invoices/__init__.py
     printf 'from billing import invoices\ndef lookup(id):\n    return {"id":id}\n' > billing/customers/__init__.py
     ;;
-  ts)
+  ts | ts-web)
     printf '{\n  "name": "legacy-web",\n  "version": "3.2.0",\n  "private": true,\n  "type": "module"\n}\n' > package.json
     printf '{ "compilerOptions": { "target": "es2022", "module": "preserve", "moduleResolution": "bundler", "noEmit": true, "allowImportingTsExtensions": true, "types": [] }, "include": ["lib"] }\n' > tsconfig.json
     mkdir -p lib
@@ -40,7 +40,8 @@ git add -A && git commit -qm "legacy" --no-verify
 git checkout -q -b chore/agent-harness
 "$repo/scripts/compose.sh" --retrofit --forge gitlab "$stack" . >"$work/out"
 manifest=$([ "$stack" = python ] && echo pyproject.toml || echo package.json)
-if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ]; then
+if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ] \
+  && [ ! -e index.html ] && [ ! -e e2e ] && [ ! -e canaries/a11y ]; then
   ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, CODEOWNERS dans .gitlab/, canaries posés"
 else ko "compose --retrofit"; fi
 
@@ -58,13 +59,13 @@ case $stack in
     mkdir -p canaries/type-error/files/billing && echo typecheck > canaries/type-error/expect && echo reportReturnType > canaries/type-error/match
     printf 'def canary() -> int:\n    return "pas un entier"\n' > canaries/type-error/files/billing/canary_types.py
     ;;
-  ts)
-    dev=$(node -e 'const d = require("'"$repo"'/templates/stacks/ts/package.json").devDependencies; console.log(Object.entries(d).filter(([n]) => n !== "@types/node").map(([n, v]) => `${n}@${v}`).join(" "))')
+  ts | ts-web)
+    dev=$(node -e 'const d = require("'"$repo"'/templates/stacks/'"$stack"'/package.json").devDependencies; console.log(Object.entries(d).filter(([n]) => n !== "@types/node").map(([n, v]) => `${n}@${v}`).join(" "))')
     pnpm add --silent -D $dev >/dev/null 2>&1
     sed -i 's/^src := .*/src := "lib"/; s/^format_scope := .*/format_scope := "changed"/' stack.just
-    sed -i 's#"entry": \[\s*"src/main.ts"\s*\]#"entry": ["lib/main.ts"]#; s#"src/\*\*/\*.ts"#"lib/**/*.ts"#' knip.json
+    node -e 'const fs = require("node:fs"); const k = JSON.parse(fs.readFileSync("knip.json", "utf8")); k.entry = ["lib/main.ts"]; k.project = ["lib/**/*.ts"]; fs.writeFileSync("knip.json", JSON.stringify(k, null, 2) + "\n");'
     sed -i 's#src/\*\*#lib/**#g; s#"src/main.ts"#"lib/main.ts"#' vitest.config.ts
-    sed -i 's#"includes": \["src/\*\*", "\*.ts"\]#"includes": ["lib/**", "*.ts"]#' biome.json
+    sed -i 's#"src/\*\*"#"lib/**"#' biome.json
     mkdir -p canaries/lint-rule/files/lib && echo lint > canaries/lint-rule/expect && echo no-debugger > canaries/lint-rule/match
     printf 'export function canary(): void {\n  debugger;\n}\n' > canaries/lint-rule/files/lib/canary-lint.ts
     ;;
@@ -86,7 +87,7 @@ if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(g
 else ko "just check sur le legacy"; fi
 case $stack in
   python) printf 'def nouveau(x):\n    return x\n' > billing/nouveau.py ;;
-  ts) printf 'export function nouveau(x: any) {\n  debugger;\n  return x;\n}\n' > lib/nouveau.ts && printf 'import { nouveau } from "./nouveau.ts";\nnouveau(1);\n' >> lib/main.ts ;;
+  ts | ts-web) printf 'export function nouveau(x: any) {\n  debugger;\n  return x;\n}\n' > lib/nouveau.ts && printf 'import { nouveau } from "./nouveau.ts";\nnouveau(1);\n' >> lib/main.ts ;;
 esac
 if ! just check >"$work/out" 2>&1 && grep -qx 'RESULT: FAIL (lint)' "$work/out"; then ok "dette nouvelle refusée par le ratchet, la dette ancienne tolérée"; else ko "dette nouvelle"; fi
 git checkout -q -- . && git clean -fdq
