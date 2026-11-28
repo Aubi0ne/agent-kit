@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-11-28
+
+### Added
+
+- **harness:** Lit le contrat de capacités d'un dépôt (#11)
+- **harness:** Port ticket avec adaptateurs files, github et recipe (#12)
+- **harness:** Résout les tickets par le port du contrat (#13)
+- **templates:** Lint type-aware et règles ciblées pour le profil ts (#15)
+- **templates:** Profils par héritage et profil ts-web (React, Vite, Playwright) (#16)
+- **templates:** Profil ts-effect expérimental (Effect 4 de bout en bout) (#17)
+- **harness:** Dispatcher pur des tickets prêts (#14)
+- **harness:** Déclencheur T3 du dispatch (#18)
+
 ## [1.4.0] - 2026-11-27
 
 ### Added
