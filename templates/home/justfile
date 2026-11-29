@@ -13,6 +13,12 @@ default:
 check:
     just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" check-home "{{ justfile_directory() }}"
 
+# Mesure l'avancement d'onboarding d'un Projet de ce home (8 étapes, sans état stocké).
+[no-cd]
+[positional-arguments]
+project-status target *args:
+    @just --justfile "{{ kit_dir }}/justfile" project-status --home "{{ justfile_directory() }}" "$@"
+
 # Aligne le kit sur `kit_ref`, vérifie le contrat, lie skills, règles globales et workflows T3, fixe AGENT_HOME.
 setup:
     #!/usr/bin/env bash

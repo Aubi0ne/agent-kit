@@ -42,6 +42,12 @@ check-home path="":
 check-contract path:
     node "{{ justfile_directory() }}/scripts/check-contract.mjs" "{{ path }}"
 
+# Mesure l'avancement d'onboarding d'un Projet (8 étapes, sans état stocké).
+[no-cd]
+[positional-arguments]
+project-status target *args:
+    @node "{{ justfile_directory() }}/scripts/project-status.mjs" "$@"
+
 # Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé.
 check-templates:
     #!/usr/bin/env bash
@@ -50,7 +56,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-contract.mjs; do
+    for f in scripts/check-home.mjs scripts/check-contract.mjs scripts/project-status.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
