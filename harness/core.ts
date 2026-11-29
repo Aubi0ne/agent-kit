@@ -718,21 +718,39 @@ export const activeDispatchRuns = async (project: string): Promise<number> => {
   return active;
 };
 
-/** Démarre un run ticket-to-pr (clé idempotente `<projet>/<ref>`). */
-export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> =>
-  sh(
-    "t3",
-    [
-      "workflow",
-      "start",
-      "ticket-to-pr",
-      "--key",
-      `${project}/${ref}`,
-      "--input",
-      JSON.stringify({ repoPath: project, ticketPath: ref }),
-    ],
-    { cwd: agentHome(home), timeoutMs: 60_000 },
-  );
+/** Statuts d'un run fini : sa clé ne démarre plus rien (`t3 workflow start` rend le même run). */
+const ENDED_RUN = new Set(["completed", "stopped", "skipped", "cancelled"]);
+const MAX_TICKET_RUNS = 20;
+
+/**
+ * Démarre un run ticket-to-pr et rend son `runId`. Clé idempotente `<projet>/<ref>` : deux ticks
+ * concurrents ne lancent qu'un run. Un ticket remis en file après un run fini (annulé, échoué puis
+ * relabellisé) prend la clé suivante `<projet>/<ref>~<n>`, sinon T3 rendrait l'ancien run sans rien
+ * relancer.
+ */
+export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> => {
+  const base = `${project}/${ref}`;
+  for (let attempt = 1; attempt <= MAX_TICKET_RUNS; attempt++) {
+    const key = attempt === 1 ? base : `${base}~${attempt}`;
+    const out = await sh(
+      "t3",
+      [
+        "workflow",
+        "start",
+        "ticket-to-pr",
+        "--key",
+        key,
+        "--json",
+        "--input",
+        JSON.stringify({ repoPath: project, ticketPath: ref }),
+      ],
+      { cwd: agentHome(home), timeoutMs: 60_000 },
+    );
+    const run = (JSON.parse(out) as { run?: { runId?: unknown; status?: unknown } }).run;
+    if (!ENDED_RUN.has(String(run?.status))) return String(run?.runId);
+  }
+  throw new Error(`${base} : ${MAX_TICKET_RUNS} runs déjà finis pour ce ticket, aucun relancé`);
+};
 
 // ── weekly-retro ───────────────────────────────────────────────────────────────
 

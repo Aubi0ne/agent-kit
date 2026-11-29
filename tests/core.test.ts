@@ -1035,7 +1035,12 @@ case "$1 $2 $3" in
   "workflow show agent") echo '{"steps":[{"kind":"step","status":"completed"},{"kind":"agent","status":"running"}]}' ;;
   "workflow show gate") echo '{"steps":[{"kind":"agent","status":"completed"},{"kind":"ask","status":"running"}]}' ;;
   "workflow show queued") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
-  "workflow start ticket-to-pr") echo "started" ;;
+  "workflow start ticket-to-pr")
+    case "$5" in
+      "app/#6") echo '{"run":{"runId":"old","status":"cancelled"},"steps":[]}' ;;
+      "app/#6~2") echo '{"run":{"runId":"done","status":"completed"},"steps":[]}' ;;
+      *) echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+    esac ;;
   *) exit 1 ;;
 esac
 `,
@@ -1050,11 +1055,15 @@ esac
     // gate humain (ask) libère sa place. Interrogé par statut : la liste brute plafonne à 500 runs.
     assert.equal(await core.activeDispatchRuns("app"), 4);
     assert.match(readFileSync(log, "utf8"), /workflow list --json --status waiting/);
-    assert.equal(await core.startTicketRun("app", "#6", home), "started");
+    // Les clés app/#6 et app/#6~2 désignent des runs finis : le ticket remis en file prend app/#6~3.
+    assert.equal(await core.startTicketRun("app", "#6", home), "fresh");
+    const calls = readFileSync(log, "utf8");
     assert.match(
-      readFileSync(log, "utf8"),
-      /workflow start ticket-to-pr --key app\/#6 --input \{"repoPath":"app","ticketPath":"#6"\}/,
+      calls,
+      /workflow start ticket-to-pr --key app\/#6 --json --input \{"repoPath":"app","ticketPath":"#6"\}/,
     );
+    assert.match(calls, /--key app\/#6~2 --json/);
+    assert.match(calls, /--key app\/#6~3 --json/);
   } finally {
     process.env.PATH = oldPath;
   }
