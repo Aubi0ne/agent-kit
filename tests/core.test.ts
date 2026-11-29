@@ -1025,7 +1025,13 @@ if [ "$1 $2" = "pr list" ]; then echo '[{"headRefName":"agent/x"},{"headRefName"
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> ${log}
 case "$1 $2 $3" in
-  "workflow list --json") echo '[{"runId":"a","tags":["app"],"status":"running"},{"runId":"agent","tags":["app"],"status":"waiting"},{"runId":"gate","tags":["app"],"status":"waiting"},{"runId":"queued","tags":["app"],"status":"waiting"},{"runId":"p","tags":["app"],"status":"paused"},{"tags":["app"],"status":"completed"},{"tags":["app"],"status":"failed"},{"tags":["app"],"status":"cancelled"},{"tags":["other"],"status":"running"}]' ;;
+  "workflow list --json")
+    case "$5" in
+      running) echo '[{"runId":"a","workflow":"ticket-to-pr","tags":["app"],"status":"running"},{"runId":"o","workflow":"ticket-to-pr","tags":["other"],"status":"running"}]' ;;
+      paused) echo '[{"runId":"p","workflow":"ticket-to-pr","tags":["app"],"status":"paused"}]' ;;
+      waiting) echo '[{"runId":"agent","workflow":"ticket-to-pr","tags":["app"],"status":"waiting"},{"runId":"gate","workflow":"ticket-to-pr","tags":["app"],"status":"waiting"},{"runId":"queued","workflow":"ticket-to-pr","title":"ticket-to-pr app/#9","status":"waiting"},{"runId":"q2","workflow":"ticket-to-pr","title":"ticket-to-pr other/#1","status":"waiting"}]' ;;
+      *) exit 1 ;;
+    esac ;;
   "workflow show agent") echo '{"steps":[{"kind":"step","status":"completed"},{"kind":"agent","status":"running"}]}' ;;
   "workflow show gate") echo '{"steps":[{"kind":"agent","status":"completed"},{"kind":"ask","status":"running"}]}' ;;
   "workflow show queued") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
@@ -1040,8 +1046,10 @@ esac
   process.env.PATH = `${bin}:${oldPath}`;
   try {
     assert.equal(await core.openAgentPrs(repo, "https://github.com/o/app.git"), 1);
-    // Actif : running, paused, et waiting sur un agent ou en file. Un run au gate humain (ask) libère sa place.
+    // Actif : running, paused, et waiting sur un agent ou en file (sans tags tant qu'il attend). Un run au
+    // gate humain (ask) libère sa place. Interrogé par statut : la liste brute plafonne à 500 runs.
     assert.equal(await core.activeDispatchRuns("app"), 4);
+    assert.match(readFileSync(log, "utf8"), /workflow list --json --status waiting/);
     assert.equal(await core.startTicketRun("app", "#6", home), "started");
     assert.match(
       readFileSync(log, "utf8"),
