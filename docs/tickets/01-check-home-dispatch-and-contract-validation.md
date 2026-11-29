@@ -1,6 +1,8 @@
 # fix(harness): valider ## Dispatch dans check-home et la cohérence du contrat harness.json
 
-**Status:** ready-for-agent
+> **Migré** vers l’issue #28 — ce fichier reste comme historique, il n’est plus le tracker (voir `harness.json` et `docs/agents/issue-tracker.md`).
+
+**Status:** migrated
 **Blocked by:** None (can start immediately)
 
 ## Contexte

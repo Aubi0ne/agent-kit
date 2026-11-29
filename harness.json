@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "tickets": {
+    "kind": "github"
+  },
+  "shots": {
+    "kind": "none"
+  },
+  "ci": {
+    "kind": "github-actions"
+  },
+  "pr": {
+    "gate": "human"
+  }
+}
