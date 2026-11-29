@@ -179,6 +179,8 @@ export default workflow(
 
     const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
     const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
-    return { pr, branch: wt.branch, head };
+    // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.
+    const linked = yield* step.try("link-ticket", { returns: Schema.Void }, io(() => core.linkTicketPr(r, pr)));
+    return { pr, branch: wt.branch, head, ticketLinked: linked.outcome !== "failed" };
   }),
 );

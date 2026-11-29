@@ -322,13 +322,8 @@ const loadTicket = async (
   throw new Error(`ticket introuvable : ${ref} (fichier local, issue #N de la forge, ou recette « just ticket »)`);
 };
 
-/** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
-const loadTicketFromContract = async (
-  repo: string,
-  remote: string,
-  ref: string,
-  tickets: TicketsCapabilities,
-): Promise<{ ticketFile?: string; ticketUrl?: string; ticket: string; ticketTitle: string }> => {
+/** Port ticket du contrat ; `github` exige un remote GitHub (le slug vient du remote). */
+const contractPort = (remote: string, tickets: TicketsCapabilities) => {
   let slug: string | undefined;
   if (tickets.kind === "github") {
     const forge = forgeOf(remote);
@@ -339,8 +334,17 @@ const loadTicketFromContract = async (
     }
     slug = forge.slug;
   }
-  const port = ticketPort(tickets, slug === undefined ? {} : { slug });
-  const ticket = await port.fetch(repo, ref);
+  return ticketPort(tickets, slug === undefined ? {} : { slug });
+};
+
+/** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
+const loadTicketFromContract = async (
+  repo: string,
+  remote: string,
+  ref: string,
+  tickets: TicketsCapabilities,
+): Promise<{ ticketFile?: string; ticketUrl?: string; ticket: string; ticketTitle: string }> => {
+  const ticket = await contractPort(remote, tickets).fetch(repo, ref);
   return {
     ticketFile: ticket.ref,
     ...(ticket.url === undefined ? {} : { ticketUrl: ticket.url }),
@@ -384,6 +388,15 @@ export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): Rea
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
   return reasons;
+};
+
+/** Rattache la PR au ticket par le port du contrat (label prOpen, lien) ; sans harness.json, rien à faire. */
+export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
+  if (!existsSync(join(r.repo, "harness.json")) || r.ticketFile === undefined) return;
+  const contract = readCapabilities(r.repo);
+  if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
+  const port = contractPort(r.remote, contract.capabilities.tickets);
+  await port.linkPr(r.repo, await port.fetch(r.repo, r.ticketFile), url);
 };
 
 export const ticketRelative = (r: Resolved): string => {

@@ -67,7 +67,6 @@ export const commandRunner: CommandRunner = (command, args, cwd) =>
 
 const TICKETS_DIR = "docs/tickets";
 const STATUS_LINE = /^\*\*Status:\*\*\s*(.*)$/m;
-const BLOCKED_LINE = /^\*\*Blocked by:\*\*\s*(.*)$/m;
 const PR_LINE = /^\*\*PR:\*\*\s*(.*)$/m;
 const DONE_STATUSES = new Set(["done", "closed", "terminé"]);
 const NO_BLOCKER = /^(none|aucun)\b/i;
@@ -77,8 +76,14 @@ const titleOf = (body: string, fallback: string): string =>
 
 const statusOf = (body: string): string => STATUS_LINE.exec(body)?.[1]?.trim() ?? "";
 
-const blockedByOf = (body: string): ReadonlyArray<string> => {
-  const raw = BLOCKED_LINE.exec(body)?.[1]?.trim() ?? "";
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Ligne de dépendances : `**Blocked by:**` (format du kit) ou le marqueur du contrat (`tickets.blockedBy`), gras ou non. */
+const blockedLine = (marker: string): RegExp =>
+  new RegExp(`^\\s*(?:\\*\\*)?(?:Blocked by:|${escapeRegExp(marker.trim())})(?:\\*\\*)?[ \\t]*(.*)$`, "m");
+
+const blockedByOf = (body: string, marker: string): ReadonlyArray<string> => {
+  const raw = blockedLine(marker).exec(body)?.[1]?.trim() ?? "";
   if (raw === "" || raw === "—" || raw === "-" || NO_BLOCKER.test(raw)) return [];
   return raw
     .split(",")
@@ -101,7 +106,7 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       title: titleOf(body, basename(file)),
       body,
       status: statusOf(body),
-      blockedBy: blockedByOf(body),
+      blockedBy: blockedByOf(body, capabilities.blockedBy),
       file,
     };
   };
@@ -184,6 +189,17 @@ export const githubTicketPort = (
     JSON.parse(
       await gh(repo, ["issue", "view", issueNumber(ref), "--repo", options.slug, "--json", fields]),
     ) as Record<string, unknown>;
+  /** Blockers encore ouverts : une issue `#N` fermée ne bloque plus ; un texte libre bloque toujours. */
+  const stillOpen = async (repo: string, blockers: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+    const open = await Promise.all(
+      blockers.map(async (blocker) => {
+        if (!/^#\d+$/.test(blocker)) return true;
+        const issue = await view(repo, blocker, "state");
+        return String(issue.state).toUpperCase() !== "CLOSED";
+      }),
+    );
+    return blockers.filter((_, index) => open[index]);
+  };
   return {
     kind: "github",
     async listReady(repo) {
@@ -201,7 +217,7 @@ export const githubTicketPort = (
           "number,title,url,body,labels",
         ]),
       ) as ReadonlyArray<Record<string, unknown>>;
-      return [...raw]
+      const candidates = [...raw]
         .sort((a, b) => Number(a.number) - Number(b.number))
         .map((issue) => {
           const labels = Array.isArray(issue.labels)
@@ -211,16 +227,18 @@ export const githubTicketPort = (
             ref: `#${String(issue.number)}`,
             title: String(issue.title ?? ""),
             url: String(issue.url ?? ""),
-            blockedBy: blockedByOf(String(issue.body ?? "")),
+            blockedBy: blockedByOf(String(issue.body ?? ""), capabilities.blockedBy),
             labels,
           };
         })
-        .filter((issue) => issue.blockedBy.length === 0)
         .filter(
           (issue) =>
             !issue.labels.includes(capabilities.labels.inProgress) &&
             !issue.labels.includes(capabilities.labels.failed),
         )
+        .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
+      return (await Promise.all(candidates))
+        .filter((issue) => issue.blockedBy.length === 0)
         .map(({ ref, title, url, blockedBy }) => ({ ref, title, url, blockedBy }));
     },
     async fetch(repo, ref) {
@@ -232,7 +250,7 @@ export const githubTicketPort = (
         body,
         url: String(issue.url ?? ""),
         status: String(issue.state ?? ""),
-        blockedBy: blockedByOf(body),
+        blockedBy: blockedByOf(body, capabilities.blockedBy),
       };
     },
     async isDone(repo, ticket) {
@@ -381,7 +399,7 @@ export const recipeTicketPort = (
         body: raw.body,
         ...(raw.url === undefined ? {} : { url: raw.url }),
         status: "ready",
-        blockedBy: blockedByOf(raw.body),
+        blockedBy: blockedByOf(raw.body, capabilities.blockedBy),
       };
     },
     async isDone(repo, ticket) {

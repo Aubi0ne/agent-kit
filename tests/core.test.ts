@@ -648,7 +648,7 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
         stdout: JSON.stringify([
           { number: 10, title: "dix", url: "u10", body: "**Blocked by:** None", labels: [] },
           { number: 1, title: "un", url: "u1", body: "**Blocked by:** None", labels: [] },
-          { number: 2, title: "deux", url: "u2", body: "**Blocked by:** #1", labels: [] },
+          { number: 2, title: "deux", url: "u2", body: "**Blocked by:** #3", labels: [] },
           {
             number: 11,
             title: "onze",
@@ -667,7 +667,7 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
       };
     }
     if (args[0] === "issue" && args[1] === "view") {
-      return { code: 0, stderr: "", stdout: JSON.stringify({ state: "CLOSED" }) };
+      return { code: 0, stderr: "", stdout: JSON.stringify({ state: args[2] === "3" ? "OPEN" : "CLOSED" }) };
     }
     return { code: 0, stderr: "", stdout: "" };
   };
@@ -743,6 +743,68 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
       ],
     ],
   );
+});
+
+test("tickets github : marqueur du contrat (« Bloqué par : »), blockers fermés ignorés, texte libre bloquant", async () => {
+  const states: Record<string, string> = { "1": "CLOSED", "7": "OPEN" };
+  const viewed: Array<string> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 9, title: "neuf", url: "u9", body: "Corps\n\nBloqué par : #7, #1\n", labels: [] },
+          { number: 6, title: "six", url: "u6", body: "**Bloqué par :** #1", labels: [] },
+          { number: 12, title: "douze", url: "u12", body: "Bloqué par : la spec de paiement", labels: [] },
+          { number: 13, title: "treize", url: "u13", body: "Bloqué par : aucun", labels: [] },
+        ]),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view" && args.includes("number,title,body,url,state")) {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ number: 9, title: "neuf", body: "Bloqué par : #7, #1", url: "u9", state: "OPEN" }) };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      viewed.push(String(args[2]));
+      return { code: 0, stderr: "", stdout: JSON.stringify({ state: states[String(args[2])] ?? "OPEN" }) };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  assert.deepEqual(
+    (await port.listReady("/repo")).map((ticket) => [ticket.ref, [...ticket.blockedBy]]),
+    [
+      ["#6", []],
+      ["#13", []],
+    ],
+  );
+  assert.deepEqual([...new Set(viewed)].sort(), ["1", "7"]);
+  assert.deepEqual((await port.fetch("/repo", "#9")).blockedBy, ["#7", "#1"]);
+});
+
+test("tickets files : le marqueur du contrat bloque aussi", async () => {
+  const repo = join(root, "tickets-files-marker");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(join(repo, "docs/tickets/0001-a.md"), "# feat(a): a\n\n**Status:** ready-for-agent\nBloqué par : #2\n");
+  writeFileSync(join(repo, "docs/tickets/0002-b.md"), "# feat(b): b\n\n**Status:** ready-for-agent\n");
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+
+  assert.deepEqual((await port.listReady(repo)).map((ticket) => ticket.ref), ["docs/tickets/0002-b.md"]);
+  assert.deepEqual((await port.fetch(repo, "docs/tickets/0001-a.md")).blockedBy, ["#2"]);
+});
+
+test("linkTicketPr : le ticket du contrat reçoit la PR, sans harness.json rien ne bouge", async () => {
+  const { home, repo } = fixture("link-ticket-pr");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  await core.linkTicketPr(r, "https://github.com/o/app/pull/4");
+  assert.doesNotMatch(readFileSync(join(repo, "docs/tickets/0001-hello.md"), "utf8"), /\*\*PR:\*\*/);
+
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+  const contract = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  await core.linkTicketPr(contract, "https://github.com/o/app/pull/4");
+  assert.match(readFileSync(join(repo, "docs/tickets/0001-hello.md"), "utf8"), /\*\*PR:\*\* https:\/\/github\.com\/o\/app\/pull\/4/);
 });
 
 test("tickets recipe : JSON, placeholders et raison de libération", async () => {
