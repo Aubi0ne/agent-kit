@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCapabilities, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, parseRemote, readCapabilities, validateProjectContract, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -163,12 +163,7 @@ export const readProjects = (home?: string, fileName?: string): ReadonlyArray<Pr
     .map((line) => rowToProject(cells(line), dir));
 };
 
-/** Projets de la section `## Dispatch` du home (table à une colonne `Nom`). Vide = dispatch manuel. */
-export const readDispatchProjects = (home?: string): ReadonlyArray<string> => {
-  const dir = agentHome(home);
-  const file = projectsFile(dir);
-  if (!existsSync(file)) return [];
-  const md = readFileSync(file, "utf8");
+const parseDispatchProjects = (md: string): ReadonlyArray<string> => {
   const section = md.split(/^## /m).find((s) => /^Dispatch\b/.test(s));
   if (section === undefined) return [];
   return section
@@ -179,7 +174,64 @@ export const readDispatchProjects = (home?: string): ReadonlyArray<string> => {
     .filter((name) => name.length > 0);
 };
 
-/** Contrôle le contrat du Home Repo : existence, schéma, longueur AGENTS.md, import CLAUDE.md, table ## Projets. */
+/** Projets de la section `## Dispatch` du home (table à une colonne `Nom`). Vide = dispatch manuel. */
+export const readDispatchProjects = (home?: string, fileName?: string): ReadonlyArray<string> => {
+  const dir = agentHome(home);
+  const file = projectsFile(dir, fileName);
+  if (!existsSync(file)) return [];
+  return parseDispatchProjects(readFileSync(file, "utf8"));
+};
+
+const validateDispatchEntries = (
+  content: string,
+  projects: ReadonlyArray<Project>,
+  missingPathNames: ReadonlySet<string>,
+  errors: Array<string>,
+  warnings: Array<string>,
+): void => {
+  const byName = new Map<string, Project>();
+  for (const proj of projects) {
+    if (!byName.has(proj.name)) byName.set(proj.name, proj);
+  }
+  const seen = new Set<string>();
+  for (const name of parseDispatchProjects(content)) {
+    if (seen.has(name)) {
+      errors.push(`## Dispatch : projet en doublon « ${name} »`);
+      continue;
+    }
+    seen.add(name);
+    const proj = byName.get(name);
+    if (proj === undefined) {
+      errors.push(`## Dispatch : projet « ${name} » absent de ## Projets (l'ajouter à ## Projets ou le retirer de ## Dispatch)`);
+      continue;
+    }
+    if (proj.status !== "actif") {
+      errors.push(
+        `## Dispatch : projet « ${name} » a le statut « ${proj.status || "vide"} » (seul « actif » peut être dispatché : passer le statut à « actif » ou retirer « ${name} » de ## Dispatch)`,
+      );
+      continue;
+    }
+    if (missingPathNames.has(name)) continue;
+    if (!existsSync(proj.path)) {
+      warnings.push(`## Dispatch : dossier local absent pour « ${name} » (${proj.path}) — validation de ${CAPABILITIES_FILE} ignorée`);
+      continue;
+    }
+    const contract = readCapabilities(proj.path);
+    const contractFile = join(proj.path, CAPABILITIES_FILE);
+    if (!contract.ok || contract.capabilities === undefined) {
+      errors.push(`## Dispatch : ${CAPABILITIES_FILE} invalide pour « ${name} » (${contract.errors.join(" ; ")}) — corriger ${contractFile}`);
+      continue;
+    }
+    if (contract.capabilities.dispatch === undefined) {
+      const fix = existsSync(contractFile)
+        ? `ajouter "dispatch": { "every": "2 minutes", "wip": 1 } dans ${contractFile}`
+        : `créer ${contractFile} avec un bloc "dispatch": { "every": "2 minutes", "wip": 1 }`;
+      errors.push(`## Dispatch : projet « ${name} » — bloc « dispatch » absent (${fix} ou retirer « ${name} » de ## Dispatch)`);
+    }
+  }
+};
+
+/** Contrôle le contrat du Home Repo : existence, schéma, longueur AGENTS.md, import CLAUDE.md, tables ## Projets et ## Dispatch. */
 export const validateHome = (home?: string, fileName?: string): HomeCheck => {
   const dir = agentHome(home);
   const errors: Array<string> = [];
@@ -221,6 +273,7 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
   }
 
   const projects: Array<Project> = [];
+  const missingPathNames = new Set<string>();
   const section = projectsSection(content);
   if (section === undefined) {
     errors.push(`section « ## Projets » absente de ${file}`);
@@ -245,7 +298,10 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
         if (!name) errors.push(`ligne sans nom dans ## Projets de ${file}`);
         else if (seen.has(name)) errors.push(`projet en doublon dans ## Projets : ${name}`);
         if (name) seen.add(name);
-        if (!rawPath) errors.push(`chemin manquant pour « ${name || "?"} » dans ## Projets`);
+        if (!rawPath) {
+          errors.push(`chemin manquant pour « ${name || "?"} » dans ## Projets`);
+          if (name) missingPathNames.add(name);
+        }
         if (!HOME_STATUSES.includes(status as (typeof HOME_STATUSES)[number])) {
           errors.push(`statut invalide pour « ${name || "?"} » (${status || "vide"}) : attendu ${HOME_STATUSES.join(" | ")}`);
         }
@@ -253,6 +309,8 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
       }
     }
   }
+
+  validateDispatchEntries(content, projects, missingPathNames, errors, warnings);
 
   return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
 };
@@ -358,12 +416,12 @@ export const resolveTicket = async (repoPath: string, ticketPath: string, baseBr
   const proj = resolveProject(repoPath, home);
   const repo = proj.path;
   if (!existsSync(join(repo, ".git"))) throw new Error(`${repo} absent ou non git : le cloner (AGENTS.md § Session)`);
-  const recipes = (await sh("just", ["--summary"], { cwd: repo })).split(/\s+/);
+  const recipes = (await sh("just", ["--summary"], { cwd: repo })).split(/\s+/).filter(Boolean);
   const missing = ["guard", "check"].filter((r) => !recipes.includes(r));
   if (missing.length > 0) throw new Error(`recettes just absentes (${missing.join(", ")}) : lancer /init-project en retrofit`);
   if (!existsSync(join(repo, ".agents/skills/verify/SKILL.md"))) throw new Error("skill /verify absent : lancer /init-project");
   const remote = proj.remote || (await exec("git", ["remote", "get-url", "origin"], { cwd: repo })).stdout.trim();
-  const contract = readCapabilities(repo);
+  const contract = await validateProjectContract(repo, { remote, recipes });
   if (!contract.ok || contract.capabilities === undefined) {
     throw new Error(contract.errors.join("\n"));
   }
@@ -585,10 +643,9 @@ export type Forge =
 
 /** Forge d'un remote (https://hôte/chemin.git ou git@hôte:chemin.git), ou undefined. */
 export const forgeOf = (remote: string): Forge | undefined => {
-  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/]+@)([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/.exec(remote.trim());
-  if (m === null) return undefined;
-  const host = m[1] ?? "";
-  const path = m[2] ?? "";
+  const parsed = parseRemote(remote);
+  if (parsed === undefined) return undefined;
+  const { host, path } = parsed;
   if (host === "github.com") return { kind: "github", slug: path };
   const gitlabHosts = (process.env.GITLAB_HOSTS ?? "").split(/[\s,]+/).filter(Boolean);
   if (host.includes("gitlab") || gitlabHosts.includes(host)) return { kind: "gitlab", host, path };

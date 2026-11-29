@@ -33,9 +33,14 @@ link-skills:
 update-skills ref="latest":
     node scripts/vendor-skills.mjs {{ ref }}
 
-# Valide le contrat d'un Home Repo externe (schéma, AGENTS.md, table ## Projets).
+# Valide le contrat d'un Home Repo externe (schéma, AGENTS.md, table ## Projets, table ## Dispatch).
 check-home path="":
     node scripts/check-home.mjs {{ path }}
+
+# Valide le contrat harness.json d'un dépôt cible (schéma + cohérence avec le dépôt).
+[no-cd]
+check-contract path:
+    node "{{ justfile_directory() }}/scripts/check-contract.mjs" "{{ path }}"
 
 # Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé.
 check-templates:
@@ -45,8 +50,10 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    test -x scripts/check-home.mjs || { echo "scripts/check-home.mjs n'est pas exécutable" >&2; exit 1; }
-    node --check scripts/check-home.mjs
+    for f in scripts/check-home.mjs scripts/check-contract.mjs; do
+      test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
+      node --check "$f"
+    done
     sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh

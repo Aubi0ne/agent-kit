@@ -7,7 +7,8 @@
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const CAPABILITIES_FILE = "harness.json";
@@ -306,4 +307,208 @@ export const readCapabilities = (repo: string): CapabilitiesCheck => {
     return fail(file, `${CAPABILITIES_FILE} illisible : ${message}`);
   }
   return parseCapabilities(raw, file);
+};
+
+export interface ContractCommandResult {
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface ContractCommandRunner {
+  (command: string, args: ReadonlyArray<string>, cwd: string): Promise<ContractCommandResult>;
+}
+
+export interface ValidateContractOptions {
+  readonly remote?: string;
+  readonly recipes?: ReadonlyArray<string>;
+  readonly run?: ContractCommandRunner;
+}
+
+/** Extrait `{ host, path }` d'un remote Git (https, ssh ou scp-like), ou `undefined`. */
+export const parseRemote = (remote: string): { readonly host: string; readonly path: string } | undefined => {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/]+@)([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/.exec(remote.trim());
+  if (m === null) return undefined;
+  return { host: m[1] ?? "", path: m[2] ?? "" };
+};
+
+const defaultRun: ContractCommandRunner = (command, args, cwd) =>
+  new Promise((done, fail) => {
+    execFile(
+      command,
+      [...args],
+      { cwd, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error === null) return done({ code: 0, stdout, stderr });
+        if (typeof error.code === "number") return done({ code: error.code, stdout, stderr });
+        if (error.killed) return done({ code: 124, stdout, stderr: `${stderr}\n[timeout]` });
+        fail(new Error(`${command} : ${error.message}`));
+      },
+    );
+  });
+
+const JUST_VALUE_FLAGS = new Set([
+  "-f",
+  "--justfile",
+  "-d",
+  "--working-directory",
+  "-F",
+  "--dotenv-filename",
+  "-E",
+  "--dotenv-path",
+  "--color",
+  "--shell",
+  "--shell-arg",
+  "--chooser",
+  "--tempdir",
+  "--group",
+  "--jobs",
+  "--alias-style",
+  "--ceiling",
+  "--command-color",
+  "--cygpath",
+  "--dotenv-command",
+  "--dump-format",
+  "--evaluate-format",
+  "--indentation",
+  "--justfile-name",
+  "--list-heading",
+  "--list-prefix",
+]);
+
+const isEnvAssign = (token: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
+
+/** Nom de recette invoqué si la commande appelle `just <recette> …`, sinon `undefined`. */
+const justRecipeName = (command: string): string | undefined => {
+  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < tokens.length && isEnvAssign(tokens[i] ?? "")) i++;
+  const bin = tokens[i];
+  if (bin === undefined || !/^(.+\/)?just$/.test(bin)) return undefined;
+  i++;
+  while (i < tokens.length) {
+    const token = tokens[i] ?? "";
+    if (token === "--set") {
+      i += 3;
+      continue;
+    }
+    if (JUST_VALUE_FLAGS.has(token)) {
+      i += 2;
+      continue;
+    }
+    if (token.startsWith("-") || isEnvAssign(token)) {
+      i++;
+      continue;
+    }
+    return token;
+  }
+  return undefined;
+};
+
+const hasGithubWorkflows = (repo: string): boolean => {
+  const dir = join(repo, ".github", "workflows");
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return false;
+  return readdirSync(dir).some((entry) => {
+    if (!/\.ya?ml$/i.test(entry)) return false;
+    const full = join(dir, entry);
+    return existsSync(full) && statSync(full).isFile();
+  });
+};
+
+interface RecipeRef {
+  readonly field: string;
+  readonly recipe: string;
+}
+
+const collectNeededRecipes = (caps: Capabilities, errors: Array<string>): Array<RecipeRef> => {
+  const refs: Array<RecipeRef> = [];
+  if (caps.shots.kind === "recipe") {
+    const tokens = caps.shots.run.trim().split(/\s+/).filter(Boolean);
+    const recipe = justRecipeName(caps.shots.run) ?? (!/^(.+\/)?just$/.test(tokens[0] ?? "") ? tokens[0] : undefined);
+    if (!recipe) {
+      errors.push(`${CAPABILITIES_FILE} : "shots.run" doit nommer une recette just (${caps.shots.run})`);
+    } else {
+      refs.push({ field: "shots.run", recipe });
+    }
+  }
+  if (caps.ci.kind === "recipe") {
+    const status = justRecipeName(caps.ci.status);
+    if (status !== undefined) refs.push({ field: "ci.status", recipe: status });
+    if (caps.ci.logs !== undefined) {
+      const logs = justRecipeName(caps.ci.logs);
+      if (logs !== undefined) refs.push({ field: "ci.logs", recipe: logs });
+    }
+  }
+  if (caps.tickets.kind === "recipe") {
+    for (const key of TICKET_RECIPE_COMMANDS) {
+      const recipe = justRecipeName(caps.tickets.recipe[key]);
+      if (recipe !== undefined) refs.push({ field: `tickets.${key}`, recipe });
+    }
+  }
+  return refs;
+};
+
+/** Valide le contrat (`harness.json`) ET sa cohérence avec le dépôt (remote, workflows, recettes `just`). */
+export const validateProjectContract = async (
+  repo: string,
+  options: ValidateContractOptions = {},
+): Promise<CapabilitiesCheck> => {
+  const file = join(repo, CAPABILITIES_FILE);
+  if (!existsSync(repo) || !statSync(repo).isDirectory()) {
+    return fail(file, `dossier du dépôt introuvable : ${repo}`);
+  }
+  const base = readCapabilities(repo);
+  if (!base.ok || base.capabilities === undefined) return base;
+
+  const caps = base.capabilities;
+  const run = options.run ?? defaultRun;
+  const errors: Array<string> = [];
+
+  if (caps.tickets.kind === "github") {
+    const remote =
+      options.remote ??
+      (await (async () => {
+        const res = await run("git", ["remote", "get-url", "origin"], repo);
+        return res.code === 0 ? res.stdout.trim() : "";
+      })());
+    if (parseRemote(remote)?.host !== "github.com") {
+      errors.push(
+        `${CAPABILITIES_FILE} : "tickets.kind": "github" exige un remote github.com (trouvé : ${remote || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
+      );
+    }
+  }
+
+  if (caps.ci.kind === "github-actions" && !hasGithubWorkflows(repo)) {
+    errors.push(
+      `${CAPABILITIES_FILE} : "ci.kind": "github-actions" exige au moins un fichier workflow (.yml/.yaml) sous .github/workflows/ — créer le workflow ou corriger ${CAPABILITIES_FILE}`,
+    );
+  }
+
+  const neededRecipes = collectNeededRecipes(caps, errors);
+  if (neededRecipes.length > 0) {
+    let available: ReadonlyArray<string> | undefined = options.recipes;
+    if (available === undefined) {
+      const summary = await run("just", ["--summary"], repo);
+      if (summary.code !== 0) {
+        const detail = summary.stderr.trim() || summary.stdout.trim() || `code ${summary.code}`;
+        errors.push(
+          `${CAPABILITIES_FILE} : impossible de lister les recettes just (just --summary → ${detail}) pour vérifier : ${neededRecipes.map((r) => `${r.field} (${r.recipe})`).join(", ")}`,
+        );
+      } else {
+        available = summary.stdout.trim().split(/\s+/).filter(Boolean);
+      }
+    }
+    if (available !== undefined) {
+      const known = new Set(available);
+      for (const { field, recipe } of neededRecipes) {
+        if (!known.has(recipe)) {
+          errors.push(
+            `${CAPABILITIES_FILE} : "${field}" référence la recette just « ${recipe} » absente de justfile — ajouter la recette « ${recipe} » ou corriger ${CAPABILITIES_FILE}`,
+          );
+        }
+      }
+    }
+  }
+
+  return errors.length === 0 ? base : { ok: false, source: base.source, errors };
 };

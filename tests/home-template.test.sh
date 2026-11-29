@@ -26,7 +26,7 @@ git clone -q "$work/kit.git" "$work/agent-kit"
 home="$work/home-perso"
 cp -a "$repo/templates/home/." "$home"
 sed -i 's/<nom>/perso/' "$home/AGENTS.md"
-printf '| app | `../app` | — | main | actif |\n' >> "$home/AGENTS.md"
+sed -i '/^| :--- | :--- | :--- | :--- | :--- |$/a\| app | `../app` | — | main | actif |' "$home/AGENTS.md"
 mkdir -p "$home/.agents/skills/perso-note"
 printf -- '---\nname: perso-note\ndescription: Note personnelle.\n---\n' > "$home/.agents/skills/perso-note/SKILL.md"
 printf '\n- Règle globale perso\n' >> "$home/global/AGENTS.md"
@@ -66,7 +66,17 @@ check "kit avancé sur v0.2.0 avec STD-099" 'grep -q "STD-099" "$work/agent-kit/
 check "home intact sans commit de fusion" '[ "$(git -C "$home" rev-list --merges --count HEAD)" = 0 ] && grep -q "^| app |" "$home/AGENTS.md" && grep -q "Règle globale perso" "$home/global/AGENTS.md"'
 check "AGENT_HOME idempotent dans service.env" '[ "$(grep -c "^AGENT_HOME=" "$T3CODE_SERVICE_ENV")" = 1 ] && grep -qx "T3CODE_LAN=1" "$T3CODE_SERVICE_ENV"'
 
-# 5. Garde-fou : refuse si agent-kit a des modifications non commitées.
+# 5. Validation de ## Dispatch : projet absent refusé, dossier absent averti, dossier présent sans dispatch refusé, avec dispatch vert.
+printf '| fantome |\n' >> "$home/AGENTS.md"
+check "## Dispatch : projet absent de ## Projets refusé" '! just check >"$work/dispatch1.out" 2>&1 && grep -q "fantome" "$work/dispatch1.out"'
+sed -i 's/^| fantome |$/| app |/' "$home/AGENTS.md"
+check "## Dispatch : dossier local absent avertit sans bloquer" 'just check >"$work/dispatch2.out" 2>&1 && grep -q "WARN home :.*app" "$work/dispatch2.out"'
+mkdir -p "$work/app"
+check "## Dispatch : dossier local sans harness.json ni dispatch refusé" '! just check >"$work/dispatch3.out" 2>&1 && grep -q "app" "$work/dispatch3.out" && grep -q "dispatch" "$work/dispatch3.out"'
+printf '{"version":1,"dispatch":{"every":"2 minutes","wip":1}}\n' > "$work/app/harness.json"
+check "## Dispatch : dossier local avec dispatch valide passe sans warning" 'just check >"$work/dispatch4.out" 2>&1 && ! grep -q "WARN home :" "$work/dispatch4.out"'
+
+# 6. Garde-fou : refuse si agent-kit a des modifications non commitées.
 printf 'sale\n' > "$work/agent-kit/DIRTY"
 check "just setup refuse un kit sale" '! just setup >/dev/null 2>&1'
 
