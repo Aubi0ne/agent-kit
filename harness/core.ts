@@ -322,13 +322,8 @@ const loadTicket = async (
   throw new Error(`ticket introuvable : ${ref} (fichier local, issue #N de la forge, ou recette « just ticket »)`);
 };
 
-/** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
-const loadTicketFromContract = async (
-  repo: string,
-  remote: string,
-  ref: string,
-  tickets: TicketsCapabilities,
-): Promise<{ ticketFile?: string; ticketUrl?: string; ticket: string; ticketTitle: string }> => {
+/** Port ticket du contrat ; `github` exige un remote GitHub (le slug vient du remote). */
+const contractPort = (remote: string, tickets: TicketsCapabilities) => {
   let slug: string | undefined;
   if (tickets.kind === "github") {
     const forge = forgeOf(remote);
@@ -339,8 +334,17 @@ const loadTicketFromContract = async (
     }
     slug = forge.slug;
   }
-  const port = ticketPort(tickets, slug === undefined ? {} : { slug });
-  const ticket = await port.fetch(repo, ref);
+  return ticketPort(tickets, slug === undefined ? {} : { slug });
+};
+
+/** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
+const loadTicketFromContract = async (
+  repo: string,
+  remote: string,
+  ref: string,
+  tickets: TicketsCapabilities,
+): Promise<{ ticketFile?: string; ticketUrl?: string; ticket: string; ticketTitle: string }> => {
+  const ticket = await contractPort(remote, tickets).fetch(repo, ref);
   return {
     ticketFile: ticket.ref,
     ...(ticket.url === undefined ? {} : { ticketUrl: ticket.url }),
@@ -384,6 +388,15 @@ export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): Rea
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
   return reasons;
+};
+
+/** Rattache la PR au ticket par le port du contrat (label prOpen, lien) ; sans harness.json, rien à faire. */
+export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
+  if (!existsSync(join(r.repo, "harness.json")) || r.ticketFile === undefined) return;
+  const contract = readCapabilities(r.repo);
+  if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
+  const port = contractPort(r.remote, contract.capabilities.tickets);
+  await port.linkPr(r.repo, await port.fetch(r.repo, r.ticketFile), url);
 };
 
 export const ticketRelative = (r: Resolved): string => {
@@ -680,40 +693,64 @@ const waitsOnHuman = async (runId: string): Promise<boolean> => {
   return (shown.steps ?? []).some((step) => step.kind === "ask" && step.status === "running");
 };
 
+/** Un run du projet : tagué par lui, ou ticket-to-pr encore en file (pas encore de tags, titre `ticket-to-pr <projet>/<ref>`). */
+const runOfProject = (run: Record<string, unknown>, project: string): boolean => {
+  if (Array.isArray(run.tags)) return run.tags.includes(project);
+  return run.workflow === "ticket-to-pr" && String(run.title ?? "").startsWith(`ticket-to-pr ${project}/`);
+};
+
 /**
  * Runs T3 du projet qui occupent une place de WIP : `running`, `paused`, et `waiting` sur un agent
  * ou en file (T3 dit `waiting` dans les deux cas). Un run arrêté sur un `ask` libère sa place.
+ * Interrogé par statut : `t3 workflow list` plafonne à 500 runs, que les runs dispatch récents remplissent.
  */
 export const activeDispatchRuns = async (project: string): Promise<number> => {
-  const raw: Array<Record<string, unknown>> = JSON.parse(
-    await sh("t3", ["workflow", "list", "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
-  );
   let active = 0;
-  for (const run of raw) {
-    const tags = Array.isArray(run.tags) ? run.tags : [];
-    if (!tags.includes(project)) continue;
-    const status = String(run.status);
-    if (status === "running" || status === "paused") active++;
-    else if (status === "waiting" && !(await waitsOnHuman(String(run.runId)))) active++;
+  for (const status of ["running", "paused", "waiting"] as const) {
+    const raw: Array<Record<string, unknown>> = JSON.parse(
+      await sh("t3", ["workflow", "list", "--json", "--status", status], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
+    );
+    for (const run of raw) {
+      if (!runOfProject(run, project)) continue;
+      if (status !== "waiting" || !(await waitsOnHuman(String(run.runId)))) active++;
+    }
   }
   return active;
 };
 
-/** Démarre un run ticket-to-pr (clé idempotente `<projet>/<ref>`). */
-export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> =>
-  sh(
-    "t3",
-    [
-      "workflow",
-      "start",
-      "ticket-to-pr",
-      "--key",
-      `${project}/${ref}`,
-      "--input",
-      JSON.stringify({ repoPath: project, ticketPath: ref }),
-    ],
-    { cwd: agentHome(home), timeoutMs: 60_000 },
-  );
+/** Statuts d'un run fini : sa clé ne démarre plus rien (`t3 workflow start` rend le même run). */
+const ENDED_RUN = new Set(["completed", "stopped", "skipped", "cancelled"]);
+const MAX_TICKET_RUNS = 20;
+
+/**
+ * Démarre un run ticket-to-pr et rend son `runId`. Clé idempotente `<projet>/<ref>` : deux ticks
+ * concurrents ne lancent qu'un run. Un ticket remis en file après un run fini (annulé, échoué puis
+ * relabellisé) prend la clé suivante `<projet>/<ref>~<n>`, sinon T3 rendrait l'ancien run sans rien
+ * relancer.
+ */
+export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> => {
+  const base = `${project}/${ref}`;
+  for (let attempt = 1; attempt <= MAX_TICKET_RUNS; attempt++) {
+    const key = attempt === 1 ? base : `${base}~${attempt}`;
+    const out = await sh(
+      "t3",
+      [
+        "workflow",
+        "start",
+        "ticket-to-pr",
+        "--key",
+        key,
+        "--json",
+        "--input",
+        JSON.stringify({ repoPath: project, ticketPath: ref }),
+      ],
+      { cwd: agentHome(home), timeoutMs: 60_000 },
+    );
+    const run = (JSON.parse(out) as { run?: { runId?: unknown; status?: unknown } }).run;
+    if (!ENDED_RUN.has(String(run?.status))) return String(run?.runId);
+  }
+  throw new Error(`${base} : ${MAX_TICKET_RUNS} runs déjà finis pour ce ticket, aucun relancé`);
+};
 
 // ── weekly-retro ───────────────────────────────────────────────────────────────
 

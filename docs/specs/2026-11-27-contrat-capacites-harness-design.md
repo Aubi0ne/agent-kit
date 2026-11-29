@@ -61,6 +61,8 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 | `version` | `1` | obligatoire si le fichier existe |
 | `tickets.kind` | `files`, `github`, `recipe` | `files` |
 | `tickets.label` / `blockedBy` / `labels` | chaînes | `ready-for-agent` / `Bloqué par :` / `agent:*` |
+
+`blockedBy` est le marqueur de la ligne de dépendances, reconnu en plus de `**Blocked by:**`, en gras ou non. En `github`, une issue `#N` fermée ne bloque plus, alors qu'une dépendance en texte libre bloque toujours. Après la PR, `ticket-to-pr` appelle `linkPr` (label `prOpen`, lien vers la PR).
 | `shots.kind` | `none`, `recipe` | `none` |
 | `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
 | `ci.kind` | `none`, `github-actions`, `recipe` | `none` |
