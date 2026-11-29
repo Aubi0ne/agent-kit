@@ -1,6 +1,7 @@
 // Schémas Effect de l'adapter T3 : la validation que T3 applique aux sorties d'agents et au journal.
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
+import { PR_GATES } from "../../../harness/capabilities.ts";
 import { BUG_CLASSES, SEVERITIES } from "../../../harness/core.ts";
 
 const findingFields = {
@@ -47,6 +48,7 @@ export const Resolved = Schema.Struct({
   ticketUrl: Schema.optional(Schema.String),
   ticket: Schema.String,
   ticketTitle: Schema.String,
+  prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
 });
 export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
 export const Gate = Schema.Struct({ ok: Schema.Boolean, stderr: Schema.String, head: Schema.String });

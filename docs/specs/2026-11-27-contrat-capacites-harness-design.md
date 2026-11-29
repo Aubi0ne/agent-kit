@@ -51,6 +51,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
   },
   "shots": { "kind": "recipe", "run": "shots", "publish": "orphan-branch" },
   "ci": { "kind": "github-actions" },
+  "pr": { "gate": "human" },
   "dispatch": { "every": "2 minutes", "wip": 1 }
 }
 ```
@@ -63,6 +64,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 | `shots.kind` | `none`, `recipe` | `none` |
 | `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
 | `ci.kind` | `none`, `github-actions`, `recipe` | `none` |
+| `pr.gate` | `human` (validation avant PR), `auto` (PR seule sauf blocker ouvert, levée du guard ou `/verify` corrigé ; ADR 0012) | `human` |
 | `dispatch` | absent = manuel, ou `{ every, wip }` | manuel |
 
 Hors contrat, par choix : la forge (détectée du remote, ADR 0008), les recettes `guard`/`check`/`verify` (imposées par `/init-project`), le modèle et le runtime (côté moteur).

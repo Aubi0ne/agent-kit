@@ -12,8 +12,8 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 
 ## Modes et « terminé »
 - **Interactif** (arbitrages produit) : `grill-me` → `to-spec` (`docs/specs/`) → `to-tickets` (`docs/tickets/`). Un agent n'arbitre pas le produit.
-- **Autonome** (`ticket-to-pr`, séquence de référence dans `harness/core.ts`) : TDD → `just guard && just check` → `/verify` → `code-review` → gate humain → PR.
-- **Terminé** = `just guard && just check` verts + preuve `/verify` sur le même commit + review sans blocker + validation humaine avant PR. Seul un humain merge.
+- **Autonome** (`ticket-to-pr`, séquence de référence dans `harness/core.ts`) : TDD → `just guard && just check` → `/verify` → `code-review` → gate humain → PR (`pr.gate: auto` : PR directe sauf raison, ADR 0012).
+- **Terminé** = `just guard && just check` verts + preuve `/verify` sur le même commit + review sans blocker + validation humaine avant PR (ou au merge en `pr.gate: auto`). Seul un humain merge.
 - Ne jamais lancer `just fix` (le pre-commit corrige), ni `--no-verify`. Bloqué ? S'arrêter et le dire.
 
 ## Index
