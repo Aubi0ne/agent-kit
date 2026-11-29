@@ -1,6 +1,8 @@
 # feat(skills): ajouter le skill runbook /new-project piloté par project-status
 
-**Status:** ready-for-agent
+> **Migré** vers l’issue #31 — ce fichier reste comme historique, il n’est plus le tracker (voir `harness.json` et `docs/agents/issue-tracker.md`).
+
+**Status:** migrated
 **Blocked by:** 02-project-status-recipe.md, 03-init-project-harness-and-forge.md
 
 ## Contexte

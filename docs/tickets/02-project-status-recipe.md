@@ -1,6 +1,8 @@
 # feat(harness): mesurer l'onboarding d'un projet avec just project-status
 
-**Status:** ready-for-agent
+> **Migré** vers l’issue #29 — ce fichier reste comme historique, il n’est plus le tracker (voir `harness.json` et `docs/agents/issue-tracker.md`).
+
+**Status:** migrated
 **Blocked by:** 01-check-home-dispatch-and-contract-validation.md
 
 ## Contexte
