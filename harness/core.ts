@@ -600,6 +600,19 @@ export const githubSlug = (remote: string): string | undefined => {
   return f?.kind === "github" ? f.slug : undefined;
 };
 
+/** URL http(s) valide et nettoyée, ou `undefined` (pour déclarer un sujet de run). */
+export const webUrl = (value: string | undefined): string | undefined => {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!/^https?:\/\//.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const unsupported = (remote: string) =>
   new Error(`forge non reconnue (${remote || "aucun remote"}) : GitHub (gh) ou GitLab (glab) ; GitLab auto-hébergé sans « gitlab » dans l'hôte → GITLAB_HOSTS`);
 const forgeOrFail = (remote: string): Forge => forgeOf(remote) ?? (() => { throw unsupported(remote); })();

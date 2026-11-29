@@ -157,3 +157,33 @@ export const dispatchDue = (last: string | undefined, every: string, now: string
   const nowMs = Date.parse(now);
   return Number.isFinite(lastMs) && Number.isFinite(nowMs) && nowMs - lastMs >= interval;
 };
+
+export interface DispatchProjectReport {
+  readonly project: string;
+  readonly started: ReadonlyArray<string>;
+  readonly skipped: ReadonlyArray<string>;
+  readonly failed: ReadonlyArray<string>;
+  readonly reason?: string;
+}
+
+/**
+ * Raison de terminer le tick en `skipped` (masqué par défaut dans les listes de runs), ou
+ * `undefined` dès qu'au moins un projet a démarré un ticket ou rencontré une erreur.
+ */
+export const dispatchIdleReason = (
+  report: ReadonlyArray<DispatchProjectReport>,
+): string | undefined => {
+  if (report.some((entry) => entry.started.length > 0 || entry.failed.length > 0)) {
+    return undefined;
+  }
+  if (report.length === 0) return "aucun projet en dispatch";
+  return report
+    .map((entry) =>
+      entry.reason !== undefined
+        ? `${entry.project}: ${entry.reason}`
+        : entry.skipped.length > 0
+          ? `${entry.project}: ${entry.skipped.length} en attente`
+          : `${entry.project}: rien de prêt`,
+    )
+    .join(" ; ");
+};

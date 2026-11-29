@@ -12,7 +12,7 @@ import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
 import { io } from "./lib/schemas.ts";
 
-const { workflow, step, every, title, tags, Tick } = T3;
+const { workflow, step, every, title, tags, skip, Tick } = T3;
 
 const ProjectReport = Schema.Struct({
   project: Schema.String,
@@ -139,6 +139,8 @@ export default workflow(
     );
 
     yield* tags(["dispatch"]);
+    const idle = dispatch.dispatchIdleReason(report);
+    if (idle !== undefined) return yield* skip(idle);
     return report;
   }),
 );

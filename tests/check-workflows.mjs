@@ -66,6 +66,7 @@ globalThis.T3 = {
   skip: stub,
   title: stub,
   tags: stub,
+  subject: stub,
   store: {},
   daily: stub,
   every: stub,

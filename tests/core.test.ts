@@ -1068,3 +1068,46 @@ esac
     process.env.PATH = oldPath;
   }
 });
+
+test("webUrl : n'accepte que les URL http(s) valides", () => {
+  assert.equal(
+    core.webUrl("https://github.com/o/r/issues/30"),
+    "https://github.com/o/r/issues/30",
+  );
+  assert.equal(core.webUrl("  http://forge.local/mr/4  "), "http://forge.local/mr/4");
+  for (const invalid of [
+    undefined,
+    "",
+    "docs/tickets/01.md",
+    "file:///tmp/x",
+    "javascript:alert(1)",
+    "https://",
+  ]) {
+    assert.equal(core.webUrl(invalid), undefined);
+  }
+});
+
+test("dispatch : dispatchIdleReason ignore seulement les ticks sans départ ni échec", () => {
+  assert.equal(
+    dispatch.dispatchIdleReason([
+      { project: "a", started: ["#30"], skipped: [], failed: [] },
+      { project: "b", started: [], skipped: [], failed: [], reason: "pas dû (2 minutes)" },
+    ]),
+    undefined,
+  );
+  assert.equal(
+    dispatch.dispatchIdleReason([
+      { project: "a", started: [], skipped: [], failed: ["boom"], reason: "erreur" },
+    ]),
+    undefined,
+  );
+  assert.equal(dispatch.dispatchIdleReason([]), "aucun projet en dispatch");
+  assert.equal(
+    dispatch.dispatchIdleReason([
+      { project: "a", started: [], skipped: [], failed: [], reason: "pas dû (2 minutes)" },
+      { project: "b", started: [], skipped: ["#2: bloqué par #1"], failed: [] },
+      { project: "c", started: [], skipped: [], failed: [] },
+    ]),
+    "a: pas dû (2 minutes) ; b: 1 en attente ; c: rien de prêt",
+  );
+});
