@@ -18,7 +18,7 @@ import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
 import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
-const { workflow, step, agent, ask, stop, title, tags, store } = T3;
+const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
 const MAX_GATE_FIXES = 3;
 const MAX_REVIEW_ROUNDS = 3;
@@ -42,6 +42,8 @@ export default workflow(
     const r = resolved.value;
     yield* title(`${r.name} · ${r.ticketTitle}`);
     yield* tags(["ticket-to-pr", r.name]);
+    const ticketSubject = core.webUrl(r.ticketUrl);
+    if (ticketSubject !== undefined) yield* subject(ticketSubject);
     const wt = yield* step("worktree", { returns: Worktree, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createWorktree(r, run.id)));
     const where = {
       project: r.repo,
@@ -179,6 +181,8 @@ export default workflow(
 
     const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
     const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
+    const prSubject = core.webUrl(pr);
+    if (prSubject !== undefined) yield* subject(prSubject);
     // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.
     const linked = yield* step.try("link-ticket", { returns: Schema.Void }, io(() => core.linkTicketPr(r, pr)));
     return { pr, branch: wt.branch, head, ticketLinked: linked.outcome !== "failed" };
