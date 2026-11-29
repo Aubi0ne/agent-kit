@@ -358,6 +358,79 @@ test("harness.json invalide : resolveTicket refuse avec l'erreur du contrat", as
   );
 });
 
+test("resolveTicket : refuse avant tout worktree si harness.json contredit le dépôt", async () => {
+  const { home, repo } = fixture("resolve-cross-invalid");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /tickets\.kind.*github.*remote/i,
+  );
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, shots: { kind: "recipe", run: "shots", publish: "none" } }),
+  );
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /shots\.run.*shots/,
+  );
+
+  rmSync(join(repo, ".github/workflows"), { recursive: true, force: true });
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, ci: { kind: "github-actions" } }),
+  );
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /\.github\/workflows/,
+  );
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, ci: { kind: "recipe", status: "just ci-status {sha} {out}" } }),
+  );
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /ci\.status.*ci-status/,
+  );
+
+  // Dépôt cohérent avec toutes les capacités déclarées : resolveTicket réussit.
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  writeFileSync(
+    join(repo, "justfile"),
+    "guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\nshots:\n    true\nci-status sha out:\n    true\n",
+  );
+  mkdirSync(join(repo, ".github/workflows"), { recursive: true });
+  writeFileSync(join(repo, ".github/workflows/ci.yml"), "name: CI\n");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      shots: { kind: "recipe", run: "shots", publish: "none" },
+      ci: { kind: "github-actions" },
+    }),
+  );
+  const bin = join(root, "resolve-cross-invalid", "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    '#!/usr/bin/env bash\necho \'{"number":1,"title":"feat: ok","body":"AC-1","url":"https://github.com/o/app/issues/1","state":"OPEN"}\'\n',
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const resolved = await core.resolveTicket("app", "#1", undefined, home);
+    assert.equal(resolved.ticketTitle, "feat: ok");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("agentHome : AGENT_HOME obligatoire, explicite prioritaire", () => {
   const prev = process.env.AGENT_HOME;
   try {
@@ -461,6 +534,86 @@ test("validateHome : schéma v1, erreurs actionnables et tolérance legacy INSTA
   assert.equal(legRes.ok, true);
   assert.equal(legRes.schemaVersion, null);
   assert.match(legRes.warnings.join("\n"), /legacy INSTANCE\.md/);
+});
+
+test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harness.json et dispatch (ou warn si dossier absent)", async () => {
+  const base = join(root, "home-dispatch");
+  const makeHome = (slug: string, projetsRows: string, dispatchRows: string) => {
+    const dir = join(base, slug, "home");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      `# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n${projetsRows}\n## Dispatch\n\n| Nom |\n| :--- |\n${dispatchRows}`,
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    return dir;
+  };
+
+  const absentProjHome = makeHome("absent-proj", "| app | `../app` | — | main | actif |\n", "| fantome |\n");
+  const absentProj = core.validateHome(absentProjHome);
+  assert.equal(absentProj.ok, false);
+  assert.match(absentProj.errors.join("\n"), /## Dispatch.*fantome.*absent de ## Projets/);
+
+  const pausedHome = makeHome(
+    "paused",
+    "| app | `../app` | — | main | en pause |\n| old | `../old` | — | main | archivé |\n",
+    "| app |\n| old |\n",
+  );
+  const paused = core.validateHome(pausedHome);
+  assert.equal(paused.ok, false);
+  assert.match(paused.errors.join("\n"), /## Dispatch.*app.*en pause/);
+  assert.match(paused.errors.join("\n"), /## Dispatch.*old.*archivé/);
+
+  const dupHome = makeHome("dup", "| app | `../app` | — | main | actif |\n", "| app |\n| app |\n");
+  const dup = core.validateHome(dupHome);
+  assert.equal(dup.ok, false);
+  assert.match(dup.errors.join("\n"), /## Dispatch.*doublon.*app/);
+
+  const missingDirHome = makeHome("missing-dir", "| app | `../app` | — | main | actif |\n", "| app |\n");
+  const missingDir = core.validateHome(missingDirHome);
+  assert.equal(missingDir.ok, true);
+  assert.deepEqual(missingDir.errors, []);
+  assert.match(missingDir.warnings.join("\n"), /## Dispatch.*dossier local absent.*app/);
+
+  const missingDirCli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), missingDirHome], { cwd: core.KIT_ROOT });
+  assert.equal(missingDirCli.code, 0);
+  assert.match(missingDirCli.stderr, /WARN home :.*app/);
+
+  const absentProjCli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), absentProjHome], { cwd: core.KIT_ROOT });
+  assert.equal(absentProjCli.code, 1);
+  assert.match(absentProjCli.stderr, /FAIL home :.*fantome/);
+
+  const noHarnessHome = makeHome("no-harness", "| app | `../app` | — | main | actif |\n", "| app |\n");
+  const noHarnessRepo = join(base, "no-harness", "app");
+  mkdirSync(noHarnessRepo, { recursive: true });
+  const noHarness = core.validateHome(noHarnessHome);
+  assert.equal(noHarness.ok, false);
+  assert.match(noHarness.errors.join("\n"), /## Dispatch.*app.*harness\.json.*dispatch/);
+
+  const invalidHarnessHome = makeHome("invalid-harness", "| app | `../app` | — | main | actif |\n", "| app |\n");
+  const invalidHarnessRepo = join(base, "invalid-harness", "app");
+  mkdirSync(invalidHarnessRepo, { recursive: true });
+  writeFileSync(join(invalidHarnessRepo, "harness.json"), JSON.stringify({ version: 2 }));
+  const invalidHarness = core.validateHome(invalidHarnessHome);
+  assert.equal(invalidHarness.ok, false);
+  assert.match(invalidHarness.errors.join("\n"), /## Dispatch.*harness\.json invalide pour « app ».*version 2 inconnue/);
+
+  const noDispatchBlockHome = makeHome("no-dispatch-block", "| app | `../app` | — | main | actif |\n", "| app |\n");
+  const noDispatchBlockRepo = join(base, "no-dispatch-block", "app");
+  mkdirSync(noDispatchBlockRepo, { recursive: true });
+  writeFileSync(join(noDispatchBlockRepo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+  const noDispatchBlock = core.validateHome(noDispatchBlockHome);
+  assert.equal(noDispatchBlock.ok, false);
+  assert.match(noDispatchBlock.errors.join("\n"), /## Dispatch.*app.*bloc « dispatch » absent/);
+
+  const validHome = makeHome("valid-dispatch", "| app | `../app` | — | main | actif |\n", "| app |\n");
+  const validRepo = join(base, "valid-dispatch", "app");
+  mkdirSync(validRepo, { recursive: true });
+  writeFileSync(join(validRepo, "harness.json"), JSON.stringify({ version: 1, dispatch: { every: "2 minutes", wip: 1 } }));
+  const validRes = core.validateHome(validHome);
+  assert.equal(validRes.ok, true);
+  assert.deepEqual(validRes.errors, []);
+  assert.deepEqual(validRes.warnings, []);
 });
 
 test("capacités : fichier absent → défauts, partiel → fusion, kind ou version inconnus → erreur actionnable", () => {
@@ -586,6 +739,187 @@ test("capacités : une recette incomplète ou un dispatch invalide est refusé a
   const broken = capabilities.readCapabilities(dir);
   assert.equal(broken.ok, false);
   assert.match(broken.errors.join(" "), /illisible/);
+});
+
+test("contrat croisé : validateProjectContract vérifie remote, workflows et recettes just sans réseau", async () => {
+  const missing = await capabilities.validateProjectContract(join(root, "contrat-absent"));
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join("\n"), /introuvable/);
+
+  const defaultsRepo = join(root, "contrat-defaults");
+  mkdirSync(defaultsRepo, { recursive: true });
+  const def = await capabilities.validateProjectContract(defaultsRepo);
+  assert.equal(def.ok, true);
+  assert.equal(def.source, "défauts");
+
+  const repo = join(root, "contrat-croise");
+  mkdirSync(repo, { recursive: true });
+  const stubRun =
+    (remote: string, summary: { code: number; stdout: string; stderr?: string }): capabilities.ContractCommandRunner =>
+    async (cmd, args) => {
+      if (cmd === "git" && args[0] === "remote") {
+        return remote ? { code: 0, stdout: `${remote}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "no origin" };
+      }
+      if (cmd === "just" && args[0] === "--summary") {
+        return { code: summary.code, stdout: summary.stdout, stderr: summary.stderr ?? "" };
+      }
+      return { code: 1, stdout: "", stderr: `unexpected ${cmd}` };
+    };
+
+  // 1. tickets.kind: "github" sans remote GitHub (vide ou GitLab) → échec
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  const noRemote = await capabilities.validateProjectContract(repo, { run: stubRun("", { code: 0, stdout: "" }) });
+  assert.equal(noRemote.ok, false);
+  assert.match(noRemote.errors.join("\n"), /tickets\.kind.*github.*remote/);
+
+  const gitlabRemote = await capabilities.validateProjectContract(repo, {
+    run: stubRun("https://gitlab.com/o/r.git", { code: 0, stdout: "" }),
+  });
+  assert.equal(gitlabRemote.ok, false);
+  assert.match(gitlabRemote.errors.join("\n"), /tickets\.kind.*github.*gitlab\.com/);
+
+  const githubSsh = await capabilities.validateProjectContract(repo, {
+    run: stubRun("git@github.com:o/r.git", { code: 0, stdout: "" }),
+  });
+  assert.equal(githubSsh.ok, true);
+
+  // 2. shots.kind: "recipe" sans recette just correspondante ou sans justfile → échec
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, shots: { kind: "recipe", run: "shots", publish: "none" } }));
+  const noJustfile = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 1, stdout: "", stderr: "error: No justfile found" }),
+  });
+  assert.equal(noJustfile.ok, false);
+  assert.match(noJustfile.errors.join("\n"), /just --summary.*shots/);
+
+  const missingShots = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 0, stdout: "guard check\n" }),
+  });
+  assert.equal(missingShots.ok, false);
+  assert.match(missingShots.errors.join("\n"), /shots\.run.*shots/);
+
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, shots: { kind: "recipe", run: "just shots --all", publish: "none" } }));
+  const hasShots = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 0, stdout: "guard check shots\n" }),
+  });
+  assert.equal(hasShots.ok, true);
+
+  // 3. ci.kind: "github-actions" sans fichier .yml/.yaml sous .github/workflows/ → échec
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, ci: { kind: "github-actions" } }));
+  const noWorkflowDir = await capabilities.validateProjectContract(repo);
+  assert.equal(noWorkflowDir.ok, false);
+  assert.match(noWorkflowDir.errors.join("\n"), /\.github\/workflows\//);
+
+  mkdirSync(join(repo, ".github/workflows/ci.yml"), { recursive: true });
+  writeFileSync(join(repo, ".github/workflows/README.md"), "doc\n");
+  const noWorkflowFile = await capabilities.validateProjectContract(repo);
+  assert.equal(noWorkflowFile.ok, false);
+  assert.match(noWorkflowFile.errors.join("\n"), /\.github\/workflows\//);
+
+  writeFileSync(join(repo, ".github/workflows/build.yaml"), "name: build\n");
+  const hasWorkflowFile = await capabilities.validateProjectContract(repo);
+  assert.equal(hasWorkflowFile.ok, true);
+
+  // 4. ci.kind: "recipe" et tickets.kind: "recipe"
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      ci: { kind: "recipe", status: "just -f Custom.just ci-status {sha} {out}", logs: "just ci-logs {sha}" },
+      tickets: {
+        kind: "recipe",
+        list: "just tickets-list {out}",
+        fetch: "sh scripts/t.sh fetch {ref} {out}",
+        isDone: "sh scripts/t.sh isDone {ref} {out}",
+        claim: "sh scripts/t.sh claim {ref}",
+        release: "sh scripts/t.sh release {ref} {reasonFile}",
+        linkPr: "sh scripts/t.sh linkPr {ref} {url}",
+      },
+    }),
+  );
+  const missingCiLogs = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 0, stdout: "ci-status\n" }),
+  });
+  assert.equal(missingCiLogs.ok, false);
+  assert.match(missingCiLogs.errors.join("\n"), /ci\.logs.*ci-logs/);
+  assert.match(missingCiLogs.errors.join("\n"), /tickets\.list.*tickets-list/);
+
+  const allRecipesOk = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 0, stdout: "ci-status ci-logs tickets-list\n" }),
+  });
+  assert.equal(allRecipesOk.ok, true);
+
+  // Commandes non-just pour ci.recipe : aucune dépendance sur just --summary
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, ci: { kind: "recipe", status: "sh ci.sh status {sha} {out}", logs: "sh ci.sh logs {sha}" } }),
+  );
+  const nonJustCi = await capabilities.validateProjectContract(repo, {
+    run: stubRun("", { code: 1, stdout: "", stderr: "no justfile" }),
+  });
+  assert.equal(nonJustCi.ok, true);
+
+  // 5. Plusieurs incohérences simultanées remontées ensemble
+  const multiRepo = join(root, "contrat-multi");
+  mkdirSync(multiRepo, { recursive: true });
+  writeFileSync(
+    join(multiRepo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      shots: { kind: "recipe", run: "shots", publish: "none" },
+      ci: { kind: "github-actions" },
+    }),
+  );
+  const multi = await capabilities.validateProjectContract(multiRepo, {
+    run: stubRun("", { code: 0, stdout: "guard check\n" }),
+  });
+  assert.equal(multi.ok, false);
+  assert.equal(multi.errors.length, 3);
+});
+
+test("CLI check-contract : valide un dépôt cohérent et échoue avec code ≠ 0 sur une incohérence", async () => {
+  const base = join(root, "cli-contract");
+  const repo = join(base, "app");
+  mkdirSync(join(repo, ".github/workflows"), { recursive: true });
+  writeFileSync(join(repo, ".github/workflows/ci.yml"), "name: CI\n");
+  writeFileSync(join(repo, "justfile"), "shots:\n    true\n");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      shots: { kind: "recipe", run: "shots", publish: "none" },
+      ci: { kind: "github-actions" },
+    }),
+  );
+  git(repo, "init", "-q", "-b", "main");
+
+  // Incohérent : tickets.kind github sans remote GitHub
+  const badJust = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.notEqual(badJust.code, 0);
+  assert.match(badJust.stderr, /FAIL contract :.*tickets\.kind.*github/);
+
+  // Cohérent après ajout du remote GitHub
+  git(repo, "remote", "add", "origin", "https://github.com/o/app.git");
+  const goodJust = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.equal(goodJust.code, 0);
+  assert.match(goodJust.stdout, /ok   contract :.*harness\.json/);
+
+  // Appel depuis un autre dossier avec chemin relatif (grâce à [no-cd])
+  const relJust = await core.exec(
+    "just",
+    ["--justfile", join(core.KIT_ROOT, "justfile"), "check-contract", "."],
+    { cwd: repo },
+  );
+  assert.equal(relJust.code, 0);
+  assert.match(relJust.stdout, /ok   contract :/);
+
+  // Chemin cible inexistant
+  const missingCli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-contract.mjs"), join(base, "absent")], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(missingCli.code, 1);
+  assert.match(missingCli.stderr, /FAIL contract :.*introuvable/);
 });
 
 test("tickets files : listReady, fetch, claim/release et linkPr idempotents", async () => {
