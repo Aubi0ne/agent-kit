@@ -1,17 +1,19 @@
 # GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`). Fichier protégé par le guard.
 # Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
 # Squash merge : le titre de MR devient le commit de la branche par défaut, donc le CHANGELOG.
+# >>> livraison-kit
 # Livraison (ADR 0002) : artefact construit UNE fois sur la branche par défaut, déployé en dev et
 # vérifié ; staging et prod par promotion manuelle du même artefact, approuvée par les environnements
 # protégés (Settings → CI/CD → Protected environments) ; la prod pose la version et sa release.
 # Pousser tags et CHANGELOG demande un jeton en écriture : variable masquée DEPLOY_TOKEN
 # ([TODO: CUSTOMIZE] jeton d'accès de projet, rôle Maintainer, scopes api + write_repository).
+# <<< livraison-kit
 
 variables:
   GIT_DEPTH: "0" # le guard et les ratchets lisent la base
   JUST_VERSION: "1.59.0"
 
-stages: [check, deploy]
+stages: [check, deploy] # deploy reste vide en livraison externe
 
 workflow:
   rules:
@@ -45,6 +47,7 @@ mr-title:
   script:
     - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | ./scripts/conventional.sh
 
+# >>> livraison-kit
 # Jobs qui écrivent (tags, CHANGELOG) : identité, remote authentifié, branche par défaut extraite.
 .writer:
   stage: deploy
@@ -109,3 +112,4 @@ release:
       when: manual
   script:
     - *publish
+# <<< livraison-kit

@@ -16,6 +16,8 @@ for stack in "$repo"/templates/stacks/*/; do
   [ -f "$work/$name/.gitlab/CODEOWNERS" ] && [ -f "$work/$name/.gitlab/merge_request_templates/Default.md" ] || { echo "FAIL $name : CODEOWNERS ou modèle de MR absents de .gitlab/"; exit 1; }
   files+=("$work/$name/.gitlab-ci.yml")
 done
+"$repo/scripts/compose.sh" --forge gitlab --delivery external python "$work/external" >/dev/null
+files+=("$work/external/.gitlab-ci.yml")
 lint "${files[@]}"
 
 sed 's/needs: \[promote-staging\]/needs: [promote-qa]/' "$work/python/.gitlab-ci.yml" > "$work/broken.yml"
