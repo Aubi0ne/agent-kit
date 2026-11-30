@@ -22,7 +22,7 @@ Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures 
 ## Arbitrages validés (2026-11-27)
 
 - **WIP et gates** : un run qui attend un humain libère sa place (plafond relâché avant `ask`) ; seuls les runs actifs comptent.
-- **Tickets Maisonnée** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `docs/tickets/06-foyer-passkey.md` disparaît au profit de l'issue et de son URL dans la PR.
+- **Tickets du projet pilote** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `docs/tickets/06-foyer-passkey.md` disparaît au profit de l'issue et de son URL dans la PR.
 - **Emplacement du contrat** : `harness.json` versionné dans chaque dépôt cible, jamais dans le Home Repo (`$AGENT_HOME/AGENTS.md`).
 - **Ordre** : run #6 terminé et ADR 0010 posé ; implémentation après la séparation `agent-kit` / `home-perso`.
 
@@ -116,9 +116,9 @@ Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
 - `recipe` : fixture avec un faux script qui écrit le JSON attendu, et un canary qui échoue si un `kind` n'a pas d'adaptateur.
 - Contrôle mécanique : `harness/` n'importe jamais T3 ; `just check-workflows` continue de charger les définitions réelles.
 
-## Migration Maisonnée
+## Migration du projet pilote
 
-0. `$AGENT_HOME/AGENTS.md` (`home-perso`) : marquer Maisonnée comme dispatchée (`agent-kit` reste manuel ou hors dispatch).
+0. `$AGENT_HOME/AGENTS.md` (`home-perso`) : marquer le projet pilote comme dispatché (`agent-kit` reste manuel ou hors dispatch).
 1. `harness.json` : `github`, `shots` (recipe `shots`, `orphan-branch`), `ci: github-actions`, `dispatch { every: "2 minutes", wip: 1 }`.
 2. Le `docs/tickets/06-….md` fabriqué à la main devient inutile : avec `kind: github`, le ticket vient de l'issue et le corps de PR pointe son URL.
 3. Le run #6 en pause est terminé : `core.ts` et `agent-kit` peuvent évoluer avant d'implémenter ce contrat.
