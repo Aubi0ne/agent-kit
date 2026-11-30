@@ -20,4 +20,6 @@ Lire le fichier au chemin donné (l'utilisateur passe le chemin ou le numéro).
 
 ## Passer à un vrai tracker
 
-GitHub ou GitLab : relancer `/setup-matt-pocock-skills`, qui réécrit ce fichier.
+GitHub ou GitLab : relancer `/setup-matt-pocock-skills`, qui réécrit ce fichier. Le passage à un
+tracker forge ne concerne que les **tickets** : les specs restent versionnées dans `docs/specs/`
+(même convention de nommage et de validation), quel que soit l'outil de suivi.
