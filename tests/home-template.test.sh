@@ -76,7 +76,33 @@ check "## Dispatch : dossier local sans harness.json ni dispatch refusé" '! jus
 printf '{"version":1,"dispatch":{"every":"2 minutes","wip":1}}\n' > "$work/app/harness.json"
 check "## Dispatch : dossier local avec dispatch valide passe sans warning" 'just check >"$work/dispatch4.out" 2>&1 && ! grep -q "WARN home :" "$work/dispatch4.out"'
 
-# 6. Garde-fou : refuse si agent-kit a des modifications non commitées.
+# 6. just project-status depuis le Home Repo instancié : progression jusqu'au vert sans réseau.
+sed -i '/^| :--- | :--- | :--- | :--- | :--- |$/a\| onboard | `../onboard` | — | main | actif |' "$home/AGENTS.md"
+check "project-status : projet absent échoue (exit 1) et indique repo" '! just project-status onboard >"$work/ps1.out" 2>&1 && grep -q "Prochaine action (repo)" "$work/ps1.out"'
+
+onboard="$work/onboard"
+mkdir -p "$onboard/docs/specs" "$onboard/docs/tickets" "$onboard/.agents/skills/verify" "$onboard/scripts"
+printf '# Spec\n\nContenu.\n' > "$onboard/docs/specs/01-init.md"
+printf '# Domaine\n\n**Alpha**: Un.\n\n**Beta**: Deux.\n\n**Gamma**: Trois.\n' > "$onboard/GLOSSARY.md"
+printf -- '---\nname: verify\ndescription: Preuve.\n---\n' > "$onboard/.agents/skills/verify/SKILL.md"
+sed 's/\[TODO: CUSTOMIZE\]//g' "$repo/templates/project-base/scripts/agent-guard.sh" > "$onboard/scripts/agent-guard.sh"
+chmod +x "$onboard/scripts/agent-guard.sh"
+printf 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\n' > "$onboard/justfile"
+printf '{"version":1,"tickets":{"kind":"files"}}\n' > "$onboard/harness.json"
+printf '# feat: premier ticket\n\n**Status:** ready-for-agent\n' > "$onboard/docs/tickets/01-init.md"
+git -C "$onboard" init -q -b main
+git -C "$onboard" add -A
+git -C "$onboard" commit -qm "chore: init onboard"
+
+check "project-status --fast : sort 1 et socle = skipped (jamais pass)" '! just project-status onboard --fast >"$work/ps2.out" 2>&1 && grep -qE "skipped[[:space:]]+socle" "$work/ps2.out" && ! grep -qE "pass[[:space:]]+socle" "$work/ps2.out"'
+check "project-status complet sans dispatche : sort 0 même si dispatche est fail" 'just project-status onboard >"$work/ps3.out" 2>&1 && grep -q "Statut : prêt" "$work/ps3.out"'
+check "project-status --json : structure valide, prouve=na, dispatche non bloquant" 'just project-status onboard --json >"$work/ps3.json" && node -e "const fs=require(\"fs\"); const d=JSON.parse(fs.readFileSync(process.argv[1],\"utf8\")); if(!d.ok || d.steps.length!==8) process.exit(1); const s=Object.fromEntries(d.steps.map(x=>[x.id,x])); if(s.prouve.status!==\"na\" || s.dispatche.blocking!==false || s.dispatche.status!==\"fail\") process.exit(1);" "$work/ps3.json"'
+
+printf '{"version":1,"tickets":{"kind":"files"},"dispatch":{"every":"2 minutes","wip":1}}\n' > "$onboard/harness.json"
+printf '| onboard |\n' >> "$home/AGENTS.md"
+check "project-status --json : avec ## Dispatch et bloc dispatch, dispatche=pass et just check vert" 'just check >/dev/null 2>&1 && just project-status onboard --json >"$work/ps4.json" && node -e "const fs=require(\"fs\"); const d=JSON.parse(fs.readFileSync(process.argv[1],\"utf8\")); if(!d.ok || d.steps.find(x=>x.id===\"dispatche\")?.status!==\"pass\") process.exit(1);" "$work/ps4.json"'
+
+# 7. Garde-fou : refuse si agent-kit a des modifications non commitées.
 printf 'sale\n' > "$work/agent-kit/DIRTY"
 check "just setup refuse un kit sale" '! just setup >/dev/null 2>&1'
 

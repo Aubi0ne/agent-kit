@@ -10,6 +10,7 @@ import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
 import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
+import * as status from "../harness/status.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -1444,4 +1445,557 @@ test("dispatch : dispatchIdleReason ignore seulement les ticks sans départ ni �
     ]),
     "a: pas dû (2 minutes) ; b: 1 en attente ; c: rien de prêt",
   );
+});
+
+test("project-status : ordre des 8 étapes, repo, cadre, enregistre et dispatche (non bloquant)", async () => {
+  assert.deepEqual(status.ONBOARDING_STEPS, [
+    "repo",
+    "cadre",
+    "socle",
+    "contrat",
+    "enregistre",
+    "backlog",
+    "prouve",
+    "dispatche",
+  ]);
+
+  const base = join(root, "status-slice1");
+  const home = join(base, "home");
+  const repo = join(base, "app");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n",
+  );
+  writeFileSync(join(home, "CLAUDE.md"), "@AGENTS.md\n");
+
+  const stepOf = (res: status.ProjectStatus, id: status.OnboardingStepId) => {
+    const found = res.steps.find((s) => s.id === id);
+    assert.ok(found, `étape ${id} absente`);
+    return found;
+  };
+
+  // 1. Dépôt absent et aucun home résolu
+  const absent = await status.evaluateProjectStatus(repo, { env: {} });
+  assert.deepEqual(
+    absent.steps.map((s) => s.id),
+    [...status.ONBOARDING_STEPS],
+  );
+  assert.equal(stepOf(absent, "repo").status, "fail");
+  assert.equal(stepOf(absent, "cadre").status, "fail");
+  assert.equal(stepOf(absent, "enregistre").status, "fail");
+  assert.match(stepOf(absent, "enregistre").detail, /AGENT_HOME|--home/);
+  assert.equal(stepOf(absent, "dispatche").blocking, false);
+  assert.equal(stepOf(absent, "dispatche").status, "fail");
+  assert.equal(absent.ok, false);
+  assert.equal(absent.nextStep, "repo");
+
+  // 2. Dépôt git créé mais sans spec ni glossaire valide
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(
+    join(repo, "GLOSSARY.md"),
+    [
+      "# Contexte",
+      "<!-- **Fantome**: ignoré -->",
+      "## Language",
+      "**[TODO: CUSTOMIZE] Terme**:",
+      "Définition placeholder.",
+      "_Avoid_: synonyme",
+      "**Vide**:",
+      "_Avoid_: rien",
+      "### Sous-section",
+      "**Reel**: Un premier terme du domaine.",
+    ].join("\n"),
+  );
+  const badCadre = await status.evaluateProjectStatus(repo, { home });
+  assert.equal(stepOf(badCadre, "repo").status, "pass");
+  assert.equal(stepOf(badCadre, "cadre").status, "fail");
+  assert.match(stepOf(badCadre, "cadre").detail, /docs\/specs/);
+  assert.match(stepOf(badCadre, "cadre").detail, /GLOSSARY\.md/);
+  assert.equal(stepOf(badCadre, "enregistre").status, "fail");
+  assert.match(stepOf(badCadre, "enregistre").detail, /absent de ## Projets/);
+
+  // 3. Spec + glossaire valide (>= 3 termes en **Terme**: et ### Terme, Relationships ignorée)
+  mkdirSync(join(repo, "docs/specs"), { recursive: true });
+  writeFileSync(join(repo, "docs/specs/01-init.md"), "# Spec\n\nContenu.\n");
+  writeFileSync(
+    join(repo, "GLOSSARY.md"),
+    [
+      "# Domaine",
+      "",
+      "## Language",
+      "",
+      "**Commande**:",
+      "Demande d'achat validée par un **Client**.",
+      "_Avoid_: Panier",
+      "",
+      "**Client**:",
+      "Personne physique ou morale.",
+      "",
+      "### Groupe",
+      "**Facture**:",
+      "Document comptable émis après expédition.",
+      "",
+      "### Livraison",
+      "Acheminement d'une **Commande** jusqu'à l'adresse choisie.",
+      "",
+      "## Relationships",
+      "",
+      "**IgnoredRelation**: ne compte pas dans ## Relationships.",
+    ].join("\n"),
+  );
+
+  // Projet en pause dans ## Projets -> enregistre fail
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | en pause |\n",
+  );
+  const paused = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(paused, "cadre").status, "pass");
+  assert.equal(stepOf(paused, "enregistre").status, "fail");
+  assert.match(stepOf(paused, "enregistre").detail, /en pause/);
+
+  // Projet actif -> enregistre pass, dispatche toujours fail (non bloquant)
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+  );
+  const active = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(active, "enregistre").status, "pass");
+  assert.equal(stepOf(active, "dispatche").status, "fail");
+  assert.equal(stepOf(active, "dispatche").blocking, false);
+
+  // Inscrit dans ## Dispatch sans bloc dispatch dans harness.json -> dispatche fail
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n",
+  );
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1 }));
+  const noDispatchBlock = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(noDispatchBlock, "dispatche").status, "fail");
+
+  // Avec bloc dispatch dans harness.json -> dispatche pass
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, dispatch: { every: "2 minutes", wip: 1 } }),
+  );
+  const withDispatch = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(withDispatch, "dispatche").status, "pass");
+  assert.equal(stepOf(withDispatch, "dispatche").blocking, false);
+});
+
+test("project-status : socle (complet vs --fast) et contrat (harness.json obligatoire)", async () => {
+  const base = join(root, "status-slice2");
+  const home = join(base, "home");
+  const repo = join(base, "app");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+  );
+  writeFileSync(join(home, "CLAUDE.md"), "@AGENTS.md\n");
+
+  mkdirSync(join(repo, "docs/specs"), { recursive: true });
+  writeFileSync(join(repo, "docs/specs/01-init.md"), "# Spec\n\nDétail.\n");
+  writeFileSync(
+    join(repo, "GLOSSARY.md"),
+    "# Domaine\n\n**Alpha**: Un.\n\n**Beta**: Deux.\n\n**Gamma**: Trois.\n",
+  );
+  mkdirSync(join(repo, ".agents/skills/verify"), { recursive: true });
+  writeFileSync(
+    join(repo, ".agents/skills/verify/SKILL.md"),
+    "---\nname: verify\ndescription: Preuve réelle.\n---\n",
+  );
+  const guardScript = readFileSync(
+    join(core.KIT_ROOT, "templates/project-base/scripts/agent-guard.sh"),
+    "utf8",
+  ).replace(/\[?TODO:\s*CUSTOMIZE\]?\s*/g, "");
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  writeFileSync(join(repo, "scripts/agent-guard.sh"), guardScript);
+  chmodSync(join(repo, "scripts/agent-guard.sh"), 0o755);
+  writeFileSync(
+    join(repo, "justfile"),
+    "guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f CHECK_OK\n",
+  );
+  const todoMarker = "TODO:" + " CUSTOMIZE";
+  writeFileSync(join(repo, "README.md"), `# App\n\n${todoMarker}\n`);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base");
+
+  const stepOf = (res: status.ProjectStatus, id: status.OnboardingStepId) => {
+    const found = res.steps.find((s) => s.id === id);
+    assert.ok(found, `étape ${id} absente`);
+    return found;
+  };
+
+  // 1. TODO: CUSTOMIZE présent -> socle échoue même avec --fast
+  const todoFail = await status.evaluateProjectStatus("app", { home, fast: true });
+  assert.equal(stepOf(todoFail, "socle").status, "fail");
+  assert.match(stepOf(todoFail, "socle").detail, /TODO: CUSTOMIZE/);
+  assert.match(stepOf(todoFail, "socle").detail, /README\.md/);
+
+  // 2. Retrait de TODO: CUSTOMIZE, mais check échoue sans CHECK_OK
+  commit(repo, "README.md", "# App\n\nPrêt.\n");
+  const checkFail = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(checkFail, "socle").status, "fail");
+  assert.match(stepOf(checkFail, "socle").detail, /just check en échec/);
+
+  // 2bis. Le guard de `socle` ne doit jamais hériter d'une levée humaine (STD-023).
+  const guardEnvs: Array<Readonly<Record<string, string>> | undefined> = [];
+  const recordEnv: status.StatusCommandRunner = async (command, args, _cwd, extraEnv) => {
+    if (command === "just" && args[0] === "guard") guardEnvs.push(extraEnv);
+    if (command === "just" && args[0] === "--summary") {
+      return { code: 0, stdout: "guard check\n", stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  await status.evaluateProjectStatus("app", { home, run: recordEnv });
+  assert.equal(guardEnvs.length, 1, "just guard doit être exécuté une fois par socle");
+  assert.equal(guardEnvs[0]?.ALLOW_GUARD_CHANGES, "");
+
+  // 3. Avec --fast et structurel OK : skipped explicite, jamais pass, guard/check non lancés
+  const fastCommands: Array<ReadonlyArray<string>> = [];
+  const fastOk = await status.evaluateProjectStatus("app", {
+    home,
+    fast: true,
+    run: async (cmd, args) => {
+      fastCommands.push([cmd, ...args]);
+      if (cmd === "just" && args[0] === "--summary") {
+        return { code: 0, stdout: "guard check\n", stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "" };
+    },
+  });
+  assert.deepEqual(fastCommands, [
+    ["git", "remote", "get-url", "origin"],
+    ["just", "--summary"],
+  ]);
+  assert.equal(stepOf(fastOk, "socle").status, "skipped");
+  assert.match(stepOf(fastOk, "socle").detail, /--fast/);
+  assert.equal(fastOk.ok, false);
+  assert.equal(fastOk.nextStep, "socle");
+  const fastReport = status.formatProjectStatus(fastOk);
+  const socleLine = fastReport.split("\n").find((line) => line.includes("socle")) ?? "";
+  assert.match(socleLine, /skipped/);
+  assert.doesNotMatch(socleLine, /\bpass\b/);
+
+  // 4. guard échoue sur un test désactivé non commité
+  commit(repo, "CHECK_OK", "1\n");
+  const disabledLine = ["it", "skip"].join(".") + "('x', () => {});\n";
+  writeFileSync(join(repo, "bad.test.js"), disabledLine);
+  const guardFail = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(guardFail, "socle").status, "fail");
+  assert.match(stepOf(guardFail, "socle").detail, /just guard en échec/);
+  rmSync(join(repo, "bad.test.js"));
+
+  // 5. Recette check absente -> socle échoue
+  commit(repo, "justfile", "guard:\n    ./scripts/agent-guard.sh\n");
+  const missingRecipe = await status.evaluateProjectStatus("app", { home, fast: true });
+  assert.equal(stepOf(missingRecipe, "socle").status, "fail");
+  assert.match(stepOf(missingRecipe, "socle").detail, /recette.*manquante.*check/);
+
+  // 6. Skill verify absent -> socle échoue
+  commit(repo, "justfile", "guard:\n    ./scripts/agent-guard.sh\ncheck:\n    test -f CHECK_OK\n");
+  rmSync(join(repo, ".agents/skills/verify/SKILL.md"));
+  const missingVerify = await status.evaluateProjectStatus("app", { home, fast: true });
+  assert.equal(stepOf(missingVerify, "socle").status, "fail");
+  assert.match(stepOf(missingVerify, "socle").detail, /verify\/SKILL\.md absent/);
+  writeFileSync(
+    join(repo, ".agents/skills/verify/SKILL.md"),
+    "---\nname: verify\ndescription: Preuve réelle.\n---\n",
+  );
+
+  // 7. contrat : harness.json absent -> fail (jamais de repli sur défauts), socle vert sans --fast
+  const missingContract = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(missingContract, "socle").status, "pass");
+  assert.equal(stepOf(missingContract, "contrat").status, "fail");
+  assert.match(stepOf(missingContract, "contrat").detail, /harness\.json absent/);
+
+  // 8. contrat incohérent (github sans remote GitHub) -> fail ; cohérent -> pass
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  const badContract = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(badContract, "contrat").status, "fail");
+  assert.match(stepOf(badContract, "contrat").detail, /tickets\.kind.*github/);
+
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+  const goodContract = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(goodContract, "contrat").status, "pass");
+});
+
+test("project-status : prouve (local na, GitHub, GitLab) et backlog (files, github, recipe, vide avec prouve vert)", async () => {
+  const base = join(root, "status-slice3");
+  const home = join(base, "home");
+  const repo = join(base, "app");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+  );
+  writeFileSync(join(home, "CLAUDE.md"), "@AGENTS.md\n");
+
+  mkdirSync(join(repo, "docs/specs"), { recursive: true });
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  mkdirSync(join(repo, ".agents/skills/verify"), { recursive: true });
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  writeFileSync(join(repo, "docs/specs/01-init.md"), "# Spec\n\nContenu.\n");
+  writeFileSync(
+    join(repo, "GLOSSARY.md"),
+    "# Domaine\n\n**Alpha**: Un.\n\n**Beta**: Deux.\n\n**Gamma**: Trois.\n",
+  );
+  writeFileSync(
+    join(repo, ".agents/skills/verify/SKILL.md"),
+    "---\nname: verify\ndescription: Preuve réelle.\n---\n",
+  );
+  const guardScript = readFileSync(
+    join(core.KIT_ROOT, "templates/project-base/scripts/agent-guard.sh"),
+    "utf8",
+  ).replace(/\[?TODO:\s*CUSTOMIZE\]?\s*/g, "");
+  writeFileSync(join(repo, "scripts/agent-guard.sh"), guardScript);
+  chmodSync(join(repo, "scripts/agent-guard.sh"), 0o755);
+  writeFileSync(join(repo, "justfile"), "guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base");
+
+  const stepOf = (res: status.ProjectStatus, id: status.OnboardingStepId) => {
+    const found = res.steps.find((s) => s.id === id);
+    assert.ok(found, `étape ${id} absente`);
+    return found;
+  };
+
+  // 1. Dépôt purement local : prouve = na, 0 ticket -> backlog fail
+  const localEmpty = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(localEmpty, "prouve").status, "na");
+  assert.equal(stepOf(localEmpty, "prouve").blocking, true);
+  assert.equal(stepOf(localEmpty, "backlog").status, "fail");
+  assert.equal(localEmpty.ok, false);
+  assert.equal(localEmpty.nextStep, "backlog");
+
+  // 2. Dépôt local avec 1 ticket prêt -> backlog pass, prouve na, dispatche fail -> ok=true
+  writeFileSync(
+    join(repo, "docs/tickets/01-first.md"),
+    "# feat(core): premier ticket\n\n**Status:** ready-for-agent\n**Blocked by:** None\n",
+  );
+  const localReady = await status.evaluateProjectStatus("app", { home });
+  assert.equal(stepOf(localReady, "backlog").status, "pass");
+  assert.equal(stepOf(localReady, "prouve").status, "na");
+  assert.equal(stepOf(localReady, "dispatche").status, "fail");
+  assert.equal(stepOf(localReady, "dispatche").blocking, false);
+  assert.equal(localReady.ok, true);
+  assert.equal(localReady.nextStep, null);
+  assert.equal(localReady.nextAction, null);
+
+  // 3. GitHub simulé (0 réseau) : 0 PR agent -> prouve fail, issue prête -> backlog pass
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  let ghIssues: Array<Record<string, unknown>> = [
+    { number: 4, title: "feat: premier", url: "https://github.com/o/app/issues/4", body: "", labels: [] },
+  ];
+  let ghPrs: Array<Record<string, unknown>> = [{ number: 1, headRefName: "feat/manual", state: "OPEN", url: "u1" }];
+  let ghIssueFail = false;
+  let ghPrFail = false;
+  const ghRun: status.StatusCommandRunner = async (cmd, args) => {
+    if (cmd === "just" && args[0] === "--summary") return { code: 0, stdout: "guard check\n", stderr: "" };
+    if (cmd === "just") return { code: 0, stdout: "", stderr: "" };
+    if (cmd === "git") return { code: 0, stdout: "https://github.com/o/app.git\n", stderr: "" };
+    if (cmd === "gh" && args[0] === "issue" && args[1] === "list") {
+      if (ghIssueFail) return { code: 1, stdout: "", stderr: "gh auth required" };
+      return { code: 0, stdout: JSON.stringify(ghIssues), stderr: "" };
+    }
+    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") {
+      if (ghPrFail) return { code: 1, stdout: "", stderr: "gh network error" };
+      return { code: 0, stdout: JSON.stringify(ghPrs), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: `unexpected ${cmd}` };
+  };
+
+  const ghNoAgentPr = await status.evaluateProjectStatus("app", { home, run: ghRun });
+  assert.equal(stepOf(ghNoAgentPr, "backlog").status, "pass");
+  assert.equal(stepOf(ghNoAgentPr, "prouve").status, "fail");
+  assert.equal(ghNoAgentPr.ok, false);
+  assert.equal(ghNoAgentPr.nextStep, "prouve");
+
+  // 4. PR agent fermée/mergée + backlog vidé -> backlog reste pass et ok=true
+  ghIssues = [];
+  ghPrs = [{ number: 2, headRefName: "agent/01-first-abc123", state: "MERGED", url: "https://github.com/o/app/pull/2" }];
+  const ghEmptyWithProof = await status.evaluateProjectStatus("app", { home, run: ghRun });
+  assert.equal(stepOf(ghEmptyWithProof, "prouve").status, "pass");
+  assert.equal(stepOf(ghEmptyWithProof, "backlog").status, "pass");
+  assert.match(stepOf(ghEmptyWithProof, "backlog").detail, /prouve est vert/);
+  assert.equal(ghEmptyWithProof.ok, true);
+
+  // 5. Erreur CLI sur tracker ou forge -> remontée explicitement en fail même si prouve est vert
+  ghIssueFail = true;
+  const ghTrackerErr = await status.evaluateProjectStatus("app", { home, run: ghRun });
+  assert.equal(stepOf(ghTrackerErr, "prouve").status, "pass");
+  assert.equal(stepOf(ghTrackerErr, "backlog").status, "fail");
+  assert.match(stepOf(ghTrackerErr, "backlog").detail, /gh auth required/);
+  ghIssueFail = false;
+
+  ghPrFail = true;
+  const ghForgeErr = await status.evaluateProjectStatus("app", { home, run: ghRun });
+  assert.equal(stepOf(ghForgeErr, "prouve").status, "fail");
+  assert.match(stepOf(ghForgeErr, "prouve").detail, /gh network error/);
+
+  // 6. GitLab (hôte custom via env.GITLAB_HOSTS) + tickets kind recipe
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://git.corp.example/grp/app.git | main | actif |\n",
+  );
+  const ticketScript = join(repo, "tickets.sh");
+  writeFileSync(
+    ticketScript,
+    '#!/bin/sh\nset -eu\ncase "$1" in\n  list) printf \'%s\\n\' \'[{"ref":"PROJ-7","title":"sept","blockedBy":[]}]\' > "$2" ;;\n  *) exit 1 ;;\nesac\n',
+  );
+  chmodSync(ticketScript, 0o755);
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: {
+        kind: "recipe",
+        list: `sh ${ticketScript} list {out}`,
+        fetch: `sh ${ticketScript} fetch {ref} {out}`,
+        isDone: `sh ${ticketScript} isDone {ref} {out}`,
+        claim: `sh ${ticketScript} claim {ref}`,
+        release: `sh ${ticketScript} release {ref} {reasonFile}`,
+        linkPr: `sh ${ticketScript} linkPr {ref} {url}`,
+      },
+    }),
+  );
+
+  let gitlabHostSeen: string | undefined;
+  let gitlabMrs: Array<Record<string, unknown>> = [];
+  const glRun: status.StatusCommandRunner = async (cmd, args, _cwd, extraEnv) => {
+    if (cmd === "just" && args[0] === "--summary") return { code: 0, stdout: "guard check\n", stderr: "" };
+    if (cmd === "just") return { code: 0, stdout: "", stderr: "" };
+    if (cmd === "git") return { code: 0, stdout: "https://git.corp.example/grp/app.git\n", stderr: "" };
+    if (cmd === "glab" && args[0] === "api") {
+      gitlabHostSeen = extraEnv?.GITLAB_HOST;
+      return { code: 0, stdout: JSON.stringify(gitlabMrs), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: `unexpected ${cmd}` };
+  };
+
+  const glNoMr = await status.evaluateProjectStatus("app", {
+    home,
+    env: { GITLAB_HOSTS: "git.corp.example" },
+    run: glRun,
+  });
+  assert.equal(gitlabHostSeen, "git.corp.example");
+  assert.equal(stepOf(glNoMr, "backlog").status, "pass");
+  assert.equal(stepOf(glNoMr, "prouve").status, "fail");
+
+  gitlabMrs = [
+    { iid: 9, source_branch: "agent/proj-7-abc", state: "opened", web_url: "https://git.corp.example/grp/app/-/merge_requests/9" },
+  ];
+  const glOk = await status.evaluateProjectStatus("app", {
+    home,
+    env: { GITLAB_HOSTS: "git.corp.example" },
+    run: glRun,
+  });
+  assert.equal(stepOf(glOk, "prouve").status, "pass");
+  assert.equal(glOk.ok, true);
+});
+
+test("CLI project-status : codes de sortie, --fast, --json, prochaine action et recette just", async () => {
+  const base = join(root, "cli-project-status");
+  const home = join(base, "home");
+  const repo = join(base, "app");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+  );
+  writeFileSync(join(home, "CLAUDE.md"), "@AGENTS.md\n");
+
+  const cli = join(core.KIT_ROOT, "scripts/project-status.mjs");
+
+  // 1. Arguments invalides -> code 1 + usage
+  const badArgs = await core.exec("node", [cli, "--inconnu"], { cwd: core.KIT_ROOT });
+  assert.equal(badArgs.code, 1);
+  assert.match(badArgs.stderr, /usage/i);
+
+  const missingHomeVal = await core.exec("node", [cli, "app", "--home"], { cwd: core.KIT_ROOT });
+  assert.equal(missingHomeVal.code, 1);
+  assert.match(missingHomeVal.stderr, /--home/);
+
+  // 2. Projet incomplet -> code 1 + prochaine action (texte et --json)
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  const incompleteTxt = await core.exec("node", [cli, "app", "--home", home], { cwd: core.KIT_ROOT });
+  assert.equal(incompleteTxt.code, 1);
+  assert.match(incompleteTxt.stdout, /Prochaine action \(cadre\)/);
+
+  const incompleteJson = await core.exec("node", [cli, "app", "--home", home, "--json"], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(incompleteJson.code, 1);
+  const parsedIncomplete = JSON.parse(incompleteJson.stdout) as status.ProjectStatus;
+  assert.equal(parsedIncomplete.ok, false);
+  assert.equal(parsedIncomplete.nextStep, "cadre");
+  assert.equal(parsedIncomplete.steps.length, 8);
+
+  // 3. Socle structurel prêt : --fast -> code 1 et socle = skipped (jamais pass)
+  mkdirSync(join(repo, "docs/specs"), { recursive: true });
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  mkdirSync(join(repo, ".agents/skills/verify"), { recursive: true });
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  writeFileSync(join(repo, "docs/specs/01-init.md"), "# Spec\n\nContenu.\n");
+  writeFileSync(
+    join(repo, "GLOSSARY.md"),
+    "# Domaine\n\n**Alpha**: Un.\n\n**Beta**: Deux.\n\n**Gamma**: Trois.\n",
+  );
+  writeFileSync(
+    join(repo, ".agents/skills/verify/SKILL.md"),
+    "---\nname: verify\ndescription: Preuve.\n---\n",
+  );
+  const guardScript = readFileSync(
+    join(core.KIT_ROOT, "templates/project-base/scripts/agent-guard.sh"),
+    "utf8",
+  ).replace(/\[?TODO:\s*CUSTOMIZE\]?\s*/g, "");
+  writeFileSync(join(repo, "scripts/agent-guard.sh"), guardScript);
+  chmodSync(join(repo, "scripts/agent-guard.sh"), 0o755);
+  writeFileSync(join(repo, "justfile"), "guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+  writeFileSync(
+    join(repo, "docs/tickets/01-first.md"),
+    "# feat: premier\n\n**Status:** ready-for-agent\n",
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base");
+
+  const fastCli = await core.exec("node", [cli, "app", "--home", home, "--fast"], { cwd: core.KIT_ROOT });
+  assert.equal(fastCli.code, 1);
+  const socleLine = fastCli.stdout.split("\n").find((line) => line.includes("socle")) ?? "";
+  assert.match(socleLine, /skipped/);
+  assert.doesNotMatch(socleLine, /\bpass\b/);
+
+  // 4. Complet sans dispatche -> code 0 via just project-status et --json
+  const completeJust = await core.exec(
+    "just",
+    ["project-status", "app", "--home", home],
+    { cwd: core.KIT_ROOT },
+  );
+  assert.equal(completeJust.code, 0);
+  assert.match(completeJust.stdout, /Statut : prêt/);
+
+  const completeJson = await core.exec(
+    "just",
+    ["--justfile", join(core.KIT_ROOT, "justfile"), "project-status", ".", "--home", home, "--json"],
+    { cwd: repo },
+  );
+  assert.equal(completeJson.code, 0);
+  const parsedComplete = JSON.parse(completeJson.stdout) as status.ProjectStatus;
+  assert.equal(parsedComplete.ok, true);
+  assert.equal(parsedComplete.nextStep, null);
+  assert.equal(parsedComplete.steps.find((s) => s.id === "dispatche")?.status, "fail");
+  assert.equal(parsedComplete.steps.find((s) => s.id === "dispatche")?.blocking, false);
+  assert.equal(parsedComplete.steps.find((s) => s.id === "prouve")?.status, "na");
 });
