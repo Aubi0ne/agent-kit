@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { validateProjectContract } from "../harness/capabilities.ts";
+import { recipeTicketPort } from "../harness/tickets.ts";
 
 const tests = dirname(fileURLToPath(import.meta.url));
 const kit = join(tests, "..");
@@ -138,7 +139,11 @@ const startJira = async (t, { secure = false, tls } = {}) => {
     const issue = () => issues.find((item) => item.key === key);
 
     if (req.method === "GET" && url.pathname === "/rest/api/2/search") {
-      calls.searches.push(url.searchParams.get("jql") ?? "");
+      const jql = url.searchParams.get("jql") ?? "";
+      calls.searches.push(jql);
+      if (jql.includes("ECHOERR")) {
+        return sendJson(res, 500, { errorMessages: ["échec simulé", req.headers.authorization ?? ""] });
+      }
       return sendJson(res, 200, { startAt: 0, maxResults: 50, total: issues.length, issues });
     }
     if (key !== undefined && req.method === "GET" && sub === "/transitions") {
@@ -193,6 +198,7 @@ const startJira = async (t, { secure = false, tls } = {}) => {
 /** Faux proxy HTTP : accepte CONNECT et relaie les octets vers la cible. */
 const startProxy = async (t) => {
   const connects = [];
+  const auths = [];
   const sockets = new Set();
   const server = http.createServer((_req, res) => {
     res.writeHead(405);
@@ -200,6 +206,7 @@ const startProxy = async (t) => {
   });
   server.on("connect", (req, client) => {
     connects.push(req.url ?? "");
+    auths.push(req.headers["proxy-authorization"] ?? "");
     const [host, rawPort] = (req.url ?? "").split(":");
     const upstream = net.connect(Number(rawPort), host, () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -215,7 +222,26 @@ const startProxy = async (t) => {
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   closeServer(t, server, sockets);
-  return { url: `http://127.0.0.1:${server.address().port}`, connects };
+  return { url: `http://127.0.0.1:${server.address().port}`, connects, auths };
+};
+
+/** Faux proxy minimal : refuse ou coupe la connexion CONNECT selon le scénario. */
+const startBrokenProxy = async (t, scenario) => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(405);
+    res.end();
+  });
+  server.on("connect", (_req, client) => {
+    if (scenario === "refuse") {
+      client.write("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+      client.end();
+      return;
+    }
+    client.destroy();
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  closeServer(t, server);
+  return `http://127.0.0.1:${server.address().port}`;
 };
 
 const jiraEnv = (url, extra = {}) => ({
@@ -328,6 +354,7 @@ test("claim : une transition absente échoue avec la liste des noms disponibles,
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /Inexistante/);
   assert.match(result.stderr, /In Progress, To Do/);
+  assert.equal(jira.calls.labels.length, 0, "aucun label ne doit être modifié quand la transition est invalide");
   assert.ok(withoutToken(result.stdout + result.stderr), "le jeton ne doit pas apparaître dans les sorties");
 });
 
@@ -364,6 +391,136 @@ test("HTTPS : NODE_EXTRA_CA_CERTS et HTTPS_PROXY sont respectés", async (t) => 
   assert.equal(direct.code, 0, direct.stderr);
   assert.ok(withoutToken(noCa.stdout + noCa.stderr), "le jeton ne doit pas apparaître dans les sorties");
   assertNoTokenOnDisk(dir);
+});
+
+test("erreurs Jira : le jeton renvoyé par le serveur est masqué dans les logs", async (t) => {
+  const jira = await startJira(t);
+  const out = join(tempDir(t), "out.json");
+
+  const result = await runRecipe(["list", out], jiraEnv(jira.url, { JIRA_JQL: "ECHOERR" }));
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /\[jeton masqué\]/);
+  assert.ok(withoutToken(result.stdout + result.stderr), "le jeton ne doit jamais apparaître, même renvoyé par Jira");
+});
+
+test("commandes et entrées invalides : refus explicite, sans requête réseau", async (t) => {
+  const jira = await startJira(t);
+  const dir = tempDir(t);
+
+  const prototype = await runRecipe(["toString", join(dir, "proto.json")], jiraEnv(jira.url));
+  assert.equal(prototype.code, 2);
+  assert.match(prototype.stderr, /usage/);
+
+  const credentials = await runRecipe(["list", join(dir, "url.json")], {
+    JIRA_URL: "https://user:secret@jira.example",
+    JIRA_TOKEN: TOKEN,
+    JIRA_PROJECT: "PROJ",
+  });
+  assert.equal(credentials.code, 1);
+  assert.match(credentials.stderr, /identifiants/);
+  assert.doesNotMatch(credentials.stderr, /secret/);
+
+  const badRef = await runRecipe(["fetch", "pas une clé", join(dir, "ref.json")], jiraEnv(jira.url));
+  assert.equal(badRef.code, 1);
+  assert.match(badRef.stderr, /référence Jira invalide/);
+
+  const noOut = await runRecipe(["list"], jiraEnv(jira.url));
+  assert.equal(noOut.code, 1);
+  assert.match(noOut.stderr, /usage/);
+
+  assert.equal(jira.calls.searches.length, 0, "aucune requête Jira si la commande, la sortie ou l'entrée est invalide");
+});
+
+test("proxy : refus CONNECT et fermeture prématurée rendent une erreur de réseau", async (t) => {
+  const refused = await startBrokenProxy(t, "refuse");
+  const closed = await startBrokenProxy(t, "close");
+  const dir = tempDir(t);
+
+  const refusal = await runRecipe(["list", join(dir, "refuse.json")], {
+    ...jiraEnv("https://127.0.0.1:9"),
+    HTTPS_PROXY: refused,
+  });
+  assert.equal(refusal.code, 1);
+  assert.match(refusal.stderr, /CONNECT refusé \(HTTP\/1\.1 407/);
+
+  const cut = await runRecipe(["list", join(dir, "close.json")], {
+    ...jiraEnv("https://127.0.0.1:9"),
+    HTTPS_PROXY: closed,
+  });
+  assert.equal(cut.code, 1);
+  assert.match(cut.stderr, /connexion fermée pendant CONNECT|socket hang up|ECONNRESET/i);
+  assert.ok(withoutToken(refusal.stdout + refusal.stderr + cut.stdout + cut.stderr));
+});
+
+test("proxy : NO_PROXY contourne le proxy et les identifiants partent en Basic", async (t) => {
+  const tls = tlsMaterial(t);
+  const jira = await startJira(t, { secure: true, tls });
+  const proxy = await startProxy(t);
+  const dir = tempDir(t);
+
+  const bypass = await runRecipe(["list", join(dir, "bypass.json")], jiraEnv(jira.url, {
+    HTTPS_PROXY: "http://127.0.0.1:9",
+    NO_PROXY: "127.0.0.1",
+    NODE_EXTRA_CA_CERTS: tls.cert,
+  }));
+  assert.equal(bypass.code, 0, bypass.stderr);
+
+  const authenticated = await runRecipe(["list", join(dir, "auth.json")], jiraEnv(jira.url, {
+    HTTPS_PROXY: `http://user:p%40ss@127.0.0.1:${new URL(proxy.url).port}`,
+    NODE_EXTRA_CA_CERTS: tls.cert,
+  }));
+  assert.equal(authenticated.code, 0, authenticated.stderr);
+  assert.deepEqual(proxy.auths, [`Basic ${Buffer.from("user:p@ss").toString("base64")}`]);
+});
+
+test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bout en bout", async (t) => {
+  const jira = await startJira(t);
+  const repo = tempDir(t);
+  cpSync(join(kit, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
+  const capabilities = {
+    kind: "recipe",
+    label: "ready-for-agent",
+    blockedBy: "Bloqué par :",
+    labels: { inProgress: "agent:in-progress", prOpen: "agent:pr-open", failed: "agent:failed" },
+    recipe: {
+      list: "just tickets-list {out}",
+      fetch: "just tickets-fetch {ref} {out}",
+      isDone: "just tickets-is-done {ref} {out}",
+      claim: "just tickets-claim {ref}",
+      release: "just tickets-release {ref} {reasonFile}",
+      linkPr: "just tickets-link-pr {ref} {url}",
+    },
+  };
+  const env = jiraEnv(jira.url);
+  const saved = {};
+  for (const [key, value] of Object.entries(env)) {
+    saved[key] = process.env[key];
+    process.env[key] = value;
+  }
+  try {
+    const port = recipeTicketPort(capabilities);
+    assert.deepEqual(
+      (await port.listReady(repo)).map((ticket) => ticket.ref),
+      ["PROJ-1", "PROJ-2", "PROJ-3"],
+    );
+    const ticket = await port.fetch(repo, "PROJ-1");
+    assert.equal(ticket.title, "Premier ticket prêt");
+    assert.equal(ticket.url, `${jira.url}/browse/PROJ-1`);
+    assert.equal(await port.isDone(repo, ticket), false);
+    await port.claim(repo, ticket);
+    assert.deepEqual(jira.calls.labels.at(-1).labels, ["agent:in-progress"]);
+    await port.release(repo, ticket, "raison du port");
+    assert.deepEqual(jira.calls.labels.at(-1).labels, ["ready-for-agent"]);
+    assert.match(jira.calls.comments.at(-1).body, /raison du port/);
+    await port.linkPr(repo, ticket, "https://forge.example/PROJ-1/pr/9");
+    assert.deepEqual(jira.calls.labels.at(-1).labels, ["ready-for-agent", "agent:pr-open"]);
+  } finally {
+    for (const key of Object.keys(env)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
 });
 
 test("AC-5 : l'exemple documenté de harness.json passe just check-contract sur le socle", async (t) => {

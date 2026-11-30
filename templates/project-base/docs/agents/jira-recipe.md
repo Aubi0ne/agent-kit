@@ -48,7 +48,7 @@ du dépôt.
 | `JIRA_LABEL_FAILED` | non | `agent:failed` | Label ignoré par `list` (ticket écarté). |
 | `JIRA_TRANSITION_IN_PROGRESS` | non | — | Nom de transition jouée par `claim` (ex. `In Progress`). |
 | `JIRA_TRANSITION_RELEASE` | non | — | Nom de transition jouée par `release` (ex. `To Do`). |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | non | — | Proxy CONNECT pour l'API, exclusions par hôte. |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | non | — | Proxy HTTP CONNECT (identifiants `user:pass@` acceptés en Basic), exclusions par hôte (`NO_PROXY`). |
 | `NODE_EXTRA_CA_CERTS` | non | — | Chemin du certificat de la CA interne (lu par Node au démarrage). |
 
 Sans `JIRA_JQL`, la sélection est :
@@ -78,8 +78,11 @@ pour ne jamais relancer un ticket réservé.
 
 - API REST v2 et description en chaîne : c'est le format de Jira Data Center. Jira Cloud (v3, ADF)
   demanderait un adaptateur séparé.
+- `list` pagine par 50 jusqu'à `total`, avec un plafond de 10 pages (500 tickets) ; au-delà, un
+  avertissement sur stderr signale les tickets non lus.
 - Le proxy est un **proxy HTTP CONNECT** (variable `HTTPS_PROXY` pour les URL `https`) ; les proxies
-  SOCKS ne sont pas pris en charge. Node n'ajoute aucune dépendance pour cela.
+  SOCKS ne sont pas pris en charge. Les identifiants éventuels de l'URL du proxy partent en
+  `Proxy-Authorization` (Basic) et ne sont jamais journalisés.
 - `NODE_EXTRA_CA_CERTS` est lu par Node au démarrage du processus : la variable doit être présente
   dans l'environnement qui lance `just`, pas dans un fichier chargé plus tard.
 - Le jeton n'est jamais journalisé ni écrit : les erreurs ne citent que la méthode, le chemin, le

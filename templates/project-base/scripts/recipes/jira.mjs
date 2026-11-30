@@ -57,7 +57,7 @@ const baseUrl = (env) => {
   try {
     url = new URL(raw);
   } catch {
-    fail("config", `JIRA_URL invalide : ${raw} (URL http(s) attendue)`);
+    fail("config", "JIRA_URL invalide (URL http(s) attendue)");
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     fail("config", `JIRA_URL doit être en http(s) : ${url.protocol}`);
@@ -109,28 +109,42 @@ const issueKey = (ref) => {
 
 // ── Proxy et CA interne ───────────────────────────────────────────────────────
 
-/** Un hôte est exclu du proxy si NO_PROXY liste `*`, ou son nom/suffixe (et son port éventuel). */
+/** Entrée `NO_PROXY` : `hôte`, `.suffixe`, `hôte:port`, `[ipv6]:port` ou `*`. */
+const noProxyEntry = (entry) => {
+  if (entry === "*") return { suffix: "", port: undefined, all: true };
+  let host = entry;
+  let port;
+  if (entry.startsWith("[")) {
+    const close = entry.indexOf("]");
+    host = close === -1 ? entry : entry.slice(1, close);
+    const rest = close === -1 ? "" : entry.slice(close + 1);
+    if (rest.startsWith(":")) port = Number(rest.slice(1));
+  } else if (entry.indexOf(":") > 0 && entry.indexOf(":") === entry.lastIndexOf(":")) {
+    const separator = entry.indexOf(":");
+    host = entry.slice(0, separator);
+    port = Number(entry.slice(separator + 1));
+  }
+  return { suffix: host.replace(/^\./, "").toLowerCase(), port, all: false };
+};
+
+/** Un hôte est exclu du proxy si `NO_PROXY` liste `*`, son nom/suffixe (et son port éventuel). */
 const noProxy = (hostname, port, value) => {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   const entries = text(value)
     .split(",")
     .map((entry) => entry.trim())
     .filter((entry) => entry !== "");
   return entries.some((entry) => {
-    if (entry === "*") return true;
-    const separator = entry.lastIndexOf(":");
-    const bracketed = entry.startsWith("[");
-    const host = separator > 0 && !bracketed ? entry.slice(0, separator) : entry;
-    const rawPort = separator > 0 && !bracketed ? entry.slice(separator + 1) : "";
-    const suffix = host.replace(/^\./, "");
-    const matches = hostname === suffix || hostname.endsWith(`.${suffix}`);
-    return matches && (rawPort === "" || Number(rawPort) === port);
+    const parsed = noProxyEntry(entry);
+    if (parsed.all) return true;
+    const matches = host === parsed.suffix || host.endsWith(`.${parsed.suffix}`);
+    return matches && (parsed.port === undefined || parsed.port === port);
   });
 };
 
 const proxyOf = (target, env) => {
-  if (noProxy(target.hostname, Number(target.port || (target.protocol === "https:" ? 443 : 80)), env.NO_PROXY ?? env.no_proxy)) {
-    return undefined;
-  }
+  const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+  if (noProxy(target.hostname, port, text(env.NO_PROXY) || text(env.no_proxy))) return undefined;
   const raw =
     target.protocol === "https:"
       ? text(env.HTTPS_PROXY) || text(env.https_proxy) || text(env.ALL_PROXY) || text(env.all_proxy)
@@ -140,12 +154,17 @@ const proxyOf = (target, env) => {
   try {
     url = new URL(raw);
   } catch {
-    fail("config", `proxy invalide : ${raw} (URL http attendue)`);
+    fail("config", "proxy invalide (URL http attendue)");
   }
   if (url.protocol !== "http:") {
     fail("config", `proxy non géré : ${url.protocol} (seul un proxy HTTP CONNECT est pris en charge)`);
   }
-  return { host: url.hostname, port: Number(url.port || 80) };
+  // L'authentification du proxy reste en mémoire, jamais journalisée.
+  const auth =
+    url.username === "" && url.password === ""
+      ? undefined
+      : `Basic ${Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString("base64")}`;
+  return { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80), auth };
 };
 
 /** Agent HTTPS qui ouvre un tunnel CONNECT sur le proxy puis négocie TLS avec la cible. */
@@ -158,26 +177,37 @@ class ConnectProxyAgent extends https.Agent {
   createConnection(options, callback) {
     const targetHost = options.host;
     const targetPort = Number(options.port || 443);
+    const authority = net.isIPv6(targetHost) ? `[${targetHost}]:${targetPort}` : `${targetHost}:${targetPort}`;
     const socket = net.connect({ host: this.proxy.host, port: this.proxy.port });
+    const proxyAuth = this.proxy.auth === undefined ? "" : `Proxy-Authorization: ${this.proxy.auth}\r\n`;
     let settled = false;
+    let secure;
     const abort = (error) => {
       if (settled) return;
       settled = true;
+      secure?.destroy();
       socket.destroy();
       callback(error);
     };
+    const closed = () => abort(new JiraRecipeError("network", "proxy : connexion fermée pendant CONNECT"));
     socket.setTimeout(TIMEOUT_MS, () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant CONNECT")));
     socket.once("error", abort);
+    socket.once("close", closed);
     socket.once("connect", () => {
-      socket.write(`CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n\r\n`);
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n${proxyAuth}\r\n`);
     });
     let received = Buffer.alloc(0);
     const onData = (chunk) => {
       received = Buffer.concat([received, chunk]);
       const end = received.indexOf("\r\n\r\n");
-      if (end === -1) return;
+      if (end === -1) {
+        // Une en-tête CONNECT déraisonnable trahit un proxy qui ne répond pas au protocole.
+        if (received.length > 16 * 1024) abort(new JiraRecipeError("network", "proxy : en-tête CONNECT trop volumineux"));
+        return;
+      }
       socket.removeListener("data", onData);
       socket.removeListener("error", abort);
+      socket.removeListener("close", closed);
       socket.setTimeout(0);
       const head = received.subarray(0, end).toString("latin1");
       const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(head)?.[1] ?? 0);
@@ -185,18 +215,22 @@ class ConnectProxyAgent extends https.Agent {
         abort(new JiraRecipeError("network", `proxy : CONNECT refusé (${head.split("\r\n")[0] ?? "réponse vide"})`));
         return;
       }
-      const secure = tls.connect({
+      const extra = received.subarray(end + 4);
+      // Octets déjà reçus après l'en-tête : ils appartiennent au flux TLS brut, avant déchiffrement.
+      if (extra.length > 0) socket.unshift(extra);
+      secure = tls.connect({
         socket,
         host: targetHost,
         ...(net.isIP(targetHost) ? {} : { servername: targetHost }),
       });
-      const extra = received.subarray(end + 4);
-      if (extra.length > 0) secure.unshift(extra);
-      // L'agent attend un socket déjà connecté : la poignée de main TLS doit être terminée.
+      secure.setTimeout(TIMEOUT_MS, () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant TLS")));
       secure.once("error", abort);
+      secure.once("close", () => abort(new JiraRecipeError("network", "proxy : connexion fermée pendant TLS")));
+      // L'agent attend un socket déjà connecté : la poignée de main TLS doit être terminée.
       secure.once("secureConnect", () => {
         if (settled) return;
         settled = true;
+        secure.setTimeout(0);
         secure.removeListener("error", abort);
         callback(null, secure);
       });
@@ -238,7 +272,11 @@ const request = (url, { method = "GET", headers = {}, body } = {}, env) =>
           port: proxy.port,
           method,
           path: target.href,
-          headers: { ...sent, Host: target.host },
+          headers: {
+            ...sent,
+            Host: target.host,
+            ...(proxy.auth === undefined ? {} : { "Proxy-Authorization": proxy.auth }),
+          },
           timeout: TIMEOUT_MS,
         },
         onResponse,
@@ -319,13 +357,15 @@ const blockedByOf = (fields) => {
   const blockers = [];
   for (const link of links) {
     if (link === null || typeof link !== "object") continue;
-    const type = link.type ?? {};
+    const type = link.type !== null && typeof link.type === "object" ? link.type : {};
     const inward = text(type.inward).toLowerCase();
-    const blocked = inward === "is blocked by" || (inward === "" && text(type.name).toLowerCase() === "blocks");
     const source = link.inwardIssue;
-    if (!blocked || source === null || typeof source !== "object" || typeof source.key !== "string") continue;
-    const category = source.fields?.status?.statusCategory?.key;
-    if (category === "done") continue;
+    const blocked =
+      source !== null &&
+      typeof source === "object" &&
+      (inward === "is blocked by" || text(type.name).toLowerCase() === "blocks");
+    if (!blocked || typeof source.key !== "string") continue;
+    if (doneOf(source.fields ?? {})) continue;
     if (!blockers.includes(source.key)) blockers.push(source.key);
   }
   return blockers;
@@ -346,17 +386,32 @@ const normalize = (issue) => {
   };
 };
 
+const MAX_PAGES = 10;
+
+/** Parcourt toutes les pages de la JQL ; au-delà de `MAX_PAGES`, signale la troncature sans échouer. */
 const search = async (env) => {
-  const query = new URLSearchParams({
-    jql: jqlOf(env),
-    maxResults: String(MAX_RESULTS),
-    fields: "summary,description,status,labels,issuelinks",
-  });
-  const data = await api(env, "GET", `/rest/api/2/search?${query.toString()}`);
-  if (data === null || typeof data !== "object" || !Array.isArray(data.issues)) {
-    fail("contract", "Jira : réponse de recherche sans « issues »");
+  const jql = jqlOf(env);
+  const tickets = [];
+  let startAt = 0;
+  let total = 0;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const query = new URLSearchParams({
+      jql,
+      startAt: String(startAt),
+      maxResults: String(MAX_RESULTS),
+      fields: "summary,description,status,labels,issuelinks",
+    });
+    const data = await api(env, "GET", `/rest/api/2/search?${query.toString()}`);
+    if (data === null || typeof data !== "object" || !Array.isArray(data.issues)) {
+      fail("contract", "Jira : réponse de recherche sans « issues »");
+    }
+    tickets.push(...data.issues.map(normalize));
+    total = typeof data.total === "number" ? data.total : startAt + data.issues.length;
+    startAt += data.issues.length;
+    if (data.issues.length === 0 || startAt >= total) return tickets;
   }
-  return data.issues.map(normalize);
+  console.error(`jira : attention, ${total - startAt} ticket(s) au-delà de ${MAX_PAGES} pages ne sont pas lus`);
+  return tickets;
 };
 
 const readIssue = async (env, ref, fields) => {
@@ -385,19 +440,34 @@ const updateLabels = async (env, key, add, remove) => {
   return next;
 };
 
-const transition = async (env, key, name) => {
-  if (name === "") return;
+/** Valide la transition avant toute mutation ; rend son id, ou `undefined` si non configurée. */
+const resolveTransition = async (env, key, name) => {
+  if (name === "") return undefined;
   const data = await api(env, "GET", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`);
   const available = Array.isArray(data?.transitions) ? data.transitions : [];
-  const wanted = available.find((item) => text(item.name).toLowerCase() === name.toLowerCase());
+  const wanted = available.find(
+    (item) => item !== null && typeof item === "object" && text(item.name).toLowerCase() === name.toLowerCase(),
+  );
   if (wanted === undefined) {
-    const names = available.map((item) => text(item.name)).filter((item) => item !== "").join(", ") || "aucune";
+    const names =
+      available
+        .map((item) => (item !== null && typeof item === "object" ? text(item.name) : ""))
+        .filter((item) => item !== "")
+        .join(", ") || "aucune";
     fail("transition", `transition « ${name} » absente pour ${key} (disponibles : ${names})`);
   }
-  await api(env, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
-    transition: { id: String(wanted.id) },
-  });
+  if (typeof wanted.id !== "string" && typeof wanted.id !== "number") {
+    fail("contract", `transition « ${name} » sans identifiant pour ${key}`);
+  }
+  return String(wanted.id);
 };
+
+const applyTransition = (env, key, id) =>
+  id === undefined
+    ? Promise.resolve()
+    : api(env, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
+        transition: { id },
+      });
 
 const comment = (env, key, body) =>
   api(env, "POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, { body });
@@ -407,12 +477,18 @@ const comment = (env, key, body) =>
 const usage = "usage : jira.mjs <list|fetch|isDone|claim|release|linkPr> …";
 
 const writeOut = (path, value) => {
-  if (text(path) === "") fail("usage", usage);
   writeFileSync(path, `${JSON.stringify(value)}\n`);
+};
+
+/** Le chemin de sortie est validé avant tout appel réseau. */
+const requireOut = (out) => {
+  if (text(out) === "") fail("usage", usage);
+  return out;
 };
 
 const commands = {
   async list([out], env) {
+    requireOut(out);
     const ready = labels(env);
     const skipped = new Set([ready.inProgress, ready.failed]);
     const tickets = (await search(env))
@@ -424,6 +500,7 @@ const commands = {
   },
 
   async fetch([ref, out], env) {
+    requireOut(out);
     const { key, data } = await readIssue(env, ref, "summary,description,status,labels,issuelinks");
     const ticket = normalize({ ...data, key });
     writeOut(out, { title: ticket.title, body: ticket.body, url: `${baseUrl(env)}/browse/${encodeURIComponent(key)}` });
@@ -431,6 +508,7 @@ const commands = {
   },
 
   async isDone([ref, out], env) {
+    requireOut(out);
     const done = await isDone(env, ref);
     writeOut(out, { done });
     console.log(`jira : ${issueKey(ref)} ${done ? "terminé" : "ouvert"}`);
@@ -439,8 +517,9 @@ const commands = {
   async claim([ref], env) {
     const key = issueKey(ref);
     const names = labels(env);
+    const transitionId = await resolveTransition(env, key, text(env.JIRA_TRANSITION_IN_PROGRESS));
     const next = await updateLabels(env, key, [names.inProgress], [names.ready]);
-    await transition(env, key, text(env.JIRA_TRANSITION_IN_PROGRESS));
+    await applyTransition(env, key, transitionId);
     console.log(`jira : claim ${key} (labels : ${next.join(", ")})`);
   },
 
@@ -449,8 +528,9 @@ const commands = {
     if (text(reasonFile) === "") fail("usage", usage);
     const reason = text(readFileSync(reasonFile, "utf8"));
     const names = labels(env);
+    const transitionId = await resolveTransition(env, key, text(env.JIRA_TRANSITION_RELEASE));
     const next = await updateLabels(env, key, [names.ready], [names.inProgress]);
-    await transition(env, key, text(env.JIRA_TRANSITION_RELEASE));
+    await applyTransition(env, key, transitionId);
     await comment(env, key, `Libéré par l'agent : ${reason || "raison non fournie"}`);
     console.log(`jira : release ${key} (labels : ${next.join(", ")})`);
   },
@@ -465,7 +545,7 @@ const commands = {
 };
 
 const [command, ...args] = process.argv.slice(2);
-const handler = commands[command];
+const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 if (handler === undefined) {
   console.error(usage);
   process.exit(2);

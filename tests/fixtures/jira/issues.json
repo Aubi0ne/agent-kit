@@ -1,7 +1,7 @@
 {
   "startAt": 0,
   "maxResults": 50,
-  "total": 5,
+  "total": 7,
   "issues": [
     {
       "key": "PROJ-1",
@@ -19,6 +19,14 @@
               "key": "PROJ-7",
               "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
             }
+          },
+          {
+            "id": "103",
+            "type": { "id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+            "outwardIssue": {
+              "key": "PROJ-8",
+              "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
+            }
           }
         ]
       }
@@ -34,7 +42,7 @@
         "issuelinks": [
           {
             "id": "101",
-            "type": { "id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+            "type": { "id": "10000", "name": "Blocks", "inward": "est bloqué par", "outward": "bloque" },
             "inwardIssue": {
               "key": "PROJ-1",
               "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
@@ -71,6 +79,17 @@
         "created": "2026-11-04T09:00:00.000+0000",
         "labels": ["ready-for-agent", "agent:in-progress"],
         "status": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+        "issuelinks": []
+      }
+    },
+    {
+      "key": "PROJ-6",
+      "fields": {
+        "summary": "Ticket en échec",
+        "description": "Écarté par list.",
+        "created": "2026-11-05T09:00:00.000+0000",
+        "labels": ["ready-for-agent", "agent:failed"],
+        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
         "issuelinks": []
       }
     },
