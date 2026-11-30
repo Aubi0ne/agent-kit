@@ -79,3 +79,10 @@ just setup   # checkout sur kit_ref, check-home, liens skills + global/AGENTS.md
 
 `just update-skills` avance les skills vendorisés au dernier commit de leur source ; relire le diff
 avant de commiter. Licences : `.agents/licenses/`.
+
+## Licence
+
+- Kit : [Apache-2.0](LICENSE).
+- `templates/` : en plus, [MIT-0](templates/LICENSE). Les fichiers posés dans un projet par `compose.sh`
+  ou `/init-project` deviennent les siens, sans obligation d'attribution ni de notice à conserver.
+- Skills tiers vendorisés : leur licence d'origine, dans `.agents/licenses/`.

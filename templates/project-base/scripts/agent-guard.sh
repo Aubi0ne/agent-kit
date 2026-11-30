@@ -78,8 +78,9 @@ suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-
 
 pkg_scripts='^[+-][[:space:]]*"(lint|format|typecheck|type-check|check|test)[^"]*"[[:space:]]*:'
 
-# Non scannés : prose, le guard et ses canaries (ils contiennent les motifs exprès).
-skip_scan='^[^:]*\.(md|mdx|txt|rst):|^([^:]*/)?agent-guard[^/:]*:|^([^:]*/)?canaries/'
+# Non scannés : prose (dont les textes de licence, sans extension), le guard et ses canaries
+# (ils contiennent les motifs exprès).
+skip_scan='^[^:]*\.(md|mdx|txt|rst):|^([^:]*/)?(LICEN[CS]E|COPYING|NOTICE)[^/:]*:|^([^:]*/)?agent-guard[^/:]*:|^([^:]*/)?canaries/'
 # Non scannés pour le glossaire : données et configs (seul le code porte le langage du domaine).
 gloss_skip='^[^:]*(\.(lock|lockb|snap|svg|csv|json|jsonc|ya?ml|toml|ini|cfg|xml|html?)|-lock\.[^/:]*):'
 

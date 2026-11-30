@@ -98,6 +98,8 @@ printf 'const BILL_ID = 1;\n' > src/total.js
 expect 1 "terme à éviter (SNAKE_CASE)"
 rm src/total.js; printf 'On ne dit pas bill.\n' > NOTES.md
 expect 0 "terme à éviter en prose (.md)"
+rm NOTES.md; printf 'Write the bill to the licensor.\n' > LICENSE
+expect 0 "terme à éviter dans un texte de licence"
 
 fresh; mkdir -p canaries/x/files/tests && printf 'it.only("x", () => {});\n' > canaries/x/files/tests/x.test.js
 expect 1 "canaries/ protégé"
