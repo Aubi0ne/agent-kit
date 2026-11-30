@@ -161,7 +161,20 @@ export const ciStatus = async (
   if (url === undefined) {
     throw new Error(`pipelines : URL web absente pour le pipeline ${id}`);
   }
-  return { state: stateOf(status), url, id };
+  const state = stateOf(status);
+  if (state === "pending" && status === "manual") {
+    // GitLab rapporte « manual »/Blocked même en présence d'un job en échec : sonder les jobs pour ne pas
+    // attendre indéfiniment un pipeline déjà rouge. Un échec `allow_failure` ne rend pas le pipeline rouge.
+    const failed = records(
+      json(
+        await glabApi(forge.host, projectEndpoint(forge.path, `/pipelines/${id}/jobs?scope=failed&per_page=1`), options),
+        "jobs",
+      ),
+      "jobs",
+    ).filter((job) => job.status === "failed" && job.allow_failure !== true);
+    if (failed.length > 0) return { state: "red", url, id };
+  }
+  return { state, url, id };
 };
 
 /**
