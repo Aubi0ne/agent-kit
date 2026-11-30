@@ -83,7 +83,8 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   `shots` (`none`, `recipe`), `ci` (`none`, `github-actions`, `recipe`), `pr.gate` (`human` par
   défaut selon ADR 0012, ou `auto`), et bloc `dispatch` (`every`, `wip`) optionnel. Ne **jamais**
   écrire dans `## Dispatch` de `$AGENT_HOME/AGENTS.md`. Les specs restent versionnées dans
-  `docs/specs/` même quand `tickets.kind` est `github`/`gitlab` (seuls les tickets migrent).
+  `docs/specs/` même quand les tickets passent sur une forge (`tickets.kind` `github`, ou `recipe`
+  pour GitLab/Jira) : seuls les tickets migrent.
 - Sans profil : écrire `stack.just` (`ci-setup`, `fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
   faisant passer lint et types par `scripts/ratchet.sh debt`, la couverture par `ratchet.sh floor` ;
   frontières dans `lint` avec les 4 règles de base (TS : dependency-cruiser ; Python : import-linter ;
@@ -116,8 +117,8 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
 - `docs/ARCHITECTURE.md` : arborescence réelle, modules, propriétaires uniques, invariants `INV-xx`.
 - `.agents/skills/verify/SKILL.md` : avec l'humain, le **vrai** scénario (démarrage, parcours par
   l'interface publique, artefacts, critères d'échec), joué une fois pour de vrai.
-- Tracker : `markdown` (`docs/tickets/`) par défaut ; `github` / `gitlab` → natif dans `resolveTicket`
-  (`#N` + `Closes #N`) et skill `setup-matt-pocock-skills` ; tracker externe (Jira, Linear…) → ajouter
+- Tracker : `markdown` (`docs/tickets/`) par défaut ; `github` → natif dans `resolveTicket`
+  (`#N` + `Closes #N`) et skill `setup-matt-pocock-skills` ; GitLab, Jira, Linear… → ajouter
   une recette `just ticket <ref>` dans `stack.just` / `justfile` qui sort le ticket en Markdown sur stdout.
 
 Sortie : `harness.json` présent et validé (§5) ; `grep -rn "TODO: CUSTOMIZE" "$TARGET"
