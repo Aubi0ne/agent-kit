@@ -22,6 +22,7 @@ import tls from "node:tls";
 
 const TIMEOUT_MS = 60_000;
 const MAX_RESULTS = 50;
+const CONNECT_HEAD_LIMIT = 16 * 1024;
 const DEFAULT_LABELS = {
   ready: "ready-for-agent",
   inProgress: "agent:in-progress",
@@ -160,10 +161,16 @@ const proxyOf = (target, env) => {
     fail("config", `proxy non géré : ${url.protocol} (seul un proxy HTTP CONNECT est pris en charge)`);
   }
   // L'authentification du proxy reste en mémoire, jamais journalisée.
-  const auth =
-    url.username === "" && url.password === ""
-      ? undefined
-      : `Basic ${Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString("base64")}`;
+  let auth;
+  if (url.username !== "" || url.password !== "") {
+    try {
+      const user = decodeURIComponent(url.username);
+      const password = decodeURIComponent(url.password);
+      auth = `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+    } catch {
+      fail("config", "identifiants de proxy invalides (encodage URL attendu)");
+    }
+  }
   return { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80), auth };
 };
 
@@ -190,7 +197,8 @@ class ConnectProxyAgent extends https.Agent {
       callback(error);
     };
     const closed = () => abort(new JiraRecipeError("network", "proxy : connexion fermée pendant CONNECT"));
-    socket.setTimeout(TIMEOUT_MS, () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant CONNECT")));
+    const connectTimeout = () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant CONNECT"));
+    socket.setTimeout(TIMEOUT_MS, connectTimeout);
     socket.once("error", abort);
     socket.once("close", closed);
     socket.once("connect", () => {
@@ -200,14 +208,17 @@ class ConnectProxyAgent extends https.Agent {
     const onData = (chunk) => {
       received = Buffer.concat([received, chunk]);
       const end = received.indexOf("\r\n\r\n");
-      if (end === -1) {
-        // Une en-tête CONNECT déraisonnable trahit un proxy qui ne répond pas au protocole.
-        if (received.length > 16 * 1024) abort(new JiraRecipeError("network", "proxy : en-tête CONNECT trop volumineux"));
+      const headerSize = end === -1 ? received.length : end;
+      // Une en-tête CONNECT déraisonnable trahit un proxy qui ne répond pas au protocole.
+      if (headerSize > CONNECT_HEAD_LIMIT) {
+        abort(new JiraRecipeError("network", "proxy : en-tête CONNECT trop volumineux"));
         return;
       }
+      if (end === -1) return;
       socket.removeListener("data", onData);
       socket.removeListener("error", abort);
       socket.removeListener("close", closed);
+      socket.removeListener("timeout", connectTimeout);
       socket.setTimeout(0);
       const head = received.subarray(0, end).toString("latin1");
       const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(head)?.[1] ?? 0);
@@ -215,22 +226,29 @@ class ConnectProxyAgent extends https.Agent {
         abort(new JiraRecipeError("network", `proxy : CONNECT refusé (${head.split("\r\n")[0] ?? "réponse vide"})`));
         return;
       }
-      const extra = received.subarray(end + 4);
-      // Octets déjà reçus après l'en-tête : ils appartiennent au flux TLS brut, avant déchiffrement.
-      if (extra.length > 0) socket.unshift(extra);
+      // Un proxy CONNECT correct attend le ClientHello : des octets déjà là seraient perdus par le
+      // passage au handle TLS, donc on refuse explicitement plutôt que de les jeter en silence.
+      if (received.length > end + 4) {
+        abort(new JiraRecipeError("network", "proxy : octets inattendus après le CONNECT"));
+        return;
+      }
       secure = tls.connect({
         socket,
         host: targetHost,
         ...(net.isIP(targetHost) ? {} : { servername: targetHost }),
       });
-      secure.setTimeout(TIMEOUT_MS, () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant TLS")));
+      const tlsTimeout = () => abort(new JiraRecipeError("network", "proxy : délai dépassé pendant TLS"));
+      const tlsClosed = () => abort(new JiraRecipeError("network", "proxy : connexion fermée pendant TLS"));
+      secure.setTimeout(TIMEOUT_MS, tlsTimeout);
       secure.once("error", abort);
-      secure.once("close", () => abort(new JiraRecipeError("network", "proxy : connexion fermée pendant TLS")));
+      secure.once("close", tlsClosed);
       // L'agent attend un socket déjà connecté : la poignée de main TLS doit être terminée.
       secure.once("secureConnect", () => {
         if (settled) return;
         settled = true;
         secure.setTimeout(0);
+        secure.removeListener("timeout", tlsTimeout);
+        secure.removeListener("close", tlsClosed);
         secure.removeListener("error", abort);
         callback(null, secure);
       });
@@ -292,7 +310,35 @@ const request = (url, { method = "GET", headers = {}, body } = {}, env) =>
     outgoing.end();
   });
 
-const redact = (message, secret) => (secret === "" ? message : message.split(secret).join("[jeton masqué]"));
+const proxySecrets = (env) => {
+  const found = [];
+  for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+    const raw = text(env[name]);
+    if (raw === "") continue;
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (url.password === "") continue;
+    found.push(url.password);
+    try {
+      const user = decodeURIComponent(url.username);
+      const password = decodeURIComponent(url.password);
+      found.push(password, Buffer.from(`${user}:${password}`).toString("base64"));
+    } catch {
+      // Encodage invalide : le mot de passe brut reste masqué.
+    }
+  }
+  return found;
+};
+
+/** Tous les secrets susceptibles d'apparaître dans une erreur : jeton Jira et identifiants proxy. */
+const secretsOf = (env) => [text(env.JIRA_TOKEN), ...proxySecrets(env)].filter((secret) => secret !== "");
+
+const redact = (message, secrets) =>
+  secrets.reduce((text, secret) => text.split(secret).join("[jeton masqué]"), message);
 
 const errorDetail = (body) => {
   try {
@@ -309,6 +355,7 @@ const errorDetail = (body) => {
 
 const api = async (env, method, path, body) => {
   const secret = token(env);
+  const secrets = secretsOf(env);
   const url = `${baseUrl(env)}${path}`;
   let response;
   try {
@@ -324,10 +371,10 @@ const api = async (env, method, path, body) => {
   } catch (error) {
     if (error instanceof JiraRecipeError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    throw new JiraRecipeError("network", `Jira ${method} ${path.split("?")[0]} : ${redact(message, secret)}`);
+    throw new JiraRecipeError("network", `Jira ${method} ${path.split("?")[0]} : ${redact(message, secrets)}`);
   }
   if (response.status < 200 || response.status >= 300) {
-    fail("http", `Jira ${method} ${path.split("?")[0]} → ${response.status}${errorDetail(response.body)}`);
+    fail("http", `Jira ${method} ${path.split("?")[0]} → ${response.status}${redact(errorDetail(response.body), secrets)}`);
   }
   if (response.body.trim() === "") return undefined;
   try {
@@ -456,10 +503,11 @@ const resolveTransition = async (env, key, name) => {
         .join(", ") || "aucune";
     fail("transition", `transition « ${name} » absente pour ${key} (disponibles : ${names})`);
   }
-  if (typeof wanted.id !== "string" && typeof wanted.id !== "number") {
+  const id = typeof wanted.id === "number" ? String(wanted.id) : text(wanted.id);
+  if (id === "") {
     fail("contract", `transition « ${name} » sans identifiant pour ${key}`);
   }
-  return String(wanted.id);
+  return id;
 };
 
 const applyTransition = (env, key, id) =>
@@ -553,9 +601,8 @@ if (handler === undefined) {
 try {
   await handler(args, process.env);
 } catch (error) {
-  const secret = text(process.env.JIRA_TOKEN);
   const code = error instanceof JiraRecipeError ? error.code : "interne";
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`jira : ${code} : ${redact(message, secret)}`);
+  console.error(`jira : ${code} : ${redact(message, secretsOf(process.env))}`);
   process.exit(1);
 }

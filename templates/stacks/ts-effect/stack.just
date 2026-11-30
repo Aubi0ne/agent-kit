@@ -19,7 +19,7 @@ ci-setup:
 fix *files:
     #!/usr/bin/env bash
     set -euo pipefail
-    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' || true)
+    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' || true)
     [ -n "{{ files }}" ] || targets='{{ src }} *.ts'
     [ -n "$targets" ] || exit 0
     {{ x }}oxlint --type-aware --fix --quiet $targets || true

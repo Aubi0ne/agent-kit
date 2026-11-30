@@ -126,9 +126,9 @@ const tlsMaterial = (t) => {
 };
 
 /** Faux Jira : REST API v2 (search, issue, labels, commentaires, transitions). */
-const startJira = async (t, { secure = false, tls } = {}) => {
-  const issues = fixtureIssues();
-  const calls = { authorizations: [], searches: [], labels: [], comments: [], transitions: [] };
+const startJira = async (t, { secure = false, tls, issues: provided, pageSize, reportedTotal, emptyTransitionId = false } = {}) => {
+  const issues = provided ?? fixtureIssues();
+  const calls = { authorizations: [], searches: [], startAts: [], labels: [], comments: [], transitions: [] };
   const handler = async (req, res) => {
     const url = new URL(req.url, "http://jira.invalid");
     const body = await readBody(req);
@@ -142,14 +142,25 @@ const startJira = async (t, { secure = false, tls } = {}) => {
       const jql = url.searchParams.get("jql") ?? "";
       calls.searches.push(jql);
       if (jql.includes("ECHOERR")) {
-        return sendJson(res, 500, { errorMessages: ["échec simulé", req.headers.authorization ?? ""] });
+        return sendJson(res, 500, {
+          errorMessages: ["échec simulé", req.headers.authorization ?? "", req.headers["proxy-authorization"] ?? ""],
+        });
       }
-      return sendJson(res, 200, { startAt: 0, maxResults: 50, total: issues.length, issues });
+      const startAt = Number(url.searchParams.get("startAt") ?? 0);
+      const maxResults = Number(url.searchParams.get("maxResults") ?? 50);
+      const size = Math.min(pageSize ?? maxResults, maxResults);
+      calls.startAts.push(startAt);
+      return sendJson(res, 200, {
+        startAt,
+        maxResults: size,
+        total: reportedTotal ?? issues.length,
+        issues: issues.slice(startAt, startAt + size),
+      });
     }
     if (key !== undefined && req.method === "GET" && sub === "/transitions") {
       return sendJson(res, 200, {
         transitions: [
-          { id: "31", name: "In Progress" },
+          { id: emptyTransitionId ? "" : "31", name: "In Progress" },
           { id: "41", name: "To Do" },
         ],
       });
@@ -227,21 +238,60 @@ const startProxy = async (t) => {
 
 /** Faux proxy minimal : refuse ou coupe la connexion CONNECT selon le scénario. */
 const startBrokenProxy = async (t, scenario) => {
+  const sockets = new Set();
   const server = http.createServer((_req, res) => {
     res.writeHead(405);
     res.end();
   });
   server.on("connect", (_req, client) => {
+    sockets.add(client);
+    client.on("close", () => sockets.delete(client));
     if (scenario === "refuse") {
       client.write("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
       client.end();
       return;
     }
+    if (scenario === "extra") {
+      // En-tête CONNECT et octets supplémentaires dans le même paquet TCP (cork = une seule écriture).
+      const alert = Buffer.from("15030300020228", "hex");
+      client.cork();
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      client.write(alert);
+      client.uncork();
+      return;
+    }
     client.destroy();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  closeServer(t, server);
+  closeServer(t, server, sockets);
   return `http://127.0.0.1:${server.address().port}`;
+};
+
+/** Faux proxy HTTP simple : répond lui-même à la forme absolue et note la requête. */
+const startPlainProxy = async (t) => {
+  const seen = [];
+  const issue = {
+    key: "PROJ-1",
+    fields: {
+      summary: "Ticket via proxy HTTP",
+      description: "",
+      created: "2026-11-01T09:00:00.000+0000",
+      labels: ["ready-for-agent"],
+      status: { name: "To Do", statusCategory: { key: "new" } },
+      issuelinks: [],
+    },
+  };
+  const server = http.createServer((req, res) => {
+    seen.push({
+      url: req.url ?? "",
+      host: req.headers.host ?? "",
+      auth: req.headers["proxy-authorization"] ?? "",
+    });
+    sendJson(res, 200, { startAt: 0, maxResults: 50, total: 1, issues: [issue] });
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  closeServer(t, server);
+  return { url: `http://127.0.0.1:${server.address().port}`, seen };
 };
 
 const jiraEnv = (url, extra = {}) => ({
@@ -466,12 +516,119 @@ test("proxy : NO_PROXY contourne le proxy et les identifiants partent en Basic",
   }));
   assert.equal(bypass.code, 0, bypass.stderr);
 
+  const bypassLower = await runRecipe(["list", join(dir, "bypass-lower.json")], jiraEnv(jira.url, {
+    HTTPS_PROXY: "http://127.0.0.1:9",
+    no_proxy: `127.0.0.1:${new URL(jira.url).port}`,
+    NODE_EXTRA_CA_CERTS: tls.cert,
+  }));
+  assert.equal(bypassLower.code, 0, bypassLower.stderr);
+
   const authenticated = await runRecipe(["list", join(dir, "auth.json")], jiraEnv(jira.url, {
     HTTPS_PROXY: `http://user:p%40ss@127.0.0.1:${new URL(proxy.url).port}`,
     NODE_EXTRA_CA_CERTS: tls.cert,
   }));
   assert.equal(authenticated.code, 0, authenticated.stderr);
   assert.deepEqual(proxy.auths, [`Basic ${Buffer.from("user:p@ss").toString("base64")}`]);
+});
+
+test("proxy HTTP en clair : forme absolue et authentification Basic", async (t) => {
+  const proxy = await startPlainProxy(t);
+  const out = join(tempDir(t), "out.json");
+
+  const result = await runRecipe(["list", out], {
+    JIRA_URL: "http://127.0.0.1:9",
+    JIRA_TOKEN: TOKEN,
+    JIRA_PROJECT: "PROJ",
+    HTTP_PROXY: `http://user:p%40ss@127.0.0.1:${new URL(proxy.url).port}`,
+  });
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(proxy.seen.length, 1);
+  assert.match(proxy.seen[0].url, /^http:\/\/127\.0\.0\.1:9\/rest\/api\/2\/search\?/);
+  assert.equal(proxy.seen[0].host, "127.0.0.1:9");
+  assert.equal(proxy.seen[0].auth, `Basic ${Buffer.from("user:p@ss").toString("base64")}`);
+  assert.equal(JSON.parse(readFileSync(out, "utf8"))[0].ref, "PROJ-1");
+  const outputs = result.stdout + result.stderr;
+  assert.ok(!outputs.includes("p@ss") && !outputs.includes("p%40ss"), "les identifiants du proxy ne fuitent pas");
+});
+
+test("proxy : des octets inattendus après le CONNECT sont refusés, sans attente du timeout", async (t) => {
+  const proxy = await startBrokenProxy(t, "extra");
+  const started = Date.now();
+
+  const result = await runRecipe(["list", join(tempDir(t), "extra.json")], {
+    ...jiraEnv("https://127.0.0.1:9"),
+    HTTPS_PROXY: proxy,
+  });
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /octets inattendus après le CONNECT/);
+  assert.ok(Date.now() - started < 15_000, "le refus doit être immédiat, pas un timeout de 60 s");
+});
+
+test("list pagine la recherche et avertit au plafond de pages", async (t) => {
+  const paginated = await startJira(t, { pageSize: 2 });
+  const dir = tempDir(t);
+
+  const result = await runRecipe(["list", join(dir, "pages.json")], jiraEnv(paginated.url));
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(paginated.calls.startAts, [0, 2, 4]);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(dir, "pages.json"), "utf8")).map((ticket) => ticket.ref),
+    ["PROJ-1", "PROJ-2", "PROJ-3"],
+  );
+
+  const many = Array.from({ length: 600 }, (_, index) => ({
+    key: `PROJ-${100 + index}`,
+    fields: {
+      summary: `Ticket ${index}`,
+      description: "",
+      created: "2026-11-01T09:00:00.000+0000",
+      labels: ["ready-for-agent"],
+      status: { name: "To Do", statusCategory: { key: "new" } },
+      issuelinks: [],
+    },
+  }));
+  const capped = await startJira(t, { issues: many, pageSize: 50, reportedTotal: 10_000 });
+  const truncated = await runRecipe(["list", join(dir, "cap.json")], jiraEnv(capped.url));
+  assert.equal(truncated.code, 0, truncated.stderr);
+  assert.equal(capped.calls.startAts.length, 10);
+  assert.match(truncated.stderr, /ne sont pas lus/);
+});
+
+test("entrées invalides : URL malformée sans fuite, transition sans id, release bloquée avant mutation", async (t) => {
+  const dir = tempDir(t);
+
+  const malformed = await runRecipe(["list", join(dir, "bad.json")], {
+    JIRA_URL: "http://[::1",
+    JIRA_TOKEN: TOKEN,
+    JIRA_PROJECT: "PROJ",
+  });
+  assert.equal(malformed.code, 1);
+  assert.match(malformed.stderr, /JIRA_URL invalide/);
+  assert.doesNotMatch(malformed.stderr, /\[::1/);
+
+  const badProxy = await runRecipe(["list", join(dir, "bad-proxy.json")], {
+    ...jiraEnv("https://127.0.0.1:9"),
+    HTTPS_PROXY: "http://user:p%40ss@[::1",
+  });
+  assert.equal(badProxy.code, 1);
+  assert.match(badProxy.stderr, /proxy invalide/);
+  assert.doesNotMatch(badProxy.stderr, /p%40ss|p@ss/);
+
+  const empty = await startJira(t, { emptyTransitionId: true });
+  const noId = await runRecipe(["claim", "PROJ-1"], jiraEnv(empty.url, { JIRA_TRANSITION_IN_PROGRESS: "In Progress" }));
+  assert.equal(noId.code, 1);
+  assert.match(noId.stderr, /sans identifiant/);
+  assert.equal(empty.calls.labels.length, 0, "pas de mutation sans identifiant de transition");
+
+  const jira = await startJira(t);
+  const reasonFile = join(dir, "reason.txt");
+  writeFileSync(reasonFile, "raison de libération");
+  const release = await runRecipe(["release", "PROJ-1", reasonFile], jiraEnv(jira.url, { JIRA_TRANSITION_RELEASE: "Inexistante" }));
+  assert.equal(release.code, 1);
+  assert.equal(jira.calls.labels.length, 0, "pas de mutation de label avant validation de la transition");
+  assert.equal(jira.calls.comments.length, 0, "pas de commentaire si la transition est refusée");
 });
 
 test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bout en bout", async (t) => {
@@ -493,11 +650,9 @@ test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bo
     },
   };
   const env = jiraEnv(jira.url);
-  const saved = {};
-  for (const [key, value] of Object.entries(env)) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
-  }
+  const saved = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const key of ENV_KEYS) delete process.env[key];
+  Object.assign(process.env, env);
   try {
     const port = recipeTicketPort(capabilities);
     assert.deepEqual(
@@ -516,9 +671,9 @@ test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bo
     await port.linkPr(repo, ticket, "https://forge.example/PROJ-1/pr/9");
     assert.deepEqual(jira.calls.labels.at(-1).labels, ["ready-for-agent", "agent:pr-open"]);
   } finally {
-    for (const key of Object.keys(env)) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   }
 });

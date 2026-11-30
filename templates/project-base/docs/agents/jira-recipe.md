@@ -82,7 +82,8 @@ pour ne jamais relancer un ticket réservé.
   avertissement sur stderr signale les tickets non lus.
 - Le proxy est un **proxy HTTP CONNECT** (variable `HTTPS_PROXY` pour les URL `https`) ; les proxies
   SOCKS ne sont pas pris en charge. Les identifiants éventuels de l'URL du proxy partent en
-  `Proxy-Authorization` (Basic) et ne sont jamais journalisés.
+  `Proxy-Authorization` (Basic) et ne sont jamais journalisés. Un proxy qui joindrait des octets à la
+  réponse CONNECT est refusé explicitement : ces octets ne peuvent pas être réinjectés dans le tunnel TLS.
 - `NODE_EXTRA_CA_CERTS` est lu par Node au démarrage du processus : la variable doit être présente
   dans l'environnement qui lance `just`, pas dans un fichier chargé plus tard.
 - Le jeton n'est jamais journalisé ni écrit : les erreurs ne citent que la méthode, le chemin, le
