@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-11-30
+
+### ✨ Added
+
+- **workflows:** Déclarer le sujet dans ticket-to-pr et passer dispatch en skipped quand oisif (#27)
+- **harness:** Mesurer l'onboarding projet avec just project-status (#33)
+- **init-project:** Livraison externe en retrofit (compose.sh --delivery external) (#40)
+- **stacks:** Profil corporate — registres internes, CA et proxy paramétrables (#41)
+- **harness:** Ci.kind gitlab-ci et lecture de l'état du pipeline (#42)
+- **tickets:** Recette Jira Data Center pour tickets.kind recipe (#43)
+
+### 🐛 Fixed
+
+- **tickets:** « Bloqué par : » du contrat reconnu, blockers fermés ignorés, ticket lié à la PR (#24)
+- **harness:** Valider ## Dispatch et la cohérence de harness.json (#26)
+- **skills:** Harness.json, forge et check-contract dans /init-project (#44)
+
 ## [1.6.0] - 2026-11-29
 
 ### ✨ Added
