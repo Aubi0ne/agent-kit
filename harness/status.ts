@@ -12,7 +12,6 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   CAPABILITIES_FILE,
-  parseRemote,
   readCapabilities,
   validateProjectContract,
   type CapabilitiesCheck,
@@ -343,15 +342,6 @@ const findTodoCustomizeFiles = (repoPath: string): Array<string> => {
   };
   walk(repoPath, "");
   return hits;
-};
-
-const resolveForge = (remote: string, env: Readonly<Record<string, string | undefined>>): Forge | undefined => {
-  const detected = forgeOf(remote);
-  if (detected !== undefined) return detected;
-  const parsed = parseRemote(remote);
-  if (parsed === undefined) return undefined;
-  const gitlabHosts = (env.GITLAB_HOSTS ?? "").split(/[\s,]+/).filter(Boolean);
-  return gitlabHosts.includes(parsed.host) ? { kind: "gitlab", host: parsed.host, path: parsed.path } : undefined;
 };
 
 const evaluateRepoStep = (repoPath: string): { readonly ok: boolean; readonly step: StepResult } => {
@@ -782,7 +772,7 @@ export const evaluateProjectStatus = async (
   }
 
   const remote = registeredProject?.remote || gitOriginRemote;
-  const forge = resolveForge(remote, env);
+  const forge = forgeOf(remote, env);
   const hasHarnessFile = repoEval.ok && isFile(join(repoPath, CAPABILITIES_FILE));
   const capsCheck = hasHarnessFile ? readCapabilities(repoPath) : undefined;
 

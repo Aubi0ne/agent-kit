@@ -145,9 +145,12 @@ test("forges : GitHub et GitLab reconnus depuis le remote, hôte interne via GIT
   assert.deepEqual(core.forgeOf("https://gitlab.com/grp/sub/app.git"), { kind: "gitlab", host: "gitlab.com", path: "grp/sub/app" });
   assert.deepEqual(core.forgeOf("ssh://git@gitlab.corp.example:2222/grp/app.git"), { kind: "gitlab", host: "gitlab.corp.example", path: "grp/app" });
   assert.equal(core.forgeOf("https://git.corp.example/grp/app.git"), undefined);
-  process.env.GITLAB_HOSTS = "git.corp.example";
-  assert.deepEqual(core.forgeOf("https://git.corp.example/grp/app.git"), { kind: "gitlab", host: "git.corp.example", path: "grp/app" });
-  delete process.env.GITLAB_HOSTS;
+  assert.deepEqual(
+    core.forgeOf("https://git.corp.example/grp/app.git", { GITLAB_HOSTS: "git.corp.example" }),
+    { kind: "gitlab", host: "git.corp.example", path: "grp/app" },
+    "GITLAB_HOSTS injecté, sans toucher process.env",
+  );
+  assert.equal(core.forgeOf("https://git.corp.example/grp/app.git", {}), undefined);
   assert.equal(core.forgeOf("/chemin/local.git"), undefined);
 });
 
@@ -210,6 +213,7 @@ test("ci gitlab-ci : état du pipeline d'un SHA et logs des jobs en échec via g
         ]),
       );
     }
+    if (endpoint.endsWith("/pipelines/44/jobs?scope=failed&per_page=100")) return ok("[]");
     if (endpoint.endsWith("/jobs/7/trace")) return ok("pytest\nassert 1 == 2\n");
     if (endpoint.endsWith("/jobs/9/trace")) return ok("mkdocs\nERROR: lien cassé\n");
     return { code: 1, stdout: "", stderr: `inattendu ${endpoint}` };
@@ -348,6 +352,99 @@ test("ci gitlab-ci : traces tronquées, erreurs glab remontées et logs sans pip
     ci.ciFailureLogs({ kind: "github-actions" }, remote, "abc123", { run: pending }),
     /kind sans adaptateur : github-actions/,
   );
+});
+
+test("ci gitlab-ci : un pipeline manual avec un job échoué est red, pas pending", async () => {
+  const remote = "https://gitlab.com/grp/app.git";
+  const ok = (stdout: string): ci.CiCommandResult => ({ code: 0, stdout, stderr: "" });
+  const pipeline = (id: number) =>
+    JSON.stringify([{ id, status: "manual", web_url: `https://gitlab.com/grp/app/-/pipelines/${id}` }]);
+  const calls: Array<string> = [];
+  const run: ci.CiCommandRunner = async (_cmd, args) => {
+    const endpoint = args[1] ?? "";
+    calls.push(endpoint);
+    if (endpoint.includes("/pipelines?sha=sha50")) return ok(pipeline(50));
+    if (endpoint.includes("/pipelines?sha=sha51")) return ok(pipeline(51));
+    if (endpoint.includes("/pipelines?sha=sha52")) return ok(pipeline(52));
+    if (endpoint.includes("/pipelines?sha=sha53")) return ok(pipeline(53));
+    if (endpoint.includes("/pipelines?sha=sha54")) return ok(pipeline(54));
+    if (endpoint.includes("/pipelines?sha=sha55")) return ok(pipeline(55));
+    if (endpoint.includes("/pipelines?sha=sha56")) return ok(pipeline(56));
+    if (endpoint.endsWith("/pipelines/50/jobs?scope=failed&per_page=100")) {
+      return ok(JSON.stringify([{ id: 11, name: "deploy", stage: "deploy", status: "failed", allow_failure: false }]));
+    }
+    if (endpoint.endsWith("/pipelines/51/jobs?scope=failed&per_page=100")) {
+      return ok(JSON.stringify([{ id: 12, name: "flaky", stage: "test", status: "failed", allow_failure: true }]));
+    }
+    if (endpoint.endsWith("/pipelines/52/jobs?scope=failed&per_page=100")) return ok("[]");
+    if (endpoint.endsWith("/pipelines/53/jobs?scope=failed&per_page=100")) {
+      return ok(
+        JSON.stringify([
+          { id: 13, name: "flaky", stage: "test", status: "failed", allow_failure: true },
+          { id: 11, name: "deploy", stage: "deploy", status: "failed", allow_failure: false },
+        ]),
+      );
+    }
+    if (endpoint.endsWith("/pipelines/54/jobs?scope=failed&per_page=100")) {
+      return { code: 1, stdout: "", stderr: "403 Forbidden" };
+    }
+    if (endpoint.endsWith("/pipelines/55/jobs?scope=failed&per_page=100")) {
+      const allowFailures = Array.from({ length: 100 }, (_, i) => ({
+        id: 1000 + i,
+        name: `flaky-${i}`,
+        stage: "test",
+        status: "failed",
+        allow_failure: true,
+      }));
+      return ok(JSON.stringify(allowFailures));
+    }
+    if (endpoint.endsWith("/pipelines/55/jobs?scope=failed&per_page=100&page=2")) {
+      return ok(JSON.stringify([{ id: 15, name: "deploy", stage: "deploy", status: "failed", allow_failure: false }]));
+    }
+    if (endpoint.endsWith("/pipelines/56/jobs?scope=failed&per_page=100")) return ok("pas du JSON");
+    if (endpoint.endsWith("/jobs/11/trace")) return ok("deploy failed: connection refused\n");
+    if (endpoint.endsWith("/jobs/15/trace")) return ok("page 2 failure\n");
+    return { code: 1, stdout: "", stderr: `inattendu ${endpoint}` };
+  };
+
+  assert.equal(
+    (await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha50", { run }))?.state,
+    "red",
+    "un job failed rend le pipeline manuel rouge",
+  );
+  assert.equal(
+    (await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha51", { run }))?.state,
+    "pending",
+    "un échec allow_failure ne rend pas le pipeline rouge",
+  );
+  assert.equal((await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha52", { run }))?.state, "pending");
+  assert.equal(
+    (await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha53", { run }))?.state,
+    "red",
+    "un allow_failure en premier ne masque pas un vrai échec",
+  );
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha54", { run }), /glab api.*→ 1[\s\S]*403/);
+  assert.equal(
+    (await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha55", { run }))?.state,
+    "red",
+    "une première page pleine d'allow_failure ne masque pas la page suivante",
+  );
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha56", { run }), /réponse glab non JSON/);
+
+  const count50 = () => calls.filter((endpoint) => endpoint.includes("/pipelines/50/jobs")).length;
+  assert.equal(count50(), 1);
+  const logs = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "sha50", { run });
+  assert.match(logs, /=== deploy\/deploy \(job 11\) ===/);
+  assert.match(logs, /connection refused/);
+  assert.equal(count50(), 2, "un seul appel jobs pour la lecture des logs, pas deux");
+
+  const logs53 = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "sha53", { run });
+  assert.match(logs53, /job 11/);
+  assert.doesNotMatch(logs53, /job 13|flaky/, "les traces allow_failure ne sont pas incluses");
+
+  const logs55 = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "sha55", { run });
+  assert.match(logs55, /=== deploy\/deploy \(job 15\) ===/);
+  assert.match(logs55, /page 2 failure/, "les logs sont lus depuis la page 2");
 });
 
 test("createWorktree : exécute just ci-setup dans le worktree si la recette existe", async () => {
