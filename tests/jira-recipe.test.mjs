@@ -1,0 +1,385 @@
+// Tests de la recette Jira Data Center (`tickets.kind: "recipe"`) : un faux serveur Jira local
+// répond, aucune requête réseau réelle. Lancé par `just check-recipes`. Le certificat TLS du test
+// est généré à l'exécution avec `openssl` (aucune clé privée versionnée).
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { validateProjectContract } from "../harness/capabilities.ts";
+
+const tests = dirname(fileURLToPath(import.meta.url));
+const kit = join(tests, "..");
+const recipe = join(kit, "templates/project-base/scripts/recipes/jira.mjs");
+const fixtures = join(tests, "fixtures/jira");
+const doc = join(kit, "templates/project-base/docs/agents/jira-recipe.md");
+const TOKEN = "jeton-de-test-ne-doit-jamais-fuir";
+const ENV_KEYS = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "JIRA_URL",
+  "JIRA_TOKEN",
+  "JIRA_JQL",
+  "JIRA_PROJECT",
+  "JIRA_LABEL_READY",
+  "JIRA_LABEL_IN_PROGRESS",
+  "JIRA_LABEL_PR_OPEN",
+  "JIRA_LABEL_FAILED",
+  "JIRA_TRANSITION_IN_PROGRESS",
+  "JIRA_TRANSITION_RELEASE",
+];
+
+/** Environnement du processus fils : variables Jira et proxy retirées, celles du test seules. */
+const processEnv = (extra) => {
+  const env = { ...process.env };
+  for (const key of ENV_KEYS) delete env[key];
+  return { ...env, ...extra };
+};
+
+const runProcess = (command, args, options = {}) =>
+  new Promise((done) => {
+    const child = spawn(command, args, { env: options.env ?? processEnv({}), cwd: options.cwd });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", (code) => done({ code, stdout, stderr }));
+  });
+
+const runRecipe = (args, env = {}) => runProcess(process.execPath, [recipe, ...args], { env: processEnv(env) });
+
+const tempDir = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "jira-recipe-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const closeServer = (t, server, sockets) => {
+  t.after(
+    () =>
+      new Promise((done) => {
+        for (const socket of sockets ?? []) socket.destroy();
+        server.closeAllConnections?.();
+        server.close(() => done());
+      }),
+  );
+};
+
+const readBody = (req) =>
+  new Promise((done, fail) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => done(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", fail);
+  });
+
+const sendJson = (res, status, value) => {
+  const body = `${JSON.stringify(value)}\n`;
+  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+  res.end(body);
+};
+
+const fixtureIssues = () => JSON.parse(readFileSync(join(fixtures, "issues.json"), "utf8")).issues;
+
+/** Certificat et clé jetables pour le test TLS : générés à l'exécution, jamais versionnés. */
+const tlsMaterial = (t) => {
+  const dir = tempDir(t);
+  const key = join(dir, "server.key");
+  const cert = join(dir, "server.crt");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "2",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE",
+    ],
+    { stdio: "ignore" },
+  );
+  return { key, cert };
+};
+
+/** Faux Jira : REST API v2 (search, issue, labels, commentaires, transitions). */
+const startJira = async (t, { secure = false, tls } = {}) => {
+  const issues = fixtureIssues();
+  const calls = { authorizations: [], searches: [], labels: [], comments: [], transitions: [] };
+  const handler = async (req, res) => {
+    const url = new URL(req.url, "http://jira.invalid");
+    const body = await readBody(req);
+    calls.authorizations.push(req.headers.authorization ?? "");
+    const issuePath = /^\/rest\/api\/2\/issue\/([^/]+)(\/transitions|\/comment)?$/.exec(url.pathname);
+    const key = issuePath?.[1];
+    const sub = issuePath?.[2];
+    const issue = () => issues.find((item) => item.key === key);
+
+    if (req.method === "GET" && url.pathname === "/rest/api/2/search") {
+      calls.searches.push(url.searchParams.get("jql") ?? "");
+      return sendJson(res, 200, { startAt: 0, maxResults: 50, total: issues.length, issues });
+    }
+    if (key !== undefined && req.method === "GET" && sub === "/transitions") {
+      return sendJson(res, 200, {
+        transitions: [
+          { id: "31", name: "In Progress" },
+          { id: "41", name: "To Do" },
+        ],
+      });
+    }
+    if (key !== undefined && req.method === "GET" && sub === undefined) {
+      const found = issue();
+      return found === undefined ? sendJson(res, 404, { errorMessages: ["Issue does not exist"] }) : sendJson(res, 200, found);
+    }
+    if (key !== undefined && req.method === "PUT" && sub === undefined) {
+      const found = issue();
+      if (found === undefined) return sendJson(res, 404, { errorMessages: ["Issue does not exist"] });
+      const labels = JSON.parse(body).fields?.labels ?? [];
+      found.fields.labels = labels;
+      calls.labels.push({ key, labels });
+      res.writeHead(204);
+      return res.end();
+    }
+    if (key !== undefined && req.method === "POST" && sub === "/comment") {
+      calls.comments.push({ key, body: JSON.parse(body).body });
+      return sendJson(res, 201, { id: "1" });
+    }
+    if (key !== undefined && req.method === "POST" && sub === "/transitions") {
+      calls.transitions.push({ key, id: JSON.parse(body).transition?.id });
+      res.writeHead(204);
+      return res.end();
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end("{}\n");
+  };
+  const server = secure
+    ? https.createServer(
+        {
+          key: readFileSync(tls.key),
+          cert: readFileSync(tls.cert),
+        },
+        handler,
+      )
+    : http.createServer(handler);
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  closeServer(t, server);
+  const address = server.address();
+  const scheme = secure ? "https" : "http";
+  return { url: `${scheme}://127.0.0.1:${address.port}`, calls };
+};
+
+/** Faux proxy HTTP : accepte CONNECT et relaie les octets vers la cible. */
+const startProxy = async (t) => {
+  const connects = [];
+  const sockets = new Set();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(405);
+    res.end();
+  });
+  server.on("connect", (req, client) => {
+    connects.push(req.url ?? "");
+    const [host, rawPort] = (req.url ?? "").split(":");
+    const upstream = net.connect(Number(rawPort), host, () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    }
+    upstream.on("error", () => client.destroy());
+    client.on("error", () => upstream.destroy());
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  closeServer(t, server, sockets);
+  return { url: `http://127.0.0.1:${server.address().port}`, connects };
+};
+
+const jiraEnv = (url, extra = {}) => ({
+  JIRA_URL: url,
+  JIRA_TOKEN: TOKEN,
+  JIRA_PROJECT: "PROJ",
+  ...extra,
+});
+
+const withoutToken = (text) => !text.includes(TOKEN);
+
+const filesUnder = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? filesUnder(join(dir, entry.name)) : [join(dir, entry.name)],
+  );
+
+/** AC-4 : le jeton n'existe ni dans un fichier du dossier de travail ni dans une sortie. */
+const assertNoTokenOnDisk = (dir) => {
+  for (const file of filesUnder(dir)) {
+    assert.ok(withoutToken(readFileSync(file, "utf8")), `le jeton ne doit pas être écrit sur disque : ${file}`);
+  }
+};
+
+test("list : JQL par défaut (projet, label, non terminé, FIFO) et blockers « is blocked by » non résolus", async (t) => {
+  const jira = await startJira(t);
+  const dir = tempDir(t);
+  const out = join(dir, "out.json");
+
+  const result = await runRecipe(["list", out], jiraEnv(jira.url));
+  assert.equal(result.code, 0, result.stderr);
+
+  assert.deepEqual(jira.calls.authorizations.at(0), `Bearer ${TOKEN}`);
+  assert.equal(jira.calls.searches.length, 1);
+  const jql = jira.calls.searches[0];
+  assert.match(jql, /project = PROJ\b/);
+  assert.match(jql, /labels = "ready-for-agent"/);
+  assert.match(jql, /statusCategory != Done/);
+  assert.match(jql, /ORDER BY created ASC/);
+
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [
+    { ref: "PROJ-1", title: "Premier ticket prêt", blockedBy: [] },
+    { ref: "PROJ-2", title: "Deuxième ticket prêt", blockedBy: ["PROJ-1"] },
+    { ref: "PROJ-3", title: "Troisième ticket prêt", blockedBy: [] },
+  ]);
+  assert.ok(withoutToken(result.stdout + result.stderr), "le jeton ne doit pas apparaître dans les sorties");
+  assertNoTokenOnDisk(dir);
+});
+
+test("fetch et isDone : JSON du protocole (titre, corps, URL, état terminé)", async (t) => {
+  const jira = await startJira(t);
+  const dir = tempDir(t);
+
+  const fetched = await runRecipe(["fetch", "PROJ-1", join(dir, "fetch.json")], jiraEnv(jira.url));
+  assert.equal(fetched.code, 0, fetched.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "fetch.json"), "utf8")), {
+    title: "Premier ticket prêt",
+    body: "Contexte du ticket.\n\n- [ ] AC-1 : le premier critère est observable",
+    url: `${jira.url}/browse/PROJ-1`,
+  });
+
+  const open = await runRecipe(["isDone", "PROJ-1", join(dir, "open.json")], jiraEnv(jira.url));
+  const done = await runRecipe(["isDone", "PROJ-9", join(dir, "done.json")], jiraEnv(jira.url));
+  assert.equal(open.code, 0, open.stderr);
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "open.json"), "utf8")), { done: false });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "done.json"), "utf8")), { done: true });
+});
+
+test("claim, release et linkPr : labels du contrat, commentaires et transitions configurées par nom", async (t) => {
+  const jira = await startJira(t);
+  const dir = tempDir(t);
+  const reasonFile = join(dir, "reason.txt");
+  writeFileSync(reasonFile, "échec de démarrage du run");
+  const env = jiraEnv(jira.url, {
+    JIRA_TRANSITION_IN_PROGRESS: "In Progress",
+    JIRA_TRANSITION_RELEASE: "To Do",
+  });
+
+  const claim = await runRecipe(["claim", "PROJ-1"], env);
+  assert.equal(claim.code, 0, claim.stderr);
+  assert.deepEqual(jira.calls.labels.at(-1), { key: "PROJ-1", labels: ["agent:in-progress"] });
+  assert.deepEqual(jira.calls.transitions.at(-1), { key: "PROJ-1", id: "31" });
+
+  const release = await runRecipe(["release", "PROJ-1", reasonFile], env);
+  assert.equal(release.code, 0, release.stderr);
+  assert.deepEqual(jira.calls.labels.at(-1), { key: "PROJ-1", labels: ["ready-for-agent"] });
+  assert.deepEqual(jira.calls.transitions.at(-1), { key: "PROJ-1", id: "41" });
+  assert.match(jira.calls.comments.at(-1).body, /échec de démarrage du run/);
+
+  const link = await runRecipe(["linkPr", "PROJ-1", "https://forge.example/PROJ-1/pr/9"], env);
+  assert.equal(link.code, 0, link.stderr);
+  assert.deepEqual(jira.calls.labels.at(-1), {
+    key: "PROJ-1",
+    labels: ["ready-for-agent", "agent:pr-open"],
+  });
+  assert.match(jira.calls.comments.at(-1).body, /https:\/\/forge\.example\/PROJ-1\/pr\/9/);
+
+  assert.ok(
+    withoutToken(claim.stdout + claim.stderr + release.stdout + release.stderr + link.stdout + link.stderr),
+    "le jeton ne doit pas apparaître dans les sorties",
+  );
+  assertNoTokenOnDisk(dir);
+});
+
+test("claim : une transition absente échoue avec la liste des noms disponibles, sans secret", async (t) => {
+  const jira = await startJira(t);
+
+  const result = await runRecipe(["claim", "PROJ-1"], jiraEnv(jira.url, { JIRA_TRANSITION_IN_PROGRESS: "Inexistante" }));
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /Inexistante/);
+  assert.match(result.stderr, /In Progress, To Do/);
+  assert.ok(withoutToken(result.stdout + result.stderr), "le jeton ne doit pas apparaître dans les sorties");
+});
+
+test("JIRA_JQL remplace la sélection par défaut", async (t) => {
+  const jira = await startJira(t);
+  const out = join(tempDir(t), "out.json");
+
+  const result = await runRecipe(["list", out], jiraEnv(jira.url, { JIRA_JQL: 'project = PROJ AND key = PROJ-1 ORDER BY key ASC' }));
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(jira.calls.searches, ['project = PROJ AND key = PROJ-1 ORDER BY key ASC']);
+});
+
+test("HTTPS : NODE_EXTRA_CA_CERTS et HTTPS_PROXY sont respectés", async (t) => {
+  const tls = tlsMaterial(t);
+  const jira = await startJira(t, { secure: true, tls });
+  const proxy = await startProxy(t);
+  const dir = tempDir(t);
+  const cert = tls.cert;
+
+  const viaProxy = await runRecipe(["list", join(dir, "proxy.json")], jiraEnv(jira.url, {
+    HTTPS_PROXY: proxy.url,
+    NODE_EXTRA_CA_CERTS: cert,
+  }));
+  assert.equal(viaProxy.code, 0, viaProxy.stderr);
+  assert.deepEqual(proxy.connects, [`127.0.0.1:${new URL(jira.url).port}`]);
+  assert.equal(JSON.parse(readFileSync(join(dir, "proxy.json"), "utf8")).length, 3);
+
+  const noCa = await runRecipe(["list", join(dir, "no-ca.json")], jiraEnv(jira.url, { HTTPS_PROXY: proxy.url }));
+  assert.notEqual(noCa.code, 0, "sans la CA de test, la poignée de main TLS doit échouer");
+  assert.match(noCa.stderr, /certificate|self.signed|unable to verify/i);
+
+  const direct = await runRecipe(["list", join(dir, "direct.json")], jiraEnv(jira.url, { NODE_EXTRA_CA_CERTS: cert }));
+  assert.equal(direct.code, 0, direct.stderr);
+  assert.ok(withoutToken(noCa.stdout + noCa.stderr), "le jeton ne doit pas apparaître dans les sorties");
+  assertNoTokenOnDisk(dir);
+});
+
+test("AC-5 : l'exemple documenté de harness.json passe just check-contract sur le socle", async (t) => {
+  const repo = tempDir(t);
+  cpSync(join(kit, "templates/project-base"), repo, { recursive: true, verbatimSymlinks: true });
+
+  const markdown = readFileSync(doc, "utf8");
+  const example = /```json\n([\s\S]*?)```/.exec(markdown)?.[1];
+  assert.ok(example, "la documentation doit contenir un bloc ```json pour harness.json");
+  writeFileSync(join(repo, "harness.json"), example);
+
+  const contract = await validateProjectContract(repo);
+  assert.deepEqual(contract.errors, []);
+  assert.equal(contract.ok, true);
+
+  const just = await runProcess("just", ["check-contract", repo], { cwd: kit });
+  assert.equal(just.code, 0, just.stderr);
+  assert.match(just.stdout, /ok\s+contract/);
+});
