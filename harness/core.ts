@@ -641,13 +641,16 @@ export type Forge =
   | { readonly kind: "github"; readonly slug: string }
   | { readonly kind: "gitlab"; readonly host: string; readonly path: string };
 
-/** Forge d'un remote (https://hôte/chemin.git ou git@hôte:chemin.git), ou undefined. */
-export const forgeOf = (remote: string): Forge | undefined => {
+/** Forge d'un remote (https://hôte/chemin.git ou git@hôte:chemin.git), ou undefined. `env` porte `GITLAB_HOSTS`. */
+export const forgeOf = (
+  remote: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Forge | undefined => {
   const parsed = parseRemote(remote);
   if (parsed === undefined) return undefined;
   const { host, path } = parsed;
   if (host === "github.com") return { kind: "github", slug: path };
-  if (isGitlabHost(host)) return { kind: "gitlab", host, path };
+  if (isGitlabHost(host, env)) return { kind: "gitlab", host, path };
   return undefined;
 };
 
