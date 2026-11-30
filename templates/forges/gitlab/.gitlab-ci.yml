@@ -10,6 +10,15 @@
 variables:
   GIT_DEPTH: "0" # le guard et les ratchets lisent la base
   JUST_VERSION: "1.59.0"
+  # Contexte entreprise : surcharger au niveau groupe ou projet (Settings → CI/CD → Variables, qui
+  # priment sur ce fichier), sans toucher au fichier protégé. Registres des gestionnaires de paquets
+  # (NPM_CONFIG_REGISTRY, UV_DEFAULT_INDEX, PLAYWRIGHT_DOWNLOAD_HOST) et proxy (HTTPS_PROXY,
+  # NO_PROXY) : variables lues nativement par les outils, à déclarer au même endroit.
+  # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne, `just` préinstallé
+  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm ; ts-web : idem,
+  # en root car `just ci-setup` installe Chromium et ses paquets système pour Playwright)
+  CI_IMAGE: "ghcr.io/astral-sh/uv:python3.12-bookworm"
+  JUST_INSTALL_URL: "https://just.systems/install.sh"
 
 stages: [check, deploy]
 
@@ -18,13 +27,21 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
+# Contexte entreprise : CA interne (variable CI de type « File », PEM) ajoutée au magasin du système
+# pour curl, git, uv, pip et Node ; sans EXTRA_CA_CERTS, rien ne change.
+.trust: &trust
+  - |
+    if [ -n "${EXTRA_CA_CERTS:-}" ]; then
+      bundle="${TMPDIR:-/tmp}/ca-bundle.pem"
+      cat /etc/ssl/certs/ca-certificates.crt "$EXTRA_CA_CERTS" > "$bundle" 2>/dev/null || cp "$EXTRA_CA_CERTS" "$bundle"
+      export SSL_CERT_FILE="$bundle" CURL_CA_BUNDLE="$bundle" GIT_SSL_CAINFO="$bundle" REQUESTS_CA_BUNDLE="$bundle" NODE_EXTRA_CA_CERTS="$EXTRA_CA_CERTS"
+    fi
+
 default:
-  # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne, `just` préinstallé
-  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm ; ts-web : idem,
-  # en root car `just ci-setup` installe Chromium et ses paquets système pour Playwright)
-  image: ghcr.io/astral-sh/uv:python3.12-bookworm
+  image: $CI_IMAGE
   before_script:
-    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
+    - *trust
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf "$JUST_INSTALL_URL" | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
     - just ci-setup
 
 check:
@@ -49,7 +66,8 @@ mr-title:
 .writer:
   stage: deploy
   before_script:
-    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
+    - *trust
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf "$JUST_INSTALL_URL" | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
     - just ci-setup
     - git config user.name "gitlab-ci" && git config user.email "gitlab-ci@${CI_SERVER_HOST}"
     - git remote set-url origin "https://oauth2:${DEPLOY_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"

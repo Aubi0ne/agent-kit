@@ -8,3 +8,11 @@ Les règles écrites ici s'appliquent à toutes les sessions et dans chaque work
 - Modèles et fournisseurs autorisés : [à compléter]
 - Données et secrets interdits dans les prompts : [à compléter]
 - Conventions transverses (forges, registres, sécurité) : [à compléter]
+
+## Registres et réseau
+Valeurs propres à ce contexte, à poser dans l'environnement des postes et des runners (jamais dans le kit) :
+- Registres : `NPM_CONFIG_REGISTRY`, `UV_DEFAULT_INDEX`, images CI (`CI_IMAGE`), `JUST_INSTALL_URL`,
+  `PLAYWRIGHT_DOWNLOAD_HOST` : [à compléter]
+- Proxy : `HTTPS_PROXY`, `NO_PROXY` : [à compléter]
+- CA interne : `NODE_EXTRA_CA_CERTS` et `SSL_CERT_FILE` sur les postes, `EXTRA_CA_CERTS` (variable CI de
+  type fichier) sur GitLab : [à compléter]
