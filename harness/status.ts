@@ -463,6 +463,7 @@ const evaluateContratStep = async (
   remote: string,
   summary: RecipeSummary,
   run: StatusCommandRunner,
+  env: Readonly<Record<string, string | undefined>>,
 ): Promise<StepResult> => {
   if (!repoOk) {
     return makeStep("contrat", "fail", "dépôt absent : harness.json non vérifiable", {
@@ -478,6 +479,7 @@ const evaluateContratStep = async (
   try {
     const check = await validateProjectContract(repoPath, {
       remote,
+      env,
       ...(summary.ok ? { recipes: summary.recipes } : {}),
       run: contractRun,
     });
@@ -786,7 +788,7 @@ export const evaluateProjectStatus = async (
 
   const cadreStep = evaluateCadreStep(repoPath, repoEval.ok);
   const socleStep = await evaluateSocleStep(repoPath, repoEval.ok, fast, summary, run, registeredProject?.base);
-  const contratStep = await evaluateContratStep(repoPath, repoEval.ok, hasHarnessFile, remote, summary, run);
+  const contratStep = await evaluateContratStep(repoPath, repoEval.ok, hasHarnessFile, remote, summary, run, env);
   const enregistreStep = evaluateEnregistreStep(homeDir, homeError, registeredProject, name);
   const prouveStep = await evaluateProuveStep(repoPath, repoEval.ok, forge, run);
   const backlogStep = await evaluateBacklogStep(repoPath, repoEval.ok, capsCheck, forge, prouveStep, run, options.shell);

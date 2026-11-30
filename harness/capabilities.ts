@@ -23,7 +23,7 @@ export type ShotsKind = (typeof SHOTS_KINDS)[number];
 export const SHOTS_PUBLISH = ["none", "orphan-branch", "pr-comment"] as const;
 export type ShotsPublish = (typeof SHOTS_PUBLISH)[number];
 
-export const CI_KINDS = ["none", "github-actions", "recipe"] as const;
+export const CI_KINDS = ["none", "github-actions", "gitlab-ci", "recipe"] as const;
 export type CiKind = (typeof CI_KINDS)[number];
 
 /** `human` : validation avant toute PR. `auto` : PR ouverte seule, l'humain garde le merge. */
@@ -64,6 +64,7 @@ export type ShotsCapabilities =
 export type CiCapabilities =
   | { readonly kind: "none" }
   | { readonly kind: "github-actions" }
+  | { readonly kind: "gitlab-ci" }
   | { readonly kind: "recipe"; readonly status: string; readonly logs?: string };
 
 export interface PrCapabilities {
@@ -230,6 +231,7 @@ const parseCi = (value: unknown, errors: Array<string>): CiCapabilities => {
   }
   if (rawKind === "none") return { kind: "none" };
   if (rawKind === "github-actions") return { kind: "github-actions" };
+  if (rawKind === "gitlab-ci") return { kind: "gitlab-ci" };
   const status = text(value.status);
   if (status === undefined) errors.push('harness.json : "ci.kind": "recipe" exige "status"');
   const logs = text(value.logs);
@@ -323,6 +325,8 @@ export interface ValidateContractOptions {
   readonly remote?: string;
   readonly recipes?: ReadonlyArray<string>;
   readonly run?: ContractCommandRunner;
+  /** Environnement de détection (`GITLAB_HOSTS`) ; défaut `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** Extrait `{ host, path }` d'un remote Git (https, ssh ou scp-like), ou `undefined`. */
@@ -331,6 +335,22 @@ export const parseRemote = (remote: string): { readonly host: string; readonly p
   if (m === null) return undefined;
   return { host: m[1] ?? "", path: m[2] ?? "" };
 };
+
+/** Hôte GitLab : `gitlab.com`, tout hôte contenant « gitlab », ou déclaré dans `GITLAB_HOSTS` (casse ignorée). */
+export const isGitlabHost = (
+  host: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean => {
+  const normalized = host.toLowerCase();
+  const declared = (env.GITLAB_HOSTS ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((entry) => entry.toLowerCase());
+  return normalized.includes("gitlab") || declared.includes(normalized);
+};
+
+/** Un remote peut embarquer des identifiants (`https://user:token@…`) : ne jamais les recopier dans une erreur. */
+const redactRemote = (remote: string): string => remote.replace(/\/\/[^@/]+@/, "//");
 
 const defaultRun: ContractCommandRunner = (command, args, cwd) =>
   new Promise((done, fail) => {
@@ -463,17 +483,23 @@ export const validateProjectContract = async (
   const caps = base.capabilities;
   const run = options.run ?? defaultRun;
   const errors: Array<string> = [];
-
-  if (caps.tickets.kind === "github") {
-    const remote =
+  let remote: string | undefined;
+  const remoteUrl = async (): Promise<string> => {
+    if (remote !== undefined) return remote;
+    remote =
       options.remote ??
       (await (async () => {
         const res = await run("git", ["remote", "get-url", "origin"], repo);
         return res.code === 0 ? res.stdout.trim() : "";
       })());
-    if (parseRemote(remote)?.host !== "github.com") {
+    return remote;
+  };
+
+  if (caps.tickets.kind === "github") {
+    const found = await remoteUrl();
+    if (parseRemote(found)?.host !== "github.com") {
       errors.push(
-        `${CAPABILITIES_FILE} : "tickets.kind": "github" exige un remote github.com (trouvé : ${remote || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
+        `${CAPABILITIES_FILE} : "tickets.kind": "github" exige un remote github.com (trouvé : ${found || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
       );
     }
   }
@@ -482,6 +508,22 @@ export const validateProjectContract = async (
     errors.push(
       `${CAPABILITIES_FILE} : "ci.kind": "github-actions" exige au moins un fichier workflow (.yml/.yaml) sous .github/workflows/ — créer le workflow ou corriger ${CAPABILITIES_FILE}`,
     );
+  }
+
+  if (caps.ci.kind === "gitlab-ci") {
+    const found = await remoteUrl();
+    const host = parseRemote(found)?.host;
+    if (host === undefined || !isGitlabHost(host, options.env)) {
+      errors.push(
+        `${CAPABILITIES_FILE} : "ci.kind": "gitlab-ci" exige un remote GitLab (trouvé : ${redactRemote(found) || "aucun"}) — corriger ${CAPABILITIES_FILE}, le remote git origin, ou déclarer l'hôte dans GITLAB_HOSTS s'il est auto-hébergé`,
+      );
+    }
+    const pipelineFile = join(repo, ".gitlab-ci.yml");
+    if (!existsSync(pipelineFile) || !statSync(pipelineFile).isFile()) {
+      errors.push(
+        `${CAPABILITIES_FILE} : "ci.kind": "gitlab-ci" exige un fichier .gitlab-ci.yml à la racine — créer le pipeline ou corriger ${CAPABILITIES_FILE}`,
+      );
+    }
   }
 
   const neededRecipes = collectNeededRecipes(caps, errors);
