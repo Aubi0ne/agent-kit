@@ -6,4 +6,3 @@ n'est coupée que si elle en contredit une autre ou bloque un cas légitime nomm
 
 | Date | Outil | Règle | Changement | Portée | Pourquoi | ADR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 2026-11-30 | oxlint | `typescript/no-unsafe-*`, `eslint/no-console`… | ignore `scripts/recipes/**` | profil `ts` | recettes du socle livrées en JavaScript sans types (outil, pas code applicatif) | — |

@@ -91,9 +91,9 @@ debt-init:
 _free-port:
     @node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })'
 
-# Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/) ; pour le format avec
-# format_scope=changed, les fichiers modifiés depuis la base ; le code, la config et les pages
-# (*.html, format seulement) sinon.
+# Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/ et recettes livrées
+# scripts/recipes/) ; pour le format avec format_scope=changed, les fichiers modifiés depuis la
+# base ; le code, la config et les pages (*.html, format seulement) sinon.
 _targets scope="lint":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -108,7 +108,7 @@ _targets scope="lint":
       echo "{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts $([ "{{ scope }}" != format ] || ls *.html 2>/dev/null || true)"
       exit 0
     fi
-    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
+    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | grep -v '^scripts/recipes/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
 
 # Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser et knip (projet entier).
 # Une sortie JSON illisible (outil absent ou planté) fait échouer le rapport : jamais de faux vert.
