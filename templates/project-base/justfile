@@ -54,3 +54,24 @@ promote from to sha="":
 # Aperçu du prochain CHANGELOG (Conventional Commits → git-cliff, cliff.toml).
 changelog:
     @if command -v git-cliff >/dev/null; then git-cliff --unreleased; elif command -v uvx >/dev/null; then uvx git-cliff --unreleased; else npx --yes git-cliff --unreleased; fi
+
+# Tickets Jira Data Center (harness.json : "tickets.kind": "recipe"). Configurer JIRA_URL et
+# JIRA_TOKEN dans l'environnement du runner ; voir docs/agents/jira-recipe.md. Sans harness.json
+# en kind recipe, ces recettes ne sont jamais appelées.
+tickets-list out:
+    @node scripts/recipes/jira.mjs list {{ quote(out) }}
+
+tickets-fetch ref out:
+    @node scripts/recipes/jira.mjs fetch {{ quote(ref) }} {{ quote(out) }}
+
+tickets-is-done ref out:
+    @node scripts/recipes/jira.mjs isDone {{ quote(ref) }} {{ quote(out) }}
+
+tickets-claim ref:
+    @node scripts/recipes/jira.mjs claim {{ quote(ref) }}
+
+tickets-release ref reasonFile:
+    @node scripts/recipes/jira.mjs release {{ quote(ref) }} {{ quote(reasonFile) }}
+
+tickets-link-pr ref url:
+    @node scripts/recipes/jira.mjs linkPr {{ quote(ref) }} {{ quote(url) }}

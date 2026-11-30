@@ -23,3 +23,7 @@ Lire le fichier au chemin donné (l'utilisateur passe le chemin ou le numéro).
 GitHub ou GitLab : relancer `/setup-matt-pocock-skills`, qui réécrit ce fichier. Le passage à un
 tracker forge ne concerne que les **tickets** : les specs restent versionnées dans `docs/specs/`
 (même convention de nommage et de validation), quel que soit l'outil de suivi.
+
+Jira Data Center : le socle fournit la recette `tickets.kind: "recipe"` (`scripts/recipes/jira.mjs`,
+recettes `just tickets-*`) ; voir `docs/agents/jira-recipe.md` pour les variables et l'exemple
+`harness.json`.

@@ -14,7 +14,9 @@ Prérequis : [TODO: CUSTOMIZE] toolchain et versions, `just`, `git`.
 
 ## Configuration
 
-Chaque variable d'environnement est listée ici et dans `.env.example`.
+Chaque variable d'environnement est listée ici et dans `.env.example`. Tickets dans Jira Data
+Center : la recette du socle (`scripts/recipes/jira.mjs`, `harness.json` en `tickets.kind: "recipe"`)
+et ses variables sont documentées dans `docs/agents/jira-recipe.md`.
 
 | Variable | Obligatoire | Défaut | Rôle |
 | :--- | :--- | :--- | :--- |

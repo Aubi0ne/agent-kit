@@ -23,7 +23,7 @@ just check-forges         # pipelines GitLab valides, release.sh avec git-cliff 
 just link-skills          # rend les skills du kit disponibles dans toutes les sessions
 ```
 
-Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18.
+Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `openssl` (certificat jetable des tests TLS de la recette Jira).
 
 ## Contenu
 

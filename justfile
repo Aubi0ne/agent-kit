@@ -114,6 +114,11 @@ check-docs:
 guard:
     AGENT_GUARD_PROTECTED_EXTRA=$'(^|/)harness/\n(^|/)\\.t3/\n^tests/\n^scripts/\n^\\.agents/vendored-skills\\.json$\n^templates/stacks/[^/]+/canaries/' ./{{ guard_script }}
 
+# Recette Jira Data Center : syntaxe et comportement contre un faux serveur Jira local (sans réseau).
+check-recipes:
+    node --check templates/project-base/scripts/recipes/jira.mjs
+    node --test tests/jira-recipe.test.mjs
+
 # Indépendance de la forge : pipelines GitLab valides (profils et kit), release.sh avec git-cliff (réseau ; uv requis).
 check-forges:
     bash tests/gitlab-ci.test.sh
@@ -123,4 +128,4 @@ check-forges:
 check-kit:
     bash tests/home-template.test.sh
 
-check: check-templates check-core check-workflows check-skills check-docs check-kit
+check: check-templates check-core check-workflows check-skills check-docs check-kit check-recipes

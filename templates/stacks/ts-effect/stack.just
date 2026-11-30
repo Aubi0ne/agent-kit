@@ -19,7 +19,7 @@ ci-setup:
 fix *files:
     #!/usr/bin/env bash
     set -euo pipefail
-    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' || true)
+    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' || true)
     [ -n "{{ files }}" ] || targets='{{ src }} *.ts'
     [ -n "$targets" ] || exit 0
     {{ x }}oxlint --type-aware --fix --quiet $targets || true
@@ -101,8 +101,9 @@ debt-init:
     @just _lint-report | ./scripts/ratchet.sh debt init lint-baseline.tsv
     @just _types-report | ./scripts/ratchet.sh debt init typecheck-baseline.tsv
 
-# Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/) ; pour le format avec
-# format_scope=changed, les fichiers modifiés depuis la base ; le code et la config sinon.
+# Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/ et recettes livrées
+# scripts/recipes/) ; pour le format avec format_scope=changed, les fichiers modifiés depuis la
+# base ; le code et la config sinon.
 _targets scope="lint":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -112,7 +113,7 @@ _targets scope="lint":
       [ -n "$files" ] || exit 0
     fi
     if [ -z "$files" ]; then echo '{{ src }} *.ts'; exit 0; fi
-    printf '%s\n' "$files" | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
+    printf '%s\n' "$files" | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
 
 # Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser et knip (projet entier).
 # Une sortie JSON illisible (outil absent ou planté) fait échouer le rapport : jamais de faux vert.

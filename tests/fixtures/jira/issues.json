@@ -1,0 +1,108 @@
+{
+  "startAt": 0,
+  "maxResults": 50,
+  "total": 6,
+  "issues": [
+    {
+      "key": "PROJ-1",
+      "fields": {
+        "summary": "Premier ticket prêt",
+        "description": "Contexte du ticket.\n\n- [ ] AC-1 : le premier critère est observable",
+        "created": "2026-11-01T09:00:00.000+0000",
+        "labels": ["ready-for-agent"],
+        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+        "issuelinks": [
+          {
+            "id": "100",
+            "type": { "id": "10001", "name": "Relates", "inward": "relates to", "outward": "relates to" },
+            "inwardIssue": {
+              "key": "PROJ-7",
+              "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
+            }
+          },
+          {
+            "id": "103",
+            "type": { "id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+            "outwardIssue": {
+              "key": "PROJ-8",
+              "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "PROJ-2",
+      "fields": {
+        "summary": "Deuxième ticket prêt",
+        "description": "Dépend du premier.",
+        "created": "2026-11-02T09:00:00.000+0000",
+        "labels": ["ready-for-agent"],
+        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+        "issuelinks": [
+          {
+            "id": "101",
+            "type": { "id": "10000", "name": "Blocks", "inward": "est bloqué par", "outward": "bloque" },
+            "inwardIssue": {
+              "key": "PROJ-1",
+              "fields": { "status": { "name": "To Do", "statusCategory": { "key": "new" } } }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "PROJ-3",
+      "fields": {
+        "summary": "Troisième ticket prêt",
+        "description": "Son blocker est terminé.",
+        "created": "2026-11-03T09:00:00.000+0000",
+        "labels": ["ready-for-agent"],
+        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+        "issuelinks": [
+          {
+            "id": "102",
+            "type": { "id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+            "inwardIssue": {
+              "key": "PROJ-9",
+              "fields": { "status": { "name": "Done", "statusCategory": { "key": "done" } } }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "PROJ-5",
+      "fields": {
+        "summary": "Ticket déjà pris",
+        "description": "Ne doit pas être relancé.",
+        "created": "2026-11-04T09:00:00.000+0000",
+        "labels": ["ready-for-agent", "agent:in-progress"],
+        "status": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+        "issuelinks": []
+      }
+    },
+    {
+      "key": "PROJ-6",
+      "fields": {
+        "summary": "Ticket en échec",
+        "description": "Écarté par list.",
+        "created": "2026-11-05T09:00:00.000+0000",
+        "labels": ["ready-for-agent", "agent:failed"],
+        "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+        "issuelinks": []
+      }
+    },
+    {
+      "key": "PROJ-9",
+      "fields": {
+        "summary": "Ticket terminé",
+        "description": "Sert de blocker résolu.",
+        "created": "2026-10-01T09:00:00.000+0000",
+        "labels": ["ready-for-agent"],
+        "status": { "name": "Done", "statusCategory": { "key": "done" } },
+        "issuelinks": []
+      }
+    }
+  ]
+}

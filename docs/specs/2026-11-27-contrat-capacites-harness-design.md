@@ -128,6 +128,8 @@ Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
 
 Règle : **harnais = CLI/REST, agent = MCP, skill = méthode**. Un skill (même officiel) ne peut pas servir `listReady()` ; le MCP Atlassian est excellent pour le contexte d'un agent, pas pour un dispatcher déterministe. Jira et Jenkins passent donc par `recipe` (REST + `JIRA_TOKEN`, ou `acli` s'il est présent sur le runner) tant qu'aucun dépôt ne justifie un adaptateur TypeScript. Aucun skill ni MCP n'est vendorisé par le kit.
 
+Recette Jira livrée : `templates/project-base/scripts/recipes/jira.mjs` (socle, sans dépendance), recettes `just tickets-*` dans le `justfile` du socle, mode d'emploi et exemple `harness.json` dans `templates/project-base/docs/agents/jira-recipe.md`. Tests : `tests/jira-recipe.test.mjs` (faux serveur Jira local, sans réseau) via `just check-recipes`.
+
 ## Hors périmètre
 
 Second moteur, adaptateurs Jira/GitLab/Jenkins en TypeScript, configuration MCP, auto-merge, interface de dispatch multi-dépôts.
