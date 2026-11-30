@@ -27,5 +27,5 @@
     "eslint/no-param-reassign": "error",
     "unicorn/prefer-node-protocol": "error"
   },
-  "ignorePatterns": ["canaries/**", "coverage/**", "dist/**"]
+  "ignorePatterns": ["canaries/**", "coverage/**", "dist/**", "scripts/recipes/**"]
 }
