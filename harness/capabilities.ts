@@ -23,7 +23,7 @@ export type ShotsKind = (typeof SHOTS_KINDS)[number];
 export const SHOTS_PUBLISH = ["none", "orphan-branch", "pr-comment"] as const;
 export type ShotsPublish = (typeof SHOTS_PUBLISH)[number];
 
-export const CI_KINDS = ["none", "github-actions", "recipe"] as const;
+export const CI_KINDS = ["none", "github-actions", "gitlab-ci", "recipe"] as const;
 export type CiKind = (typeof CI_KINDS)[number];
 
 /** `human` : validation avant toute PR. `auto` : PR ouverte seule, l'humain garde le merge. */
@@ -64,6 +64,7 @@ export type ShotsCapabilities =
 export type CiCapabilities =
   | { readonly kind: "none" }
   | { readonly kind: "github-actions" }
+  | { readonly kind: "gitlab-ci" }
   | { readonly kind: "recipe"; readonly status: string; readonly logs?: string };
 
 export interface PrCapabilities {
@@ -230,6 +231,7 @@ const parseCi = (value: unknown, errors: Array<string>): CiCapabilities => {
   }
   if (rawKind === "none") return { kind: "none" };
   if (rawKind === "github-actions") return { kind: "github-actions" };
+  if (rawKind === "gitlab-ci") return { kind: "gitlab-ci" };
   const status = text(value.status);
   if (status === undefined) errors.push('harness.json : "ci.kind": "recipe" exige "status"');
   const logs = text(value.logs);
@@ -330,6 +332,12 @@ export const parseRemote = (remote: string): { readonly host: string; readonly p
   const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/]+@)([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/.exec(remote.trim());
   if (m === null) return undefined;
   return { host: m[1] ?? "", path: m[2] ?? "" };
+};
+
+/** Hôte GitLab : `gitlab.com`, tout hôte contenant « gitlab », ou déclaré dans `GITLAB_HOSTS`. */
+export const isGitlabHost = (host: string): boolean => {
+  const declared = (process.env.GITLAB_HOSTS ?? "").split(/[\s,]+/).filter(Boolean);
+  return host.includes("gitlab") || declared.includes(host);
 };
 
 const defaultRun: ContractCommandRunner = (command, args, cwd) =>
@@ -463,17 +471,23 @@ export const validateProjectContract = async (
   const caps = base.capabilities;
   const run = options.run ?? defaultRun;
   const errors: Array<string> = [];
-
-  if (caps.tickets.kind === "github") {
-    const remote =
+  let remote: string | undefined;
+  const remoteUrl = async (): Promise<string> => {
+    if (remote !== undefined) return remote;
+    remote =
       options.remote ??
       (await (async () => {
         const res = await run("git", ["remote", "get-url", "origin"], repo);
         return res.code === 0 ? res.stdout.trim() : "";
       })());
-    if (parseRemote(remote)?.host !== "github.com") {
+    return remote;
+  };
+
+  if (caps.tickets.kind === "github") {
+    const found = await remoteUrl();
+    if (parseRemote(found)?.host !== "github.com") {
       errors.push(
-        `${CAPABILITIES_FILE} : "tickets.kind": "github" exige un remote github.com (trouvé : ${remote || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
+        `${CAPABILITIES_FILE} : "tickets.kind": "github" exige un remote github.com (trouvé : ${found || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
       );
     }
   }
@@ -482,6 +496,21 @@ export const validateProjectContract = async (
     errors.push(
       `${CAPABILITIES_FILE} : "ci.kind": "github-actions" exige au moins un fichier workflow (.yml/.yaml) sous .github/workflows/ — créer le workflow ou corriger ${CAPABILITIES_FILE}`,
     );
+  }
+
+  if (caps.ci.kind === "gitlab-ci") {
+    const found = await remoteUrl();
+    const host = parseRemote(found)?.host;
+    if (host === undefined || !isGitlabHost(host)) {
+      errors.push(
+        `${CAPABILITIES_FILE} : "ci.kind": "gitlab-ci" exige un remote GitLab (trouvé : ${found || "aucun"}) — corriger ${CAPABILITIES_FILE} ou le remote git origin`,
+      );
+    }
+    if (!existsSync(join(repo, ".gitlab-ci.yml"))) {
+      errors.push(
+        `${CAPABILITIES_FILE} : "ci.kind": "gitlab-ci" exige un fichier .gitlab-ci.yml à la racine — créer le pipeline ou corriger ${CAPABILITIES_FILE}`,
+      );
+    }
   }
 
   const neededRecipes = collectNeededRecipes(caps, errors);

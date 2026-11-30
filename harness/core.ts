@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, parseRemote, readCapabilities, validateProjectContract, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -647,8 +647,7 @@ export const forgeOf = (remote: string): Forge | undefined => {
   if (parsed === undefined) return undefined;
   const { host, path } = parsed;
   if (host === "github.com") return { kind: "github", slug: path };
-  const gitlabHosts = (process.env.GITLAB_HOSTS ?? "").split(/[\s,]+/).filter(Boolean);
-  if (host.includes("gitlab") || gitlabHosts.includes(host)) return { kind: "gitlab", host, path };
+  if (isGitlabHost(host)) return { kind: "gitlab", host, path };
   return undefined;
 };
 
