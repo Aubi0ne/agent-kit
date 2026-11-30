@@ -1,12 +1,17 @@
 # Contrat attendu par le Home Repo (workflows), les hooks et la CI. Fichier protégé par le guard.
 # Les recettes propres à la stack (fix, lint, typecheck, unit, integration, verify…) vivent dans
-# stack.just, fourni par un profil de templates/stacks/ ou écrit à la main ; la livraison dans deploy.just.
+# stack.just, fourni par un profil de templates/stacks/ ou écrit à la main.
+# >>> livraison-kit
+# Livraison du kit (ADR 0002) : deploy.just et les recettes deploy/promote ci-dessous.
+# <<< livraison-kit
 # check/test passent par scripts/check.sh, qui affiche « RESULT: PASS » ou « RESULT: FAIL (<recette>) ».
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 import 'stack.just'
+# >>> livraison-kit
 import 'deploy.just'
+# <<< livraison-kit
 
 default:
     @just --list
@@ -35,6 +40,7 @@ test:
 canaries:
     @./scripts/canaries.sh
 
+# >>> livraison-kit
 # Livraison (lancée par la CI, jamais par un agent) : déploie l'artefact du commit et le vérifie ;
 # en échec, retour automatique au déploiement précédent. Tags deploy/<env>/<sha> et deployed/<env>.
 deploy env sha="":
@@ -43,6 +49,7 @@ deploy env sha="":
 # Promotion du MÊME artefact, vérifié en <from>, vers <to> (approbation humaine portée par la CI).
 promote from to sha="":
     @./scripts/promote.sh {{ from }} {{ to }} {{ sha }}
+# <<< livraison-kit
 
 # Aperçu du prochain CHANGELOG (Conventional Commits → git-cliff, cliff.toml).
 changelog:

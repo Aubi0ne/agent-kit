@@ -65,7 +65,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 `blockedBy` est le marqueur de la ligne de dépendances, reconnu en plus de `**Blocked by:**`, en gras ou non. En `github`, une issue `#N` fermée ne bloque plus, alors qu'une dépendance en texte libre bloque toujours. Après la PR, `ticket-to-pr` appelle `linkPr` (label `prOpen`, lien vers la PR).
 | `shots.kind` | `none`, `recipe` | `none` |
 | `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
-| `ci.kind` | `none`, `github-actions`, `recipe` | `none` |
+| `ci.kind` | `none`, `github-actions`, `gitlab-ci`, `recipe` | `none` |
 | `pr.gate` | `human` (validation avant PR), `auto` (PR seule sauf blocker ouvert, levée du guard ou `/verify` corrigé ; ADR 0012) | `human` |
 | `dispatch` | absent = manuel, ou `{ every, wip }` | manuel |
 
@@ -113,6 +113,7 @@ Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
 - `dispatch` : ordre, blockers, WIP atteint, claim avant start.
 - `tickets/files` : parsing `**Status:**` / `**Blocked by:**`, `claim`/`release` idempotents.
 - `tickets/github` : commandes construites (pas d'appel réseau dans les tests).
+- `ci/gitlab-ci` : pipelines et jobs construits (pas d'appel réseau) ; kind sans adaptateur refusé (canary).
 - `recipe` : fixture avec un faux script qui écrit le JSON attendu, et un canary qui échoue si un `kind` n'a pas d'adaptateur.
 - Contrôle mécanique : `harness/` n'importe jamais T3 ; `just check-workflows` continue de charger les définitions réelles.
 

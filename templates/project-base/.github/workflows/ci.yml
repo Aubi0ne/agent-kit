@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# Contexte entreprise : variable d'organisation ou de dépôt (vide = just.systems). Les registres
+# des gestionnaires de paquets et la CA se posent sur le runner (README, « Contexte entreprise »).
+env:
+  JUST_INSTALL_URL: ${{ vars.JUST_INSTALL_URL }}
+
 jobs:
   ci:
     runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner (ex. self-hosted)
@@ -38,6 +43,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$TITLE" | ./scripts/conventional.sh
 
+  # >>> livraison-kit
   # Merge sur main : l'artefact est construit UNE fois, déployé en dev et vérifié (tags deploy/dev/<sha>
   # et deployed/dev ; en échec, retour automatique au précédent). Staging et prod : workflow promote.
   deploy-dev:
@@ -60,3 +66,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           just deploy dev "$GITHUB_SHA"
+  # <<< livraison-kit

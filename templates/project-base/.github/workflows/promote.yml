@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# Contexte entreprise : variable d'organisation ou de dépôt (vide = just.systems). Les registres
+# des gestionnaires de paquets et la CA se posent sur le runner (README, « Contexte entreprise »).
+env:
+  JUST_INSTALL_URL: ${{ vars.JUST_INSTALL_URL }}
+
 jobs:
   promote:
     runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner
