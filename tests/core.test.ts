@@ -441,6 +441,10 @@ test("ci gitlab-ci : un pipeline manual avec un job échoué est red, pas pendin
   const logs53 = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "sha53", { run });
   assert.match(logs53, /job 11/);
   assert.doesNotMatch(logs53, /job 13|flaky/, "les traces allow_failure ne sont pas incluses");
+
+  const logs55 = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "sha55", { run });
+  assert.match(logs55, /=== deploy\/deploy \(job 15\) ===/);
+  assert.match(logs55, /page 2 failure/, "les logs sont lus depuis la page 2");
 });
 
 test("createWorktree : exécute just ci-setup dans le worktree si la recette existe", async () => {
