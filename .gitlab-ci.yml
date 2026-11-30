@@ -1,21 +1,36 @@
 # CI du Home Repo quand l'instance vit sur GitLab : mêmes vérifications que .github/workflows/check.yml.
-# Images et téléchargements : à pointer vers le registre et les miroirs internes de l'entreprise.
+# Images et téléchargements : variables ci-dessous, à surcharger au niveau groupe ou projet
+# (Settings → CI/CD → Variables) vers le registre et les miroirs internes ; CA interne : EXTRA_CA_CERTS.
 # Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
 
 variables:
   GIT_DEPTH: "0"
   JUST_VERSION: "1.59.0"
   PNPM_VERSION: "11.8.0"
+  CI_IMAGE: "node:24-bookworm"
+  JUST_INSTALL_URL: "https://just.systems/install.sh"
+  UV_INSTALL_URL: "https://astral.sh/uv/install.sh"
 
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
+# Contexte entreprise : CA interne (variable CI de type « File », PEM) ajoutée au magasin du système
+# pour curl, git, uv, pip et Node ; sans EXTRA_CA_CERTS, rien ne change.
+.trust: &trust
+  - |
+    if [ -n "${EXTRA_CA_CERTS:-}" ]; then
+      bundle="${TMPDIR:-/tmp}/ca-bundle.pem"
+      cat /etc/ssl/certs/ca-certificates.crt "$EXTRA_CA_CERTS" > "$bundle" 2>/dev/null || cp "$EXTRA_CA_CERTS" "$bundle"
+      export SSL_CERT_FILE="$bundle" CURL_CA_BUNDLE="$bundle" GIT_SSL_CAINFO="$bundle" REQUESTS_CA_BUNDLE="$bundle" NODE_EXTRA_CA_CERTS="$EXTRA_CA_CERTS"
+    fi
+
 default:
-  image: node:24-bookworm
+  image: $CI_IMAGE
   before_script:
-    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
+    - *trust
+    - command -v just >/dev/null || curl --proto '=https' --tlsv1.2 -sSf "$JUST_INSTALL_URL" | bash -s -- --tag "$JUST_VERSION" --to /usr/local/bin
 
 check:
   script:
@@ -31,7 +46,7 @@ stacks:
     matrix:
       - STACK: [python, ts]
   script:
-    - command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+    - command -v uv >/dev/null || curl -LsSf "$UV_INSTALL_URL" | sh
     - export PATH="$HOME/.local/bin:$PATH"
     - command -v pnpm >/dev/null || npm install --global "pnpm@$PNPM_VERSION"
     - git config --global user.email ci@localhost && git config --global user.name ci
@@ -41,7 +56,7 @@ stacks:
 # Indépendance de la forge : pipelines GitLab valides, release.sh avec git-cliff.
 forges:
   script:
-    - command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+    - command -v uv >/dev/null || curl -LsSf "$UV_INSTALL_URL" | sh
     - export PATH="$HOME/.local/bin:$PATH"
     - just check-forges
 

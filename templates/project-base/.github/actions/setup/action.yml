@@ -8,7 +8,7 @@ runs:
     - name: Install just
       shell: bash
       run: |
-        curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
+        curl --proto '=https' --tlsv1.2 -sSf "${JUST_INSTALL_URL:-https://just.systems/install.sh}" | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
     # [TODO: CUSTOMIZE] toolchain de la stack (action setup-* officielle)
     - name: Install dependencies

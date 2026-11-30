@@ -65,6 +65,7 @@ check-templates:
     bash tests/template.test.sh
     bash tests/delivery.test.sh
     bash tests/profiles.test.sh
+    bash tests/corporate.test.sh
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).
 check-stacks:

@@ -63,6 +63,25 @@ release) ne dépend que de git et `just`.
 | Workflows agents | `gh` | `glab` (hôte interne : `GITLAB_HOSTS`) |
 | CI du Kit | `.github/workflows/check.yml` | `.gitlab-ci.yml` |
 
+## Contexte entreprise (registres internes, proxy, CA)
+
+Le kit ne contient aucune valeur d'entreprise : tout passe par des variables, défauts publics sinon.
+
+| Besoin | Postes et runners | GitLab CI (variables de groupe ou de projet) | GitHub Actions |
+| :--- | :--- | :--- | :--- |
+| npm / pnpm | `NPM_CONFIG_REGISTRY` | idem | environnement du runner |
+| PyPI (uv) | `UV_DEFAULT_INDEX` | idem | environnement du runner |
+| Navigateurs Playwright | `PLAYWRIGHT_DOWNLOAD_HOST` | idem | environnement du runner |
+| Images CI | — | `CI_IMAGE` | — |
+| Installeurs `just`, `uv` | — | `JUST_INSTALL_URL`, `UV_INSTALL_URL` (CI du kit) | variable `JUST_INSTALL_URL` |
+| Proxy | `HTTPS_PROXY`, `NO_PROXY` | idem | environnement du runner |
+| CA interne | `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` | `EXTRA_CA_CERTS` (type fichier) | magasin du runner |
+
+Les variables de groupe GitLab priment sur celles du `.gitlab-ci.yml` : rien à modifier dans les
+fichiers protégés. Verrous : `uv.lock` enregistre l'index utilisé à la résolution ; le générer avec
+l'index interne. `just check-templates` refuse toute URL de registre public en dur hors valeur par
+défaut d'une variable (`tests/corporate.test.sh`). Valeurs réelles : `global/AGENTS.md` du home.
+
 ## Créer un Home Repo (perso, équipe, entreprise)
 
 ```sh
