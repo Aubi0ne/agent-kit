@@ -63,6 +63,7 @@ check-templates:
     sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh
+    bash tests/delivery.test.sh
     bash tests/profiles.test.sh
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).

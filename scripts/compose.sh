@@ -6,19 +6,25 @@
 # dans la cible : il est laissé tel quel, à fusionner à la main ; un .gitignore existant reçoit les
 # lignes manquantes (fusion additive). Utilisé par /init-project et les tests.
 #
-# Usage : scripts/compose.sh [--retrofit] [--forge github|gitlab] <stack|none> <cible>
+# Usage : scripts/compose.sh [--retrofit] [--forge github|gitlab] [--delivery kit|external] <stack|none> <cible>
 #   --retrofit   dépôt existant : ni le code d'exemple ni les canaries de la stack (listés dans
 #                templates/stacks/<stack>/.example-files, et ceux des profils étendus) ; ils sont à
 #                réécrire sur le vrai code.
 #   --forge      github (défaut) ou gitlab : rien n'est alors posé sous .github/.
+#   --delivery   kit (défaut, ADR 0002 du socle : artefact unique, deploy/promote/release) ou external :
+#                livraison faite hors du dépôt (outil de CD, GitOps…) ; ni deploy.just, ni scripts
+#                deploy/promote/release, ni workflows promote/release, et l'ADR 0002 « livraison externe ».
+# Blocs « livraison-kit » / « livraison-externe » (lignes « >>> » et « <<< ») des fichiers posés : le bloc
+# de l'autre mode est retiré, les marqueurs aussi. Un fichier déjà présent n'est jamais modifié.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-retrofit=0 forge=github
+retrofit=0 forge=github delivery=kit
 while [ "$#" -gt 2 ]; do
   case $1 in
     --retrofit) retrofit=1; shift ;;
     --forge) forge=${2:?github|gitlab}; shift 2 ;;
+    --delivery) delivery=${2:?kit|external}; shift 2 ;;
     *) echo "option inconnue : $1" >&2; exit 2 ;;
   esac
 done
@@ -29,6 +35,11 @@ case $forge in
   github) ;;
   gitlab) forge_exclude='^\.github/' ;;
   *) echo "forge inconnue : $forge (github, gitlab)" >&2; exit 2 ;;
+esac
+case $delivery in
+  kit) forge_exclude="$forge_exclude|^docs/adr/0002-livraison-externe\.md\$" drop=livraison-externe ;;
+  external) forge_exclude="$forge_exclude|^(deploy\.just|scripts/(deploy|promote|release)\.sh|\.github/workflows/(promote|release)\.ya?ml|docs/adr/0002-livraison-continue\.md)\$" drop=livraison-kit ;;
+  *) echo "livraison inconnue : $delivery (kit, external)" >&2; exit 2 ;;
 esac
 if [ "$stack" != none ]; then
   # Lignes utiles d'un fichier de profil : ni commentaire ni ligne vide ; fichier absent : rien.
@@ -61,7 +72,7 @@ excludes+=("$forge_exclude")
 files() { (cd "$1" && find . \( -type f -o -type l \) ! -path './.git/*' | sed 's|^\./||' | sort); }
 mkdir -p "$target"
 before=$(files "$target")
-offered=''
+offered='' posed=''
 for i in "${!layers[@]}"; do
   layer=${layers[$i]} exclude=${excludes[$i]}
   while IFS= read -r f; do
@@ -79,9 +90,21 @@ for i in "${!layers[@]}"; do
     elif [ ! -e "$target/$f" ] && [ ! -L "$target/$f" ]; then
       mkdir -p "$(dirname "$target/$f")"
       cp -a "$layer/$f" "$target/$f"
+      posed="$posed$f
+"
     fi
   done <<EOF
 $(files "$layer" | grep -Ev '^\.(example-files|extends)$' || true)
 EOF
 done
+# Blocs de livraison des seuls fichiers posés ici (texte, liens exclus).
+while IFS= read -r f; do
+  [ -n "$f" ] && [ -f "$target/$f" ] && [ ! -L "$target/$f" ] || continue
+  grep -q '>>> livraison-' "$target/$f" || continue
+  # sed portable (pas de -i) ; cat > préserve les droits du fichier.
+  sed -E -e "/>>> $drop( |\$)/,/<<< $drop( |\$)/d" -e '/(>>>|<<<) livraison-(kit|externe)( |$)/d' "$target/$f" >"$target/$f.compose"
+  cat "$target/$f.compose" >"$target/$f" && rm "$target/$f.compose"
+done <<EOF
+$posed
+EOF
 comm -12 <(printf '%s\n' "$before") <(printf '%s' "$offered" | sort -u) | { grep -v '\(^\|/\)\.gitignore$' || true; } | sed '/^$/d; s/^/CONFLIT /'

@@ -38,6 +38,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$TITLE" | ./scripts/conventional.sh
 
+  # >>> livraison-kit
   # Merge sur main : l'artefact est construit UNE fois, déployé en dev et vérifié (tags deploy/dev/<sha>
   # et deployed/dev ; en échec, retour automatique au précédent). Staging et prod : workflow promote.
   deploy-dev:
@@ -60,3 +61,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           just deploy dev "$GITHUB_SHA"
+  # <<< livraison-kit

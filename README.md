@@ -46,6 +46,7 @@ hooks existants préservés (husky, lefthook, pre-commit enchaînés), chemins a
 `stack.just`, format vérifié sur les seuls fichiers touchés, dette existante (lint, types,
 frontières, dépendances, code mort) enregistrée une fois par un humain : elle peut baisser, jamais
 monter. Avant de toucher du code sans tests : skill `characterize`. GitLab : `compose.sh --forge gitlab`.
+Livraison faite par un autre outil (CD externe, GitOps) : `compose.sh --delivery external` (ADR 0013).
 
 ## Forges
 

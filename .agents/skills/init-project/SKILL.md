@@ -24,6 +24,11 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
   ou des indices Jira/Linear (clés `PROJ-123` dans l'historique, config CLI) ; à défaut `markdown`
   (`docs/tickets/`). Ne demander à l'humain qu'en cas d'ambiguïté ;
 - mode : **neuf** (dossier absent ou sans commit) ou **retrofit** (historique existant) ;
+- `DELIVERY` : `kit` (défaut, ADR 0002 du socle : artefact unique, `deploy`/`promote`/release) ou
+  `external` quand un autre outil livre : indices `Jenkinsfile`, manifestes ArgoCD (`kind: Application`)
+  ou Flux, config Octopus (`.octopus/`, `octo`), Helm/Kustomize déployés par un dépôt GitOps séparé,
+  plateforme qui déploie depuis la branche de base. Les indices ne font que proposer : **toujours faire
+  confirmer `external` par l'humain**, et noter l'outil et le circuit pour l'ADR ;
 - stack réelle : manifestes (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.csproj`,
   `pom.xml`…), CI, linters et ADR déjà présents. Neuf : demander la stack ;
 - `STACK` : un profil de `$KIT_ROOT/templates/stacks/` (`python`, `ts`, `ts-web` pour une app web React, `ts-effect` (expérimental) pour Effect de bout en bout) s'il correspond, sinon `none`
@@ -38,7 +43,8 @@ et `TARGET` désigne désormais ce worktree.
 ## 2. Copie non destructive
 ```bash
 # neuf : profil + socle ; retrofit : --retrofit (ni code d'exemple ni canaries de stack) ; GitLab : --forge gitlab
-"$KIT_ROOT/scripts/compose.sh" [--retrofit] --forge "$FORGE" "$STACK" "$TARGET"
+# livraison hors du dépôt : --delivery external (ni deploy.just, ni deploy/promote/release, ADR 0002 « externe »)
+"$KIT_ROOT/scripts/compose.sh" [--retrofit] --forge "$FORGE" --delivery "$DELIVERY" "$STACK" "$TARGET"
 ```
 Rien n'est écrasé ; un `.gitignore` existant reçoit seulement les lignes manquantes. Pour chaque
 `CONFLIT` : montrer `diff -u`, proposer une fusion qui garde l'existant et **attendre une confirmation
@@ -79,9 +85,13 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
      `just coverage-raise` : décisions humaines, commitées avec la levée ;
   5. avant de toucher du code non couvert : skill `characterize`.
 - `.github/workflows/` (`ci`, `promote`, `release`) : branche, runner. Garder `fetch-depth: 0`.
-- Livraison (ADR 0002) : `deploy.just` (`build`, `deploy-to`, `smoke`) pour la vraie plateforme ;
+- Livraison `kit` (ADR 0002) : `deploy.just` (`build`, `deploy-to`, `smoke`) pour la vraie plateforme ;
   demander à l'humain de créer les environnements `dev`, `staging`, `prod` et leurs validateurs.
   Une librairie sans déploiement : supprimer `deploy-dev` et `promote.yml`, garder `release`.
+- Livraison `external` : compléter `docs/adr/0002-livraison-externe.md` et la section « Déployer » du
+  README avec l'outil et le circuit confirmés (renuméroter l'ADR si besoin, comme la 0001). La preuve
+  d'un changement est la CI de la PR/MR ; ne jamais brancher sur la CD externe un job qui déploie,
+  ni demander à un agent de la déclencher, la relancer ou l'approuver.
 - `AGENTS.md` (< 80 lignes), `README.md` (variables d'env comprises), `.github/CODEOWNERS`.
 - `GLOSSARY.md` : 3 à 10 termes du domaine validés par l'humain, chacun avec ses `_Avoid_`
   (skill `grill-with-docs`) ; `docs/adr/0001-*` : la forme réelle des modules et l'outil de frontières.
