@@ -34,11 +34,23 @@ Arbitrages (stack, commandes, vocabulaire, scénario /verify) : demander à l'hu
 - `STACK` : un profil de `$KIT_ROOT/templates/stacks/` (`python`, `ts`, `ts-web` pour une app web React, `ts-effect` (expérimental) pour Effect de bout en bout) s'il correspond, sinon `none`
   (recettes de `stack.just` à écrire). Full-stack Python + React : `python` à la racine, `ts-web` dans
   le dossier du front (`web/`), chacun avec ses recettes.
+- `PR_GATE` : `human` (défaut, ADR 0012 — validation humaine avant toute PR) ou `auto` (la PR
+  s'ouvre seule, le merge reste le gate), arbitré explicitement avec l'humain ;
+- `DISPATCH` (optionnel) : cadence `every` et `wip` du dispatch automatique, notés dans
+  `harness.json` seulement si l'humain le demande — **jamais** dans `## Dispatch` de
+  `$AGENT_HOME/AGENTS.md` (le périmètre du dispatch appartient au Home Repo).
 
 Neuf : `git clone "$REMOTE" "$TARGET"` (ou `git init -b "$BASE" "$TARGET"`), puis travailler sur `BASE`.
 Retrofit : jamais dans le checkout principal —
 `git -C "$TARGET" worktree add -b chore/agent-harness "$(dirname "$TARGET")/.worktrees/$NAME/agent-harness" "origin/$BASE"`
 et `TARGET` désigne désormais ce worktree.
+
+Sans `REMOTE` (neuf ou dépôt nu) : sur **confirmation humaine explicite**, créer le dépôt distant
+**privé par défaut** (`gh repo create "$NAME" --private` / `glab project create`), puis provisionner
+les labels canoniques : triage (`docs/agents/triage-labels.md`) et cycle de vie (`agent`,
+`agent:in-progress`, `agent:pr-open`, `agent:failed`, `allow-guard-changes`). Sans confirmation :
+ne rien créer ni provisionner. Les environnements protégés (`dev`, `staging`, `prod`) et leurs
+validateurs restent **manuels** (jamais créés ni déclenchés par l'agent).
 
 ## 2. Copie non destructive
 ```bash
@@ -66,6 +78,13 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   `$KIT_ROOT/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le
   check de chargement de l'adapter et `/verify`. Ne jamais poser cette règle dans le profil `ts`
   générique : il doit rester utilisable sans T3.
+- Contrat de capacités `harness.json` (version `1`) à la racine de `TARGET`, écrit depuis les
+  capacités détectées (§1) et arbitrées avec l'humain : `tickets` (`files`, `github`, `recipe`),
+  `shots` (`none`, `recipe`), `ci` (`none`, `github-actions`, `recipe`), `pr.gate` (`human` par
+  défaut selon ADR 0012, ou `auto`), et bloc `dispatch` (`every`, `wip`) optionnel. Ne **jamais**
+  écrire dans `## Dispatch` de `$AGENT_HOME/AGENTS.md`. Les specs restent versionnées dans
+  `docs/specs/` même quand les tickets passent sur une forge (`tickets.kind` `github`, ou `recipe`
+  pour GitLab/Jira) : seuls les tickets migrent.
 - Sans profil : écrire `stack.just` (`ci-setup`, `fix`, `lint`, `typecheck`, `unit`, `integration`, `verify`) en
   faisant passer lint et types par `scripts/ratchet.sh debt`, la couverture par `ratchet.sh floor` ;
   frontières dans `lint` avec les 4 règles de base (TS : dependency-cruiser ; Python : import-linter ;
@@ -98,26 +117,32 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
 - `docs/ARCHITECTURE.md` : arborescence réelle, modules, propriétaires uniques, invariants `INV-xx`.
 - `.agents/skills/verify/SKILL.md` : avec l'humain, le **vrai** scénario (démarrage, parcours par
   l'interface publique, artefacts, critères d'échec), joué une fois pour de vrai.
-- Tracker : `markdown` (`docs/tickets/`) par défaut ; `github` / `gitlab` → natif dans `resolveTicket`
-  (`#N` + `Closes #N`) et skill `setup-matt-pocock-skills` ; tracker externe (Jira, Linear…) → ajouter
+- Tracker : `markdown` (`docs/tickets/`) par défaut ; `github` → natif dans `resolveTicket`
+  (`#N` + `Closes #N`) et skill `setup-matt-pocock-skills` ; GitLab, Jira, Linear… → ajouter
   une recette `just ticket <ref>` dans `stack.just` / `justfile` qui sort le ticket en Markdown sur stdout.
 
-Sortie : `grep -rn "TODO: CUSTOMIZE" "$TARGET" --exclude-dir=.git` ne renvoie rien.
+Sortie : `harness.json` présent et validé (§5) ; `grep -rn "TODO: CUSTOMIZE" "$TARGET"
+--exclude-dir=.git` ne renvoie rien.
 
 ## 4. Enregistrement
 Ajouter (ou mettre à jour, jamais dupliquer) la ligne du projet en fin de table `## Projets` de
 `$AGENT_HOME/AGENTS.md`, chemin du checkout principal relatif au Home Repo :
 `| NAME | \`<chemin relatif, ex. ../NAME>\` | REMOTE | BASE | actif |`
-Moteur de workflows utilisé : y enregistrer aussi le dépôt (T3 Code : `t3 project add <chemin>`).
+Moteur de workflows utilisé : sur confirmation humaine, y enregistrer aussi le dépôt
+(T3 Code : `t3 project add <chemin>`).
 `just check` reste vert dans `$AGENT_HOME` (via `just check-home` du kit).
 
 ## 5. Preuve
 Dans `TARGET` : `just setup`, puis
 - premier commit par les hooks (`fix`, lint, message Conventional Commits) ;
 - `just check` → `RESULT: PASS`, canaries compris (chaque garde-fou mord) ; `just coverage-raise` ;
+- `just --justfile "$KIT_ROOT/justfile" check-contract "$TARGET"` → au vert (contrat `harness.json`
+  cohérent avec le remote, les workflows et les recettes `just` du dépôt) ;
 - `just guard` → neuf : passe ; retrofit : échoue sur les fichiers protégés ajoutés (preuve qu'il
   mord), puis `ALLOW_GUARD_CHANGES=1 just guard` passe : levée humaine du bootstrap, la PR portera le
   label `allow-guard-changes` ;
 - `just verify` → joue le scénario.
+- environnements protégés (`dev`, `staging`, `prod`) et leurs validateurs : rappelés à l'humain,
+  jamais créés par l'agent (livraison `kit`).
 Compte rendu : mode, fichiers copiés, conflits et décisions, commandes réelles, sorties des `just`.
 Commit / push / PR seulement si l'humain le demande (retrofit : skill `pr`, label `allow-guard-changes`).
