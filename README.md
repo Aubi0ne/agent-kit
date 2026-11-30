@@ -18,6 +18,8 @@ que les jugements (`standards/CODING_STANDARDS.md`).
 ```sh
 just check                # vérifie le kit lui-même
 just check-home <chemin>  # vérifie le contrat d'un Home Repo externe
+just check-contract <chemin>  # valide harness.json d'un dépôt (remote, workflows, recettes just)
+just project-status <nom> # mesure l'avancement d'onboarding d'un Projet (8 étapes, sans état stocké)
 just check-stacks         # prouve chaque profil de stack sur un vrai projet (réseau, uv et pnpm)
 just check-forges         # pipelines GitLab valides, release.sh avec git-cliff (réseau, uv)
 just link-skills          # rend les skills du kit disponibles dans toutes les sessions
@@ -38,6 +40,15 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `ope
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
 | `docs/adr/` | Décisions du kit. |
+
+## Créer un Projet (nouveau, greenfield)
+
+`/new-project` (`.agents/skills/new-project/SKILL.md`) unifie le parcours de création d'un Projet, sans
+état stocké : cadrage d'abord (`/grill-with-docs` en une session, ou dépôt nu + `/wayfinder` pour un
+Projet gros/flou) → `/to-spec` (`docs/specs/` + `GLOSSARY.md` ≥ 3 termes) → `/init-project` en une passe
+stricte → `/to-tickets` → enregistrement T3 (`t3 project add`) → premier `ticket-to-pr` manuel, puis
+proposition de la ligne `## Dispatch` (jamais écrite automatiquement). Reprise à tout moment :
+`just project-status <nom> --json` depuis `$AGENT_HOME` donne la première étape bloquante.
 
 ## Projets existants (brownfield, legacy)
 
