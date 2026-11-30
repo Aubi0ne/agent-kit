@@ -124,16 +124,52 @@ const positiveId = (value: unknown): string | undefined => {
 /** Un remote peut embarquer des identifiants (`https://user:token@…`) : ne jamais les recopier dans une erreur. */
 const redactRemote = (remote: string): string => remote.replace(/\/\/[^@/]+@/, "//");
 
-/**
- * État du dernier pipeline du SHA (`projects/:id/pipelines?sha=`) : `green | red | pending` + URL.
- * `none` rend `undefined` (capacité absente) ; un kind sans adaptateur lève.
- */
-export const ciStatus = async (
+const JOB_PAGE_SIZE = 100;
+const MAX_JOB_PAGES = 10;
+
+/** Un échec réellement bloquant : GitLab met aussi les `allow_failure` dans `scope=failed`. */
+const isBlockingFailure = (job: Record<string, unknown>): boolean =>
+  job.status === "failed" && job.allow_failure !== true;
+
+/** Jobs en échec bloquants d'un pipeline, paginés tant que la page est pleine. */
+const blockingFailures = async (
+  forge: { readonly host: string; readonly path: string },
+  pipelineId: string,
+  options: CiOptions,
+): Promise<Array<Record<string, unknown>>> => {
+  const jobs: Array<Record<string, unknown>> = [];
+  for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+    const query = `scope=failed&per_page=${JOB_PAGE_SIZE}${page === 1 ? "" : `&page=${page}`}`;
+    const batch = records(
+      json(
+        await glabApi(
+          forge.host,
+          projectEndpoint(forge.path, `/pipelines/${encodeURIComponent(pipelineId)}/jobs?${query}`),
+          options,
+        ),
+        "jobs",
+      ),
+      "jobs",
+    );
+    jobs.push(...batch.filter(isBlockingFailure));
+    if (batch.length < JOB_PAGE_SIZE) break;
+  }
+  return jobs;
+};
+
+interface PipelineLookup {
+  readonly pipeline: CiPipeline;
+  /** Échecs bloquants déjà lus pour un pipeline `manual` : `ciFailureLogs` les réutilise. */
+  readonly failures?: ReadonlyArray<Record<string, unknown>>;
+}
+
+/** Lit le dernier pipeline du SHA ; sonde les jobs quand GitLab rapporte `manual`. */
+const lookupPipeline = async (
   capabilities: CiCapabilities,
   remote: string,
   sha: string,
-  options: CiOptions = {},
-): Promise<CiPipeline | undefined> => {
+  options: CiOptions,
+): Promise<PipelineLookup | undefined> => {
   if (capabilities.kind === "none") return undefined;
   if (capabilities.kind !== "gitlab-ci") {
     throw new Error(`ciStatus : kind sans adaptateur : ${capabilities.kind}`);
@@ -148,7 +184,7 @@ export const ciStatus = async (
     "pipelines",
   );
   const [pipeline] = records(raw, "pipelines");
-  if (pipeline === undefined) return { state: "pending" };
+  if (pipeline === undefined) return { pipeline: { state: "pending" } };
   const id = positiveId(pipeline.id);
   if (id === undefined) {
     throw new Error("pipelines : identifiant de pipeline absent ou invalide dans la réponse glab");
@@ -164,22 +200,27 @@ export const ciStatus = async (
   const state = stateOf(status);
   if (state === "pending" && status === "manual") {
     // GitLab rapporte « manual »/Blocked même en présence d'un job en échec : sonder les jobs pour ne pas
-    // attendre indéfiniment un pipeline déjà rouge. Un échec `allow_failure` ne rend pas le pipeline rouge.
-    const failed = records(
-      json(
-        await glabApi(forge.host, projectEndpoint(forge.path, `/pipelines/${id}/jobs?scope=failed&per_page=1`), options),
-        "jobs",
-      ),
-      "jobs",
-    ).filter((job) => job.status === "failed" && job.allow_failure !== true);
-    if (failed.length > 0) return { state: "red", url, id };
+    // attendre indéfiniment un pipeline déjà rouge.
+    const failures = await blockingFailures(forge, id, options);
+    if (failures.length > 0) return { pipeline: { state: "red", url, id }, failures };
   }
-  return { state, url, id };
+  return { pipeline: { state, url, id } };
 };
 
 /**
+ * État du dernier pipeline du SHA (`projects/:id/pipelines?sha=`) : `green | red | pending` + URL.
+ * `none` rend `undefined` (capacité absente) ; un kind sans adaptateur lève.
+ */
+export const ciStatus = async (
+  capabilities: CiCapabilities,
+  remote: string,
+  sha: string,
+  options: CiOptions = {},
+): Promise<CiPipeline | undefined> => (await lookupPipeline(capabilities, remote, sha, options))?.pipeline;
+
+/**
  * Logs des jobs en échec du pipeline du SHA, préfixés par leur stage et leur nom.
- * Vide si le pipeline n'est pas rouge ou si aucun job n'a échoué.
+ * Vide si le pipeline n'est pas rouge ou si aucun job bloquant n'a échoué.
  */
 export const ciFailureLogs = async (
   capabilities: CiCapabilities,
@@ -187,27 +228,16 @@ export const ciFailureLogs = async (
   sha: string,
   options: CiOptions = {},
 ): Promise<string> => {
-  if (capabilities.kind === "none") return "";
-  const pipeline = await ciStatus(capabilities, remote, sha, options);
-  if (pipeline === undefined || pipeline.state !== "red") return "";
+  const lookup = await lookupPipeline(capabilities, remote, sha, options);
+  if (lookup === undefined || lookup.pipeline.state !== "red") return "";
+  const pipeline = lookup.pipeline;
   if (pipeline.id === undefined) {
     throw new Error("ci gitlab-ci : pipeline rouge sans identifiant, logs illisibles");
   }
   const forge = gitlab(remote);
-  const jobs = records(
-    json(
-      await glabApi(
-        forge.host,
-        projectEndpoint(forge.path, `/pipelines/${encodeURIComponent(pipeline.id)}/jobs?scope=failed&per_page=100`),
-        options,
-      ),
-      "jobs",
-    ),
-    "jobs",
-  );
+  const jobs = lookup.failures ?? (await blockingFailures(forge, pipeline.id, options));
   const sections: Array<string> = [];
   for (const job of jobs) {
-    if (job.status !== "failed") continue;
     const id = positiveId(job.id);
     if (id === undefined) {
       throw new Error(`jobs : identifiant absent ou invalide pour le job ${nonEmpty(job.name) ?? "?"}`);
