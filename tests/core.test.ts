@@ -201,7 +201,7 @@ test("ci gitlab-ci : état du pipeline d'un SHA et logs des jobs en échec via g
     const endpoint = args[1] ?? "";
     calls.push({ endpoint, host: env?.GITLAB_HOST });
     if (endpoint.includes("/pipelines?sha=")) return ok(JSON.stringify(pipelines));
-    if (endpoint.endsWith("/pipelines/42/jobs?per_page=100")) {
+    if (endpoint.endsWith("/pipelines/42/jobs?scope=failed&per_page=100")) {
       return ok(
         JSON.stringify([
           { id: 7, name: "test", stage: "test", status: "failed" },
@@ -258,15 +258,95 @@ test("ci gitlab-ci : état du pipeline d'un SHA et logs des jobs en échec via g
     assert.equal((await ci.ciStatus({ kind: "gitlab-ci" }, remote, "sha", { run }))?.state, state, status);
   }
 
+  pipelines = [
+    { id: 45, status: "success", web_url: "https://gitlab.com/grp/app/-/pipelines/45" },
+    { id: 43, status: "failed", web_url: "https://gitlab.com/grp/app/-/pipelines/43" },
+  ];
+  assert.equal(
+    (await ci.ciStatus({ kind: "gitlab-ci" }, remote, "multi", { run }))?.state,
+    "green",
+    "le premier pipeline rendu par GitLab (le plus récent) fait foi",
+  );
+
   pipelines = [];
   assert.deepEqual(await ci.ciStatus({ kind: "gitlab-ci" }, remote, "absent", { run }), { state: "pending" });
 
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "   ", { run }), /SHA vide/);
+  pipelines = [{ id: "..", status: "success", web_url: "https://gitlab.com/grp/app/-/pipelines/1" }];
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run }), /identifiant de pipeline absent ou invalide/);
+  pipelines = [{ id: 46, status: "", web_url: "https://gitlab.com/grp/app/-/pipelines/46" }];
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run }), /statut absent ou invalide/);
+  pipelines = [{ id: 46, status: "success" }];
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run }), /URL web absente/);
+
   assert.equal(await ci.ciStatus({ kind: "none" }, "", "abc123"), undefined, "sans CI, l'étape est sautée");
   await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, "https://github.com/o/r.git", "abc123", { run }), /remote GitLab requis/);
+  await assert.rejects(
+    ci.ciStatus({ kind: "gitlab-ci" }, "https://user:secret@github.com/o/r.git", "abc123", { run }),
+    (error: Error) => !error.message.includes("secret") && /remote GitLab requis/.test(error.message),
+    "un identifiant embarqué dans le remote n'est jamais recopié",
+  );
   await assert.rejects(ci.ciStatus({ kind: "github-actions" }, remote, "abc123", { run }), /kind sans adaptateur : github-actions/);
   await assert.rejects(
     ci.ciStatus({ kind: "recipe", status: "just ci-status {sha} {out}" }, remote, "abc123", { run }),
     /kind sans adaptateur : recipe/,
+  );
+});
+
+test("ci gitlab-ci : traces tronquées, erreurs glab remontées et logs sans pipeline rouge", async () => {
+  const remote = "https://gitlab.com/grp/app.git";
+  const ok = (stdout: string): ci.CiCommandResult => ({ code: 0, stdout, stderr: "" });
+  const pipeline = (status: string) =>
+    JSON.stringify([{ id: 77, status, web_url: "https://gitlab.com/grp/app/-/pipelines/77" }]);
+  const runWith =
+    (trace: string): ci.CiCommandRunner =>
+    async (_cmd, args) => {
+      const endpoint = args[1] ?? "";
+      if (endpoint.includes("/pipelines?sha=")) return ok(pipeline("failed"));
+      if (endpoint.endsWith("/pipelines/77/jobs?scope=failed&per_page=100")) {
+        return ok(JSON.stringify([{ id: 10, name: "test", stage: "test", status: "failed" }]));
+      }
+      if (endpoint.endsWith("/jobs/10/trace")) return ok(trace);
+      return { code: 1, stdout: "", stderr: `inattendu ${endpoint}` };
+    };
+
+  const longTrace = `${"x".repeat(20_100)}FIN-DE-TRACE`;
+  const logs = await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "abc123", { run: runWith(longTrace) });
+  assert.match(logs, /caractères tronqués/);
+  assert.match(logs, /FIN-DE-TRACE/);
+  assert.equal(
+    (logs.match(/x/g) ?? []).length,
+    20_000 - "FIN-DE-TRACE".length,
+    "seule la fin de la trace est conservée",
+  );
+
+  const failingGlab: ci.CiCommandRunner = async () => ({ code: 1, stdout: "", stderr: "401 Unauthorized" });
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run: failingGlab }), /glab api.*→ 1[\s\S]*401/);
+
+  const notJson: ci.CiCommandRunner = async () => ok("<html>");
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run: notJson }), /réponse glab non JSON/);
+
+  const notArray: ci.CiCommandRunner = async () => ok('{"id":1}');
+  await assert.rejects(ci.ciStatus({ kind: "gitlab-ci" }, remote, "abc123", { run: notArray }), /tableau JSON attendu/);
+
+  const invalidJob: ci.CiCommandRunner = async (_cmd, args) => {
+    const endpoint = args[1] ?? "";
+    if (endpoint.includes("/pipelines?sha=")) return ok(pipeline("failed"));
+    if (endpoint.includes("/jobs?")) return ok(JSON.stringify([{ id: "..", name: "test", stage: "test", status: "failed" }]));
+    return ok("");
+  };
+  await assert.rejects(
+    ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "abc123", { run: invalidJob }),
+    /identifiant absent ou invalide pour le job test/,
+  );
+
+  const pending = async (_cmd: string, args: ReadonlyArray<string>): Promise<ci.CiCommandResult> =>
+    (args[1] ?? "").includes("/pipelines?sha=") ? ok(pipeline("running")) : { code: 1, stdout: "", stderr: "inattendu" };
+  assert.equal(await ci.ciFailureLogs({ kind: "gitlab-ci" }, remote, "abc123", { run: pending }), "");
+  assert.equal(await ci.ciFailureLogs({ kind: "none" }, "", "abc123"), "");
+  await assert.rejects(
+    ci.ciFailureLogs({ kind: "github-actions" }, remote, "abc123", { run: pending }),
+    /kind sans adaptateur : github-actions/,
   );
 });
 
@@ -477,6 +557,16 @@ test("resolveTicket : refuse avant tout worktree si harness.json contredit le d�
   await assert.rejects(
     core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
     /ci\.status.*ci-status/,
+  );
+
+  writeFileSync(join(repo, ".gitlab-ci.yml"), "stages: [test]\n");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, ci: { kind: "gitlab-ci" } }),
+  );
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /ci\.kind.*gitlab-ci.*remote GitLab/,
   );
 
   // Dépôt cohérent avec toutes les capacités déclarées : resolveTicket réussit.
@@ -918,29 +1008,35 @@ test("contrat croisé : validateProjectContract vérifie remote, workflows et re
     run: stubRun("https://gitlab.com/o/r.git", { code: 0, stdout: "" }),
   });
   assert.equal(gitlabNoFile.ok, false);
-  assert.match(gitlabNoFile.errors.join("\n"), /ci\.kind.*gitlab-ci.*\.gitlab-ci\.yml/);
+  assert.match(gitlabNoFile.errors.join("\n"), /ci\.kind.*gitlab-ci.*\.gitlab-ci\.yml.*créer le pipeline/);
+
+  mkdirSync(join(repo, ".gitlab-ci.yml"), { recursive: true });
+  const gitlabDirectory = await capabilities.validateProjectContract(repo, {
+    run: stubRun("https://gitlab.com/o/r.git", { code: 0, stdout: "" }),
+  });
+  assert.equal(gitlabDirectory.ok, false, "un dossier nommé .gitlab-ci.yml n'est pas un pipeline");
+  assert.match(gitlabDirectory.errors.join("\n"), /ci\.kind.*gitlab-ci.*\.gitlab-ci\.yml/);
+  rmSync(join(repo, ".gitlab-ci.yml"), { recursive: true, force: true });
 
   writeFileSync(join(repo, ".gitlab-ci.yml"), "stages: [test]\n");
   const gitlabWrongRemote = await capabilities.validateProjectContract(repo, {
-    run: stubRun("git@github.com:o/r.git", { code: 0, stdout: "" }),
+    run: stubRun("https://user:secret@github.com/o/r.git", { code: 0, stdout: "" }),
   });
   assert.equal(gitlabWrongRemote.ok, false);
   assert.match(gitlabWrongRemote.errors.join("\n"), /ci\.kind.*gitlab-ci.*remote GitLab.*github\.com/);
+  assert.match(gitlabWrongRemote.errors.join("\n"), /GITLAB_HOSTS/);
+  assert.doesNotMatch(gitlabWrongRemote.errors.join("\n"), /secret/, "les identifiants du remote ne sont jamais recopiés");
 
   const gitlabOk = await capabilities.validateProjectContract(repo, {
     run: stubRun("https://gitlab.com/o/r.git", { code: 0, stdout: "" }),
   });
   assert.equal(gitlabOk.ok, true);
 
-  process.env.GITLAB_HOSTS = "git.corp.example";
-  try {
-    const gitlabSelfHosted = await capabilities.validateProjectContract(repo, {
-      run: stubRun("ssh://git@git.corp.example:2222/grp/app.git", { code: 0, stdout: "" }),
-    });
-    assert.equal(gitlabSelfHosted.ok, true, "GITLAB_HOSTS déclare l'hôte auto-hébergé");
-  } finally {
-    delete process.env.GITLAB_HOSTS;
-  }
+  const gitlabSelfHosted = await capabilities.validateProjectContract(repo, {
+    env: { GITLAB_HOSTS: "GIT.CORP.EXAMPLE" },
+    run: stubRun("ssh://git@git.corp.example:2222/grp/app.git", { code: 0, stdout: "" }),
+  });
+  assert.equal(gitlabSelfHosted.ok, true, "GITLAB_HOSTS injecté déclare l'hôte auto-hébergé, casse ignorée");
 
   // 4. ci.kind: "recipe" et tickets.kind: "recipe"
   writeFileSync(

@@ -70,7 +70,7 @@ const gitlab = (remote: string): { readonly host: string; readonly path: string 
   const forge = forgeOf(remote);
   if (forge?.kind !== "gitlab") {
     throw new Error(
-      `ci gitlab-ci : remote GitLab requis (trouvé : ${remote || "aucun"}) — corriger harness.json ou le remote git origin`,
+      `ci gitlab-ci : remote GitLab requis (trouvé : ${redactRemote(remote) || "aucun"}) — corriger harness.json, le remote git origin, ou déclarer l'hôte dans GITLAB_HOSTS s'il est auto-hébergé`,
     );
   }
   return forge;
@@ -111,8 +111,18 @@ const RED_STATUSES = new Set(["failed", "canceled"]);
 const stateOf = (status: string): CiState =>
   status === "success" ? "green" : RED_STATUSES.has(status) ? "red" : "pending";
 
-const asId = (value: unknown): string | undefined =>
-  typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+const nonEmpty = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+
+/** Identifiant GitLab : entier positif. `".."` ou `""` ne doivent jamais finir dans un chemin d'API. */
+const positiveId = (value: unknown): string | undefined => {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) return String(value);
+  if (typeof value === "string" && /^[1-9]\d*$/.test(value)) return value;
+  return undefined;
+};
+
+/** Un remote peut embarquer des identifiants (`https://user:token@…`) : ne jamais les recopier dans une erreur. */
+const redactRemote = (remote: string): string => remote.replace(/\/\/[^@/]+@/, "//");
 
 /**
  * État du dernier pipeline du SHA (`projects/:id/pipelines?sha=`) : `green | red | pending` + URL.
@@ -128,20 +138,30 @@ export const ciStatus = async (
   if (capabilities.kind !== "gitlab-ci") {
     throw new Error(`ciStatus : kind sans adaptateur : ${capabilities.kind}`);
   }
+  const normalizedSha = sha.trim();
+  if (normalizedSha === "") {
+    throw new Error("ci gitlab-ci : SHA vide — fournir le commit à relire (sans SHA, l'API rendrait les pipelines de tout le projet)");
+  }
   const forge = gitlab(remote);
   const raw = json(
-    await glabApi(forge.host, projectEndpoint(forge.path, `/pipelines?sha=${encodeURIComponent(sha)}`), options),
+    await glabApi(forge.host, projectEndpoint(forge.path, `/pipelines?sha=${encodeURIComponent(normalizedSha)}`), options),
     "pipelines",
   );
   const [pipeline] = records(raw, "pipelines");
   if (pipeline === undefined) return { state: "pending" };
-  const id = asId(pipeline.id);
-  const url = typeof pipeline.web_url === "string" ? pipeline.web_url : undefined;
-  return {
-    state: stateOf(String(pipeline.status ?? "")),
-    ...(url === undefined ? {} : { url }),
-    ...(id === undefined ? {} : { id }),
-  };
+  const id = positiveId(pipeline.id);
+  if (id === undefined) {
+    throw new Error("pipelines : identifiant de pipeline absent ou invalide dans la réponse glab");
+  }
+  const status = nonEmpty(pipeline.status);
+  if (status === undefined) {
+    throw new Error(`pipelines : statut absent ou invalide pour le pipeline ${id}`);
+  }
+  const url = nonEmpty(pipeline.web_url);
+  if (url === undefined) {
+    throw new Error(`pipelines : URL web absente pour le pipeline ${id}`);
+  }
+  return { state: stateOf(status), url, id };
 };
 
 /**
@@ -156,11 +176,18 @@ export const ciFailureLogs = async (
 ): Promise<string> => {
   if (capabilities.kind === "none") return "";
   const pipeline = await ciStatus(capabilities, remote, sha, options);
-  if (pipeline === undefined || pipeline.state !== "red" || pipeline.id === undefined) return "";
+  if (pipeline === undefined || pipeline.state !== "red") return "";
+  if (pipeline.id === undefined) {
+    throw new Error("ci gitlab-ci : pipeline rouge sans identifiant, logs illisibles");
+  }
   const forge = gitlab(remote);
   const jobs = records(
     json(
-      await glabApi(forge.host, projectEndpoint(forge.path, `/pipelines/${encodeURIComponent(pipeline.id)}/jobs?per_page=100`), options),
+      await glabApi(
+        forge.host,
+        projectEndpoint(forge.path, `/pipelines/${encodeURIComponent(pipeline.id)}/jobs?scope=failed&per_page=100`),
+        options,
+      ),
       "jobs",
     ),
     "jobs",
@@ -168,8 +195,10 @@ export const ciFailureLogs = async (
   const sections: Array<string> = [];
   for (const job of jobs) {
     if (job.status !== "failed") continue;
-    const id = asId(job.id);
-    if (id === undefined) continue;
+    const id = positiveId(job.id);
+    if (id === undefined) {
+      throw new Error(`jobs : identifiant absent ou invalide pour le job ${nonEmpty(job.name) ?? "?"}`);
+    }
     const trace = await glabApi(
       forge.host,
       projectEndpoint(forge.path, `/jobs/${encodeURIComponent(id)}/trace`),
