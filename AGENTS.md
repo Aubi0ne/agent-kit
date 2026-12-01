@@ -9,6 +9,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 1. Résoudre le projet dans `## Projets` de `$AGENT_HOME/AGENTS.md` (cloner si absent), lire son `AGENTS.md` et `docs/ARCHITECTURE.md`.
 2. Travailler dans un worktree dédié (`<parent>/.worktrees/<projet>/<slug>`), jamais dans le checkout principal.
 3. Contrat absent (`just guard`, `just check`, `/verify`) → `/init-project` en retrofit. Skills hors kit : `just link-skills`.
+4. Nouveau Projet : `/new-project` (runbook complet, reprise via `just project-status <nom>`).
 
 ## Modes et « terminé »
 - **Interactif** (arbitrages produit) : `grill-me` → `to-spec` (`docs/specs/`) → `to-tickets` (`docs/tickets/`). Un agent n'arbitre pas le produit.
@@ -21,10 +22,10 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 | :--- | :--- |
 | `GLOSSARY.md` · `docs/adr/` | Langage du domaine et décisions d'architecture (append-only). |
 | `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
-| `.agents/skills/` | `init-project`, `verify` + skills vendorisés (`.agents/vendored-skills.json`). |
+| `.agents/skills/` | `new-project`, `init-project`, `verify` + skills vendorisés (`.agents/vendored-skills.json`). |
 | `harness/` · `.t3/workflows/` | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`). |
 | `templates/` | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` et `ts-effect` qui étendent `ts`, ADR 0011). |
-| `justfile` | `check`, `check-home`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
+| `justfile` | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
 
 ## Agent skills
 - **Issue tracker** : Markdown local (`docs/specs/`, `docs/tickets/`). See `docs/agents/issue-tracker.md`.
