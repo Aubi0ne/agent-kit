@@ -1,5 +1,8 @@
 # Architecture — Feature Map
 
+Le **contrat d'architecture pour les agents** (5 règles, mécanisation, dette) est dans
+`docs/architecture-contract.md`.
+
 [TODO: CUSTOMIZE] Arborescence réelle (2 niveaux, générée puis annotée) :
 
 ```text

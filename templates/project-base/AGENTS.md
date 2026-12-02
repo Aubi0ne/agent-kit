@@ -10,7 +10,9 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | :--- | :--- |
 | `just setup` | Une fois après le clone : active les hooks (`pre-commit`, `commit-msg`). |
 | `just check-changed` | Retour rapide pendant le travail : lint et tests limités aux fichiers modifiés. |
-| `just check` | Avant de rendre la main : lint, types, tests, `contract`, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
+| `just check` | Avant de rendre la main : lint, types, tests, `contract`, `features`, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
+| `just features` | Cartes de feature : ce qui doit être vrai et la commande qui le prouve. |
+| `just risk <base>` | Rayon d'impact du diff (high/medium/low) et auto-merge autorisé ou non. |
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
 | `just test` | Suite complète (CI). |
 | `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |
@@ -40,7 +42,8 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 ## Pointeurs
 - Langage du domaine : `GLOSSARY.md`. Décisions : `docs/adr/` (append-only).
 - Architecture, frontières, propriétaires, invariants : `docs/ARCHITECTURE.md`.
-- Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.
+- Contrat d'architecture pour les agents, échelle de correction : `docs/architecture-contract.md`.
+- Preuves exécutables par capacité : `docs/features/`. Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.
 
 ## Règles locales
 [TODO: CUSTOMIZE] Uniquement ce qu'aucun outil ne vérifie, une règle par ligne, citable `AGENTS.md#<mot-clé>`.

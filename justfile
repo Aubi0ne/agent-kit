@@ -60,6 +60,10 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
+    for f in templates/project-base/scripts/*.mjs; do
+      test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
+      node --check "$f"
+    done
     sh -n templates/project-base/scripts/agent-guard.sh
     bash tests/agent-guard.test.sh
     bash tests/template.test.sh
@@ -119,6 +123,10 @@ check-recipes:
     node --check templates/project-base/scripts/recipes/jira.mjs
     node --test tests/jira-recipe.test.mjs
 
+# Contrat d'architecture, cartes de feature, blast radius et mining des findings du socle.
+check-guardrails:
+    node --test tests/guardrails.test.mjs
+
 # Indépendance de la forge : pipelines GitLab valides (profils et kit), release.sh avec git-cliff (réseau ; uv requis).
 check-forges:
     bash tests/gitlab-ci.test.sh
@@ -128,4 +136,4 @@ check-forges:
 check-kit:
     bash tests/home-template.test.sh
 
-check: check-templates check-core check-workflows check-skills check-docs check-kit check-recipes
+check: check-templates check-core check-workflows check-skills check-docs check-kit check-recipes check-guardrails
