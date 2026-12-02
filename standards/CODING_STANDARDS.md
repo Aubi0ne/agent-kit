@@ -73,7 +73,10 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
   prédicat élargi (`toEqual(42)` → `toBeDefined()`/`toBeTruthy()`), erreur attendue sans son type ou
   son message (`toThrow(NotFound)` → `toThrow()`), cas retiré d'un `it.each`/`parametrize`,
   tolérance numérique élargie, snapshot régénéré sans que le ticket change ce comportement. Un
-  changement de spec se cite (`AC-n`) dans le message du commit qui modifie l'assertion.
+  changement de spec se cite (`AC-n`) dans le message du commit qui modifie l'assertion. La règle 9
+  de `just guard` refuse mécaniquement un retrait net d'assertion (tests, `e2e/`) ou une ligne de
+  `## Preuves` d'une carte `docs/features/*.md` ; un affaiblissement sans retrait (`toBe(3)` →
+  `toBeGreaterThan(0)`) reste à la review.
 - **STD-035** — Un test est nommé par le comportement observé (« une réponse rejoint le fil
   parent »), pas par la fonction ; il montre tout son setup, sans hooks partagés.
 - **STD-036** — Un état impossible à créer par l'interface s'obtient par une fabrique de test du

@@ -50,8 +50,8 @@ expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract
 git checkout -q stack.just
 
 # ── canaries ──
-expect 0 "canaries : les 4 garde-fous du socle mordent" just canaries
-[ "$(grep -c '^ok   canary' "$work/out")" = 4 ] && ok "canaries : 4 rejets" || ko "canaries : 4 rejets"
+expect 0 "canaries : les 5 garde-fous du socle mordent" just canaries
+[ "$(grep -c '^ok   canary' "$work/out")" = 5 ] && ok "canaries : 5 rejets" || ko "canaries : 5 rejets"
 cp scripts/agent-guard.sh "$work/guard.bak" && printf '#!/usr/bin/env bash\nexit 0\n' > scripts/agent-guard.sh
 git add -A && git commit -qm "chore: neutralise le guard" --no-verify
 expect 1 "canaries : un guard neutralisé est détecté" just canaries

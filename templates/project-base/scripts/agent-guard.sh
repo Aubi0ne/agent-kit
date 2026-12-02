@@ -11,7 +11,9 @@
 #   6. modifie ou supprime une ADR existante (append-only)          │
 #   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   │
 #   8. ajoute un hook du runner de tests (pytest_*, hookimpl,       │
-#      résultat de test réécrit) : il peut truquer tous les verdicts ┘
+#      résultat de test réécrit) : il peut truquer tous les verdicts │
+#   9. retire des assertions d'un test ou une ligne de preuve d'une │
+#      carte docs/features/*.md : la preuve ne doit pas maigrir      ┘
 # ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »). Un Home peut
 # déléguer l'exécution de cette décision par écrit (global/AGENTS.md) : l'agent pose alors le label
 # lui-même, avec la justification dans la PR, et n'utilise jamais la variable en local pour pousser.
@@ -96,6 +98,10 @@ suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-
 # résultat d'une tâche Vitest/Jest peut faire passer n'importe quel test.
 runner_hook='^[^:]*\.py:\+[[:space:]]*((async[[:space:]]+)?def[[:space:]]+pytest_[A-Za-z_]+[[:space:]]*\(|@pytest\.hookimpl|pytest_plugins[[:space:]]*=)
 ^[^:]*\.[cm]?[jt]sx?:\+.*\.result!?\.(state|errors)[[:space:]]*=[^=]'
+
+# Assertions (règle 9) : motifs multi-langages. Un retrait net d'assertion est une preuve qui
+# maigrit (STD-034) ; un déplacement ou un renommage à solde nul passe.
+assertion='(^|[^[:alnum:]_$])(expect[[:space:]]*\(|assert[A-Za-z_]*|should|t\.Assert|\.to[A-Z][A-Za-z]*[[:space:]]*\()'
 
 pkg_scripts='^[+-][[:space:]]*"(lint|format|typecheck|type-check|check|test)[^"]*"[[:space:]]*:'
 
@@ -184,6 +190,39 @@ $hits"
 hits=$(printf '%s\n' "$scanned" | grep -E "$runner_hook" || true)
 [ -z "$hits" ] || add_soft "hook du runner de tests ajouté (peut réécrire les verdicts) :
 $hits"
+
+# Règle 9a : un test modifié ne perd pas d'assertion (STD-034). Un déplacement dans le fichier ou
+# un renommage sans changement est à solde nul ; un fichier ajouté n'a rien retiré.
+counts=$(git diff -U0 --no-color --no-ext-diff "$mb" -- | RE="$tests" AS="$assertion" SKIP='(^|/)canaries/' awk '
+  BEGIN { re = ENVIRON["RE"]; as = ENVIRON["AS"]; skip = ENVIRON["SKIP"] }
+  /^\+\+\+ / { f = substr($0, 7); sub(/^b\//, "", f); next }
+  /^-/ && !/^---/ { if (f !~ skip && f ~ re && $0 ~ as) r[f]++; next }
+  /^\+/ && !/^\+\+\+/ { if (f !~ skip && f ~ re && $0 ~ as) a[f]++; next }
+  END { for (x in r) printf "%s\t%d\t%d\n", x, r[x], a[x]; for (x in a) if (!(x in r)) printf "%s\t%d\t%d\n", x, 0, a[x] }')
+while IFS=$tab read -r f removed added; do
+  [ -n "$f" ] || continue
+  [ "$removed" -gt "$added" ] || continue
+  add_soft "assertions nettes retirées : $f (-$removed/+$added)"
+done <<EOF
+$counts
+EOF
+
+# Règle 9b : une carte de feature ne perd pas de ligne dans sa section « ## Preuves » sans ajout
+# équivalent (même diff en pleine contexte pour connaître la section de chaque ligne).
+counts=$(git diff -U100000 --no-color --no-ext-diff "$mb" -- ':(glob)**/docs/features/*.md' | SKIP='(^|/)canaries/' awk '
+  BEGIN { skip = ENVIRON["SKIP"] }
+  /^diff --git / { f = $3; sub(/^a\//, "", f); insegment = 0; next }
+  /^[-+ ]## / { insegment = (substr($0, 2) ~ /^## Preuves[[:space:]]*$/) ; next }
+  /^-/ && !/^---/ { if (f !~ skip && insegment && substr($0, 2) ~ /[^[:space:]]/) r[f]++; next }
+  /^\+/ && !/^\+\+\+/ { if (f !~ skip && insegment && substr($0, 2) ~ /[^[:space:]]/) a[f]++; next }
+  END { for (x in r) printf "%s\t%d\t%d\n", x, r[x], a[x]; for (x in a) if (!(x in r)) printf "%s\t%d\t%d\n", x, 0, a[x] }')
+while IFS=$tab read -r f removed added; do
+  [ -n "$f" ] || continue
+  [ "$removed" -gt "$added" ] || continue
+  add_soft "preuve retirée d'une carte de feature : $f (-$removed/+$added)"
+done <<EOF
+$counts
+EOF
 
 hits=$(git diff -U0 --no-color "$mb" -- package.json '**/package.json' 2>/dev/null | grep -E "$pkg_scripts" || true)
 if [ -n "$hits" ]; then
