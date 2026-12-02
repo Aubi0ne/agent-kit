@@ -83,8 +83,14 @@ function changed(base, cwd) {
     .filter(Boolean);
 }
 
+function resolveBase(requested, cwd) {
+  const remote = requested.includes("/") ? requested : `origin/${requested}`;
+  const probe = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${remote}^{commit}`], { cwd });
+  return probe.status === 0 ? remote : requested;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const base = process.argv[2] ?? "main";
   const cwd = process.cwd();
+  const base = resolveBase(process.argv[2] ?? "main", cwd);
   console.log(renderBlastRadius(classify(changed(base, cwd)), gate(cwd)));
 }
