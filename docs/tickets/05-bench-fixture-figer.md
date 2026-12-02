@@ -19,6 +19,7 @@ seul commit, sans `harness.json`, sans recette `guard`/`check` au format du Socl
 - [ ] AC-4 : Étant donné un diff entre le seed `bench-agentes` et la fixture, quand on l'inspecte, alors il ne contient que des ajouts de Socle (contrat, guard, check, verify, feature map, tests runner) et aucune modification de comportement de `src/cart.ts` / `src/cart.test.ts` / `web/index.html` (observé via `git diff --stat` et la suite de tests).
 - [ ] AC-5 : Étant donné la fixture, quand `git grep -in "holdout\|oracle\|reference.patch"` s'exécute, alors il ne trouve rien : aucun oracle, aucune solution de référence, aucun holdout n'est présent dans le dépôt de la fixture (observé via la commande et son code de sortie).
 - [ ] AC-6 : Étant donné un dry-run `t3 workflow start ticket-to-pr` sur un ticket trivial de la fixture, quand le workflow résout le projet, alors il crée un worktree et atteint l'étape `implement` sans échouer sur `resolveTicket` (observé via `t3 workflow show <run> --json` et le log des étapes).
+- [ ] AC-7 : Étant donné le dépôt de la fixture hébergé sur une forge privée, quand on pousse une branche `agent/test-fixture` et qu'on ouvre une PR de test, alors la PR est créée puis fermée immédiatement, `main` reste la base protégée et `gh repo view` / `glab` confirme le remote privé (observé via l'URL de la PR de test et le log de fermeture).
 
 ## Fichiers probables
 - `bench/fixture/` — copie de `bench-agentes` avec `harness.json`, `justfile`, `scripts/agent-guard.sh`, `scripts/check.sh`, `scripts/check-feature-map.mjs`, `scripts/risk.mjs`, `scripts/guardrail-mine.mjs`, `.agents/skills/verify/SKILL.md`, `docs/features/_TEMPLATE.md`, `docs/ARCHITECTURE.md`, `GLOSSARY.md`
@@ -41,3 +42,5 @@ seul commit, sans `harness.json`, sans recette `guard`/`check` au format du Socl
 - Archiver `just check-contract` et `just --summary` dans `$VERIFY_ARTIFACTS_DIR/fixture-contract.log`.
 - Archiver le dry-run T3 (`t3 workflow start` + `t3 workflow show --json`) dans
   `$VERIFY_ARTIFACTS_DIR/fixture-dry-run.log`, avec le worktree créé puis supprimé.
+- Archiver la PR de test `agent/test-fixture` (URL, création, fermeture) et `gh repo view --json
+  visibility` dans `$VERIFY_ARTIFACTS_DIR/fixture-remote.log`.

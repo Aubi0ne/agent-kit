@@ -68,7 +68,7 @@ copie dérivée (fixture) et laisse `bench-agentes` intact.
 | :--- | :--- | :--- |
 | **Kit sous test** | `agent-kit` à un tag annoté (`v1.10.0`, `v1.11.0`…) : `harness/`, `.t3/workflows/`, `templates/`, `standards/`, skills. | Jamais modifié par le banc ; un tag est immuable. |
 | **Instrument** | Dépôt privé `bench` : fixture figée, tickets, oracles, runner, résultats. | Indépendant du Kit sous test ; ses oracles ne viennent jamais de l'arm. |
-| **Fixture** | Copie dérivée de `bench-agentes`, taguée `bench-fixture-v1`, avec le Socle du Kit (contrat, guard, check, verify, feature map). | Immuable ; l'agent travaille dans un worktree jetable d'un clone, jamais dans la fixture. |
+| **Fixture** | Copie dérivée de `bench-agentes`, taguée `bench-fixture-v1`, avec le Socle du Kit (contrat, guard, check, verify, feature map), hébergée sur une forge privée (GitHub ou GitLab) avec `main` protégée et `gh`/`glab` authentifié sur le runner. | Immuable ; l'agent travaille dans un worktree jetable d'un clone, jamais dans la fixture. |
 
 ```
 bench/                                  (privé, non lisible par l'agent)
@@ -88,10 +88,11 @@ bench/                                  (privé, non lisible par l'agent)
 
 Une **exécution** = un ticket × une arm × une répétition.
 
-1. Le runner clone la fixture au tag `bench-fixture-v1` dans un répertoire neuf, crée une branche
-   `bench/<campaign>/<task>/<rep>` et lance `t3 workflow start ticket-to-pr` avec le `kit_ref` de
-   l'arm (clone voisin du tag), un `AGENT_HOME` de banc dédié (qui porte le `models.json` de l'arm)
-   et `allowGuardChanges: false`.
+1. Le runner clone la fixture depuis sa forge privée au tag `bench-fixture-v1` dans un répertoire neuf,
+   crée une branche `bench/<campaign>/<task>/<rep>` et lance `t3 workflow start ticket-to-pr` avec le
+   `kit_ref` de l'arm (clone voisin du tag), un `AGENT_HOME` de banc dédié (qui porte le `models.json`
+   de l'arm) et `allowGuardChanges: false`. Sans remote de forge, `ticket-to-pr` ne peut pas ouvrir de
+   PR : le run serait limité à un travail local, hors protocole.
 2. `ticket-to-pr` fait ce qu'il fait toujours : worktree isolé, implémentation TDD, `just guard &&
    just check`, `/verify` frais, review en contexte vierge, gate PR, PR ouverte ([`.t3/workflows/ticket-to-pr.ts`](../../.t3/workflows/ticket-to-pr.ts)).
 3. À la fin (PR, abandon, timeout), le runner archive le `pr-body.md`, le run T3 (`t3 workflow show
