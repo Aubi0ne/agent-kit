@@ -662,14 +662,18 @@ export interface PrBodyInput {
 
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
+  const resolved = p.ledger.filter((f) => f.status === "resolved");
+  const line = (f: Tracked): string => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`;
   const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
   const ticketLine = p.ticketUrl === undefined ? `Ticket : \`${p.ticket}\`` : `Ticket : ${p.ticketUrl}`;
   const closes = /^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : "";
   return [
     `## Résumé\n${p.summary}\n\n${ticketLine}${closes}`,
     `## Preuve /verify (${p.proof.sha.slice(0, 8)})\n${p.proof.proofSummary}\n\nArtefacts (machine du run) :\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}`,
-    `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${p.ledger.filter((f) => f.status === "resolved").length} · ouverts : ${open.length}\n` +
-      listed.map((f) => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`).join("\n"),
+    // Les blockers résolus restent listés : `just guardrail-mine` y lit les corrections qui reviennent.
+    `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${resolved.length} · ouverts : ${open.length}\n` +
+      listed.map(line).join("\n") +
+      (resolved.length > 0 ? `\n\nBlockers résolus pendant le run :\n${resolved.map(line).join("\n")}` : ""),
     p.allowGuardChanges ? "> ⚠ Levée du guard approuvée par un humain dans le workflow : poser le label `allow-guard-changes` pour la CI." : "",
     `${p.runRef} · ticket-to-pr`,
   ]

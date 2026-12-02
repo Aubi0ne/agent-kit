@@ -89,6 +89,15 @@ test("seul un rayon faible passe en auto-merge avec pr.gate auto", () => {
   assert.match(renderBlastRadius(low, "auto"), /RISK: low[\s\S]*AUTO-MERGE: yes/);
 });
 
+test("le mining lit la sévérité blocker du harness T3 et normalise blocking (Archon)", () => {
+  const pr = `- \`R1-1\` blocker · STD-010 · \`src/a.ts:3\` — Erreur avalée.
+- \`F-2\` blocking · STD-011 · \`src/b.ts:7\` — Entrée non validée.
+`;
+  const findings = parseFindings(pr);
+  assert.deepEqual(findings.map((finding) => finding.severity), ["blocker", "blocker"]);
+  assert.match(renderReport(findings), /2 blocker, 0 warning, 0 nit/);
+});
+
 test("le mining déduplique et fait ressortir les récurrences", () => {
   const pr = `- \`R1-1\` warning · STD-003 · \`src/a.ts:12\` — Helper dupliqué.
 - \`R1-2\` nit · STD-023 · \`src/a.ts:30\` — Export inutile.

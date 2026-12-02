@@ -2483,3 +2483,31 @@ test("validateHome et resolveTicket valident models.json et les noms de projets"
   assert.match(badJson.errors.join("\n"), /models\.json illisible/);
   await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), /models\.json illisible/);
 });
+
+test("guardrail-mine compte les blockers du corps de PR, résolus compris", async () => {
+  const { parseFindings } = await import("../templates/project-base/scripts/guardrail-mine.mjs");
+  const finding = (id: string, severity: core.Tracked["severity"], status: core.Tracked["status"], line: number): core.Tracked => ({
+    id,
+    severity,
+    status,
+    line,
+    bugClass: "error-handling",
+    file: "src/a.ts",
+    rule: "STD-010",
+    summary: `Erreur avalée ${id}.`,
+    axis: "standards",
+    round: 1,
+  });
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 2,
+    ledger: [finding("R1-1", "blocker", "resolved", 3), finding("R1-2", "blocker", "open", 9), finding("R1-3", "warning", "open", 12)],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  const severities = parseFindings(body).map((f: { id: string; severity: string }) => `${f.id}:${f.severity}`).toSorted();
+  assert.deepEqual(severities, ["R1-1:blocker", "R1-2:blocker", "R1-3:warning"]);
+  assert.match(body, /Blockers résolus : 1 · ouverts : 1/);
+});
