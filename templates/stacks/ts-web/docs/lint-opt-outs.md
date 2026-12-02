@@ -19,3 +19,4 @@ n'est coupée que si elle en contredit une autre ou bloque un cas légitime nomm
 | 2026-11-27 | Biome | `files.includes` : `e2e/**`, `index.html` | ajout | tout | Format des tests navigateur et de la page | — |
 | 2026-11-27 | TypeScript | `lib` : `dom`, `dom.iterable` ; `jsx` : `react-jsx` ; `types` : `vite/client` ; `include` : `e2e` | ajout | tout | Composants React dans le navigateur, servis par Vite, et tests Playwright typés | — |
 | 2026-11-28 | Vitest | `setupFiles` : `vitest.setup.ts` (`cleanup` après chaque test) | ajout | tout | Testing Library ne démonte seul le DOM qu'avec `globals: true` ; sans lui, deux tests d'un fichier voient deux rendus | — |
+| 2026-12-02 | oxlint | `scripts/*.mjs` (outils génériques du socle) | exclus du lint type-aware | `scripts/` | Outils Node sans types, testés par `tests/guardrails.test.mjs` ; le lint applicatif produit des faux positifs (`no-unsafe-*` sur les API Node) | — |

@@ -104,7 +104,7 @@ export function featureFiles(cwd) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((name) => name.endsWith(".md") && name !== "_TEMPLATE.md" && name !== "README.md")
-    .sort();
+    .toSorted((a, b) => a.localeCompare(b));
 }
 
 export function main(cwd = process.cwd()) {

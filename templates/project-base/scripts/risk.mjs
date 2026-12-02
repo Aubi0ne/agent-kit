@@ -41,7 +41,7 @@ export function classify(files) {
   );
   const sorted = [...reasons.entries()]
     .map(([rule, reason]) => ({ rule, paths: reason.paths, risk: reason.risk }))
-    .sort((a, b) => ORDER[b.risk] - ORDER[a.risk] || a.rule.localeCompare(b.rule));
+    .toSorted((a, b) => ORDER[b.risk] - ORDER[a.risk] || a.rule.localeCompare(b.rule));
   return { risk, reasons: sorted, files };
 }
 

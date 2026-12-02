@@ -62,7 +62,7 @@ export function groupBy(findings, key) {
   }
   return [...groups.entries()]
     .map(([value, items]) => ({ key: value, findings: items }))
-    .sort((a, b) => b.findings.length - a.findings.length || a.key.localeCompare(b.key));
+    .toSorted((a, b) => b.findings.length - a.findings.length || a.key.localeCompare(b.key));
 }
 
 export function repeated(groups, min = 2) {
@@ -149,7 +149,7 @@ export function corpusFiles(dir) {
     "runs/*/pr-body.md",
     "runs/*/pr.md",
   ];
-  return [...new Set(patterns.flatMap((pattern) => expand(dir, pattern.split("/"))))].sort();
+  return [...new Set(patterns.flatMap((pattern) => expand(dir, pattern.split("/"))))].toSorted((a, b) => a.localeCompare(b));
 }
 
 function defaultDirs() {

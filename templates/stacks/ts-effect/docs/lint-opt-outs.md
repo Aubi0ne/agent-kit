@@ -14,3 +14,4 @@ n'est coupée que si elle en contredit une autre ou bloque un cas légitime nomm
 | 2026-11-27 | knip | `ignoreDependencies` : oxlint-tsgolint | ajout | `package.json` | Chargé par oxlint (`--type-aware`), jamais importé | — |
 | 2026-11-27 | knip | `entry` : `src/server/main.ts` (serveur), `src/main.ts` (page, chargée par `index.html`) | ajout | tout | Deux points d'entrée : le serveur Effect et la page Effect UI | — |
 | 2026-11-27 | TypeScript | `lib` : `dom`, `dom.iterable` ; `types` : `vite/client` | ajout | tout | La page tourne dans le navigateur (Effect UI `html`), servie par Vite | — |
+| 2026-12-02 | oxlint | `scripts/*.mjs` (outils génériques du socle) | exclus du lint type-aware | `scripts/` | Outils Node sans types, testés par `tests/guardrails.test.mjs` ; le lint applicatif produit des faux positifs (`no-unsafe-*` sur les API Node) | — |
