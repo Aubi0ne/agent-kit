@@ -148,6 +148,43 @@ expect 1 "reporter de test protégé"
 fresh; printf 'export const setup = () => 1;\n' > src/setup.ts
 expect 0 "fichier applicatif nommé setup : pas de faux positif"
 
+# Preuves append-only : retirer une assertion ou une ligne de preuve est une régression (STD-034).
+fresh; printf 'it("x", () => {\n  expect(add(1, 2)).toBe(3);\n  expect(add(2, 2)).toBe(4);\n});\n' > tests/math.test.js && git add -A && git commit -qm assertions
+base=$(git rev-parse HEAD)
+printf 'it("x", () => {\n  expect(add(1, 2)).toBe(3);\n});\n' > tests/math.test.js
+expect 1 "assertion nette retirée d'un test" AGENT_GUARD_BASE="$base"
+expect 0 "assertion retirée : levée humaine" AGENT_GUARD_BASE="$base" ALLOW_GUARD_CHANGES=1
+printf 'it("x", () => {\n  expect(add(1, 2)).toBe(3);\n  expect(add(2, 2)).toBe(4);\n  expect(add(0, 0)).toBe(0);\n});\n' > tests/math.test.js
+expect 0 "assertion ajoutée" AGENT_GUARD_BASE="$base"
+printf 'it("x", () => {\n  expect(add(1, 2)).toEqual(3);\n  expect(add(2, 2)).toEqual(4);\n});\n' > tests/math.test.js
+expect 0 "refactor d'assertions à solde nul" AGENT_GUARD_BASE="$base"
+printf 'it("x", () => {\n  expect(add(2, 2)).toBe(4);\n  expect(add(1, 2)).toBe(3);\n});\n' > tests/math.test.js
+expect 0 "déplacement d'assertion à solde nul" AGENT_GUARD_BASE="$base"
+
+fresh; printf 'it("x", () => {\n  expect(1).toBe(1);\n});\n' > tests/old.test.js && git add -A && git commit -qm renommage
+base=$(git rev-parse HEAD) && git mv tests/old.test.js tests/new.test.js
+expect 0 "renommage d'un test à contenu constant" AGENT_GUARD_BASE="$base"
+
+fresh; mkdir -p e2e && printf 'await expect(page).toHaveTitle("x");\nawait expect(page).toHaveURL("y");\n' > e2e/a.spec.ts && git add -A && git commit -qm e2e
+base=$(git rev-parse HEAD)
+printf 'await expect(page).toHaveTitle("x");\n' > e2e/a.spec.ts
+expect 1 "assertion nette retirée sous e2e/" AGENT_GUARD_BASE="$base"
+
+fresh; mkdir -p docs/features && printf '## Preuves\n\n- `just test`\n- `just guard`\n' > docs/features/carte.md && git add -A && git commit -qm carte
+base=$(git rev-parse HEAD)
+printf '## Preuves\n\n- `just test`\n' > docs/features/carte.md
+expect 1 "preuve retirée d'une carte de feature" AGENT_GUARD_BASE="$base"
+expect 0 "preuve retirée : levée humaine" AGENT_GUARD_BASE="$base" ALLOW_GUARD_CHANGES=1
+printf '## Preuves\n\n- `just test`\n- `just guard --strict`\n' > docs/features/carte.md
+expect 0 "preuve remplacée à solde nul" AGENT_GUARD_BASE="$base"
+printf '## Preuves\n\n- `just test`\n\n## Notes\n\n- autre chose\n' > docs/features/carte.md
+expect 1 "preuve retirée de la section Preuves (remplacée ailleurs)" AGENT_GUARD_BASE="$base"
+
+fresh; mkdir -p docs/features && printf '## Preuves\n\n- `just test`\n\n## Notes\n\n- a\n- b\n' > docs/features/carte.md && git add -A && git commit -qm notes
+base=$(git rev-parse HEAD)
+printf '## Preuves\n\n- `just test`\n\n## Notes\n\n- a\n' > docs/features/carte.md
+expect 0 "ligne retirée hors de la section Preuves" AGENT_GUARD_BASE="$base"
+
 fresh
 expect 2 "base introuvable" AGENT_GUARD_BASE=nope
 

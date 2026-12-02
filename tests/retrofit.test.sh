@@ -82,8 +82,8 @@ else ko "commit du socle"; fi
 git checkout -q main && git merge -q --ff-only chore/agent-harness && git checkout -q -b feature
 
 # ── 4. Ensuite : vert sans toucher au legacy, rouge dès qu'une dette nouvelle apparaît ──
-if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 6 ]; then
-  ok "just check vert sur le legacy intact (format limité aux fichiers modifiés, 6 canaries : socle, GitLab, stack)"
+if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = 7 ]; then
+  ok "just check vert sur le legacy intact (format limité aux fichiers modifiés, 7 canaries : socle, GitLab, stack)"
 else ko "just check sur le legacy"; fi
 case $stack in
   python) printf 'def nouveau(x):\n    return x\n' > billing/nouveau.py ;;
