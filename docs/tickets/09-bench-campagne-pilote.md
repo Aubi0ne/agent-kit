@@ -14,7 +14,7 @@ qualité des arms.
 
 ## Critères d'acceptation vérifiables
 - [ ] AC-1 : Étant donné les réponses humaines à Q-3 (budget), Q-5 (arms) et Q-6 (gate), quand la campagne est créée, alors `campaign.json` est écrit avant le premier run avec : les deux `arm_id` (tag + hash `models.json` + rôles résolus), les 3 tâches choisies, `repetitions: 1`, l'ordre, le budget maximal en euros et en heures, la règle de verdict et le `bench_version` ; son SHA-256 est recopié dans chaque manifeste (observé via le fichier et les manifestes).
-- [ ] AC-2 : Étant donné le pilote, quand il s'exécute, alors chaque run produit un `manifest.json` complet, et l'ensemble est résumé dans `report.md` et `report.json` : par tâche et par arm, `oracle_pass`, O1…O8, blockers, rounds, mutants, durée, coût et `outcome` ; chaque run a soit une PR, soit un `outcome` d'abandon documenté (observé via le répertoire de campagne et le rapport).
+- [ ] AC-2 : Étant donné le pilote, quand il s'exécute, alors les 6 runs (3 tâches × 2 arms × 1 répétition) produisent chacun un `manifest.json` complet, et l'ensemble est résumé dans `report.md` et `report.json` : par tâche et par arm, `oracle_pass`, O1…O8, blockers, rounds, mutants, durée, coût et `outcome` ; chaque run a soit une PR, soit un `outcome` d'abandon documenté (observé via le répertoire de campagne et le rapport).
 - [ ] AC-3 : Étant donné le pilote, quand on lit le rapport, alors il contient une section « Limites » qui dit explicitement que 3 tâches × 1 répétition ne permettent pas de conclure sur une différence de qualité, et il ne contient aucun verdict `A meilleur` / `B meilleur` (observé via le rapport).
 - [ ] AC-4 : Étant donné le pilote, quand on lit le rapport, alors il contient les mesures de temps et de coût par run, la variance observée, et une recommandation pour la campagne complète : nombre de répétitions (3 ou 5), budget estimé, tâches à retirer ou à rendre plus stables (observé via les sections « Coût », « Durée » et « Recommandation »).
 - [ ] AC-5 : Étant donné le pilote, quand l'audit de contamination s'exécute, alors chaque run porte `diff.contaminated: false` ou une justification ; tout run `true` est exclu du rapport et listé dans les incidents (observé via les manifestes et la section « Incidents »).
@@ -36,8 +36,8 @@ qualité des arms.
 - Toute modification du Kit, de la fixture ou de `bench-agentes`.
 
 ## Preuve /verify attendue
-- Répertoire de campagne complet avec `campaign.json`, au moins 3 runs (un par tâche et par arm si le
-  budget le permet), `report.md`, `report.json` et `decision.md`.
+- Répertoire de campagne complet avec `campaign.json`, les 6 runs (3 tâches × 2 arms × 1
+  répétition), `report.md`, `report.json` et `decision.md`.
 - `just bench-report <campagne>` deux fois : sorties identiques (hash) dans
   `$VERIFY_ARTIFACTS_DIR/bench-pilot-report.log`.
 - Test de dépassement de budget : log et manifeste `incomplete` dans

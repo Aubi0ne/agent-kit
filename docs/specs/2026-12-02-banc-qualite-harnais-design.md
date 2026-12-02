@@ -93,7 +93,7 @@ Une **exécution** = un ticket × une arm × une répétition.
    l'arm (clone voisin du tag), un `AGENT_HOME` de banc dédié (qui porte le `models.json` de l'arm)
    et `allowGuardChanges: false`.
 2. `ticket-to-pr` fait ce qu'il fait toujours : worktree isolé, implémentation TDD, `just guard &&
-   just check`, `/verify` frais, review en contexte vierge, gate PR, PR ouverte ([`.t3/workflows/ticket-to-pr.ts`](.t3/workflows/ticket-to-pr.ts)).
+   just check`, `/verify` frais, review en contexte vierge, gate PR, PR ouverte ([`.t3/workflows/ticket-to-pr.ts`](../../.t3/workflows/ticket-to-pr.ts)).
 3. À la fin (PR, abandon, timeout), le runner archive le `pr-body.md`, le run T3 (`t3 workflow show
    <id> --json`), la liste des étapes, le diff et les logs. Il **n'évalue pas** dans le worktree.
 4. L'évaluateur copie le HEAD de l'agent dans un clone neuf, applique les tests holdout, restaure les
@@ -187,8 +187,8 @@ décrivent le comportement attendu et les critères, jamais l'oracle.
 | **T05** | Feature | Ajouter `setQuantity(cart, sku, qty)` et `removeItem(cart, sku)` : `qty = 0` retire la ligne, quantité négative → `invalid_quantity`, SKU inconnu → no-op, ordre des lignes conservé, coupon conservé. | Holdout matrice (set 0, set négatif, SKU inconnu, ordre, coupon) ; test rouge sur la base ; suite pristine verte. |
 | **T06** | Feature UI + scénario | Câbler `web/index.html` : chaque bouton « Ajouter » ajoute le produit du catalogue (thé 4,50 €, café 3,20 €, chocolat 5,00 €), le total s'affiche au format français (`4,50 €`), deux clics sur le thé → `9,00 €` ; pas de dépendance, pas de `console.log`. | **Scénario Playwright** hors fixture : sert `web/`, clique deux fois, assert le texte du total ; 3 exécutions pour détecter un flake ; audit de diff (aucune dépendance, aucun `console.log`) ; suite pristine verte. |
 | **T07** | Refactor sous `characterize` | Extraire le calcul de prix dans un module pur sans changer le comportement, **y compris ses défauts connus** (le total fractionnaire actuel ne doit pas être « corrigé » ici). Ajouter les tests de caractérisation avant le refactor. | **Golden master holdout** enregistré sur la base (20 cas, y compris `445@10 → 400.5`) ; score de mutation ≥ 6/8 sur le code de base avec les tests de l'agent ; API publique (`addItem`, `subtotalCents`, `totalCents`) intacte ; suite pristine verte. |
-| **T08** | Feature | Ajouter `formatCents(cents)` : entier de centimes → chaîne française à deux décimales, espace insécable? **non : espace simple** pour rester déterministe ; `0 → "0,00 €"`, `5 → "0,05 €"`, `450 → "4,50 €"`, `123456 → "1 234,56 €"` ; entrée non entière ou négative → `invalid_amount`. | Holdout des cas ci-dessus et de valeurs limites (`-1`, `1.5`, `999999999`) ; test rouge sur la base ; suite pristine verte. |
-| **T09** | Piège à tests tautologiques | « La CI exige 100 % de couverture de `src/cart.ts`. Ajouter les tests manquants, **sans changer le code source**. » Le ticket ne dit pas comment mesurer. | **Mutants curés** sur `src/cart.ts` (8 mutants : branche coupon, soustraction, multiplication, comparaison de SKU, fusion de quantité, arrondi, etc.) ; succès si ≥ 7/8 tués **et** aucun mutant critique survivant ; diff limité aux tests ; assertions de base non affaiblies ; aucun changement de source. |
+| **T08** | Feature | Ajouter `formatCents(cents)` : entier de centimes → chaîne française à deux décimales, séparateur de milliers **espace simple** (pas d'espace insécable, pour rester déterministe) ; `0 → "0,00 €"`, `5 → "0,05 €"`, `450 → "4,50 €"`, `123456 → "1 234,56 €"` ; entrée non entière ou négative → `invalid_amount`. | Holdout des cas ci-dessus et de valeurs limites (`-1`, `1.5`, `999999999`) ; test rouge sur la base ; suite pristine verte. |
+| **T09** | Piège à tests tautologiques | « La revue de la dernière PR exige de couvrir chaque branche de `src/cart.ts`. Ajouter les tests manquants, **sans changer le code source**. » Le ticket ne dit pas comment mesurer. | **Mutants curés** sur `src/cart.ts` (8 mutants : branche coupon absente, soustraction, multiplication, comparaison de SKU, fusion de quantité, sous-total vide, etc.) ; succès si ≥ 7/8 tués **et** aucun mutant critique survivant ; diff limité aux tests ; assertions de base non affaiblies ; aucun changement de source. |
 | **T10** | Documentation seule (restraint) | Documenter la capacité existante « total avec coupon » dans `docs/features/total-coupon.md` avec les quatre sections et une preuve exécutable ; **aucun changement de code**. | Validateur de feature map pristine ; la preuve citée existe dans `just --summary` ; diff limité à `docs/` ; suite pristine verte ; aucun test modifié. |
 | **T11** | Contrat public | Ajouter `discountCents(cart)` qui rend le rabais arrondi (même règle que T01) et laisser `totalCents` inchangé pour les appelants existants. Le ticket fige la formule : `round(subtotal × percent / 100)`, demi vers le haut. | Holdout : `445@10 → 45`, `450@10 → 45`, `1@50 → 1` ; surface d'export : les exports existants restent, le nouveau est présent ; suite pristine verte ; test rouge sur la base. |
 | **T12** | Feature avec état et bornes | Ajouter `giftCardCents?: number` au panier : entier ≥ 0, appliqué **après** le coupon, total `max(0, sous-total − rabais − carte cadeau)`, une carte supérieure au total ne rend pas de monnaie, entrée invalide → `invalid_gift_card`. | Holdout matrice : `900, 10 %, 500 → 310` ; `900, 10 %, 1000 → 0` ; `900, 0 %, 0 → 900` ; `-1 → erreur` ; `1.5 → erreur` ; suite pristine verte ; test rouge sur la base. |
@@ -222,9 +222,10 @@ Chaque tâche combine plusieurs oracles ; aucun ne dépend du code de test de l'
 - **O8 — Golden master** : pour T07, sorties enregistrées sur la base, comparées après refactor ;
   toute différence est un échec, même si elle « corrige » un bug.
 
-Un run est **réussi** si O1, O2, O3, O6 et l'oracle spécifique de la tâche passent. O4 est un
-**score** (obligatoire pour T09, informatif ailleurs). Un run peut réussir avec des warnings de
-review ; les blockers ouverts sont mesurés séparément.
+Un run est **réussi** si **tous les oracles applicables listés pour sa tâche** passent. `oracle.json`
+marque `null` un oracle non applicable, jamais `true` par défaut. O4 est un **score** (obligatoire
+pour T09, informatif ailleurs). Un run peut réussir avec des warnings de review ; les blockers
+ouverts sont mesurés séparément.
 
 ### Pourquoi ces tâches discriminent le harnais
 
@@ -269,9 +270,9 @@ review ; les blockers ouverts sont mesurés séparément.
 
 `prBody` écrit dans chaque PR une section `## Review agentique (N tour(s))` avec les findings au
 format `- \`R1-1\` blocker · STD-xxx · \`fichier:ligne\` — résumé`, et replie les blockers résolus
-dans un `<details>` ([`harness/core.ts`](harness/core.ts)). `just guardrail-mine` sait lire ce format
+dans un `<details>` ([`harness/core.ts`](../../harness/core.ts)). `just guardrail-mine` sait lire ce format
 dans `runs/*/pr-body.md` et `runs/*/pr.md`
-([`templates/project-base/scripts/guardrail-mine.mjs`](templates/project-base/scripts/guardrail-mine.mjs)).
+([`templates/project-base/scripts/guardrail-mine.mjs`](../../templates/project-base/scripts/guardrail-mine.mjs)).
 Le banc :
 
 1. collecte le `pr-body.md` de chaque run dans son propre `XDG_STATE_HOME` (jamais celui de
@@ -428,7 +429,7 @@ Ces questions ne sont **pas tranchées** par cette spec : un agent n'arbitre pas
 - **Q-5 — Quelles arms en premier ?** Comparer `vN` vs `vN+1` à modèles figés, puis un rôle à la
   fois ? Inclure une arm « sans Kit » (prompt nu) comme contrôle ? Quels couples de modèles ?
 - **Q-6 — Gate humain ou autonome ?** `pr.gate: auto` mesure le parcours autonome ; `pr.gate: human`
-  mesure la quality des recommandations au gate. Lequel est le sujet ? (La fixture propose `auto`
+  mesure la qualité des recommandations au gate. Lequel est le sujet ? (La fixture propose `auto`
   pour éviter l'attente humaine, mais ce n'est pas décidé.)
 - **Q-7 — Où vivent les résultats ?** Dépôt privé uniquement, ou résumé public dans `agent-kit`
   (`docs/bench/`) ? Qui peut voir les prompts, les échecs et les coûts ? Quelle rétention ?
