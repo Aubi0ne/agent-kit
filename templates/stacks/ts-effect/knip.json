@@ -9,6 +9,8 @@
   ],
   "ignoreDependencies": [
     "@biomejs/biome",
+    "@stryker-mutator/core",
+    "@stryker-mutator/vitest-runner",
     "@swc/core",
     "oxlint",
     "oxlint-tsgolint"

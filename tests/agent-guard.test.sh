@@ -56,6 +56,9 @@ expect 1 "CI ajoutée (non suivie)"
 fresh; printf '{}\n' > tsconfig.base.json
 expect 1 "config typecheck"
 
+fresh; printf 'export default {};\n' > stryker.config.mjs
+expect 1 "config de mutation protégée"
+
 fresh; git rm -q tests/math.test.js
 expect 1 "test supprimé"
 expect 0 "test supprimé : levée humaine" ALLOW_GUARD_CHANGES=1

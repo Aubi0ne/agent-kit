@@ -16,6 +16,7 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
 | `just test` | Suite complète (CI). |
 | `just integration-live` | Contrats contre les vrais services ou leurs sandbox (STD-037) ; hors `check`/`test`, à la main ou en CI planifiée. |
+| `just mutate` / `just mutate-raise` | Mutation testing incrémental (fichiers modifiés), hors `just check`, et plancher par fichier. |
 | `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |
 | `just debt-update` / `just coverage-raise` | Après amélioration : baisser la dette enregistrée, monter le plancher de couverture. |
 

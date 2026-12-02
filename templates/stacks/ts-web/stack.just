@@ -75,6 +75,113 @@ verify:
     PLAYWRIGHT_PORT=$(just _free-port) VERIFY_ARTIFACTS_DIR="$dir" {{ x }}playwright test --output "$dir/playwright" 2>&1 | tee "$dir/scenario.log"
     [ -s "$dir/accueil.png" ]
 
+# Monte le plancher de mutation des fichiers mutés au score atteint (jamais de baisse).
+mutate-raise *files:
+    @just _mutate raise-subset {{ files }}
+
+# Mutation testing incrémental (StrykerJS) : fichiers modifiés (ou donnés, ou --all), et plancher.
+mutate *files:
+    @just _mutate check-subset {{ files }}
+
+_mutate action *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    targets=$(just _mutate-targets {{ files }})
+    if [ -z "$targets" ]; then
+      [ "{{ action }}" != check-subset ] || printf '' | ./scripts/ratchet.sh floor check-subset mutation-floor.tsv
+      echo "mutate: aucun fichier source à muter" >&2
+      exit 0
+    fi
+    rm -rf reports/mutation
+    list=$(printf '%s\n' "$targets" | paste -sd, -)
+    {{ x }}stryker run --mutate "$list"
+    just _mutate-report | ./scripts/ratchet.sh floor {{ action }} mutation-floor.tsv
+
+# Cibles source à muter : --all, fichiers donnés, ou modifiés vs base ; un test cible ses imports.
+_mutate-targets *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "{{ files }}" ]; then
+      inputs=$(printf '%s\n' {{ files }})
+    else
+      inputs=$(./scripts/changed-files.sh 2>/dev/null || true)
+    fi
+    MUTATE_INPUT="$inputs" node - "{{ src }}" <<'EOF'
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const roots = (process.argv[2] ?? "").trim().split(/\s+/).filter(Boolean).map((r) => path.posix.normalize(r).replace(/\/+$/, "") || ".");
+    const lines = (process.env.MUTATE_INPUT ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) process.exit(0);
+
+    const posix = (p) => p.split(path.sep).join("/");
+    const inRoot = (p, root) => (root === "." ? !p.startsWith("../") && p !== ".." : p === root || p.startsWith(`${root}/`));
+    const inSrc = (p) => roots.some((root) => inRoot(p, root));
+    const isTest = (p) => /(\.(test|spec|contract)\.[cm]?[jt]sx?$)|(^|\/)(tests?|__tests__)\//.test(p);
+    const isSource = (p) =>
+      /\.[cm]?[jt]sx?$/.test(p) &&
+      !/\.d\.[cm]?ts$/.test(p) &&
+      !isTest(p) &&
+      inSrc(p) &&
+      fs.existsSync(p) &&
+      fs.statSync(p).isFile();
+
+    const walk = (dir, out = []) => {
+      if (!fs.existsSync(dir)) return out;
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (["node_modules", ".git", ".stryker-tmp", "coverage", "dist", "reports"].includes(ent.name)) continue;
+        const next = posix(path.posix.join(dir, ent.name));
+        if (ent.isDirectory()) walk(next, out);
+        else if (isSource(next)) out.push(next);
+      }
+      return out;
+    };
+
+    if (lines.length === 1 && lines[0] === "--all") {
+      const all = new Set();
+      for (const root of roots) for (const f of walk(root)) all.add(f);
+      for (const f of [...all].sort()) console.log(f);
+      process.exit(0);
+    }
+
+    const resolveRel = (fromFile, spec) => {
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
+      const cands = [base];
+      if (/\.[cm]?jsx?$/.test(base)) {
+        cands.push(base.replace(/\.([cm]?)js(x?)$/, ".$1ts$2"), base.replace(/\.jsx?$/, ".tsx"));
+      }
+      for (const ext of [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"]) cands.push(`${base}${ext}`);
+      for (const ext of [".ts", ".tsx", ".mts", ".js", ".jsx"]) cands.push(`${base}/index${ext}`);
+      return cands.find((c) => isSource(c));
+    };
+
+    const targets = new Set();
+    for (const raw of lines) {
+      const p = posix(path.posix.normalize(raw));
+      if (isSource(p)) {
+        targets.add(p);
+        continue;
+      }
+      if (isTest(p) && /\.[cm]?[jt]sx?$/.test(p) && fs.existsSync(p) && fs.statSync(p).isFile()) {
+        const text = fs.readFileSync(p, "utf8");
+        const re = /(?:import|export)\s+(?:[^"']*?\s+from\s+)?["'](\.[^"']+)["']|import\s*\(\s*["'](\.[^"']+)["']\s*\)|require\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
+        for (const m of text.matchAll(re)) {
+          const hit = resolveRel(p, m[1] || m[2] || m[3]);
+          if (hit) targets.add(hit);
+        }
+        const stem = p.replace(/\.(test|spec|contract)\.[cm]?[jt]sx?$/, "");
+        if (stem !== p) {
+          for (const ext of [".ts", ".tsx", ".js", ".jsx"]) {
+            if (isSource(`${stem}${ext}`)) targets.add(`${stem}${ext}`);
+          }
+        }
+      }
+    }
+    for (const f of [...targets].sort()) console.log(f);
+    EOF
+
+_mutate-report:
+    @[ ! -f reports/mutation/mutation.json ] || node -e 'const r = JSON.parse(require("node:fs").readFileSync("reports/mutation/mutation.json", "utf8")); const det = new Set(["Killed", "Timeout"]), undet = new Set(["Survived", "NoCoverage"]); for (const [f, info] of Object.entries(r.files ?? {}).sort()) { let d = 0, u = 0; for (const m of info.mutants ?? []) { if (det.has(m.status)) d++; else if (undet.has(m.status)) u++; } if (d + u > 0) console.log(`${f}\t${(100 * d / (d + u)).toFixed(2)}`); }'
+
 # Monte le plancher de couverture au niveau atteint (jamais de baisse).
 coverage-raise:
     @rm -rf coverage

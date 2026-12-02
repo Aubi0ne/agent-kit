@@ -63,6 +63,154 @@ verify:
     {{ py }} python -m {{ replace_regex(pkgs, ' .*', '') }} Ada | tee "$dir/scenario.log"
     grep -qx 'Bonjour, Ada !' "$dir/scenario.log"
 
+# Monte le plancher de mutation des fichiers mutés au score atteint (jamais de baisse).
+mutate-raise *files:
+    @just _mutate raise-subset {{ files }}
+
+# Mutation testing incrémental (mutmut) : fichiers modifiés (ou donnés, ou --all), et plancher.
+mutate *files:
+    @just _mutate check-subset {{ files }}
+
+_mutate action *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    targets=$(just _mutate-targets {{ files }})
+    if [ -z "$targets" ]; then
+      [ "{{ action }}" != check-subset ] || printf '' | ./scripts/ratchet.sh floor check-subset mutation-floor.tsv
+      echo "mutate: aucun fichier source à muter" >&2
+      exit 0
+    fi
+    selectors=()
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      m=$f
+      [ "{{ src }}" = "." ] || m=${m#"{{ src }}"/}
+      m=${m%.py}
+      m=${m//\//.}
+      m=${m%.__init__}
+      selectors+=("${m}.x*")
+    done <<<"$targets"
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    rm -rf mutants
+    rc=0
+    {{ py }} mutmut run "${selectors[@]}" >"$log" 2>&1 || rc=$?
+    cat "$log" >&2
+    if [ "$rc" -ne 0 ]; then
+      grep -q 'Filtered for specific mutants, but nothing matches' "$log" || exit "$rc"
+    fi
+    just _mutate-report | ./scripts/ratchet.sh floor {{ action }} mutation-floor.tsv
+
+# Cibles source à muter : --all, fichiers donnés, ou modifiés vs base ; un test cible ses imports.
+_mutate-targets *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "{{ files }}" ]; then
+      inputs=$(printf '%s\n' {{ files }})
+    else
+      inputs=$(./scripts/changed-files.sh 2>/dev/null || true)
+    fi
+    MUTATE_INPUT="$inputs" {{ py }} python - "{{ src }}" <<'PY'
+    import ast
+    import os
+    from pathlib import Path
+    import sys
+
+    roots = [Path(r).as_posix().rstrip("/") or "." for r in sys.argv[1].split()]
+    raw = [line.strip() for line in os.environ.get("MUTATE_INPUT", "").splitlines() if line.strip()]
+    if not raw:
+        raise SystemExit(0)
+
+    def in_root(s: str, root: str) -> bool:
+        if root == ".":
+            return not s.startswith("../") and s != ".."
+        return s == root or s.startswith(f"{root}/")
+
+    def in_src(p: Path) -> bool:
+        return any(in_root(p.as_posix(), root) for root in roots)
+
+    def is_test(p: Path) -> bool:
+        return "tests" in p.parts or p.name.startswith("test_") or p.name.endswith("_test.py")
+
+    def is_source(p: Path) -> bool:
+        return p.suffix == ".py" and p.is_file() and in_src(p) and not is_test(p) and "mutants" not in p.parts
+
+    if raw == ["--all"]:
+        for root_arg in roots:
+            root = Path(root_arg)
+            if root.is_dir():
+                for p in sorted(root.rglob("*.py")):
+                    if is_source(p):
+                        print(p.as_posix())
+        raise SystemExit(0)
+
+    def resolve_module(mod: str) -> Path | None:
+        parts = mod.split(".")
+        for root_arg in roots:
+            base = Path(root_arg)
+            for cand in (base.joinpath(*parts).with_suffix(".py"), base.joinpath(*parts, "__init__.py")):
+                if is_source(cand):
+                    return cand
+        return None
+
+    targets: set[str] = set()
+    for item in raw:
+        p = Path(item)
+        if is_source(p):
+            targets.add(p.as_posix())
+            continue
+        if p.suffix == ".py" and p.is_file() and is_test(p):
+            try:
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        hit = resolve_module(alias.name)
+                        if hit:
+                            targets.add(hit.as_posix())
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    hit = resolve_module(node.module)
+                    if hit:
+                        targets.add(hit.as_posix())
+                    for alias in node.names:
+                        hit = resolve_module(f"{node.module}.{alias.name}")
+                        if hit:
+                            targets.add(hit.as_posix())
+    for t in sorted(targets):
+        print(t)
+    PY
+
+_mutate-report:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -d mutants ] || exit 0
+    {{ py }} python - "{{ src }}" <<'PY'
+    import json
+    from pathlib import Path
+    import sys
+    from mutmut.__main__ import status_by_exit_code
+
+    mutants_root = Path("mutants")
+    if not mutants_root.is_dir():
+        raise SystemExit(0)
+    detected = {"killed", "timeout", "caught by type check", "segfault"}
+    undetected = {"survived", "no tests", "suspicious"}
+    for meta in sorted(mutants_root.rglob("*.py.meta")):
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        d = u = 0
+        for code in data.get("exit_code_by_key", {}).values():
+            status = status_by_exit_code[code]
+            if status in detected:
+                d += 1
+            elif status in undetected:
+                u += 1
+        if d + u > 0:
+            rel = meta.relative_to(mutants_root).as_posix().removesuffix(".meta")
+            print(f"{rel}\t{100 * d / (d + u):.2f}")
+    PY
+
 # Monte le plancher de couverture au niveau atteint (jamais de baisse).
 coverage-raise:
     @rm -f .coverage.json

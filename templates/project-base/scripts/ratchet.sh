@@ -7,8 +7,10 @@
 #   ratchet.sh debt  check  <baseline.tsv>   stdin : « fichier<TAB>règle », une ligne par violation
 #   ratchet.sh debt  update <baseline.tsv>   abaisse la baseline au niveau courant (jamais de hausse)
 #   ratchet.sh debt  init   <baseline.tsv>   enregistre la dette existante (retrofit, humain)
-#   ratchet.sh floor check  <floor.tsv>      stdin : « métrique<TAB>pourcentage »
-#   ratchet.sh floor raise  <floor.tsv>      monte le plancher au niveau courant (jamais de baisse)
+#   ratchet.sh floor check        <floor.tsv>  stdin : « métrique<TAB>pourcentage »
+#   ratchet.sh floor raise        <floor.tsv>  monte le plancher au niveau courant (jamais de baisse)
+#   ratchet.sh floor check-subset <floor.tsv>  vérifie les seules clés présentes dans stdin (incrémental)
+#   ratchet.sh floor raise-subset <floor.tsv>  monte/ajoute les clés de stdin en gardant les autres
 set -euo pipefail
 
 kind=${1:?debt|floor} action=${2:?action} file=${3:?fichier}
@@ -70,12 +72,16 @@ if [ "$kind" = debt ]; then
 fi
 
 if [ "$kind" = floor ]; then
+  case $action in
+    check|raise|check-subset|raise-subset) ;;
+    *) say "usage : ratchet.sh floor check|raise|check-subset|raise-subset <fichier>"; exit 2 ;;
+  esac
   cat >"$tmp/cur"
   if [ "$allow" = 1 ]; then
     cp "$tmp/work" "$tmp/eff"
     lowered=''
   elif [ "$has_base" = 1 ]; then
-    awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { b[$1] = $2; next } { w[$1] = $2 } END { for (k in b) print k, ((k in w) && w[k] > b[k] ? w[k] : b[k]); for (k in w) if (!(k in b)) print k, w[k] }' \
+    awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { b[$1] = $2; next } { w[$1] = $2 } END { for (k in b) print k, ((k in w) && w[k] + 0 > b[k] + 0 ? w[k] : b[k]); for (k in w) if (!(k in b)) print k, w[k] }' \
       "$tmp/base" "$tmp/work" | sort >"$tmp/eff"
     lowered=$(awk -F '\t' 'FILENAME == ARGV[1] { w[$1] = $2; next } !($1 in w) || w[$1] + 0 < $2 + 0 { print $1 "\t" $2 }' "$tmp/work" "$tmp/base")
   else
@@ -85,11 +91,27 @@ if [ "$kind" = floor ]; then
   if [ -n "$lowered" ] && [ "$allow" != 1 ]; then
     say "plancher abaissé dans la branche (ignoré ; levée humaine requise) :"
     printf '%s\n' "$lowered" >&2
-    [ "$action" = check ] && exit 1
+    case $action in check|check-subset) exit 1 ;; esac
   fi
   if [ "$action" = raise ]; then
-    awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { e[$1] = $2; next } { v = int($2 * 10) / 10; print $1, ((($1 in e) && e[$1] > v) ? e[$1] : v) }' "$tmp/eff" "$tmp/cur" | sort >"$file"
+    awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { e[$1] = $2; next } { v = int($2 * 10) / 10; print $1, ((($1 in e) && e[$1] + 0 > v) ? e[$1] : v) }' "$tmp/eff" "$tmp/cur" | sort >"$file"
     say "$file : $(tr '\t\n' '= ' <"$file")"
+    exit 0
+  fi
+  if [ "$action" = raise-subset ]; then
+    awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { if (NF >= 2) out[$1] = $2; next } NF >= 2 { v = int($2 * 10) / 10; if (!($1 in out) || v > out[$1] + 0) out[$1] = v } END { for (k in out) print k, out[k] }' "$tmp/eff" "$tmp/cur" | sort >"$file"
+    say "$file : $(wc -l <"$file") entrée(s)"
+    exit 0
+  fi
+  if [ "$action" = check-subset ]; then
+    below=$(awk -F '\t' 'FILENAME == ARGV[1] { e[$1] = $2; next } NF >= 2 && ($1 in e) && $2 + 0 < e[$1] + 0 { print $1 " : " $2 " % < plancher " e[$1] " %" }' "$tmp/eff" "$tmp/cur")
+    if [ -n "$below" ]; then
+      say "score sous le plancher ($file) :"
+      printf '%s\n' "$below" >&2
+      exit 1
+    fi
+    higher=$(awk -F '\t' 'FILENAME == ARGV[1] { e[$1] = $2; next } NF >= 2 && (!($1 in e) || int($2 * 10) / 10 > e[$1] + 0) { n++ } END { print n + 0 }' "$tmp/eff" "$tmp/cur")
+    [ "$higher" = 0 ] || say "$higher score(s) au-dessus du plancher : le monter avec « just mutate-raise »."
     exit 0
   fi
   below=$(awk -F '\t' 'FILENAME == ARGV[1] { c[$1] = $2; next } !($1 in c) || c[$1] + 0 < $2 + 0 { print $1 " : " (($1 in c) ? c[$1] : "absent") " % < plancher " $2 " %" }' "$tmp/cur" "$tmp/eff")

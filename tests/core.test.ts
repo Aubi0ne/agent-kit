@@ -103,6 +103,24 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
 });
 
+test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
+  const { home } = fixture("mutate");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_mut");
+  const skipped = await core.runMutate(r, wt, false);
+  assert.deepEqual([skipped.ok, skipped.stderr], [true, ""], "sans recette mutate, le gate est vert");
+
+  writeFileSync(join(wt.path, "justfile"), 'mutate:\n    test -f MUTANTS_OK || { echo "mutants survivants" >&2; exit 1; }\n');
+  const red = await core.runMutate(r, wt, false);
+  assert.equal(red.ok, false);
+  assert.match(red.stderr, /just mutate → code 1[\s\S]*mutants survivants/);
+  assert.equal(red.head, skipped.head, "un gate rouge ne déplace pas HEAD");
+
+  writeFileSync(join(wt.path, "MUTANTS_OK"), "1\n");
+  const green = await core.runMutate(r, wt, false);
+  assert.deepEqual([green.ok, green.stderr, green.head], [true, "", red.head]);
+});
+
 test("registre de review : résolution, anti-répétition, ids stables", () => {
   const f = (over: Partial<core.Finding>): core.Finding => ({ id: "x", severity: "blocker", bugClass: "logic", file: "a.ts", line: 1, rule: "STD-010", summary: "s", ...over });
   let ledger = core.mergeReview([], { standardsIssues: [f({})], specIssues: [f({ severity: "nit", bugClass: "spec-drift", rule: "AC-1" })], resolvedIds: [] }, 1);

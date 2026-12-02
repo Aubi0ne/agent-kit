@@ -1,4 +1,4 @@
-# GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`). Fichier protégé par le guard.
+# GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`, mutation du diff). Fichier protégé par le guard.
 # Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
 # Squash merge : le titre de MR devient le commit de la branche par défaut, donc le CHANGELOG.
 # >>> livraison-kit
@@ -55,6 +55,7 @@ check:
     - just guard
     - just check
     - just test
+    - ./scripts/check.sh '?mutate'
 
 mr-title:
   stage: check

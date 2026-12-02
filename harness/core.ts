@@ -8,6 +8,7 @@
  * ticket-to-pr
  *   resolveTicket → createWorktree → agent « implement » (TDD, dans le worktree)
  *   → runGate ; rouge ⇒ stderr seul à l'auteur, 3 corrections max, puis humain
+ *   → runMutate (optionnel : `just mutate`) ; rouge ⇒ stderr seul à l'auteur, 3 corrections max
  *   → agent « verify » frais → checkProof ; échec ⇒ 1 correction + gate + re-verify, puis humain
  *   → review, 3 tours max : agent frais → restoreIfTouched → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
@@ -551,6 +552,19 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
     if (out.code !== 0) errors.push(`just ${recipe} → code ${out.code}\n${out.stderr}`);
   }
   return { ok: errors.length === 0, stderr: tail(errors.join("\n\n")), head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }) };
+};
+
+/** Mutation testing incrémental (`just mutate`, optionnel) : absent ⇒ vert sans exécution. */
+export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
+  const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+  const summary = await exec("just", ["--summary"], { cwd: wt.path });
+  const recipes = summary.code === 0 ? summary.stdout.trim().split(/\s+/) : [];
+  if (!recipes.includes("mutate")) return { ok: true, stderr: "", head };
+  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "" };
+  const out = await exec("just", ["mutate"], { cwd: wt.path, env, timeoutMs: 15 * 60_000 });
+  if (out.code === 0) return { ok: true, stderr: "", head };
+  const detail = [out.stderr.trim(), out.stdout.trim()].filter(Boolean).join("\n");
+  return { ok: false, stderr: tail(`just mutate → code ${out.code}\n${detail}`), head };
 };
 
 /**

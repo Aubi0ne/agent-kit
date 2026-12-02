@@ -32,6 +32,7 @@ jobs:
       - run: just guard
       - run: just check
       - run: just test
+      - run: ./scripts/check.sh '?mutate'
 
   # Squash merge : le titre de PR devient le commit de main, donc le CHANGELOG et la version.
   pr-title:
