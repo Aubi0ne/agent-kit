@@ -54,11 +54,17 @@ existantes**. `just guardrail-mine` agrège les findings des runs pour repérer 
 `docs/features/<feature>.md` : ce qui doit être vrai, et **la commande qui le prouve**. C'est la
 version exécutable d'un critère d'acceptation ; `just features` la vérifie dans `just check`.
 
-## 6. Risque et auto-merge
+## 6. Risque et gate PR
 
-`just risk <base>` classe les chemins touchés (high / medium / low). Données, déploiement,
-dépendances, CI, gate et authentification sont des portes à sens unique ; UI, docs et tests sont
-réversibles. `harness.json` → `pr.gate: auto` n'autorise l'auto-merge que du rayon faible, après CI
-verte et review convergée.
+`just risk [base]` classe les chemins touchés depuis la merge-base, renommages éclatés (source et
+destination) et changements non commités compris. **Fermé par défaut** : seuls docs, UI et tests
+*ajoutés* sont low ; un chemin inconnu est medium. Données, déploiement, dépendances (à toute
+profondeur), CI, gate (`justfile`, `harness.json`, `.claude/`…), configs lint/types, secrets, auth et
+tests modifiés ou supprimés sont high. Diff vide, base introuvable ou égale à HEAD : high, code 2.
+Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.gate` est lu dans le
+`harness.json` **de la base** : une branche ne choisit pas son gate.
 
-Status: accepted (ADR 0015)
+Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
+humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
+
+Status: accepted (ADR 0015, précisée par ADR 0016)

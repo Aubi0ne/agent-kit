@@ -161,7 +161,9 @@ export default workflow(
     );
 
     // 5. Gate avant tout effet externe : humain si pr.gate le veut (human, ou auto avec une raison), sinon PR directe.
-    const reasons = core.prGateReasons(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried });
+    // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low passe sans humain en pr.gate auto.
+    const risk = yield* step("blast-radius", { returns: Schema.Literal("low", "medium", "high", "unknown") }, io(() => core.blastRadius(wt.path, wt.baseSha)));
+    const reasons = core.prGateReasons(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
     if (reasons.length > 0) {
       const decision = yield* ask("open-pr", {
         kind: "gate",
@@ -175,6 +177,7 @@ export default workflow(
           verify: proof,
           review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
           allowGuardChanges: allow,
+          risk,
         },
         choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
       });

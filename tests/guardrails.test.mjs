@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { after, test } from "node:test";
 import {
   parseFeatureMap,
   validateFeatureMap,
@@ -65,7 +69,7 @@ test("une preuve non exécutable est refusée", () => {
 });
 
 test("le blast radius classe docs, serveur et migration", () => {
-  assert.equal(classify(["docs/features/a.md"]).risk, "low");
+  assert.equal(classify(["docs/a.md"]).risk, "low");
   assert.equal(classify(["src/server/app.ts"]).risk, "medium");
   assert.equal(classify(["migrations/0002.sql"]).risk, "high");
   assert.equal(classify(["docs/a.md", "package.json"]).risk, "high");
@@ -95,4 +99,179 @@ test("le mining déduplique et fait ressortir les récurrences", () => {
   const files = groupBy(findings, (finding) => finding.file);
   assert.deepEqual(repeated(files).map((group) => group.key), ["src/a.ts"]);
   assert.match(renderReport(findings), /Fichiers récurrents/);
+});
+
+// ── Blast radius : fermé par défaut, renommages, base et gate (review #48, B1-B3) ─────────────
+
+const RISK_SCRIPT = resolve(import.meta.dirname, "../templates/project-base/scripts/risk.mjs");
+const sandbox = mkdtempSync(join(tmpdir(), "risk-test-"));
+after(() => rmSync(sandbox, { recursive: true, force: true }));
+
+const git = (cwd, ...args) =>
+  execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" }).trim();
+const put = (cwd, file, content) => {
+  mkdirSync(dirname(join(cwd, file)), { recursive: true });
+  writeFileSync(join(cwd, file), content);
+};
+const repo = (name, branch = "main") => {
+  const dir = join(sandbox, name);
+  mkdirSync(dir, { recursive: true });
+  git(dir, "init", "-q", "-b", branch);
+  put(dir, "migrations/001.sql", "create table x;\n");
+  put(dir, "docs/a.md", "# A\n");
+  put(dir, "tests/a.test.ts", "test('a', () => {});\n");
+  put(dir, "harness.json", JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "base");
+  git(dir, "checkout", "-qb", "feat");
+  return dir;
+};
+const commitAll = (cwd) => {
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-qm", "change");
+};
+const risk = (cwd, args = [], env = {}) => {
+  const run = spawnSync("node", [RISK_SCRIPT, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, AGENT_GUARD_BASE: "", ...env },
+  });
+  return { code: run.status, out: `${run.stdout}${run.stderr}` };
+};
+
+test("fermé par défaut : un chemin inconnu est au moins medium", () => {
+  assert.equal(classify(["src/lib/billing.ts"]).risk, "medium");
+  assert.equal(classify([".gitattributes"]).risk, "medium");
+  assert.equal(classify(["docs/features/a.md"]).risk, "medium");
+  assert.equal(classify(["docs/architecture-contract.md"]).risk, "medium");
+  assert.equal(classify(["docs/a.md", "src/web/Button.css"]).risk, "low");
+});
+
+test("gate, config lint/types, CI, dépendances et secrets sont high où qu'ils soient", () => {
+  for (const file of [
+    "harness.json",
+    "justfile",
+    "stack.just",
+    ".claude/settings.json",
+    ".claude/commands/x.md",
+    ".github/CODEOWNERS",
+    ".github/actions/x/action.yml",
+    "tsconfig.json",
+    "apps/web/tsconfig.build.json",
+    "biome.json",
+    ".eslintrc.json",
+    "eslint.config.js",
+    "vitest.config.ts",
+    "apps/web/package.json",
+    "package-lock.json",
+    "yarn.lock",
+    "apps/api/bun.lock",
+    "go.mod",
+    "Cargo.lock",
+    ".npmrc",
+    "apps/web/.env",
+    ".env.production",
+    "apps/api/Dockerfile",
+    "src/Auth/login.ts",
+    "scripts/risk.mjs",
+    "scripts/check-feature-map.mjs",
+    "scripts/guardrail-mine.mjs",
+    "scripts/agent-guard.sh",
+  ]) {
+    assert.equal(classify([file]).risk, "high", file);
+  }
+});
+
+test("un test modifié ou supprimé est high, un test ajouté reste low", () => {
+  assert.equal(classify([{ status: "M", path: "tests/a.test.ts" }]).risk, "high");
+  assert.equal(classify([{ status: "D", path: "src/a.spec.ts" }]).risk, "high");
+  assert.equal(classify([{ status: "A", path: "tests/b.test.ts" }]).risk, "low");
+});
+
+test("diff vide : jamais low ni auto-merge", () => {
+  const blast = classify([]);
+  assert.equal(blast.risk, "high");
+  assert.equal(autoMergeable(blast, "auto"), false);
+});
+
+test("renommage depuis une migration et gate passé en auto sur la branche : high, pas d'auto-merge", () => {
+  const dir = repo("rename");
+  put(dir, "harness.json", JSON.stringify({ version: 1, pr: { gate: "human" } }));
+  git(dir, "commit", "-qam", "gate human sur la base");
+  git(dir, "branch", "-f", "main");
+  git(dir, "mv", "migrations/001.sql", "docs/001.sql");
+  put(dir, "harness.json", JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /AUTO-MERGE: no/);
+  assert.match(out, /migrations\/001\.sql/);
+});
+
+test("le gate est lu sur la base, pas sur la branche", () => {
+  const dir = repo("gate-from-base");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  assert.match(risk(dir, ["main"]).out, /RISK: low[\s\S]*AUTO-MERGE: yes/);
+  git(dir, "checkout", "-q", "main");
+  put(dir, "harness.json", JSON.stringify({ version: 1, pr: { gate: "human" } }));
+  commitAll(dir);
+  git(dir, "checkout", "-q", "feat");
+  assert.match(risk(dir, ["main"]).out, /AUTO-MERGE: no/, "harness.json de la branche (auto) ignoré");
+});
+
+test("les changements non commités et non suivis comptent", () => {
+  const dir = repo("dirty");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  put(dir, "migrations/002.sql", "drop table x;\n");
+  const { out } = risk(dir, ["main"]);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /migrations\/002\.sql/);
+});
+
+test("base égale à HEAD ou introuvable : erreur et high, jamais low", () => {
+  const dir = repo("bad-base");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  for (const base of ["feat", "HEAD", "nope"]) {
+    const { code, out } = risk(dir, [base]);
+    assert.equal(code, 2, `${base} : ${out}`);
+    assert.match(out, /RISK: high/);
+    assert.match(out, /AUTO-MERGE: no/);
+  }
+});
+
+test("base par défaut : AGENT_GUARD_BASE, sinon la branche par défaut du remote", () => {
+  const upstream = repo("default-base-up", "develop");
+  git(upstream, "checkout", "-q", "develop");
+  const clone = join(sandbox, "default-base-clone");
+  git(sandbox, "clone", "-q", upstream, clone);
+  git(clone, "checkout", "-qb", "feat");
+  put(clone, "docs/b.md", "# B\n");
+  commitAll(clone);
+  const viaRemote = risk(clone);
+  assert.equal(viaRemote.code, 0, viaRemote.out);
+  assert.match(viaRemote.out, /Base : origin\/develop/);
+  assert.match(viaRemote.out, /RISK: low/);
+
+  const local = repo("default-base-env", "develop");
+  put(local, "docs/b.md", "# B\n");
+  commitAll(local);
+  const viaEnv = risk(local, [], { AGENT_GUARD_BASE: "develop" });
+  assert.equal(viaEnv.code, 0, viaEnv.out);
+  assert.match(viaEnv.out, /Base : develop/);
+  assert.equal(risk(local).code, 2, "sans main ni configuration : base introuvable, pas de low par défaut");
+});
+
+test("--json expose le risque pour le harness", () => {
+  const dir = repo("json");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main", "--json"]);
+  assert.equal(code, 0, out);
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.risk, "low");
+  assert.equal(parsed.autoMerge, true);
 });

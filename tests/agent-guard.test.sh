@@ -115,6 +115,10 @@ fresh; printf 'lint:\n\ttrue\n' > stack.just
 expect 1 "recettes de stack (stack.just) protégées"
 fresh; mkdir -p .github/actions/setup && printf 'runs: {}\n' > .github/actions/setup/action.yml
 expect 1 "action composite de CI protégée"
+for script in check-feature-map.mjs risk.mjs guardrail-mine.mjs; do
+  fresh; mkdir -p scripts && printf '// assoupli\n' > "scripts/$script"
+  expect 1 "outil de garde-fou protégé (scripts/$script)"
+done
 fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
 printf 'module.exports = {};\n' > .dependency-cruiser.cjs
 expect 1 "règles de frontières sans entrée dans lint-opt-outs, même levée" ALLOW_GUARD_CHANGES=1
