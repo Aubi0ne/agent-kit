@@ -162,7 +162,7 @@ Un LLM n'est pas déterministe : un seul run ne prouve rien.
   change au sein d'une même arm est marquée **instable** ; si plus de deux tâches sont instables, la
   campagne est déclarée **non concluante** avant toute conclusion sur l'arm.
 - **Puissance** : avec 12 tâches × 3 répétitions, seuls les effets importants sont distinguables.
-  Le pilote (ticket 09) estime le temps, le coût et la variance avant d'engager la campagne. On ne
+  Le pilote (issue #72) estime le temps, le coût et la variance avant d'engager la campagne. On ne
   conclut jamais sur une différence inférieure à l'intervalle de confiance ; la règle de décision
   exacte est une question produit (Q-2).
 
@@ -399,7 +399,7 @@ comparaison.
 | **Triche de l'agent** | Tests affaiblis, guard désactivé, dépendance ajoutée, diff hors périmètre. | O3 (suite pristine), O6 (diff allowlist), guard pristine, mutation, `protected_touched` ; un échec d'audit invalide le run, pas seulement une métrique. |
 | **Sécurité d'exécution** | Le code généré s'exécute avec accès complet au système. | Sandbox (conteneur/VM/utilisateur dédié), réseau limité aux API modèles, pas de secrets dans la fixture ; Q-8. |
 | **Reproductibilité** | Fournisseur non déterministe, versions flottantes, dépendances du système. | Manifeste exhaustif, tags immuables, `t3 --version`, hash des tickets/oracles, archive de la fixture, logs bruts. |
-| **Maintenance** | 12 tickets + 12 solutions de référence + oracles + mutants = dette. | Revue trimestrielle ; un oracle qui casse bloque la campagne ; tâches mortes retirées avec une nouvelle version `bench_version`. |
+| **Maintenance** | 12 tâches + 12 solutions de référence + oracles + mutants = dette. | Revue trimestrielle ; un oracle qui casse bloque la campagne ; tâches mortes retirées avec une nouvelle version `bench_version`. |
 | **Confidentialité** | Les traces peuvent contenir des prompts, du code, des coûts. | Dépôt `bench` privé ; publication d'un résumé seulement après revue (Q-7) ; pas de secrets dans les tickets. |
 
 ### Besoin de sandbox
@@ -482,7 +482,7 @@ Ces questions ne sont **pas tranchées** par cette spec : un agent n'arbitre pas
 
 L'instrument doit être plus fiable que ce qu'il mesure ; il se prouve avant la première campagne.
 
-- **Corpus** : `just bench-validate-corpus` (ticket 06) exécute chaque solution de référence et
+- **Corpus** : `just bench-validate-corpus` (issue #69) exécute chaque solution de référence et
   vérifie pour chaque tâche : holdout rouge sur la base, vert sur la référence, suite pristine verte,
   oracle hashé. Une tâche qui ne passe pas ce contrôle ne peut pas entrer dans une campagne.
 - **Contrôles négatifs** : un test tautologique doit échouer T09 ; une assertion affaiblie doit être
@@ -497,10 +497,17 @@ L'instrument doit être plus fiable que ce qu'il mesure ; il se prouve avant la 
   `oracles/`, des identifiants de solution de référence dans le diff et les transcripts ; le résultat
   est un booléen du manifeste.
 
+## Découpage d'implémentation
+
+Le découpage est suivi par six issues, dans l'ordre des dépendances : #68 (fixture), #69 (corpus et
+oracles), #70 (runner et manifeste), #71 (métriques et rapport), #72 (pilote), #73 (isolation,
+bloquée par #57). Aucune n'est labellisée `ready-for-agent` : le lancement et les arbitrages produit
+reviennent à un humain.
+
 ## Hors périmètre
 
 - Aucune modification de `bench-agentes` : il reste le seed documentaire ; la fixture est une copie.
-- Aucune implémentation dans cette PR : la spec et les tickets seulement.
+- Aucune implémentation dans cette PR : la spec et les issues de découpage seulement.
 - Aucun nouveau workflow T3 dans le Kit : le runner de campagne est externe.
 - Aucun gate de release automatique : le rapport éclaire un humain, il ne merge pas.
 - Aucune sandbox implémentée ici : le besoin est documenté, l'arbitrage est Q-8.
