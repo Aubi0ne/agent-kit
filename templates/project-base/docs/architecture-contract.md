@@ -71,7 +71,14 @@ au vert préfère tordre la preuve que le code. Chaque contournement connu a sa 
 [TODO: CUSTOMIZE] ajouter les contournements propres au projet (ex. seed de base de données
 modifiée, fixture partagée élargie).
 
-## 7. Risque et gate PR
+## 7. Mutation testing incrémental
+
+La couverture prouve qu'une ligne est exécutée, pas qu'un test la défend. `just mutate` mute les
+fichiers source du diff (StrykerJS ou mutmut) et `just mutate-raise` fige le score par fichier dans
+`mutation-floor.tsv` ; un score qui baisse échoue. Hors `just check` (trop lent), lancé par la CI et
+avant `/verify` quand la recette existe. Voir ADR 0017.
+
+## 8. Risque et gate PR
 
 `just risk [base]` classe les chemins touchés depuis la merge-base, renommages éclatés (source et
 destination) et changements non commités compris. **Fermé par défaut** : seuls docs, UI et tests
@@ -83,12 +90,5 @@ Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.ga
 
 Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
 humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
-
-## 7. Mutation testing incrémental
-
-La couverture prouve qu'une ligne est exécutée, pas qu'un test la défend. `just mutate` mute les
-fichiers source du diff (StrykerJS ou mutmut) et `just mutate-raise` fige le score par fichier dans
-`mutation-floor.tsv` ; un score qui baisse échoue. Hors `just check` (trop lent), lancé par la CI et
-avant `/verify` quand la recette existe. Voir ADR 0017.
 
 Status: accepted (ADR 0015, précisée par ADR 0016 et 0017)
