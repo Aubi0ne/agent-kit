@@ -1,7 +1,7 @@
 # Sandbox des agents des workflows
 
-**Statut :** proposition — les questions de la section « Arbitrages humains » ne sont pas tranchées  
-**Portée :** Kit (`.t3/workflows/`, `harness/`, `templates/project-base/`, `docs/`) et prérequis d'hôte (hors dépôt)  
+**Statut :** proposition — les questions de la section « Arbitrages humains » ne sont pas tranchées
+**Portée :** Kit (`.t3/workflows/`, `harness/`, `templates/project-base/`, `docs/`) et prérequis d'hôte (hors dépôt)
 **Décisions liées :** ADR 0001 (harness indépendant du moteur), ADR 0002 (garde-fous et levée humaine), ADR 0012 (gate PR), ADR 0015 (preuves et guardrails), ADR 0016 (rayon fermé) ; spec `2026-11-27-contrat-capacites-harness-design.md`
 
 ---
