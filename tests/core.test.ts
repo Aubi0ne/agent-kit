@@ -2510,4 +2510,32 @@ test("guardrail-mine compte les blockers du corps de PR, résolus compris", asyn
   const severities = parseFindings(body).map((f: { id: string; severity: string }) => `${f.id}:${f.severity}`).toSorted();
   assert.deepEqual(severities, ["R1-1:blocker", "R1-2:blocker", "R1-3:warning"]);
   assert.match(body, /Blockers résolus : 1 · ouverts : 1/);
+  assert.match(body, /<details><summary>Blockers résolus pendant le run \(1\)<\/summary>/);
+});
+
+test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker résolu en double", () => {
+  const tracked = (id: string, severity: core.Tracked["severity"], status: core.Tracked["status"]): core.Tracked => ({
+    id,
+    severity,
+    status,
+    line: 1,
+    bugClass: "logic",
+    file: "src/b.ts",
+    rule: "STD-002",
+    summary: id,
+    axis: "standards",
+    round: 1,
+  });
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    proof: { passed: true, proofSummary: "ok", artifacts: ["/tmp/verify/scenario.log"], problems: [], sha: "12345678" },
+    rounds: 2,
+    ledger: [tracked("R1-1", "blocker", "resolved"), tracked("R1-2", "warning", "resolved")],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.doesNotMatch(body, /\n\n\n/);
+  assert.match(body, /Blockers résolus : 1 · ouverts : 0/);
+  assert.equal(body.split("`R1-2`").length - 1, 1);
 });
