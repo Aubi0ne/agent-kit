@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-02
+
+### ✨ Added
+
+- **stacks:** Tests de propriété et fakes vérifiés dans les profils (#53)
+- **quality:** Mutation testing incrémental du diff, plancher par fichier (#54)
+- **harness:** Verify en boîte noire et audit des preuves existantes (STD-034) (#51)
+- **guard:** Protéger le runner de tests et poser les règles de valeur des tests (#50)
+- **stacks:** Contrôle d'accessibilité axe dans le profil ts-web (#59)
+- **guard:** Preuves append-only (assertions et cartes de feature) (#56)
+
+### 🐛 Fixed
+
+- **guardrails:** Le mining compte les blockers du harness T3, résolus compris (#52)
+- **features:** Vérifie la recette just et les chemins des preuves (#55)
+
 ## [1.10.0] - 2026-12-02
 
 ### ✨ Added
