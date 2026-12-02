@@ -13,6 +13,13 @@ vérifiable est un échec.
 - `VERIFY_ARTIFACTS_DIR` : dossier des preuves, **hors du dépôt** (défaut `/tmp/verify`).
   N'écris rien dans le worktree : un arbre sale fait échouer le workflow.
 
+## 0. Plan boîte noire (avant toute sonde)
+Lire **uniquement** le ticket, `docs/features/` et ce skill — pas `src/`, pas `git diff` : on prouve
+ce que l'utilisateur observe, pas ce que le code dit faire. Écrire `$VERIFY_ARTIFACTS_DIR/plan.md` :
+pour chaque critère `AC-n` (identifiant cité), le cas nominal, au moins un cas limite ou d'erreur, et
+comment l'observer depuis l'extérieur. Le harnais refuse une preuve sans `plan.md` couvrant chaque
+`AC-n` du ticket. Si démarrer l'app oblige à lire du code, le dire dans `proofSummary`.
+
 ## 1. Démarrer
 [TODO: CUSTOMIZE] Commande exacte, port, variables d'env, données de démo, signal de disponibilité.
 Logs du service dans `$VERIFY_ARTIFACTS_DIR/`, démarrage en arrière-plan, attente active du signal (jamais un `sleep` fixe).
@@ -29,10 +36,10 @@ par navigateur) — jamais en appelant le code interne. Couvrir chaque critère 
 ## 4. Critères d'échec (n'importe lequel suffit)
 - L'app ne démarre pas, ou un critère d'acceptation n'est pas observé.
 - Erreur ou stack trace dans les logs pendant le scénario.
-- Un artefact listé au §3 manque ou est vide.
+- Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n`.
 - [TODO: CUSTOMIZE] critères propres au projet (perf, a11y…).
 
 ## 5. Arrêter et rendre compte
 Arrêter tout ce qui a été démarré. Rendre :
 `{ passed: boolean, proofSummary: string, artifacts: string[] }` — `proofSummary` cite ce qui a
-été observé (pas ce qui était attendu) ; `artifacts` = chemins absolus existants.
+été observé (pas ce qui était attendu) ; `artifacts` = chemins absolus existants, `plan.md` compris.
