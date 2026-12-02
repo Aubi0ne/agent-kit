@@ -102,6 +102,15 @@ printf '{"version":1,"tickets":{"kind":"files"},"dispatch":{"every":"2 minutes",
 printf '| onboard |\n' >> "$home/AGENTS.md"
 check "project-status --json : avec ## Dispatch et bloc dispatch, dispatche=pass et just check vert" 'just check >/dev/null 2>&1 && just project-status onboard --json >"$work/ps4.json" && node -e "const fs=require(\"fs\"); const d=JSON.parse(fs.readFileSync(process.argv[1],\"utf8\")); if(!d.ok || d.steps.find(x=>x.id===\"dispatche\")?.status!==\"pass\") process.exit(1);" "$work/ps4.json"'
 
+# 6b. Validation de models.json : valide passe, rôle inconnu ou projet hors table refusé.
+printf '{"version":1,"default":{"provider":"p","model":"m"},"roles":{"review":{"provider":"p2","model":"m2"}}}\n' > "$home/models.json"
+check "models.json valide passe just check" 'just check >/dev/null 2>&1'
+printf '{"version":1,"roles":{"inconnu":{"provider":"p","model":"m"}}}\n' > "$home/models.json"
+check "models.json avec rôle inconnu refusé" '! just check >"$work/models1.out" 2>&1 && grep -q "rôle inconnu" "$work/models1.out"'
+printf '{"version":1,"projects":{"fantome":{"default":{"provider":"p","model":"m"}}}}\n' > "$home/models.json"
+check "models.json avec projet absent de ## Projets refusé" '! just check >"$work/models2.out" 2>&1 && grep -q "fantome" "$work/models2.out"'
+rm -f "$home/models.json"
+
 # 7. Garde-fou : refuse si agent-kit a des modifications non commitées.
 printf 'sale\n' > "$work/agent-kit/DIRTY"
 check "just setup refuse un kit sale" '! just setup >/dev/null 2>&1'

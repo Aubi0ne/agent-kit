@@ -12,6 +12,8 @@ import * as ci from "../harness/ci.ts";
 import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
 import * as status from "../harness/status.ts";
+import * as models from "../harness/models.ts";
+import { agentModel, toT3Model } from "../.t3/workflows/lib/models.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -2313,4 +2315,150 @@ test("CLI project-status : codes de sortie, --fast, --json, prochaine action et 
   assert.equal(parsedComplete.steps.find((s) => s.id === "dispatche")?.status, "fail");
   assert.equal(parsedComplete.steps.find((s) => s.id === "dispatche")?.blocking, false);
   assert.equal(parsedComplete.steps.find((s) => s.id === "prouve")?.status, "na");
+});
+
+test("models.json : validation de schéma et messages d'erreur", () => {
+  const ok = models.parseModelsConfig({
+    version: 1,
+    default: { provider: "provider-exec", model: "model-fast" },
+    roles: {
+      review: {
+        provider: "provider-review",
+        model: "model-review",
+        options: { variant: "high", fast: false },
+      },
+    },
+    projects: {
+      app: {
+        default: { provider: "provider-exec", model: "model-pro" },
+        roles: { verify: { provider: "provider-verify", model: "model-verify" } },
+      },
+    },
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.config?.roles?.review?.options?.variant, "high");
+  assert.equal(ok.config?.roles?.review?.options?.fast, false);
+
+  assert.equal(models.parseModelsConfig([]).ok, false);
+  assert.match(models.parseModelsConfig({}).errors[0] ?? "", /"version" obligatoire/);
+  assert.match(models.parseModelsConfig({ version: 2 }).errors[0] ?? "", /version 2 inconnue/);
+  assert.match(models.parseModelsConfig({ version: 1, extra: true }).errors[0] ?? "", /clé racine "extra" inconnue/);
+  assert.match(
+    models.parseModelsConfig({ version: 1, roles: { inconnu: { provider: "p", model: "m" } } }).errors[0] ?? "",
+    /rôle inconnu/,
+  );
+  assert.match(
+    models.parseModelsConfig({ version: 1, default: { provider: "", model: "m" } }).errors[0] ?? "",
+    /default\.provider/,
+  );
+  assert.match(
+    models.parseModelsConfig({ version: 1, default: { provider: "p", model: " " } }).errors[0] ?? "",
+    /default\.model/,
+  );
+  assert.match(
+    models.parseModelsConfig({ version: 1, default: { provider: "p", model: "m", options: { bad: 42 } } }).errors[0] ?? "",
+    /default\.options\.bad/,
+  );
+  assert.match(
+    models.parseModelsConfig({ version: 1, default: { provider: "p", model: "m", options: { bad: "" } } }).errors[0] ?? "",
+    /default\.options\.bad/,
+  );
+  assert.match(
+    models.parseModelsConfig({ version: 1, projects: { app: { extra: 1 } } }).errors[0] ?? "",
+    /projects\.app\.extra/,
+  );
+});
+
+test("routage des modèles : priorité à 5 niveaux, repli absent et adaptation T3", () => {
+  const cfg = models.parseModelsConfig({
+    version: 1,
+    default: { provider: "p-global", model: "m-global" },
+    roles: {
+      review: { provider: "p-review", model: "m-review", options: { effort: "medium" } },
+      analyse: { provider: "p-analyse", model: "m-analyse" },
+    },
+    projects: {
+      app: {
+        default: { provider: "p-app", model: "m-app" },
+        roles: { verify: { provider: "p-app-verify", model: "m-app-verify" } },
+      },
+    },
+  }).config;
+  assert.ok(cfg);
+
+  assert.deepEqual(models.resolveModel(cfg, "verify", "app"), { provider: "p-app-verify", model: "m-app-verify" });
+  assert.deepEqual(models.resolveModel(cfg, "implement", "app"), { provider: "p-app", model: "m-app" });
+  assert.deepEqual(models.resolveModel(cfg, "review", "futur"), {
+    provider: "p-review",
+    model: "m-review",
+    options: { effort: "medium" },
+  });
+  assert.deepEqual(models.resolveModel(cfg, "implement", "futur"), { provider: "p-global", model: "m-global" });
+  assert.equal(models.resolveModel(undefined, "implement", "futur"), undefined);
+  assert.equal(
+    models.resolveModel(models.parseModelsConfig({ version: 1 }).config, "implement", "futur"),
+    undefined,
+  );
+
+  assert.equal(toT3Model(undefined), undefined);
+  assert.deepEqual(toT3Model({ provider: "p-global", model: "m-global" }), {
+    instanceId: "p-global",
+    model: "m-global",
+  });
+  assert.deepEqual(toT3Model({ provider: "p-review", model: "m-review", options: { effort: "medium", fast: true } }), {
+    instanceId: "p-review",
+    model: "m-review",
+    options: [
+      { id: "effort", value: "medium" },
+      { id: "fast", value: true },
+    ],
+  });
+
+  const home = join(root, "models-routing-home");
+  mkdirSync(home, { recursive: true });
+  assert.equal(core.resolveWorkflowModel("implement", "app", home), undefined);
+  assert.deepEqual(agentModel("implement", "app", home), {});
+
+  writeFileSync(join(home, "models.json"), JSON.stringify(cfg));
+  assert.deepEqual(agentModel("review", "app", home), {
+    model: { instanceId: "p-app", model: "m-app" },
+  });
+  assert.deepEqual(agentModel("review", "futur", home), {
+    model: { instanceId: "p-review", model: "m-review", options: [{ id: "effort", value: "medium" }] },
+  });
+
+  writeFileSync(join(home, "models.json"), "{ invalid");
+  assert.throws(() => core.resolveWorkflowModel("implement", "app", home), /models\.json illisible/);
+});
+
+test("validateHome et resolveTicket valident models.json et les noms de projets", async () => {
+  const { home } = fixture("models-home-validation");
+  assert.equal(core.validateHome(home).ok, true);
+
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 1,
+      default: { provider: "provider-exec", model: "model-fast" },
+      projects: { app: { roles: { implement: { provider: "provider-exec", model: "model-pro" } } } },
+    }),
+  );
+  assert.equal(core.validateHome(home).ok, true);
+
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 1,
+      projects: { inconnu: { default: { provider: "provider-exec", model: "model-fast" } } },
+    }),
+  );
+  const unknownProj = core.validateHome(home);
+  assert.equal(unknownProj.ok, false);
+  assert.match(unknownProj.errors.join("\n"), /projet « inconnu » absent de ## Projets/);
+
+  writeFileSync(join(home, "models.json"), "{ cassé");
+  const badJson = core.validateHome(home);
+  assert.equal(badJson.ok, false);
+  assert.match(badJson.errors.join("\n"), /models\.json illisible/);
+  await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), /models\.json illisible/);
 });

@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
+import { MODELS_FILE, readModelsConfig, resolveModel, type ModelSpec, type WorkflowRole } from "./models.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -312,7 +313,28 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
 
   validateDispatchEntries(content, projects, missingPathNames, errors, warnings);
 
+  const modelsCheck = readModelsConfig(dir);
+  if (!modelsCheck.ok) {
+    errors.push(...modelsCheck.errors);
+  } else if (modelsCheck.config?.projects !== undefined) {
+    const known = new Set(projects.map((p) => p.name));
+    for (const name of Object.keys(modelsCheck.config.projects)) {
+      if (!known.has(name)) {
+        errors.push(
+          `${MODELS_FILE} : projet « ${name} » absent de ## Projets (l'ajouter à ## Projets ou le retirer de ${MODELS_FILE})`,
+        );
+      }
+    }
+  }
+
   return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
+};
+
+/** Résout le modèle configuré dans `$AGENT_HOME/models.json` pour un rôle de workflow (et un projet optionnel). */
+export const resolveWorkflowModel = (role: WorkflowRole, project?: string, home?: string): ModelSpec | undefined => {
+  const check = readModelsConfig(agentHome(home));
+  if (!check.ok) throw new Error(check.errors.join("\n"));
+  return resolveModel(check.config, role, project);
 };
 
 /** Un nom de la table, ou un chemin (absolu ou relatif au Home Repo). */
@@ -414,6 +436,8 @@ const loadTicketFromContract = async (
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
 export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home?: string): Promise<Resolved> => {
   const proj = resolveProject(repoPath, home);
+  const modelsCheck = readModelsConfig(agentHome(home));
+  if (!modelsCheck.ok) throw new Error(modelsCheck.errors.join("\n"));
   const repo = proj.path;
   if (!existsSync(join(repo, ".git"))) throw new Error(`${repo} absent ou non git : le cloner (AGENTS.md § Session)`);
   const recipes = (await sh("just", ["--summary"], { cwd: repo })).split(/\s+/).filter(Boolean);

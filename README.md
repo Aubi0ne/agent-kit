@@ -104,6 +104,7 @@ just setup   # checkout sur kit_ref, check-home, liens skills + global/AGENTS.md
 
 - **Monter de version** : changer `kit_ref` dans le `justfile` du home puis relancer `just setup` (un simple `git checkout <tag>`, jamais de `git merge`).
 - **Règles globales** : les règles qui doivent aussi s'appliquer aux workflows dans les worktrees projet vivent dans `global/AGENTS.md` du home (lié dans `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`…).
+- **Routage des modèles** : `models.json` (optionnel) à la racine du home associe un modèle par rôle de workflow (`implement`, `verify`, `review`, `analyse`) et par projet pour tous les projets présents et futurs (ADR 0014).
 - **Étanchéité perso / pro** : 1 serveur T3 = 1 home ; utiliser une machine, un utilisateur OS ou un devcontainer dédié pour isoler les contextes.
 
 ## Mettre à jour les skills tiers

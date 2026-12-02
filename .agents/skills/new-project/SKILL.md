@@ -35,6 +35,7 @@ le même point de reprise, gratuit, même après plusieurs jours.
   (`actif`). Ne pas repartir morceau par morceau : `/init-project` termine au vert en une passe.
 - **`backlog`** — `/to-tickets` : tranches verticales prêtes sur le tracker déclaré (≥ 1 ticket prêt),
   puis vérifier l'enregistrement T3 Code : `t3_project_list` ; absent → `t3 project add <chemin>`.
+  Les workflows héritent automatiquement de `$AGENT_HOME/models.json` (aucun réglage de modèle par projet requis).
 - **`prouve`** — lancer **manuellement** le premier `ticket-to-pr` (aucun workflow d'onboarding ne le
   fait) et vérifier sa PR/MR (`agent/*`) sur la forge.
 - **`dispatche`** — informatif, non bloquant : voir §3.
