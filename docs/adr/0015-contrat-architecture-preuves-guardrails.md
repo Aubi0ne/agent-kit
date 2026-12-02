@@ -15,10 +15,11 @@ règles que la machine vérifie. Le socle d'un Projet gagne donc trois artefacts
   review humaine), avec **dans le même changement** la règle, son canary et la correction des
   instances existantes.
 
-`just risk <base>` classe les chemins touchés : données, déploiement, dépendances, CI, gate et
-authentification sont des portes à sens unique ; UI, docs et tests sont réversibles. Avec
-`pr.gate: auto`, seul un rayon faible peut être auto-mergé une fois la CI verte et la review
-convergée.
+`just risk [base]` classe les chemins touchés, fermé par défaut (seuls docs, UI et tests ajoutés sont
+low ; un chemin inconnu est medium) : données, déploiement, dépendances, CI, gate, configs
+lint/types, secrets, auth et tests modifiés ou supprimés sont des portes à sens unique. Le gate est lu
+sur la base, un diff vide ou une base invalide n'est jamais low. Avec `pr.gate: auto`, le harness
+(`core.prGateReasons`) n'ouvre la PR sans humain que pour un rayon low ; le merge reste humain.
 
 Status: accepted
 

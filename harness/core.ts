@@ -460,15 +460,36 @@ export interface PrGateFacts {
   readonly allowGuardChanges: boolean;
   /** La première preuve /verify a échoué et l'auteur a dû corriger. */
   readonly verifyRetried: boolean;
+  /** Rayon d'impact (`just risk`) ; seul `low` laisse `pr.gate: auto` ouvrir la PR sans humain. */
+  readonly risk: BlastRisk;
 }
 
-/** Raisons de demander à un humain avant la PR ; vide = la PR s'ouvre seule (`pr.gate: auto`). */
+export type BlastRisk = "low" | "medium" | "high" | "unknown";
+
+/** Rayon d'impact du worktree depuis `base`, par le `scripts/risk.mjs` du projet ; fermé par défaut :
+ *  script absent, base invalide ou sortie illisible = `unknown` (donc humain). */
+export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk> => {
+  if (!existsSync(join(cwd, "scripts/risk.mjs"))) return "unknown";
+  const out = await exec("node", ["scripts/risk.mjs", base, "--json"], { cwd, timeoutMs: 60_000 });
+  if (out.code !== 0) return "unknown";
+  try {
+    const risk = (JSON.parse(out.stdout) as { risk?: unknown }).risk;
+    return risk === "low" || risk === "medium" || risk === "high" ? risk : "unknown";
+  } catch {
+    return "unknown";
+  }
+};
+
+/** Raisons de demander à un humain avant la PR ; vide = la PR s'ouvre seule (`pr.gate: auto` et rayon low). */
 export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): ReadonlyArray<string> => {
   if ((gate ?? "human") === "human") return ["pr.gate : human (validation avant toute PR)"];
   const reasons: Array<string> = [];
   if (facts.openBlockers > 0) reasons.push(`${facts.openBlockers} blocker(s) de review encore ouvert(s)`);
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
+  if (facts.risk !== "low") {
+    reasons.push(`rayon d'impact ${facts.risk === "unknown" ? "inconnu (scripts/risk.mjs absent ou base invalide)" : facts.risk} : seul un rayon low s'ouvre sans humain (just risk)`);
+  }
   return reasons;
 };
 

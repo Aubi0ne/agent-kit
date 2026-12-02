@@ -937,14 +937,35 @@ test("capacités : fichier absent → défauts, partiel → fusion, kind ou vers
 });
 
 test("gate PR : human demande toujours ; auto ouvre seul sauf blocker ouvert, levée du guard ou /verify corrigé", () => {
-  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false };
+  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: "low" as const };
   assert.equal(core.prGateReasons("human", clean).length, 1);
   assert.match(core.prGateReasons("human", clean)[0] ?? "", /pr\.gate/);
   assert.deepEqual(core.prGateReasons("auto", clean), []);
   assert.match(core.prGateReasons("auto", { ...clean, openBlockers: 2 }).join(" "), /2 blocker/);
   assert.match(core.prGateReasons("auto", { ...clean, allowGuardChanges: true }).join(" "), /guard/);
   assert.match(core.prGateReasons("auto", { ...clean, verifyRetried: true }).join(" "), /verify/);
-  assert.equal(core.prGateReasons("auto", { openBlockers: 1, allowGuardChanges: true, verifyRetried: true }).length, 3);
+  assert.equal(core.prGateReasons("auto", { openBlockers: 1, allowGuardChanges: true, verifyRetried: true, risk: "low" }).length, 3);
+});
+
+test("gate PR auto : seul un rayon d'impact low ouvre la PR sans humain (just risk)", () => {
+  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false };
+  assert.deepEqual(core.prGateReasons("auto", { ...clean, risk: "low" }), []);
+  assert.match(core.prGateReasons("auto", { ...clean, risk: "medium" }).join(" "), /rayon d'impact medium/);
+  assert.match(core.prGateReasons("auto", { ...clean, risk: "high" }).join(" "), /rayon d'impact high/);
+  assert.match(core.prGateReasons("auto", { ...clean, risk: "unknown" }).join(" "), /rayon d'impact inconnu/);
+});
+
+test("rayon d'impact lu par scripts/risk.mjs du projet ; script absent ou base invalide = inconnu", async () => {
+  const { repo } = fixture("blast");
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-qb", "feat");
+  commit(repo, "docs/note.md", "# Note\n");
+  assert.equal(await core.blastRadius(repo, base), "low");
+  commit(repo, "migrations/0001.sql", "create table t;\n");
+  assert.equal(await core.blastRadius(repo, base), "high");
+  assert.equal(await core.blastRadius(repo, "nope"), "unknown");
+  rmSync(join(repo, "scripts/risk.mjs"));
+  assert.equal(await core.blastRadius(repo, base), "unknown");
 });
 
 test("capacités : recettes complètes, labels fusionnés et dispatch validé", () => {
