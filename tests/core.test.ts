@@ -121,6 +121,66 @@ test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, h
   assert.deepEqual([green.ok, green.stderr, green.head], [true, "", red.head]);
 });
 
+test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", async () => {
+  const repo = join(root, "blackbox");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "README.md", "x\n");
+  const sha = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: sha, artifacts: join(root, "blackbox-artifacts") };
+  const dir = core.proofDir(wt, "implement/1");
+  const ticket = "## Critères\n- [ ] AC-1 : salue\n- [ ] AC-2 : refuse un nom vide\n- [ ] AC-1 rappelé\n";
+  assert.deepEqual(core.acceptanceIds(ticket), ["AC-1", "AC-2"]);
+  writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
+  const log = join(dir, "scenario.log");
+
+  const noPlan = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log] }, sha, ticket);
+  assert.equal(noPlan.passed, false);
+  assert.match(noPlan.problems.join("\n"), /plan\.md absent/);
+
+  writeFileSync(join(dir, "plan.md"), "AC-1 : nominal Ada ; limite : nom accentué\n");
+  const partial = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
+  assert.equal(partial.passed, false);
+  assert.match(partial.problems.join("\n"), /ne couvre pas : AC-2/);
+
+  writeFileSync(join(dir, "plan.md"), "AC-1 : nominal Ada\nAC-2 : nom vide → erreur\n");
+  const full = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
+  assert.deepEqual([full.passed, full.problems], [true, []]);
+
+  const noIds = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, "Ticket sans identifiants");
+  assert.equal(noIds.passed, true, "ticket sans AC-n : plan.md seul requis");
+});
+
+test("audit STD-034 : seul le diff des preuves existantes retouchées est audité", async () => {
+  const repo = join(root, "proof-diff");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "tests/total.test.ts", "it('somme', () => {\n  expect(total([1, 2])).toEqual(3);\n});\n");
+  commit(repo, "docs/features/total.md", "## Preuves\n| Total exact | `just verify` | 3 |\n");
+  commit(repo, "docs/features/README.md", "# Cartes\n");
+  commit(repo, "src/total.ts", "export const total = (xs) => xs.reduce((a, b) => a + b, 0);\n");
+  const base = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: base, artifacts: join(root, "proof-diff-artifacts") };
+
+  commit(repo, "src/total.ts", "export const total = (xs) => xs.length;\n");
+  commit(repo, "tests/new.test.ts", "it('neuf', () => {});\n");
+  commit(repo, "docs/features/README.md", "# Cartes de feature\n");
+  assert.equal(await core.modifiedProofDiff(wt, base, git(repo, "rev-parse", "HEAD")), "", "code, test ajouté, README des cartes : rien à auditer");
+
+  commit(repo, "tests/total.test.ts", "it('somme', () => {\n  expect(total([1, 2])).toBeDefined();\n});\n");
+  commit(repo, "docs/features/total.md", "## Preuves\n| Total calculé | `just verify` | un nombre |\n");
+  const diff = await core.modifiedProofDiff(wt, base, git(repo, "rev-parse", "HEAD"));
+  assert.match(diff, /-  expect\(total\(\[1, 2\]\)\)\.toEqual\(3\);/);
+  assert.match(diff, /docs\/features\/total\.md/);
+  assert.doesNotMatch(diff, /src\/total\.ts|new\.test\.ts|README/);
+  assert.match(brief.testAudit({ ticket: "AC-1 : total exact" } as core.Resolved, diff), /STD-034[\s\S]*toBeDefined[\s\S]*AC-1 : total exact/);
+
+  const audit: core.Review = { standardsIssues: [{ id: "a", severity: "blocker", bugClass: "test-gap", file: "tests/total.test.ts", line: 2, rule: "STD-034", summary: "s" }], specIssues: [], resolvedIds: [] };
+  const review: core.Review = { standardsIssues: [{ id: "b", severity: "warning", bugClass: "logic", file: "src/total.ts", line: 1, rule: "STD-002", summary: "s" }], specIssues: [], resolvedIds: ["R1-1"] };
+  const ledger = core.mergeReview([], core.combineReviews(review, audit), 1);
+  assert.deepEqual(ledger.map((t) => [t.id, t.rule]), [["R1-1", "STD-002"], ["R1-2", "STD-034"]], "un seul merge par tour : ids uniques");
+});
+
 test("registre de review : résolution, anti-répétition, ids stables", () => {
   const f = (over: Partial<core.Finding>): core.Finding => ({ id: "x", severity: "blocker", bugClass: "logic", file: "a.ts", line: 1, rule: "STD-010", summary: "s", ...over });
   let ledger = core.mergeReview([], { standardsIssues: [f({})], specIssues: [f({ severity: "nit", bugClass: "spec-drift", rule: "AC-1" })], resolvedIds: [] }, 1);
@@ -487,6 +547,7 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.doesNotMatch(impl, /CODING_STANDARDS\.md/);
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
+  assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
 });
 
 test("resolveTicket : issue GitHub (#N), issue GitLab (#N) et tracker externe (just ticket)", async () => {

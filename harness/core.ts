@@ -9,8 +9,10 @@
  *   resolveTicket → createWorktree → agent « implement » (TDD, dans le worktree)
  *   → runGate ; rouge ⇒ stderr seul à l'auteur, 3 corrections max, puis humain
  *   → runMutate (optionnel : `just mutate`) ; rouge ⇒ stderr seul à l'auteur, 3 corrections max
- *   → agent « verify » frais → checkProof ; échec ⇒ 1 correction + gate + re-verify, puis humain
- *   → review, 3 tours max : agent frais → restoreIfTouched → mergeReview ;
+ *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/)
+ *     → checkProof ; échec ⇒ 1 correction + gate + re-verify, puis humain
+ *   → review, 3 tours max : modifiedProofDiff non vide ⇒ agent « audit des preuves » (STD-034) ;
+ *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
  *   → re-verify si HEAD a bougé → humain (gate PR) → openPullRequest
  * weekly-retro
@@ -597,13 +599,56 @@ export const proofDir = (wt: Worktree, label: string): string => {
   return dir;
 };
 
-/** Contrôle mécanique d'une preuve /verify : worktree intact, artefacts absolus présents et non vides. */
-export const checkProof = async (wt: Worktree, v: Proof, sha: string): Promise<Checked> => {
+/** Plan boîte noire du vérificateur, écrit avant toute sonde (un artefact parmi les autres). */
+export const VERIFY_PLAN = "plan.md";
+
+/** Identifiants `AC-n` d'un ticket, dans l'ordre d'apparition, sans doublon. */
+export const acceptanceIds = (ticket: string): ReadonlyArray<string> => [...new Set(ticket.match(/\bAC-\d+\b/g) ?? [])];
+
+/**
+ * Contrôle mécanique d'une preuve /verify : worktree intact, artefacts absolus présents et non vides.
+ * Avec le ticket : `plan.md` figure parmi les artefacts et cite chaque `AC-n` (le vérificateur a
+ * décidé quoi sonder à partir du ticket, avant de regarder l'app — pas à partir du code).
+ */
+export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string): Promise<Checked> => {
   const problems = await restoreIfTouched(wt, sha);
   const missing = v.artifacts.filter((a) => !isAbsolute(a) || !existsSync(a) || statSync(a).size === 0);
   if (v.artifacts.length === 0) problems.push("aucun artefact rendu");
   if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
+  if (ticket !== undefined) {
+    const plan = v.artifacts.find((a) => basename(a) === VERIFY_PLAN && isAbsolute(a) && existsSync(a));
+    if (plan === undefined) problems.push(`${VERIFY_PLAN} absent des artefacts : le plan boîte noire s'écrit avant les sondes`);
+    else {
+      const text = readFileSync(plan, "utf8");
+      const uncovered = acceptanceIds(ticket).filter((id) => !new RegExp(`\\b${id}\\b`).test(text));
+      if (uncovered.length > 0) problems.push(`${VERIFY_PLAN} ne couvre pas : ${uncovered.join(", ")}`);
+    }
+  }
   return { ...v, passed: v.passed && problems.length === 0, problems, sha };
+};
+
+// ── Audit des preuves existantes (STD-034) ──────────────────────────────────────
+
+/** Preuves : fichiers de test (même motif que `tests` dans agent-guard.sh) et cartes de feature. */
+const PROOF_FILE =
+  /(^|\/)(tests?|__tests__|specs?|e2e)\/|(\.|_)(test|spec)s?\.[A-Za-z0-9]+$|(^|\/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|php)$|(^|\/)docs\/features\/(?!README\.md$|_TEMPLATE\.md$)[^/]+\.md$/;
+const MAX_AUDIT_DIFF = 60_000;
+
+/**
+ * Diff des preuves EXISTANTES (tests, cartes de feature) dont des lignes sont retirées ou réécrites
+ * entre `from` et `to`. Vide ⇒ rien à affaiblir, l'audit n'est pas lancé (coût nul). Une preuve
+ * ajoutée n'y est pas ; une preuve supprimée est déjà refusée par le guard (règle 3).
+ */
+export const modifiedProofDiff = async (wt: Worktree, from: string, to: string): Promise<string> => {
+  const numstat = await sh("git", ["diff", "--numstat", "--no-renames", "--diff-filter=M", `${from}..${to}`], { cwd: wt.path });
+  const files = numstat
+    .split("\n")
+    .map((l) => l.split("\t"))
+    .filter(([, deleted, path]) => path !== undefined && deleted !== "0" && PROOF_FILE.test(path))
+    .map(([, , path]) => path as string);
+  if (files.length === 0) return "";
+  const diff = await sh("git", ["diff", "--no-renames", `${from}..${to}`, "--", ...files], { cwd: wt.path });
+  return diff.length > MAX_AUDIT_DIFF ? `${diff.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : diff;
 };
 
 // ── Review (alignée sur standards/CODING_STANDARDS.md) ─────────────────────────
@@ -659,6 +704,13 @@ export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, roun
     .map((f, i) => ({ ...f, id: `R${round}-${i + 1}`, round, status: "open" as const }));
   return [...updated, ...fresh];
 };
+
+/** Deux reviews d'un même tour en une seule, pour un seul `mergeReview` (ids `R<tour>-n` uniques). */
+export const combineReviews = (a: Review, b: Review): Review => ({
+  standardsIssues: [...a.standardsIssues, ...b.standardsIssues],
+  specIssues: [...a.specIssues, ...b.specIssues],
+  resolvedIds: [...new Set([...a.resolvedIds, ...b.resolvedIds])],
+});
 
 export const resolvedBlockers = (ledger: ReadonlyArray<Tracked>): ReadonlyArray<Tracked> =>
   ledger.filter((f) => f.status === "resolved" && f.severity === "blocker");

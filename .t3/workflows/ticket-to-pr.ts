@@ -106,7 +106,7 @@ export default workflow(
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
         const v = yield* agent(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
-        return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha)));
+        return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket)));
       });
     let verifyRetried = false; // une preuve corrigée suffit à redemander l'humain en pr.gate auto
     const proven = (label: string) =>
@@ -132,7 +132,8 @@ export default workflow(
       });
     let proof = yield* proven("implement");
 
-    // 4. Review : reviewers frais, plafond dur ; registre tenu par le cœur.
+    // 4. Review : reviewers frais, plafond dur ; registre tenu par le cœur. Les preuves existantes
+    //    retouchées (tests, cartes de feature) passent en plus par un audit STD-034 dédié.
     let ledger: ReadonlyArray<core.Tracked> = [];
     let lastReviewedSha = wt.baseSha;
     let authorNote = "";
@@ -145,16 +146,29 @@ export default workflow(
         authorNote = String(fix.value);
         head = yield* green(`review-fix/${round}`);
       }
+      const range = `${lastReviewedSha}..${head}`;
+      const proofDiff = yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => core.modifiedProofDiff(wt, lastReviewedSha, head)));
+      const audit =
+        proofDiff === ""
+          ? undefined
+          : yield* agent(`proof-audit/${round}`, {
+              ...where,
+              ...agentModel("review", r.name),
+              title: `audit des preuves ${round} · ${r.ticketTitle}`,
+              brief: brief.testAudit(r, proofDiff),
+              returns: Review,
+              timeout: "20 minutes",
+            });
       const review = yield* agent(`review/${round}`, {
         ...where,
         ...agentModel("review", r.name),
         title: `review ${round} · ${r.ticketTitle}`,
-        brief: brief.review(r, round, `${lastReviewedSha}..${head}`, ledger, authorNote),
+        brief: brief.review(r, round, range, ledger, authorNote),
         returns: Review,
         timeout: "45 minutes",
       });
       yield* step(`review-untouched/${round}`, { returns: Schema.Array(Schema.String) }, io(() => core.restoreIfTouched(wt, head)));
-      ledger = core.mergeReview(ledger, review.value, round);
+      ledger = core.mergeReview(ledger, audit === undefined ? review.value : core.combineReviews(review.value, audit.value), round);
       lastReviewedSha = head;
       rounds = round;
     }

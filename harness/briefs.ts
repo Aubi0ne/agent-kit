@@ -1,13 +1,14 @@
 // Briefs des étapes agentiques, indépendants du moteur. Un agent ne voit que son brief et son projet :
 // chaque brief est donc autosuffisant et borné (rôle, périmètre, interdits, forme de la sortie).
 import { join } from "node:path";
-import { KIT_ROOT, agentHome, projectsFile, ticketRelative, type Checked, type Resolved, type RetroFacts, type Tracked, type Worktree } from "./core.ts";
+import { KIT_ROOT, VERIFY_PLAN, agentHome, projectsFile, ticketRelative, type Checked, type Resolved, type RetroFacts, type Tracked, type Worktree } from "./core.ts";
 
 export const STANDARDS = join(KIT_ROOT, "standards/CODING_STANDARDS.md");
 
 const RULES = `Règles non négociables :
 - L'AGENTS.md du dépôt prime sur tout le reste.
-- Interdits, vérifiés mécaniquement par \`just guard\` : désactiver, isoler ou supprimer un test ; affaiblir une assertion ; ajouter une suppression inline de lint/types ; modifier CI, justfile, scripts/agent-guard.sh ou une config lint/format/types/tests. Ne définis jamais ALLOW_GUARD_CHANGES.
+- Interdits, vérifiés mécaniquement par \`just guard\` : désactiver, isoler ou supprimer un test ; ajouter une suppression inline de lint/types ; modifier CI, justfile, scripts/agent-guard.sh ou une config lint/format/types/tests. Ne définis jamais ALLOW_GUARD_CHANGES.
+- Interdit, audité à chaque review sur le diff des tests et cartes de feature existants : affaiblir une assertion ou une preuve (STD-034). Si le ticket change un comportement prouvé, cite son AC-n dans le message du commit.
 - Avant de rendre la main : \`just guard && just check\` verts, tout commité (Conventional Commits), arbre propre. Ne pousse pas, n'ouvre pas de PR.`;
 
 export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
@@ -28,11 +29,11 @@ Corrige la cause dans le code, jamais en contournant la vérification.
 ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
 
-export const verify = (r: Resolved, dir: string): string => `Tu es le vérificateur indépendant d'un changement que tu n'as pas écrit (worktree courant).
-Exécute le skill local /verify (.agents/skills/verify/SKILL.md) avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé).
+export const verify = (r: Resolved, dir: string): string => `Tu es le vérificateur indépendant d'un changement que tu n'as pas écrit (worktree courant). Tu vérifies en boîte noire : ce que l'utilisateur observe, pas ce que le code dit faire.
+1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, docs/features/ et .agents/skills/verify/SKILL.md. Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits).
+2. Sondes : démarre l'app comme le décrit le skill /verify, joue le plan et la section « Preuve /verify attendue » du ticket, puis \`just verify\` s'il existe — avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
 - N'écris, ne modifie et ne commite rien dans le worktree : il serait restauré et ta preuve invalidée.
-- Couvre chaque critère d'acceptation (AC-n) et la section « Preuve /verify attendue » du ticket.
-- passed = true seulement si tout est observé ; proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu ; artifacts = chemins absolus des preuves écrites dans ${dir}.
+- passed = true seulement si tout le plan est observé ; proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu ; artifacts = chemins absolus des preuves écrites dans ${dir}, ${VERIFY_PLAN} compris.
 
 --- TICKET ---
 ${r.ticket}`;
@@ -59,6 +60,17 @@ ${JSON.stringify(ledger, null, 2)}
 Note de l'auteur sur ses corrections : ${authorNote}
 resolvedIds : ids des blockers ouverts ci-dessus que ce nouveau diff corrige réellement (vérifie-le). Les listes ne contiennent que des problèmes NOUVEAUX introduits par ce diff.`
 }
+
+--- TICKET ---
+${r.ticket}`;
+
+export const testAudit = (r: Resolved, diff: string): string => `Tu audites, en contexte vierge et en lecture seule, les preuves EXISTANTES (tests, cartes de feature docs/features/) qu'un changement que tu n'as pas écrit a retouchées. Tu ne juges que ce diff au regard du ticket ; n'écris, ne modifie et ne commite rien.
+Cherche chaque affaiblissement (STD-034 ⛔ de ${STANDARDS}) : assertion supprimée ou prédicat élargi (toEqual(x) → toBeDefined()/toBeTruthy()), erreur attendue sans son type ou son message, cas retiré d'un it.each/parametrize, tolérance numérique élargie, timeout allongé pour masquer, snapshot régénéré, preuve d'une carte de feature retirée ou rendue moins exigeante.
+Un changement que le ticket demande (un critère AC-n qui modifie ce comportement) n'est PAS un affaiblissement : ne le signale pas.
+Forme : standardsIssues = un finding par affaiblissement non justifié (id, severity blocker, bugClass test-gap, rule STD-034, file et line dans la NOUVELLE version, summary = ce qui a été affaibli et l'assertion à rétablir) ; specIssues : [] ; resolvedIds : []. Aucun affaiblissement ⇒ listes vides.
+
+--- DIFF DES PREUVES EXISTANTES ---
+${diff}
 
 --- TICKET ---
 ${r.ticket}`;
