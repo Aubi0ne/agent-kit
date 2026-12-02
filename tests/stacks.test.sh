@@ -46,6 +46,21 @@ else ko "check-changed rouge"; fi
 git clean -fdq
 
 if just coverage-raise >"$work/out" 2>&1 && grep -q '^lines' coverage-floor.tsv; then ok "coverage-raise pose le plancher"; else ko "coverage-raise"; fi
+
+# Mutation incrémentale : le run complet prouve la recette, le plancher par fichier, et un mutant
+# survivant dans un fichier déjà figé doit faire échouer le gate.
+if just mutate --all >"$work/out" 2>&1; then ok "mutate --all : run vert"; else ko "mutate --all"; fi
+if just mutate-raise --all >"$work/out" 2>&1 && grep -q '^src/' mutation-floor.tsv; then ok "mutate-raise --all pose le plancher par fichier"; else ko "mutate-raise"; fi
+canary=$(awk -F '\t' 'NF >= 2 && $2 + 0 > 0 { print $1; exit }' mutation-floor.tsv)
+case $stack in
+  python) printf '\n\ndef untested_mutant(n):\n    return n + 1 if n > 0 else 0\n' >>"$canary" ;;
+  *) printf '\nexport const untestedMutant = (n: number): number => (n > 0 ? n + 1 : 0);\n' >>"$canary" ;;
+esac
+if ! just mutate "$canary" >"$work/out" 2>&1 && grep -q 'sous le plancher' "$work/out"; then
+  ok "mutate : un mutant survivant sous le plancher échoue"
+else ko "mutate : mutant survivant"; fi
+git checkout -q -- "$canary"
+
 if VERIFY_ARTIFACTS_DIR="$work/verify" just verify >"$work/out" 2>&1 && [ -s "$work/verify/scenario.log" ]; then ok "verify : scénario joué, artefact écrit"; else ko "verify"; fi
 if just test >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then ok "just test : RESULT: PASS (check + integration)"; else ko "just test"; fi
 # Contrats contre les vrais services (STD-037) : hors check/test, choisis par le runner, jamais sautés.

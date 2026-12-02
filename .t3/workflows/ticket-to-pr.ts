@@ -77,6 +77,30 @@ export default workflow(
       });
     let head = yield* green("implement");
 
+    // 2b. Mutation testing incrémental (`just mutate`, optionnel) : MAX_GATE_FIXES corrections, puis humain.
+    const mutated = (label: string) =>
+      Effect.gen(function* () {
+        for (let attempt = 0; ; attempt++) {
+          const m = yield* step(`mutate/${label}/${attempt}`, { returns: Gate }, io(() => core.runMutate(r, wt, allow)));
+          if (m.ok) return m.head;
+          if (attempt < MAX_GATE_FIXES) {
+            yield* agent(`mutate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
+            yield* green(`mutate-fix/${label}/${attempt + 1}`);
+            continue;
+          }
+          const answer = yield* ask(`mutate-blocked/${label}/${attempt}`, {
+            kind: "blocked",
+            title: `${r.name} : just mutate rouge après ${MAX_GATE_FIXES} corrections`,
+            data: { worktree: wt.path, branch: wt.branch, stderr: m.stderr },
+            choices: [{ value: "Re-tester", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+          });
+          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`mutate ${label} abandonné`);
+          yield* green(`mutate-human/${label}/${attempt}`);
+        }
+      });
+    head = yield* mutated("implement");
+    let mutatedSha = head;
+
     // 3. Preuve /verify par un vérificateur frais : 1 correction, puis humain.
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
@@ -144,6 +168,7 @@ export default workflow(
       });
       if (Option.isNone(answer) || answer.value.choice !== "Continuer vers le gate PR") return yield* stop("review non convergente");
     }
+    if (mutatedSha !== head) head = yield* mutated("final");
     if (proof.sha !== head) proof = yield* proven("final"); // la preuve porte sur le commit livré
 
     yield* step(

@@ -96,6 +96,19 @@ floor 'lines\t70\n' raise >/dev/null 2>&1
 [ "$(cut -f2 floor.tsv)" = 82.3 ] && ok "plancher : raise ne baisse jamais" || { cp floor.tsv "$work/out"; ko "plancher : raise ne baisse jamais"; }
 git checkout -q floor.tsv
 
+# ── ratchet : plancher de mutation (sous-ensemble) ──
+mfloor() { printf "$1" | ./scripts/ratchet.sh floor "$2" mutation-floor.tsv; }
+mfloor 'src/a.ts\t100\nsrc/b.ts\t50\n' raise-subset >/dev/null 2>&1
+[ "$(cat mutation-floor.tsv)" = "$(printf 'src/a.ts\t100\nsrc/b.ts\t50')" ] && ok "mutation : raise-subset écrit les clés du run" || { cp mutation-floor.tsv "$work/out"; ko "mutation : raise-subset"; }
+git add -A && git commit -qm "chore: plancher de mutation" --no-verify && merge_to_main
+expect 0 "mutation : clé du plancher absente du run ignorée" mfloor 'src/a.ts\t100\n' check-subset
+expect 1 "mutation : score sous le plancher refusé" mfloor 'src/a.ts\t90\n' check-subset
+expect 0 "mutation : score au plancher accepté" mfloor 'src/a.ts\t100\n' check-subset
+mfloor 'src/a.ts\t100\nsrc/c.ts\t80\n' raise-subset >/dev/null 2>&1
+grep -qx 'src/b.ts	50' mutation-floor.tsv && grep -qx 'src/c.ts	80' mutation-floor.tsv \
+  && ok "mutation : raise-subset ajoute sans perdre les autres clés" || { cp mutation-floor.tsv "$work/out"; ko "mutation : raise-subset conserve"; }
+git checkout -q mutation-floor.tsv
+
 # ── dérive des artefacts générés ──
 mkdir -p gen && printf 'v1\n' > gen/client.ts && git add -A && git commit -qm "chore: client généré" --no-verify
 expect 0 "drift : générateur stable, à jour" ./scripts/drift.sh sh -c 'printf "v1\n" > gen/client.ts'

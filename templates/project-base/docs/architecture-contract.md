@@ -67,4 +67,11 @@ Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.ga
 Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
 humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
 
-Status: accepted (ADR 0015, précisée par ADR 0016)
+## 7. Mutation testing incrémental
+
+La couverture prouve qu'une ligne est exécutée, pas qu'un test la défend. `just mutate` mute les
+fichiers source du diff (StrykerJS ou mutmut) et `just mutate-raise` fige le score par fichier dans
+`mutation-floor.tsv` ; un score qui baisse échoue. Hors `just check` (trop lent), lancé par la CI et
+avant `/verify` quand la recette existe. Voir ADR 0017.
+
+Status: accepted (ADR 0015, précisée par ADR 0016 et 0017)

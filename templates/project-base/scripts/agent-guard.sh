@@ -31,7 +31,7 @@ trap 'rm -rf "$tmpd"' EXIT
 # (ex. pyproject.toml si ruff/mypy y vivent, build.gradle si checkstyle y vit).
 lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]*$
 (^|/)(tsconfig|jsconfig)[^/]*\.json$
-(^|/)(jest|vitest|playwright|cypress|karma)\.config\.[^/]*$
+(^|/)(jest|vitest|playwright|cypress|karma|stryker)\.config\.[^/]*$
 (^|/)(\.?ruff|mypy|pyrightconfig|pytest|tox|setup|\.coveragerc|\.flake8|\.pylintrc)(\.(toml|ini|cfg|json))?$
 (^|/)\.golangci\.ya?ml$
 (^|/)\.?(clippy|rustfmt)\.toml$
