@@ -7,9 +7,11 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// Sévérités du harness T3 (`blocker`, harness/core.ts) ; `blocking` et `minor` (Archon) sont normalisés.
 const FINDING =
-  /^-\s+`([^`]+)`\s+(blocking|warning|nit|minor)\s+·\s+(.+?)\s+·\s+`([^`]+)`\s+—\s+(.+)$/;
-const SEVERITIES = ["blocking", "warning", "nit"];
+  /^-\s+`([^`]+)`\s+(blocker|blocking|warning|nit|minor)\s+·\s+(.+?)\s+·\s+`([^`]+)`\s+—\s+(.+)$/;
+const SEVERITIES = ["blocker", "warning", "nit"];
+const ALIASES = { blocking: "blocker", minor: "nit" };
 
 export function axisCode(axis) {
   return axis.split(/\s+/)[0] ?? axis;
@@ -27,7 +29,7 @@ export function parseFindings(markdown) {
     const [, id, severity, axis, location, description] = match;
     findings.push({
       id,
-      severity: severity === "minor" ? "nit" : severity,
+      severity: ALIASES[severity] ?? severity,
       axis,
       file: filePath(location),
       line: location,
