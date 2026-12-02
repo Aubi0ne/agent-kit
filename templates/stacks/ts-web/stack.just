@@ -56,6 +56,11 @@ integration:
     {{ x }}vitest run --project integration --passWithNoTests
     [ ! -d {{ e2e }} ] || PLAYWRIGHT_PORT=$(just _free-port) {{ x }}playwright test
 
+# Contrats contre les vrais services ou leurs sandbox (STD-037, projet Vitest `live`) : hors `check`
+# et `test`, à lancer à la main ou en CI planifiée avec les variables du service. Échoue sans elles.
+integration-live:
+    @{{ x }}vitest run --project live --passWithNoTests
+
 # Serveur de développement (rechargement à chaud).
 dev:
     @{{ x }}vite

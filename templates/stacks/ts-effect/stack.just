@@ -49,6 +49,11 @@ unit:
 integration:
     @{{ x }}vitest run --project integration --passWithNoTests
 
+# Contrats contre les vrais services ou leurs sandbox (STD-037, projet Vitest `live`) : hors `check`
+# et `test`, à lancer à la main ou en CI planifiée avec les variables du service. Échoue sans elles.
+integration-live:
+    @{{ x }}vitest run --project live --passWithNoTests
+
 # Serveur Effect (rechargé à chaque modification) et page Vite qui relaie /api vers lui.
 # Un seul port d'API (API_PORT, défaut 3001) pour le serveur et le relais ; Ctrl-C arrête les deux.
 dev:

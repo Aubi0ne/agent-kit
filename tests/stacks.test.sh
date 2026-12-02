@@ -48,5 +48,9 @@ git clean -fdq
 if just coverage-raise >"$work/out" 2>&1 && grep -q '^lines' coverage-floor.tsv; then ok "coverage-raise pose le plancher"; else ko "coverage-raise"; fi
 if VERIFY_ARTIFACTS_DIR="$work/verify" just verify >"$work/out" 2>&1 && [ -s "$work/verify/scenario.log" ]; then ok "verify : scénario joué, artefact écrit"; else ko "verify"; fi
 if just test >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then ok "just test : RESULT: PASS (check + integration)"; else ko "just test"; fi
+# Contrats contre les vrais services (STD-037) : hors check/test, choisis par le runner, jamais sautés.
+if ! env -u DIRECTORY_URL just integration-live >"$work/out" 2>&1 && grep -q 'DIRECTORY_URL absent' "$work/out"; then
+  ok "integration-live : sans service réel, échoue en nommant la variable (jamais sauté)"
+else ko "integration-live"; fi
 
 [ "$failures" -eq 0 ] && echo "stack $stack : tous les cas passent" || { echo "stack $stack : $failures cas en échec" >&2; exit 1; }
