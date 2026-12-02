@@ -6,9 +6,12 @@
 #   2. touche une config lint/types sans entrée dans docs/lint-opt-outs.md → jamais levable ;
 #   3. supprime un fichier de test                                  ┐
 #   4. ajoute une suppression inline de lint/types                  │ levables par
-#   5. modifie un fichier protégé (garde-fous, CI, hooks, recettes)  │ ALLOW_GUARD_CHANGES=1
+#   5. modifie un fichier protégé (garde-fous, CI, hooks, recettes,  │ ALLOW_GUARD_CHANGES=1
+#      setup et reporters du runner de tests)                       │
 #   6. modifie ou supprime une ADR existante (append-only)          │
-#   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   ┘
+#   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   │
+#   8. ajoute un hook du runner de tests (pytest_*, hookimpl,       │
+#      résultat de test réécrit) : il peut truquer tous les verdicts ┘
 # ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »). Un Home peut
 # déléguer l'exécution de cette décision par écrit (global/AGENTS.md) : l'agent pose alors le label
 # lui-même, avec la justification dans la PR, et n'utilise jamais la variable en local pour pousser.
@@ -43,6 +46,15 @@ lintcfg='(^|/)\.?(eslint|oxlint|oxfmt|biome|prettier|stylelint|markdownlint)[^/]
 (^|/)knip\.jsonc?$
 (^|/)\.importlinter$'
 
+# Setup et reporters du runner de tests : ils s'exécutent autour de chaque test et peuvent en
+# réécrire le verdict sans toucher un seul test. conftest.py n'y est pas (il porte surtout des
+# fixtures) : ses hooks sont attrapés ligne à ligne par la règle 8.
+runner='(^|/)(vitest|jest)\.(setup|workspace)[^/]*$
+(^|/)setupTests\.[cm]?[jt]sx?$
+(^|/)global[-_.]?([Ss]etup|[Tt]eardown)\.[cm]?[jt]s$
+(^|/)[^/]*\.reporter\.[cm]?[jt]s$
+(^|/)(sitecustomize|usercustomize)\.py$'
+
 # Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
 protected="(^|/)agent-guard[^/]*\$
 (^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release)\\.sh\$
@@ -56,6 +68,7 @@ protected="(^|/)agent-guard[^/]*\$
 (^|/)[^/]*\\.just\$
 (^|/)cliff\\.toml\$
 (^|/)CODEOWNERS\$
+$runner
 $lintcfg"
 if [ -n "${AGENT_GUARD_PROTECTED_EXTRA:-}" ]; then protected="$protected
 $AGENT_GUARD_PROTECTED_EXTRA"; fi
@@ -78,6 +91,11 @@ skip:[[:space:]]*(true|\")"
 suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-expect-error
 #[[:space:]]*type:[[:space:]]*ignore|#[[:space:]]*noqa|#[[:space:]]*pylint:[[:space:]]*disable|#[[:space:]]*pyright:[[:space:]]*ignore
 //[[:space:]]*nolint|#!?\[allow\(|@SuppressWarnings|rubocop:disable|phpstan-ignore|@phpstan-ignore|#pragma warning disable'
+
+# Hooks du runner de tests (règle 8) : un hook pytest (conftest.py ou plugin) ou une écriture du
+# résultat d'une tâche Vitest/Jest peut faire passer n'importe quel test.
+runner_hook='^[^:]*\.py:\+[[:space:]]*((async[[:space:]]+)?def[[:space:]]+pytest_[A-Za-z_]+[[:space:]]*\(|@pytest\.hookimpl|pytest_plugins[[:space:]]*=)
+^[^:]*\.[cm]?[jt]sx?:\+.*\.result!?\.(state|errors)[[:space:]]*=[^=]'
 
 pkg_scripts='^[+-][[:space:]]*"(lint|format|typecheck|type-check|check|test)[^"]*"[[:space:]]*:'
 
@@ -161,6 +179,10 @@ $hits"
 
 hits=$(printf '%s\n' "$scanned" | grep -E "$suppress" || true)
 [ -z "$hits" ] || add_soft "suppression inline lint/types ajoutée :
+$hits"
+
+hits=$(printf '%s\n' "$scanned" | grep -E "$runner_hook" || true)
+[ -z "$hits" ] || add_soft "hook du runner de tests ajouté (peut réécrire les verdicts) :
 $hits"
 
 hits=$(git diff -U0 --no-color "$mb" -- package.json '**/package.json' 2>/dev/null | grep -E "$pkg_scripts" || true)

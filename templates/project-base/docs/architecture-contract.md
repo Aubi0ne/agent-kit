@@ -54,7 +54,31 @@ existantes**. `just guardrail-mine` agrège les findings des runs pour repérer 
 `docs/features/<feature>.md` : ce qui doit être vrai, et **la commande qui le prouve**. C'est la
 version exécutable d'un critère d'acceptation ; `just features` la vérifie dans `just check`.
 
-## 6. Risque et gate PR
+## 6. Ce que les tests prouvent — et comment un agent les contourne
+
+Un test écrit par l'agent sur son propre code partage ses angles morts ; un agent pressé de passer
+au vert préfère tordre la preuve que le code. Chaque contournement connu a sa parade et sa limite :
+
+| Contournement | Parade mécanique | Non couvert |
+| --- | --- | --- |
+| Désactiver, isoler ou supprimer un test | `just guard` (règles 1 et 3) + canary | — |
+| Truquer le runner (hook pytest, setup ou reporter qui réécrit les verdicts) | `just guard` (règles 5 et 8) + canary `runner-hook` | Un hook déguisé que les motifs ne reconnaissent pas |
+| Affaiblir une assertion existante (STD-034 ⛔) | Review uniquement | Pas de vérification mécanique : rien ne l'attrape avant la review |
+| Tests creux, redondants ou sur-mockés (STD-038) | Review (`test-gap`) ; plancher de couverture | La couverture se gonfle avec des tests creux |
+| Mock local qui diverge du vrai service (STD-037) | Suite de contrat partagée fake / réel | Dérive tant que le projet `live` n'est pas lancé |
+| Se vérifier soi-même | Agent `verify` frais, sur un autre modèle (`models.json` du Home) | Il lit encore le code du worktree |
+
+[TODO: CUSTOMIZE] ajouter les contournements propres au projet (ex. seed de base de données
+modifiée, fixture partagée élargie).
+
+## 7. Mutation testing incrémental
+
+La couverture prouve qu'une ligne est exécutée, pas qu'un test la défend. `just mutate` mute les
+fichiers source du diff (StrykerJS ou mutmut) et `just mutate-raise` fige le score par fichier dans
+`mutation-floor.tsv` ; un score qui baisse échoue. Hors `just check` (trop lent), lancé par la CI et
+avant `/verify` quand la recette existe. Voir ADR 0017.
+
+## 8. Risque et gate PR
 
 `just risk [base]` classe les chemins touchés depuis la merge-base, renommages éclatés (source et
 destination) et changements non commités compris. **Fermé par défaut** : seuls docs, UI et tests
@@ -66,12 +90,5 @@ Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.ga
 
 Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
 humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
-
-## 7. Mutation testing incrémental
-
-La couverture prouve qu'une ligne est exécutée, pas qu'un test la défend. `just mutate` mute les
-fichiers source du diff (StrykerJS ou mutmut) et `just mutate-raise` fige le score par fichier dans
-`mutation-floor.tsv` ; un score qui baisse échoue. Hors `just check` (trop lent), lancé par la CI et
-avant `/verify` quand la recette existe. Voir ADR 0017.
 
 Status: accepted (ADR 0015, précisée par ADR 0016 et 0017)

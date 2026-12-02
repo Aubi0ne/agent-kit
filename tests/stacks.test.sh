@@ -32,7 +32,7 @@ if ! git commit -q --allow-empty -m "socle sans type" >"$work/out" 2>&1 && grep 
 
 canaries=$(find canaries -mindepth 1 -maxdepth 1 -type d | wc -l)
 if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = "$canaries" ] && [ "$canaries" -ge 6 ]; then
-  ok "just check : RESULT: PASS, $canaries canaries rejetés (3 du socle, le reste de la stack)"
+  ok "just check : RESULT: PASS, $canaries canaries rejetés (4 du socle, le reste de la stack)"
 else ko "just check"; fi
 
 git checkout -q -b work
