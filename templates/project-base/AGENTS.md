@@ -12,7 +12,7 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | `just check-changed` | Retour rapide pendant le travail : lint et tests limités aux fichiers modifiés. |
 | `just check` | Avant de rendre la main : lint, types, tests, `contract`, `features`, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
 | `just features` | Cartes de feature : ce qui doit être vrai et la commande qui le prouve. |
-| `just risk <base>` | Rayon d'impact du diff (high/medium/low) et auto-merge autorisé ou non. |
+| `just risk [base]` | Rayon d'impact du diff (high/medium/low, fermé par défaut) ; en `pr.gate: auto`, seul low ouvre la PR sans humain. |
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
 | `just test` | Suite complète (CI). |
 | `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |

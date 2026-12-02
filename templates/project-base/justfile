@@ -36,8 +36,8 @@ check-changed:
 features:
     @node scripts/check-feature-map.mjs
 
-# Blast radius des fichiers touchés depuis <base> : high / medium / low + auto-merge autorisé ou non.
-risk base="main":
+# Blast radius depuis <base> (défaut : AGENT_GUARD_BASE, sinon origin/HEAD, sinon main) : high / medium / low.
+risk base="":
     @node scripts/risk.mjs {{ quote(base) }}
 
 # Agrège les findings des runs (Archon, harness T3) et propose les motifs récurrents.
