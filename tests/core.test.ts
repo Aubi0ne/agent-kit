@@ -1,7 +1,7 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -784,6 +784,118 @@ test("resolveTicket : refuse avant tout worktree si harness.json contredit le d�
   }
 });
 
+test("sandbox requis et indisponible : resolveTicket refuse avant tout worktree (faux PATH sans bwrap)", async () => {
+  const { home, repo } = fixture("sandbox-preflight");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: sandbox requis");
+
+  const bin = join(root, "sandbox-preflight-bin");
+  mkdirSync(bin);
+  for (const tool of ["git", "just", "bash", "sh"]) {
+    symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
+  }
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), (error: Error) => {
+      assert.match(error.message, /sandbox "bwrap" requis mais indisponible/);
+      assert.match(error.message, /command -v bwrap/);
+      assert.match(error.message, /installer bubblewrap/);
+      assert.match(error.message, /avant tout worktree/);
+      return true;
+    });
+  } finally {
+    process.env.PATH = oldPath;
+  }
+
+  const listed = git(repo, "worktree", "list", "--porcelain");
+  assert.equal(
+    listed.split("\n").filter((line) => line.startsWith("worktree ")).length,
+    1,
+    "aucun worktree créé par le préflight",
+  );
+  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
+});
+
+test("sandboxAvailable : sondes bwrap, podman et environnement fail-closed, sans exception", async () => {
+  const bin = join(root, "sandbox-probes-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "t3"), "#!/bin/sh\necho '[]'\n");
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    assert.deepEqual(await core.sandboxAvailable({ kind: "none", required: false }, root), {
+      ok: true,
+      detail: "aucune frontière déclarée",
+    });
+    const bwrap = await core.sandboxAvailable({ kind: "bwrap", required: true }, root);
+    assert.equal(bwrap.ok, false);
+    assert.match(bwrap.detail, /command -v bwrap/);
+    const container = await core.sandboxAvailable({ kind: "container", required: true }, root);
+    assert.equal(container.ok, false);
+    assert.match(container.detail, /command -v podman/);
+    const environment = await core.sandboxAvailable({ kind: "environment", required: true }, root);
+    assert.deepEqual(environment, { ok: false, detail: "aucun environnement lié" });
+
+    writeFileSync(join(bin, "t3"), '#!/bin/sh\necho \'[{"id":"env-1"}]\'\n');
+    assert.deepEqual(await core.sandboxAvailable({ kind: "environment", required: true }, root), {
+      ok: true,
+      detail: "1 environnement(s) lié(s)",
+    });
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("sandbox absent ou none/non requis : resolveTicket démarre comme aujourd'hui, avec un avertissement non bloquant", async () => {
+  const { home, repo } = fixture("sandbox-default");
+  const warnings: Array<string> = [];
+  const original = console.warn;
+  console.warn = (...args: Array<unknown>) => {
+    warnings.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1 }));
+    const absent = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(absent.name, "app");
+    assert.match(warnings.join("\n"), /sandbox.*absent.*none.*required: false/);
+
+    warnings.length = 0;
+    writeFileSync(
+      join(repo, "harness.json"),
+      JSON.stringify({ version: 1, sandbox: { kind: "none", required: false } }),
+    );
+    const none = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(none.name, "app");
+    assert.deepEqual(warnings, [], "un sandbox none explicite ne prévient pas");
+
+    warnings.length = 0;
+    writeFileSync(
+      join(repo, "harness.json"),
+      JSON.stringify({ version: 1, sandbox: { kind: "none" } }),
+    );
+    const noRequired = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(noRequired.name, "app");
+    assert.deepEqual(warnings, [], "required absent vaut false");
+
+    warnings.length = 0;
+    writeFileSync(
+      join(repo, "harness.json"),
+      JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: false } }),
+    );
+    const notRequired = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(notRequired.name, "app");
+    assert.match(warnings.join("\n"), /sandbox "bwrap".*required.*true/);
+  } finally {
+    console.warn = original;
+  }
+});
+
 test("agentHome : AGENT_HOME obligatoire, explicite prioritaire", () => {
   const prev = process.env.AGENT_HOME;
   try {
@@ -1123,6 +1235,74 @@ test("capacités : une recette incomplète ou un dispatch invalide est refusé a
   assert.match(broken.errors.join(" "), /illisible/);
 });
 
+test("sandbox : absent → none/false + avertissement ; kind inconnu, required non booléen ou network inconnu refusés", () => {
+  const dir = join(root, "sandbox-capabilities");
+  mkdirSync(dir, { recursive: true });
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1 }));
+  const absent = capabilities.readCapabilities(dir);
+  assert.equal(absent.ok, true);
+  assert.deepEqual(absent.capabilities?.sandbox, { kind: "none", required: false });
+  assert.match(absent.warnings.join(" "), /sandbox.*absent.*none.*required: false/);
+
+  const defaults = capabilities.readCapabilities(join(root, "sandbox-capabilities-absent"));
+  assert.deepEqual(defaults.capabilities?.sandbox, { kind: "none", required: false });
+  assert.match(defaults.warnings.join(" "), /sandbox.*absent/);
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true, network: "open" } }),
+  );
+  const bwrap = capabilities.readCapabilities(dir);
+  assert.equal(bwrap.ok, true);
+  assert.deepEqual(bwrap.capabilities?.sandbox, { kind: "bwrap", required: true, network: "open" });
+  assert.deepEqual(bwrap.warnings, []);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "bwrap" } }));
+  const partialSandbox = capabilities.readCapabilities(dir);
+  assert.equal(partialSandbox.ok, true);
+  assert.deepEqual(partialSandbox.capabilities?.sandbox, { kind: "bwrap", required: false });
+  assert.match(partialSandbox.warnings.join(" "), /sandbox "bwrap".*required.*true/);
+
+  for (const kind of ["docker-rootful", "chroot"]) {
+    writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind, required: true } }));
+    const unknown = capabilities.readCapabilities(dir);
+    assert.equal(unknown.ok, false);
+    assert.match(
+      unknown.errors.join(" "),
+      new RegExp(`sandbox\\.kind.*${kind}.*none, bwrap, container, environment`),
+    );
+  }
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: "yes" } }));
+  const badRequired = capabilities.readCapabilities(dir);
+  assert.equal(badRequired.ok, false);
+  assert.match(badRequired.errors.join(" "), /sandbox\.required.*booléen/);
+
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "none", required: true } }));
+  const contradictory = capabilities.readCapabilities(dir);
+  assert.equal(contradictory.ok, false);
+  assert.match(contradictory.errors.join(" "), /sandbox\.kind.*none.*required/);
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "container", required: false, network: "allowlist" } }),
+  );
+  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.sandbox, {
+    kind: "container",
+    required: false,
+    network: "allowlist",
+  });
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "container", required: false, network: "vpn" } }),
+  );
+  const badNetwork = capabilities.readCapabilities(dir);
+  assert.equal(badNetwork.ok, false);
+  assert.match(badNetwork.errors.join(" "), /sandbox\.network.*vpn.*open, none, allowlist/);
+});
+
 test("contrat croisé : validateProjectContract vérifie remote, workflows et recettes just sans réseau", async () => {
   const missing = await capabilities.validateProjectContract(join(root, "contrat-absent"));
   assert.equal(missing.ok, false);
@@ -1338,6 +1518,48 @@ test("CLI check-contract : valide un dépôt cohérent et échoue avec code ≠ 
   });
   assert.equal(missingCli.code, 1);
   assert.match(missingCli.stderr, /FAIL contract :.*introuvable/);
+});
+
+test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et required non booléen", async () => {
+  const base = join(root, "cli-sandbox");
+  const repo = join(base, "app");
+  mkdirSync(repo, { recursive: true });
+  const cli = join(core.KIT_ROOT, "scripts/check-contract.mjs");
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+  );
+  const good = await core.exec("node", [cli, repo, "--json"], { cwd: core.KIT_ROOT });
+  assert.equal(good.code, 0);
+  const parsed = JSON.parse(good.stdout) as {
+    ok: boolean;
+    capabilities: { sandbox: { kind: string; required: boolean } };
+  };
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.capabilities.sandbox, { kind: "bwrap", required: true });
+
+  const goodJust = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.equal(goodJust.code, 0);
+  assert.match(goodJust.stdout, /ok   contract :/);
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "docker-rootful", required: true } }),
+  );
+  const unknown = await core.exec("node", [cli, repo, "--json"], { cwd: core.KIT_ROOT });
+  assert.equal(unknown.code, 1);
+  const refused = JSON.parse(unknown.stdout) as { ok: boolean; errors: ReadonlyArray<string> };
+  assert.equal(refused.ok, false);
+  assert.match(refused.errors.join(" "), /sandbox\.kind.*docker-rootful.*none, bwrap, container, environment/);
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: "yes" } }),
+  );
+  const badRequired = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.equal(badRequired.code, 1);
+  assert.match(badRequired.stderr, /FAIL contract :.*sandbox\.required.*booléen/);
 });
 
 test("tickets files : listReady, fetch, claim/release et linkPr idempotents", async () => {

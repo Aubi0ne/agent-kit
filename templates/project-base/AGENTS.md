@@ -44,6 +44,7 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 ## Pointeurs
 - Langage du domaine : `GLOSSARY.md`. Décisions : `docs/adr/` (append-only).
 - Architecture, frontières, propriétaires, invariants : `docs/ARCHITECTURE.md`.
+- Contrat de capacités : `harness.json` (tickets, shots, ci, pr.gate, sandbox) ; `just check-contract .` le valide.
 - Contrat d'architecture pour les agents, échelle de correction : `docs/architecture-contract.md`.
 - Tests : une logique pure à invariant se prouve par propriété (skill `property-testing`, STD-039) ; un service externe a un seul fake, vérifié par une suite de contrat rejouée contre le réel par `just integration-live` (STD-037).
 - Preuves exécutables par capacité : `docs/features/`. Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.

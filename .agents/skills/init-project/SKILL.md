@@ -81,7 +81,9 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
 - Contrat de capacités `harness.json` (version `1`) à la racine de `TARGET`, écrit depuis les
   capacités détectées (§1) et arbitrées avec l'humain : `tickets` (`files`, `github`, `recipe`),
   `shots` (`none`, `recipe`), `ci` (`none`, `github-actions`, `recipe`), `pr.gate` (`human` par
-  défaut selon ADR 0012, ou `auto`), et bloc `dispatch` (`every`, `wip`) optionnel. Ne **jamais**
+  défaut selon ADR 0012, ou `auto`), `sandbox` (`none` par défaut ; `bwrap`, `container` ou
+  `environment` seulement sur décision humaine, avec `required: true` pour un refus fail-closed),
+  et bloc `dispatch` (`every`, `wip`) optionnel. Ne **jamais**
   écrire dans `## Dispatch` de `$AGENT_HOME/AGENTS.md`. Les specs restent versionnées dans
   `docs/specs/` même quand les tickets passent sur une forge (`tickets.kind` `github`, ou `recipe`
   pour GitLab/Jira) : seuls les tickets migrent.

@@ -10,7 +10,7 @@ Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures 
 
 ## Décisions
 
-1. **Un contrat par dépôt, versionné : `harness.json`.** Lu par `harness/capabilities.ts`. Absent, il produit les défauts actuels : ticket fichier, pas de shots, pas de CI, pas de dispatch. Un dépôt existant ne change donc pas de comportement.
+1. **Un contrat par dépôt, versionné : `harness.json`.** Lu par `harness/capabilities.ts`. Absent, il produit les défauts actuels : ticket fichier, pas de shots, pas de CI, pas de dispatch, run non sandboxé (`sandbox.kind: "none"`, avec un avertissement au resolve). Un dépôt existant ne change donc pas de comportement.
 2. **Un `kind` n'existe que s'il a un adaptateur testé.** Pas de valeur d'enum sans code derrière. `recipe` est le point d'extension pour tout le reste.
 3. **Port ticket explicite** : `listReady`, `fetch`, `isDone`, `claim`, `release`, `linkPr`. `Resolved.ticketFile` devient optionnel, `ticketUrl` apparaît ; le corps de PR pointe l'URL quand elle existe.
 4. **Dispatcher pur** (`harness/dispatch.ts`) + déclencheur dans l'adapter. Le WIP compte les runs actifs **et** les PR `agent` ouvertes. Un run qui attend un humain (`ask`) libère sa place : le plafond est relâché avant la question. Ordre imposé : `claim` d'abord, `start` ensuite (un échec de claim ne doit pas relancer le même ticket à chaque tick).
@@ -52,6 +52,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
   "shots": { "kind": "recipe", "run": "shots", "publish": "orphan-branch" },
   "ci": { "kind": "github-actions" },
   "pr": { "gate": "human" },
+  "sandbox": { "kind": "none", "required": false },
   "dispatch": { "every": "2 minutes", "wip": 1 }
 }
 ```
@@ -67,9 +68,28 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 | `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
 | `ci.kind` | `none`, `github-actions`, `gitlab-ci`, `recipe` | `none` |
 | `pr.gate` | `human` (validation avant PR), `auto` (PR seule sauf blocker ouvert, levée du guard ou `/verify` corrigé ; ADR 0012) | `human` |
+| `sandbox.kind` | `none`, `bwrap`, `container`, `environment` (voir « Sandbox ») | `none` |
+| `sandbox.required` | booléen ; `true` refuse le run avant le worktree si la sonde du kind échoue | `false` |
+| `sandbox.network` | `open`, `none`, `allowlist` — exigence déclarative, pas encore appliquée (#66) | absent |
 | `dispatch` | absent = manuel, ou `{ every, wip }` | manuel |
 
 Hors contrat, par choix : la forge (détectée du remote, ADR 0008), les recettes `guard`/`check`/`verify` (imposées par `/init-project`), le modèle et le runtime (côté moteur).
+
+## Sandbox
+
+Le bloc `sandbox` déclare la frontière qu'un projet **exige** ; il n'en construit aucune (spec
+`2026-12-02-sandbox-agents-design.md`). Valeurs et prérequis :
+
+| `sandbox.kind` | Frontière | Prérequis (sonde du préflight) |
+| :--- | :--- | :--- |
+| `none` | Aucune. Comportement historique (`runtimeMode` du moteur inchangé). | Aucun. Seul `required: false` est admis. |
+| `bwrap` | bubblewrap : worktree seul inscriptible, HOME en tmpfs, sockets masqués. | Binaire `bwrap` (`command -v bwrap`), user namespaces autorisés (profil AppArmor ou sysctl d'hôte). |
+| `container` | Conteneur rootless par run : FS, réseau, PID, user. Docker rootful n'est **pas** un sandbox (groupe `docker` = root). | Runtime rootless `podman` (`command -v podman`), `/etc/subuid` et `/etc/subgid`, image par stack. |
+| `environment` | Runtime managé : environnement T3 lié ou VM dédiée, aucun secret de l'hôte. | Au moins un environnement lié (`t3 environment list --json` non vide). |
+
+- **Défaut** : bloc absent ⇒ `{ "kind": "none", "required": false }` et un avertissement non bloquant journalisé par `resolveTicket` ; un `kind` non `none` déclaré sans `required: true` produit le même avertissement.
+- **Fail-closed** : avec `required: true`, `resolveTicket` sonde le kind **avant** `createWorktree` et refuse le run si la sonde échoue. Le message nomme le kind, la sonde et le correctif attendu. `none` + `required: true` est une erreur de contrat.
+- **Pas encore de frontière** : ces valeurs décrivent une exigence, pas un wrapper. Aucun document ne peut dire qu'un run est sandboxé avant que les tickets #64-#67 soient verts ; `required: true` refuse tant que la sonde d'hôte manque.
 
 ## Protocole `recipe`
 

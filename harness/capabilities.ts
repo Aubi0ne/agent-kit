@@ -2,7 +2,8 @@
  * Contrat de capacités d'un dépôt cible (`harness.json`), lu par le harness.
  *
  * Absent, le fichier produit les défauts historiques : ticket fichier, pas de shots, pas de CI,
- * gate humain avant PR, dispatch manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
+ * gate humain avant PR, run non sandboxé (`sandbox` `none`/`false` avec avertissement), dispatch
+ * manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
  * future ou recette incomplète sont des erreurs actionnables, rendues avant le worktree.
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
@@ -29,6 +30,41 @@ export type CiKind = (typeof CI_KINDS)[number];
 /** `human` : validation avant toute PR. `auto` : PR ouverte seule, l'humain garde le merge. */
 export const PR_GATES = ["human", "auto"] as const;
 export type PrGate = (typeof PR_GATES)[number];
+
+/** Frontière exigée par le projet ; aucune n'est encore appliquée par le harness (tickets #64-#66). */
+export const SANDBOX_KINDS = ["none", "bwrap", "container", "environment"] as const;
+export type SandboxKind = (typeof SANDBOX_KINDS)[number];
+
+export const SANDBOX_NETWORKS = ["open", "none", "allowlist"] as const;
+export type SandboxNetwork = (typeof SANDBOX_NETWORKS)[number];
+
+export interface SandboxCapabilities {
+  readonly kind: SandboxKind;
+  /** `true` : le run refuse de démarrer si la sonde du kind échoue (préflight avant le worktree). */
+  readonly required: boolean;
+  /** Exigence réseau du sandbox, déclarative ; non appliquée avant le ticket #66. */
+  readonly network?: SandboxNetwork;
+}
+
+export const DEFAULT_SANDBOX: SandboxCapabilities = { kind: "none", required: false };
+
+/** Sonde et correctif d'un sandbox exigé : le préflight échoue avec ce message actionnable. */
+export const SANDBOX_PREREQUISITES: Readonly<
+  Record<Exclude<SandboxKind, "none">, { readonly probe: string; readonly fix: string }>
+> = {
+  bwrap: {
+    probe: "command -v bwrap",
+    fix: "installer bubblewrap (ex. sudo apt install bubblewrap) et un profil AppArmor autorisant les user namespaces, ou repasser sandbox.kind à \"none\"",
+  },
+  container: {
+    probe: "command -v podman",
+    fix: "installer podman rootless (/etc/subuid et /etc/subgid provisionnés), ou repasser sandbox.kind à \"none\"",
+  },
+  environment: {
+    probe: "t3 environment list --json",
+    fix: "lier un environnement T3 (t3 environment link), ou repasser sandbox.kind à \"none\"",
+  },
+};
 
 export interface TicketLabels {
   readonly inProgress: string;
@@ -82,6 +118,8 @@ export interface Capabilities {
   readonly shots: ShotsCapabilities;
   readonly ci: CiCapabilities;
   readonly pr: PrCapabilities;
+  /** Absent = `none`/`false` : run non sandboxé, avec un avertissement au resolve. */
+  readonly sandbox: SandboxCapabilities;
   /** Absent = démarrage manuel uniquement. */
   readonly dispatch?: DispatchCapabilities;
 }
@@ -92,6 +130,8 @@ export interface CapabilitiesCheck {
   readonly source: string;
   readonly capabilities?: Capabilities;
   readonly errors: ReadonlyArray<string>;
+  /** Constats non bloquants (ex. bloc `sandbox` absent), journalisés par `resolveTicket`. */
+  readonly warnings: ReadonlyArray<string>;
 }
 
 const DEFAULT_LABELS: TicketLabels = {
@@ -106,6 +146,7 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
   shots: { kind: "none" },
   ci: { kind: "none" },
   pr: { gate: "human" },
+  sandbox: DEFAULT_SANDBOX,
 };
 
 const TICKET_RECIPE_COMMANDS = ["list", "fetch", "isDone", "claim", "release", "linkPr"] as const;
@@ -120,6 +161,7 @@ const fail = (source: string, ...errors: ReadonlyArray<string>): CapabilitiesChe
   ok: false,
   source,
   errors,
+  warnings: [],
 });
 
 const parseLabels = (value: unknown, errors: Array<string>): TicketLabels => {
@@ -252,6 +294,59 @@ const parsePr = (value: unknown, errors: Array<string>): PrCapabilities => {
   return { gate: gate as PrGate };
 };
 
+const parseSandbox = (
+  value: unknown,
+  errors: Array<string>,
+  warnings: Array<string>,
+): SandboxCapabilities => {
+  if (value === undefined) {
+    warnings.push(
+      'sandbox : bloc absent → run non sandboxé (défaut kind: "none", required: false) ; ajouter un bloc "sandbox" pour déclarer la frontière exigée',
+    );
+    return DEFAULT_SANDBOX;
+  }
+  if (!isRecord(value)) {
+    errors.push('harness.json : "sandbox" doit être un objet');
+    return DEFAULT_SANDBOX;
+  }
+  const rawKind = value.kind === undefined ? "none" : text(value.kind);
+  if (rawKind === undefined || !SANDBOX_KINDS.includes(rawKind as SandboxKind)) {
+    errors.push(
+      `harness.json : "sandbox.kind": "${String(value.kind)}" inconnu ; valeurs : ${SANDBOX_KINDS.join(", ")}`,
+    );
+    return DEFAULT_SANDBOX;
+  }
+  const kind = rawKind as SandboxKind;
+  if (value.required !== undefined && typeof value.required !== "boolean") {
+    errors.push('harness.json : "sandbox.required" doit être un booléen (true ou false)');
+    return { kind, required: false };
+  }
+  const required = value.required === true;
+  if (kind === "none" && required) {
+    errors.push(
+      'harness.json : "sandbox.kind": "none" avec "required": true est contradictoire — choisir bwrap, container ou environment, ou retirer "required"',
+    );
+    return { kind, required: false };
+  }
+  let network: SandboxNetwork | undefined;
+  if (value.network !== undefined) {
+    const rawNetwork = text(value.network);
+    if (rawNetwork === undefined || !SANDBOX_NETWORKS.includes(rawNetwork as SandboxNetwork)) {
+      errors.push(
+        `harness.json : "sandbox.network": "${String(value.network)}" inconnu ; valeurs : ${SANDBOX_NETWORKS.join(", ")}`,
+      );
+    } else {
+      network = rawNetwork as SandboxNetwork;
+    }
+  }
+  if (kind !== "none" && !required) {
+    warnings.push(
+      `sandbox "${kind}" déclaré sans "required": true → le run n'est pas isolé par le contrat ; passer required à true pour refuser un run sans frontière`,
+    );
+  }
+  return { kind, required, ...(network === undefined ? {} : { network }) };
+};
+
 const parseDispatch = (value: unknown, errors: Array<string>): DispatchCapabilities | undefined => {
   if (value === undefined) return undefined;
   if (!isRecord(value)) {
@@ -282,24 +377,34 @@ export const parseCapabilities = (raw: unknown, source = CAPABILITIES_FILE): Cap
     );
   }
   const errors: Array<string> = [];
+  const warnings: Array<string> = [];
   const capabilities: Capabilities = {
     version: CAPABILITIES_VERSION,
     tickets: parseTickets(raw.tickets, errors),
     shots: parseShots(raw.shots, errors),
     ci: parseCi(raw.ci, errors),
     pr: parsePr(raw.pr, errors),
+    sandbox: parseSandbox(raw.sandbox, errors, warnings),
     ...(raw.dispatch === undefined ? {} : { dispatch: parseDispatch(raw.dispatch, errors) }),
   };
   return errors.length === 0
-    ? { ok: true, source, capabilities, errors: [] }
-    : { ok: false, source, errors };
+    ? { ok: true, source, capabilities, errors: [], warnings }
+    : { ok: false, source, errors, warnings: [] };
 };
 
 /** Lit `harness.json` à la racine du dépôt ; absent = défauts, jamais une erreur. */
 export const readCapabilities = (repo: string): CapabilitiesCheck => {
   const file = join(repo, CAPABILITIES_FILE);
   if (!existsSync(file)) {
-    return { ok: true, source: "défauts", capabilities: DEFAULT_CAPABILITIES, errors: [] };
+    return {
+      ok: true,
+      source: "défauts",
+      capabilities: DEFAULT_CAPABILITIES,
+      errors: [],
+      warnings: [
+        'sandbox : harness.json absent → run non sandboxé (défaut kind: "none", required: false) ; créer harness.json avec un bloc "sandbox" pour déclarer la frontière exigée',
+      ],
+    };
   }
   let raw: unknown;
   try {
@@ -552,5 +657,5 @@ export const validateProjectContract = async (
     }
   }
 
-  return errors.length === 0 ? base : { ok: false, source: base.source, errors };
+  return errors.length === 0 ? base : { ok: false, source: base.source, errors, warnings: [] };
 };
