@@ -67,4 +67,4 @@ Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.ga
 Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
 humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
 
-Status: accepted (ADR 0015)
+Status: accepted (ADR 0015, précisée par ADR 0016)
