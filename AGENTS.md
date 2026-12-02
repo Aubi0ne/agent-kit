@@ -3,7 +3,7 @@
 Dépôt universel : standards, skills, harness, templates (`project-base/`, `stacks/`, `forges/`, `home/`).
 Aucun projet ni `INSTANCE.md` ici : chaque contexte (perso, pro) a son Home Repo (`$AGENT_HOME`, ADR 0010).
 Préséance : `AGENTS.md` local d'un projet > règles globales du home (`global/AGENTS.md` lié dans `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`…) > `AGENTS.md` du home (sessions interactives).
-Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1` est une décision humaine).
+Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1` est une décision humaine, délégable par écrit au Home).
 
 ## Session projet
 1. Résoudre le projet dans `## Projets` de `$AGENT_HOME/AGENTS.md` (cloner si absent), lire son `AGENTS.md` et `docs/ARCHITECTURE.md`.

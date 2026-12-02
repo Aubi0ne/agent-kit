@@ -26,11 +26,23 @@ guard:
 
 # Exigé avant tout commit agentique. `contract` (dérive des artefacts générés) si le projet le définit.
 check:
-    @./scripts/check.sh lint typecheck unit ?contract canaries
+    @./scripts/check.sh lint typecheck unit ?contract ?features canaries
 
 # Retour rapide pendant le travail : limité aux fichiers modifiés vs la base. Finir par `just check`.
 check-changed:
-    @./scripts/check.sh --changed lint typecheck unit
+    @./scripts/check.sh --changed lint typecheck unit ?features
+
+# Cartes de feature : chaque capacité visible a ses preuves exécutables (docs/features/).
+features:
+    @node scripts/check-feature-map.mjs
+
+# Blast radius des fichiers touchés depuis <base> : high / medium / low + auto-merge autorisé ou non.
+risk base="main":
+    @node scripts/risk.mjs {{ quote(base) }}
+
+# Agrège les findings des runs (Archon, harness T3) et propose les motifs récurrents.
+guardrail-mine out="":
+    @if [ -n "{{ out }}" ]; then node scripts/guardrail-mine.mjs --out "{{ out }}"; else node scripts/guardrail-mine.mjs; fi
 
 # Suite complète, exigée par la CI.
 test:

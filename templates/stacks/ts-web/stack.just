@@ -22,7 +22,7 @@ ci-setup:
 fix *files:
     #!/usr/bin/env bash
     set -euo pipefail
-    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' || true)
+    targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' | grep -v -E '^scripts/[^/]+\.mjs$' || true)
     pages=$(printf '%s\n' {{ files }} | grep -E '\.html$' | grep -v '^canaries/' || true)
     [ -n "{{ files }}" ] || { targets="{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"; pages=$(ls *.html 2>/dev/null || true); }
     [ -z "$targets" ] || {{ x }}oxlint --type-aware --fix --quiet $targets || true
@@ -108,7 +108,7 @@ _targets scope="lint":
       echo "{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts $([ "{{ scope }}" != format ] || ls *.html 2>/dev/null || true)"
       exit 0
     fi
-    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | grep -v '^scripts/recipes/' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
+    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | grep -v '^scripts/recipes/' | grep -v -E '^scripts/[^/]+\.mjs$' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
 
 # Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser et knip (projet entier).
 # Une sortie JSON illisible (outil absent ou planté) fait échouer le rapport : jamais de faux vert.

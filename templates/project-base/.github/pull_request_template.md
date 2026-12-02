@@ -1,6 +1,11 @@
 ## Ticket
 `docs/tickets/…` (ou lien) — critères `AC-n` couverts :
 
+## Risque
+**<faible | moyen | élevé>** — `just risk <base>` (`RISK:` / `AUTO-MERGE:`).
+Une phrase : le rayon d'impact, pas la probabilité. Données, déploiement, dépendances, CI, gate ou
+authentification = porte à sens unique ; UI, docs et tests = réversible.
+
 ## Changement
 Ce qui change et pourquoi, en 3 lignes.
 

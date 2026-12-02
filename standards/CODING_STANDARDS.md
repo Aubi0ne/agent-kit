@@ -6,7 +6,9 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 
 - **STD-000** — Ce qu'un outil peut vérifier (format, imports, types, complexité, règle de lint)
   vit dans la config du projet, pas ici. Une règle d'ici qui devient vérifiable migre vers le
-  linter (c'est le rôle de `weekly-retro`). Les numéros ne sont jamais réattribués.
+  linter (c'est le rôle de `weekly-retro`). Les numéros ne sont jamais réattribués. Quand une
+  correction revient, la règle, son canary et la correction des instances existantes arrivent dans
+  le même changement (`just guardrail-mine` repère les récurrences).
 
 ## Sévérités
 | Sévérité | Définition | Effet |
