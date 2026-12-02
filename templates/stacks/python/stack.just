@@ -39,15 +39,20 @@ unit:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${CHANGED_FILES:-}" ]; then
-      {{ py }} pytest -m "not integration" -q --testmon || [ $? -eq 5 ]
+      {{ py }} pytest -m "not integration and not live" -q --testmon || [ $? -eq 5 ]
       exit 0
     fi
     rm -f .coverage.json
-    {{ py }} pytest -m "not integration" -q --cov --cov-report=json:.coverage.json --cov-report=term-missing:skip-covered || [ $? -eq 5 ]
+    {{ py }} pytest -m "not integration and not live" -q --cov --cov-report=json:.coverage.json --cov-report=term-missing:skip-covered || [ $? -eq 5 ]
     just _coverage-report | ./scripts/ratchet.sh floor check coverage-floor.tsv
 
 integration:
     @{{ py }} pytest -m integration -q || [ $? -eq 5 ]
+
+# Contrats contre les vrais services ou leurs sandbox (STD-037, marqueur `live`) : hors `check` et
+# `test`, à lancer à la main ou en CI planifiée avec les variables du service. Échoue sans elles.
+integration-live:
+    @{{ py }} pytest -m live -q || [ $? -eq 5 ]
 
 # [TODO: CUSTOMIZE] scénario réel de .agents/skills/verify/SKILL.md ; celui-ci exerce la CLI d'exemple.
 verify:
@@ -61,7 +66,7 @@ verify:
 # Monte le plancher de couverture au niveau atteint (jamais de baisse).
 coverage-raise:
     @rm -f .coverage.json
-    @{{ py }} pytest -m "not integration" -q --cov --cov-report=json:.coverage.json || [ $? -eq 5 ]
+    @{{ py }} pytest -m "not integration and not live" -q --cov --cov-report=json:.coverage.json || [ $? -eq 5 ]
     @just _coverage-report | ./scripts/ratchet.sh floor raise coverage-floor.tsv
 
 # Abaisse les baselines de dette au niveau atteint (jamais de hausse).

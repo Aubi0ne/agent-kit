@@ -15,6 +15,7 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | `just risk [base]` | Rayon d'impact du diff (high/medium/low, fermé par défaut) ; en `pr.gate: auto`, seul low ouvre la PR sans humain. |
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
 | `just test` | Suite complète (CI). |
+| `just integration-live` | Contrats contre les vrais services ou leurs sandbox (STD-037) ; hors `check`/`test`, à la main ou en CI planifiée. |
 | `just verify` | Démarre l'app et joue le scénario réel : `.agents/skills/verify/SKILL.md`. |
 | `just debt-update` / `just coverage-raise` | Après amélioration : baisser la dette enregistrée, monter le plancher de couverture. |
 
@@ -43,6 +44,7 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 - Langage du domaine : `GLOSSARY.md`. Décisions : `docs/adr/` (append-only).
 - Architecture, frontières, propriétaires, invariants : `docs/ARCHITECTURE.md`.
 - Contrat d'architecture pour les agents, échelle de correction : `docs/architecture-contract.md`.
+- Tests : une logique pure à invariant se prouve par propriété (skill `property-testing`, STD-039) ; un service externe a un seul fake, vérifié par une suite de contrat rejouée contre le réel par `just integration-live` (STD-037).
 - Preuves exécutables par capacité : `docs/features/`. Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.
 
 ## Règles locales
