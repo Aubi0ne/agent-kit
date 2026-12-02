@@ -13,6 +13,7 @@
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
+import { agentModel } from "./lib/models.ts";
 import { Analysis, RetroFacts, ReviewRecord, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, skip, title, daily, store, Tick } = T3;
@@ -43,6 +44,7 @@ export default workflow(
     const before = yield* step("home-before", { returns: Schema.String }, io(() => core.homeState(home)));
     const analysis = yield* agent("analyse", {
       project: home,
+      ...agentModel("analyse", undefined, home),
       runtimeMode: "full-access",
       title: `rétro ${tick.scheduledAt.slice(0, 10)}`,
       brief: brief.analyse(facts, MAX_PROPOSALS, home),

@@ -16,6 +16,7 @@
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
+import { agentModel } from "./lib/models.ts";
 import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
@@ -52,7 +53,7 @@ export default workflow(
     };
 
     // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
-    const impl = yield* agent("implement", { ...where, title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
+    const impl = yield* agent("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
     const author = impl.thread;
 
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain.
@@ -80,7 +81,7 @@ export default workflow(
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
-        const v = yield* agent(`verify/${label}`, { ...where, title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
+        const v = yield* agent(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha)));
       });
     let verifyRetried = false; // une preuve corrigée suffit à redemander l'humain en pr.gate auto
@@ -122,6 +123,7 @@ export default workflow(
       }
       const review = yield* agent(`review/${round}`, {
         ...where,
+        ...agentModel("review", r.name),
         title: `review ${round} · ${r.ticketTitle}`,
         brief: brief.review(r, round, `${lastReviewedSha}..${head}`, ledger, authorNote),
         returns: Review,
