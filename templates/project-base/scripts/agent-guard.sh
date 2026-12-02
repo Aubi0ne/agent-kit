@@ -9,7 +9,9 @@
 #   5. modifie un fichier protégé (garde-fous, CI, hooks, recettes)  │ ALLOW_GUARD_CHANGES=1
 #   6. modifie ou supprime une ADR existante (append-only)          │
 #   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   ┘
-# ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »), jamais un agent.
+# ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »). Un Home peut
+# déléguer l'exécution de cette décision par écrit (global/AGENTS.md) : l'agent pose alors le label
+# lui-même, avec la justification dans la PR, et n'utilise jamais la variable en local pour pousser.
 # Env : AGENT_GUARD_BASE (défaut : main ; origin/<base> est préféré s'il existe) ;
 #       AGENT_GUARD_PROTECTED_EXTRA (motifs protégés en plus, posés par le justfile).
 # Sorties : 0 = OK, 1 = violation, 2 = base introuvable.
