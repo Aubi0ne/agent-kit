@@ -54,6 +54,10 @@ existantes**. `just guardrail-mine` agrège les findings des runs pour repérer 
 `docs/features/<feature>.md` : ce qui doit être vrai, et **la commande qui le prouve**. C'est la
 version exécutable d'un critère d'acceptation ; `just features` la vérifie dans `just check`.
 
+Couvert : préfixe exécutable, recette `just <x>` présente dans le justfile (`just --summary`),
+chemins cités existants (globs compris) ; `just` absent échoue au lieu de passer (STD-010).
+Non couvert : la commande n'est **pas exécutée** — la preuve est réelle, pas encore jouée.
+
 ## 6. Ce que les tests prouvent — et comment un agent les contourne
 
 Un test écrit par l'agent sur son propre code partage ses angles morts ; un agent pressé de passer

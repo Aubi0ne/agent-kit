@@ -43,7 +43,11 @@ La création : #32.
 Aucun.
 `;
 
-const world = { screens: new Set(["aujourd-hui"]) };
+const world = {
+  screens: new Set(["aujourd-hui"]),
+  justRecipes: new Set(["verify"]),
+  fileExists: (path) => path === "src/a.test.ts",
+};
 
 test("une carte de feature complète est valide", () => {
   const map = parseFeatureMap("test.md", MAP);
@@ -66,6 +70,89 @@ test("une preuve non exécutable est refusée", () => {
     world,
   ).map((problem) => problem.reason);
   assert.ok(reasons.some((reason) => reason.startsWith("commande non exécutable")));
+});
+
+// ── Cartes de feature : la preuve doit désigner une recette et des chemins réels ─────────────
+const FEATURES_SCRIPT = resolve(
+  import.meta.dirname,
+  "../templates/project-base/scripts/check-feature-map.mjs",
+);
+const featuresSandbox = mkdtempSync(join(tmpdir(), "features-test-"));
+after(() => rmSync(featuresSandbox, { recursive: true, force: true }));
+
+const card = (proofs) => `# Carte
+
+## Ce que ça fait
+
+Une capacité.
+
+## Preuves
+
+| Critère | Commande | Preuve attendue |
+| --- | --- | --- |
+${proofs.map((proof) => `| Un critère | \`${proof}\` | Vert |`).join("\n")}
+
+## Hors périmètre
+
+Rien.
+
+## Risques connus
+
+Aucun.
+`;
+
+function featureRepo(name, { proofs, justfile = "test:\n    @echo ok\n", files = [] }) {
+  const dir = join(featuresSandbox, name);
+  mkdirSync(join(dir, "docs/features"), { recursive: true });
+  writeFileSync(join(dir, "justfile"), justfile);
+  writeFileSync(join(dir, "docs/features/carte.md"), card(proofs));
+  for (const file of files) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), "x\n");
+  }
+  return dir;
+}
+
+const featureCheck = (cwd, env = {}) => {
+  const run = spawnSync(process.execPath, [FEATURES_SCRIPT], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
+  return { code: run.status, out: `${run.stdout}${run.stderr}` };
+};
+
+test("une recette just absente du justfile est refusée", () => {
+  const dir = featureRepo("just-inconnue", { proofs: ["just e2e-inexistant"] });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /✘ carte\.md : recette just inconnue : e2e-inexistant/);
+});
+
+test("un chemin de preuve absent est refusé", () => {
+  const dir = featureRepo("chemin-absent", {
+    proofs: ["bun test src/n-existe-pas.test.ts"],
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /✘ carte\.md : chemin de preuve introuvable : src\/n-existe-pas\.test\.ts/);
+});
+
+test("une recette just et un chemin existants sont acceptés, glob compris", () => {
+  const dir = featureRepo("preuves-reelles", {
+    proofs: ["just test", "bun test src/*.test.ts"],
+    files: ["src/a.test.ts"],
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
+test("just absent : la preuve n'est pas acceptée en silence", () => {
+  const dir = featureRepo("just-absent", { proofs: ["just test"] });
+  const { code, out } = featureCheck(dir, { PATH: "/nonexistent" });
+  assert.equal(code, 1, out);
+  assert.match(out, /recette just non vérifiable : test/);
 });
 
 test("le blast radius classe docs, serveur et migration", () => {

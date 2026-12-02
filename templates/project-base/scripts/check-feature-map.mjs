@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Cartes de feature (docs/features/*.md) : la version exécutable d'un critère d'acceptation.
 // Étape de `just check` : une carte sans section obligatoire ou sans preuve exécutable échoue.
+// Une preuve doit désigner une recette du justfile et des chemins qui existent (sans exécuter la
+// commande) ; `just --summary` indisponible échoue plutôt que de laisser passer une preuve.
 // Un écran du registre E2E sans carte est un avertissement (dette), pas une faute.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const REQUIRED_SECTIONS = [
@@ -18,6 +21,11 @@ const SECTION = /^##\s+(.+?)\s*$/;
 const BULLET = /^-\s+(.+?)\s*$/;
 const BACKTICK = /`([^`]+)`/;
 const SEPARATOR = /^\|[\s:|-]+\|$/;
+const TOKEN = /"([^"]*)"|'([^']*)'|(\S+)/g;
+const OPTION = /^-/;
+const GLOB = /[*?[\]{}]/;
+const FILE_EXTENSION =
+  /\.(test|spec)\.[a-z0-9]+$|\.(py|sh|bash|mjs|cjs|js|jsx|ts|tsx|json|jsonc|md|toml|ya?ml|sql|html?|css|scss|go|rs|rb|php|java|kt|kts|c|cc|cpp|h|hpp|swift|cs|dart|lua|ex|exs|erl|hs|scala|clj|vue|svelte|astro|txt|csv|tsv|lock)$/i;
 
 function cells(line) {
   return line
@@ -68,6 +76,39 @@ export function screensFromRegistry(source) {
   return new Set([...source.matchAll(/name:\s*"([^"]+)"/g)].map((match) => match[1]));
 }
 
+function words(command) {
+  return [...command.matchAll(TOKEN)].map((match) => match[1] ?? match[2] ?? match[3]);
+}
+
+function missingPath(token, fileExists) {
+  if (OPTION.test(token)) return null;
+  if (!token.includes("/") && !FILE_EXTENSION.test(token)) return null;
+  return fileExists(token) ? null : `chemin de preuve introuvable : ${token}`;
+}
+
+function proofReasons(command, world) {
+  const tokens = words(command);
+  const problems = [];
+  let recipeIndex = -1;
+  if (tokens[0] === "just") {
+    recipeIndex = tokens.findIndex((token, index) => index > 0 && !OPTION.test(token));
+    const recipe = tokens[recipeIndex];
+    if (!recipe) {
+      problems.push(`recette just absente : ${command}`);
+    } else if (world.justRecipes === null) {
+      problems.push(`recette just non vérifiable : ${recipe} (just --summary a échoué)`);
+    } else if (!world.justRecipes.has(recipe)) {
+      problems.push(`recette just inconnue : ${recipe}`);
+    }
+  }
+  tokens.forEach((token, index) => {
+    if (index === recipeIndex) return;
+    const problem = missingPath(token, world.fileExists);
+    if (problem) problems.push(problem);
+  });
+  return problems;
+}
+
 export function validateFeatureMap(map, world) {
   const problems = [];
   const check = (reason) => {
@@ -85,6 +126,7 @@ export function validateFeatureMap(map, world) {
         ? null
         : `commande non exécutable (just, bun, npm, uv, pytest, make…) : ${proof.command}`,
     );
+    for (const reason of proofReasons(proof.command, world)) check(reason);
   }
   for (const screen of map.screens) {
     check(world.screens.has(screen) ? null : `écran inconnu du registre E2E : ${screen}`);
@@ -92,10 +134,23 @@ export function validateFeatureMap(map, world) {
   return problems;
 }
 
+function justRecipesIn(cwd) {
+  const run = spawnSync("just", ["--summary"], { cwd, encoding: "utf8" });
+  if (run.error || run.status !== 0) return null;
+  return new Set(run.stdout.trim().split(/\s+/).filter(Boolean));
+}
+
+function fileExistsIn(cwd) {
+  return (path) =>
+    existsSync(resolve(cwd, path)) || (GLOB.test(path) && globSync(path, { cwd }).length > 0);
+}
+
 function worldFrom(cwd) {
   const registry = join(cwd, "e2e/screens.ts");
   return {
     screens: existsSync(registry) ? screensFromRegistry(readFileSync(registry, "utf8")) : new Set(),
+    justRecipes: justRecipesIn(cwd),
+    fileExists: fileExistsIn(cwd),
   };
 }
 
