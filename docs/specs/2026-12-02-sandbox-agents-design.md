@@ -38,7 +38,7 @@ Les chemins ci-dessous sont accessibles depuis un processus `dev` ordinaire ; le
 Deux précisions importantes :
 
 - **Le `.claude/settings.json` n'est pas une frontière.** Sa liste `deny` couvre `**/.env`, `**/*.pem`, `**/*.key` et quelques commandes, mais ni `~/.ssh`, ni `~/data`, ni les autres worktrees, ni le socket Docker. Et elle n'est lue que par Claude Code.
-- **Le gate est du code de l'agent.** Un test ajouté par l'agent est exécuté par `just check` sur l'hôte. Sandboxer `implement` sans sandboxer `core.runGate` laisse une exécution arbitraire hors frontière (voir ticket 08).
+- **Le gate est du code de l'agent.** Un test ajouté par l'agent est exécuté par `just check` sur l'hôte. Sandboxer `implement` sans sandboxer `core.runGate` laisse une exécution arbitraire hors frontière (voir #65).
 
 ## Invariants attendus
 
@@ -188,7 +188,7 @@ $ docker run --rm --network none --entrypoint sh postgres:16-alpine \
 egress-blocked
 ```
 
-Un namespace réseau sans route suffit à couper l'egress ; il faut ensuite un proxy allowlist pour laisser passer les API des providers (ticket 09). Le démarrage d'un conteneur coûte 0,75 à 1,17 s sur cette machine (`docker run --rm --entrypoint /bin/true postgres:16-alpine`, trois mesures : 1,17 s, 0,85 s, 0,75 s).
+Un namespace réseau sans route suffit à couper l'egress ; il faut ensuite un proxy allowlist pour laisser passer les API des providers (#66). Le démarrage d'un conteneur coûte 0,75 à 1,17 s sur cette machine (`docker run --rm --entrypoint /bin/true postgres:16-alpine`, trois mesures : 1,17 s, 0,85 s, 0,75 s).
 
 ### 7. Aucune image « agent dev » prête
 
@@ -225,7 +225,7 @@ T3 0.1.13 lance les CLI lui-même. La ligne observée pour un agent Claude :
   --dangerously-skip-permissions … --add-dir=… --settings {...}
 ```
 
-Les valeurs de `runtimeMode` connues de T3 sont `read-only`, `approval-required`, `workspace-write` et `full-access` ; ce sont des politiques de permission du provider, pas des frontières de système de fichiers. `ProviderInstanceConfig` ne contient que `environment` (pas de `command`, `binary` ou `args`) : on ne peut pas déclarer un wrapper de provider dans `settings.json`. Les workflows ne passent que `workspace` et `runtimeMode` à `T3.agent(...)`. Il faudra soit un shim sur le `PATH` (fragile, il affecte aussi les sessions interactives), soit un hook T3 en amont, soit un environnement lié (voir options). C'est l'objet du ticket 06.
+Les valeurs de `runtimeMode` connues de T3 sont `read-only`, `approval-required`, `workspace-write` et `full-access` ; ce sont des politiques de permission du provider, pas des frontières de système de fichiers. `ProviderInstanceConfig` ne contient que `environment` (pas de `command`, `binary` ou `args`) : on ne peut pas déclarer un wrapper de provider dans `settings.json`. Les workflows ne passent que `workspace` et `runtimeMode` à `T3.agent(...)`. Il faudra soit un shim sur le `PATH` (fragile, il affecte aussi les sessions interactives), soit un hook T3 en amont, soit un environnement lié (voir options). C'est l'objet du #63.
 
 ### 10. Ce qui est lisible aujourd'hui
 
@@ -256,11 +256,11 @@ Tous ces fichiers sont lisibles par le processus agent (même utilisateur). `~/.
 
 ### A. bubblewrap
 
-**Isolé :** avec `--ro-bind / / --tmpfs /home/dev` puis des binds explicites, l'agent ne voit que le worktree en écriture, les caches et le gitdir. `--unshare-pid` cache les processus de l'hôte, `--unshare-ipc` et `--unshare-uts` ferment les canaux annexes. `--unshare-net` coupe le réseau, mais coupe aussi l'appel au modèle : il faut un proxy (ticket 09) ou accepter un réseau non isolé et le déclarer.
+**Isolé :** avec `--ro-bind / / --tmpfs /home/dev` puis des binds explicites, l'agent ne voit que le worktree en écriture, les caches et le gitdir. `--unshare-pid` cache les processus de l'hôte, `--unshare-ipc` et `--unshare-uts` ferment les canaux annexes. `--unshare-net` coupe le réseau, mais coupe aussi l'appel au modèle : il faut un proxy (#66) ou accepter un réseau non isolé et le déclarer.
 
 **Coût :** installer `bubblewrap` et un profil AppArmor (ou passer le sysctl, moins sûr). Wrapper chaque provider. Surcoût par commande de l'ordre de la milliseconde, contre ~1 s pour un conteneur.
 
-**Compatibilité T3 :** c'est le point dur. T3 ne sait pas déclarer un wrapper. Trois voies : (a) un shim `~/.local/bin/claude` qui `exec bwrap … claude` — il s'applique aussi aux sessions interactives, donc il doit être conditionnel (worktree sous `.t3/worktrees`, variable d'environnement T3) ; (b) un hook fourni par T3 en amont ; (c) un environnement lié. Le ticket 06 doit trancher par la mesure, pas par l'intuition.
+**Compatibilité T3 :** c'est le point dur. T3 ne sait pas déclarer un wrapper. Trois voies : (a) un shim `~/.local/bin/claude` qui `exec bwrap … claude` — il s'applique aussi aux sessions interactives, donc il doit être conditionnel (worktree sous `.t3/worktrees`, variable d'environnement T3) ; (b) un hook fourni par T3 en amont ; (c) un environnement lié. Le #63 doit trancher par la mesure, pas par l'intuition.
 
 **Impact `just check` :** faible si le sandbox enveloppe le processus agent **et** les commandes du harness. Le worktree est rw, le `.git` commun rw avec `hooks/` et `config` ro, les caches rw. `node`, `bun`, `pnpm`, `uv`, `just` viennent de l'hôte. Playwright a besoin de `~/.cache/ms-playwright` (à monter) et parfois de `/dev/shm` (bwrap le monte). Un test qui a besoin d'un port (`just verify`) reste dans le même namespace réseau que l'hôte si on ne coupe pas le réseau ; sinon il faut un proxy et un port forwarding.
 
@@ -331,19 +331,19 @@ Pourquoi A d'abord :
 
 Pourquoi pas A seul :
 
-- **Le réseau n'est pas isolé par bwrap sans proxy.** `--unshare-net` coupe l'appel au modèle. Il faut un proxy allowlist (ticket 09) ou déclarer explicitement `network: "open"`. Sans cela, I4 n'est pas satisfait et l'exfiltration reste possible si un secret est lisible.
-- **Le point d'insertion T3 n'existe pas.** C'est le risque principal. Le ticket 06 est un spike qui doit répondre par la mesure : shim `PATH` conditionnel, hook T3, ou environnement lié. Si la réponse est « aucun point d'insertion propre », B ou E deviennent la cible, pas un shim non documenté.
-- **Le gate doit être sandboxé séparément.** `core.runGate` exécute du code écrit par l'agent. Le ticket 08 doit envelopper `just guard` et `just check` dans la même frontière. Sans cela, la sandbox de l'agent est cosmétique.
+- **Le réseau n'est pas isolé par bwrap sans proxy.** `--unshare-net` coupe l'appel au modèle. Il faut un proxy allowlist (#66) ou déclarer explicitement `network: "open"`. Sans cela, I4 n'est pas satisfait et l'exfiltration reste possible si un secret est lisible.
+- **Le point d'insertion T3 n'existe pas.** C'est le risque principal. Le #63 est un spike qui doit répondre par la mesure : shim `PATH` conditionnel, hook T3, ou environnement lié. Si la réponse est « aucun point d'insertion propre », B ou E deviennent la cible, pas un shim non documenté.
+- **Le gate doit être sandboxé séparément.** `core.runGate` exécute du code écrit par l'agent. Le #65 doit envelopper `just guard` et `just check` dans la même frontière. Sans cela, la sandbox de l'agent est cosmétique.
 - **Les credentials du provider restent lisibles par l'agent** (il en a besoin pour appeler le modèle). C'est une limite assumée : la sandbox protège les **autres** secrets et l'hôte, pas le jeton du provider contre lui-même. La réponse durable est un jeton courte durée ou un proxy de credentials (question ouverte).
 
 Séquencement :
 
-1. **T1 — Contrat `sandbox` + préflight fail-closed** (ticket 05). Aucune frontière, mais un refus explicite : un projet qui déclare `sandbox.required: true` ne démarre pas si le sandbox n'est pas disponible. Les projets existants restent en `none` avec un avertissement.
-2. **T2 — Spike T3** (ticket 06). Prouver ou réfuter le point d'insertion avant d'écrire le wrapper.
-3. **T3 — Wrapper bwrap du processus agent et des commandes du run** (ticket 07), après T1 et T2.
-4. **T4 — Gate et `ci-setup` dans la même frontière** (ticket 08), en parallèle de T3 dès que le runner existe.
-5. **T5 — Réseau allowlist** (ticket 09), après T3.
-6. **T6 — Canaris sentinelles et déploiement sur `maisonnee`** (ticket 10), après T3/T4.
+1. **T1 — Contrat `sandbox` + préflight fail-closed** (#62). Aucune frontière, mais un refus explicite : un projet qui déclare `sandbox.required: true` ne démarre pas si le sandbox n'est pas disponible. Les projets existants restent en `none` avec un avertissement.
+2. **T2 — Spike T3** (#63). Prouver ou réfuter le point d'insertion avant d'écrire le wrapper.
+3. **T3 — Wrapper bwrap du processus agent et des commandes du run** (#64), après T1 et T2.
+4. **T4 — Gate et `ci-setup` dans la même frontière** (#65), en parallèle de T3 dès que le runner existe.
+5. **T5 — Réseau allowlist** (#66), après T3.
+6. **T6 — Canaris sentinelles et déploiement sur `maisonnee`** (#67), après T3/T4.
 
 **Tant que T6 n'est pas vert, aucun document ne doit dire qu'un run est sandboxé.** Le `runtimeMode: "full-access"` peut rester (il est nécessaire au travail autonome), mais il doit être accompagné de `sandbox.kind` et d'un préflight qui échoue si la frontière manque.
 
@@ -356,16 +356,16 @@ Séquencement :
 
 ## Découpage en tickets
 
-Les fichiers sont dans `docs/tickets/` (format historique du dépôt). Selon `docs/agents/issue-tracker.md`, les tickets du Kit vivent normalement sur GitHub : l'issue de suivi créée avec cette spec porte le résumé et le lien vers la PR, et ces fichiers sont la version lisible en attendant leur migration.
+Les tickets vivent sur GitHub Issues, conformément à `docs/agents/issue-tracker.md` (`harness.json` → `tickets.kind: "github"`). L'issue parente est [#57](https://github.com/Aubi0ne/agent-kit/issues/57) ; les six sous-issues sont créées sans label `ready-for-agent` — la décision de lancer revient à l'humain.
 
 | Ticket | Titre | Dépend de | Preuve principale |
 | :--- | :--- | :--- | :--- |
-| [05](../tickets/05-sandbox-contract-and-preflight.md) | Contrat `sandbox` dans `harness.json` + préflight fail-closed | — | `tests/core.test.ts` + `just check-contract` sur fixtures |
-| [06](../tickets/06-t3-sandbox-provider-hook-spike.md) | Spike : point d'insertion d'un wrapper de provider dans T3 | — | `tests/t3-sandbox-hook.test.sh` + `ps` |
-| [07](../tickets/07-sandbox-bwrap-agent-and-run-commands.md) | Wrapper bwrap du processus agent et des commandes du run | 05, 06 | sentinelles `~/.ssh`, `~/data`, socket Docker, écriture hors worktree |
-| [08](../tickets/08-sandbox-gate-and-setup.md) | `just guard`, `just check` et `ci-setup` dans la même frontière | 05, 07 | fixture `just check` qui lit un sentinelle → échec |
-| [09](../tickets/09-sandbox-network-egress-allowlist.md) | Réseau : allowlist et proxy par run | 07 | `curl` vers un hôte non listé échoue ; API du provider passe |
-| [10](../tickets/10-sandbox-canaries-and-rollout.md) | Canaris sentinelles et déploiement sur `maisonnee` | 07, 08 | un agent `implement` reçoit `EACCES` sur le sentinelle hors worktree |
+| [#62](https://github.com/Aubi0ne/agent-kit/issues/62) | Contrat `sandbox` dans `harness.json` + préflight fail-closed | — | `tests/core.test.ts` + `just check-contract` sur fixtures |
+| [#63](https://github.com/Aubi0ne/agent-kit/issues/63) | Spike : point d'insertion d'un wrapper de provider dans T3 | — | `tests/t3-sandbox-hook.test.sh` + `ps` |
+| [#64](https://github.com/Aubi0ne/agent-kit/issues/64) | Wrapper bwrap du processus agent et des commandes du run | #62, #63 | sentinelles `~/.ssh`, `~/data`, socket Docker, écriture hors worktree |
+| [#65](https://github.com/Aubi0ne/agent-kit/issues/65) | `just guard`, `just check` et `ci-setup` dans la même frontière | #62, #64 | fixture `just check` qui lit un sentinelle → échec |
+| [#66](https://github.com/Aubi0ne/agent-kit/issues/66) | Réseau : allowlist et proxy par run | #64 | `curl` vers un hôte non listé échoue ; API du provider passe |
+| [#67](https://github.com/Aubi0ne/agent-kit/issues/67) | Canaris sentinelles et déploiement sur `maisonnee` | #64, #65 | un agent `implement` reçoit `EACCES` sur le sentinelle hors worktree |
 
 ## Arbitrages humains (à ne pas trancher par un agent)
 
