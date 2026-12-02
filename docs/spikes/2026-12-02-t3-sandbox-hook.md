@@ -428,33 +428,73 @@ fichier a changé pendant le spike (hors de ce worktree) ; la preuve ci-dessous 
 **fixture `HOME` temporaire**, pour ne pas dépendre de cet état live.
 Un run ne doit pas charger ces deux MCP.
 
-Preuve sur la fixture (les deux MCP activés au départ) :
+Preuve sur la fixture (`HOME` temporaire, `XDG_CONFIG_HOME` explicite) :
 
 ```console
-$ cd /tmp/opencode/mcp-fixture/proj
-$ HOME=…/home OPENCODE_CONFIG_CONTENT='' opencode debug config --standalone
-…/home/.config/opencode/opencode.json  {"postgres":false,"sqlite":false}   # disabled:false = chargés
-…/proj/opencode.json                  {"postgres":true,"sqlite":true}     # projet : désactivés
+$ # A. référence : MCP globaux actifs
+$ env -u XDG_CONFIG_HOME HOME=…/home opencode debug config --standalone
+…/home/.config/opencode/opencode.json  {"postgres":{"disabled":false,…},"sqlite":{"disabled":false,…}}
 
-$ HOME=…/home OPENCODE_CONFIG_CONTENT='{"mcp":{"postgres":{…,"enabled":false},"sqlite":{…,"enabled":false}}}' \
-    opencode debug config --standalone   # cwd neutre
-…/home/.config/opencode/opencode.json  {"postgres":false,"sqlite":false}
-(inline)                               {"postgres":true,"sqlite":true}
+$ # B. inline SANS type/command (la recommandation de la 1re version de ce rapport)
+$ env -u XDG_CONFIG_HOME HOME=…/home \
+    OPENCODE_CONFIG_CONTENT='{"mcp":{"postgres":{"enabled":false},"sqlite":{"enabled":false}}}' \
+    opencode debug config --standalone
+…/home/.config/opencode/opencode.json  {"postgres":{"disabled":false,…},"sqlite":{"disabled":false,…}}
+# pas de source (inline) : le bloc mcp a été écarté ; exit 0, stderr vide
+
+$ # C. inline AVEC type/command
+$ env -u XDG_CONFIG_HOME HOME=…/home \
+    OPENCODE_CONFIG_CONTENT='{"mcp":{"postgres":{"type":"local","command":["/bin/true"],"enabled":false},"sqlite":{"type":"local","command":["/bin/true"],"enabled":false}}}' \
+    opencode debug config --standalone
+…/home/.config/opencode/opencode.json  {"postgres":{"disabled":false,…},"sqlite":{"disabled":false,…}}
+(inline)                               {"postgres":{"disabled":true,…},"sqlite":{"disabled":true,…}}
 ```
+
+**Piège 1 — rejet silencieux** : une entrée `mcp` sans `type` et `command` est **écartée
+silencieusement** : `opencode debug config` sort 0, stderr vide, le bloc `mcp` disparaît de la
+source inline (ou du fichier projet), et les MCP globaux restent actifs. Les `policies` du même
+`OPENCODE_CONFIG_CONTENT` sont, elles, conservées. Toute config de run doit donc inclure `type` et
+`command` — même pour désactiver, avec `"command":["/bin/true"]` — et être vérifiée par
+`opencode debug config --standalone` (source `(inline)` ou fichier projet).
+
+**Piège 2 — `XDG_CONFIG_HOME`** : il a la préséance sur `HOME/.config`. Mesuré avec un `HOME`
+temporaire et `XDG_CONFIG_HOME=/home/dev/.config` : c'est bien
+`/home/dev/.config/opencode/opencode.json` qui est lu. Pour #64, un `HOME` temporaire ne suffit
+donc pas à isoler la config OpenCode : fixer `XDG_CONFIG_HOME` explicitement (ou passer par
+`OPENCODE_CONFIG_CONTENT` / un daemon dédié).
 
 Trois voies, par ordre de solidité :
 
 1. **Profil d'instance dédiée** (recommandé pour #64) : créer `opencode-sandbox` (T3 autorise
-   plusieurs instances OpenCode) avec
-   `environment = [{ name: "OPENCODE_CONFIG_CONTENT", value: "{…policies…,\"mcp\":{\"postgres\":{\"enabled\":false},\"sqlite\":{\"enabled\":false}}}" }]`,
-   puis router les rôles de workflow vers `provider: "opencode-sandbox"` dans `models.json`. Les
-   sessions interactives restent sur `opencode` et gardent leurs MCP. C'est global à l'instance,
-   donc pas par run, mais c'est un profil net et réversible.
+   plusieurs instances OpenCode) avec un `OPENCODE_CONFIG_CONTENT` qui conserve les politiques et
+   désactive les MCP **avec les champs obligatoires** :
+
+   ```json
+   {
+     "policies": ["…politiques T3 existantes…"],
+     "mcp": {
+       "postgres": {"type": "local", "command": ["/bin/true"], "enabled": false},
+       "sqlite": {"type": "local", "command": ["/bin/true"], "enabled": false}
+     }
+   }
+   ```
+
+   Dans `~/.t3/userdata/settings.json`, cela donne
+   `environment = [{ name: "OPENCODE_CONFIG_CONTENT", value: "<ce JSON>" }]` ; router ensuite les
+   rôles de workflow vers `provider: "opencode-sandbox"` dans `models.json`. Les sessions
+   interactives restent sur `opencode` et gardent leurs MCP. C'est global à l'instance, donc pas
+   par run, mais c'est un profil net et réversible.
 2. **Config projet dans le worktree** : le harness écrit un `opencode.json` (ou
-   `.opencode/opencode.json`) qui désactive les deux MCP ; OpenCode le charge par répertoire de
-   session (prouvé ci-dessus). C'est le plus proche du « par run », mais l'agent peut modifier le
-   fichier, il faut l'exclure de `git status` (`info/exclude`) et vérifier que le daemon partagé
-   recharge la config du projet ; à valider dans #64.
+   `.opencode/opencode.json`) avec les mêmes champs obligatoires :
+
+   ```json
+   {"mcp":{"postgres":{"type":"local","command":["/bin/true"],"enabled":false},"sqlite":{"type":"local","command":["/bin/true"],"enabled":false}}}
+   ```
+
+   OpenCode le charge par répertoire de session (prouvé ci-dessus). C'est le plus proche du
+   « par run », mais l'agent peut modifier le fichier, il faut l'exclure de `git status`
+   (`info/exclude`) et vérifier que le daemon partagé recharge la config du projet ; à valider
+   dans #64.
 3. **`serverUrl` + daemon externe** : `OpenCodeSettings.serverUrl` pointe l'instance vers un daemon
    lancé par le harness avec son propre `OPENCODE_CONFIG_CONTENT`. C'est global à l'instance, pas
    par run : tous les runs de l'instance partagent le daemon. Utile pour isoler les runs de
