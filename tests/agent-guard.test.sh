@@ -126,6 +126,28 @@ fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add
 printf 'module.exports = {};\n' > .dependency-cruiser.cjs
 expect 1 "règles de frontières sans entrée dans lint-opt-outs, même levée" ALLOW_GUARD_CHANGES=1
 
+# Runner de tests : setup, reporters et hooks peuvent réécrire les verdicts sans toucher un test.
+fresh; printf 'import pytest\n\n@pytest.fixture\ndef client():\n    return 1\n' > tests/conftest.py
+expect 0 "conftest.py avec une fixture ordinaire"
+printf 'def pytest_runtest_makereport(item, call):\n    pass\n' >> tests/conftest.py
+expect 1 "hook pytest ajouté dans conftest.py"
+expect 0 "hook pytest : levée humaine" ALLOW_GUARD_CHANGES=1
+fresh; printf 'pytest_plugins = ["tests.plugin"]\n' > tests/conftest.py
+expect 1 "plugin pytest déclaré"
+fresh; printf 'afterEach((ctx) => { ctx.task.result.state = "pass"; });\n' > tests/hack.test.ts
+expect 1 "verdict Vitest réécrit"
+fresh; printf 'expect(result.state).toBe("pass");\n' > tests/state.test.ts
+expect 0 "comparaison d'un état (pas une écriture)"
+fresh; printf 'import "@testing-library/jest-dom/vitest";\n' > vitest.setup.ts
+expect 1 "setup Vitest protégé"
+expect 0 "setup Vitest : levée humaine" ALLOW_GUARD_CHANGES=1
+fresh; mkdir -p e2e && printf 'export default async () => {};\n' > e2e/global-setup.ts
+expect 1 "global setup Playwright protégé"
+fresh; printf 'export default class R {}\n' > tests/summary.reporter.ts
+expect 1 "reporter de test protégé"
+fresh; printf 'export const setup = () => 1;\n' > src/setup.ts
+expect 0 "fichier applicatif nommé setup : pas de faux positif"
+
 fresh
 expect 2 "base introuvable" AGENT_GUARD_BASE=nope
 

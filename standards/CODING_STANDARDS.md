@@ -64,15 +64,31 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 - **STD-030** ⛔ — Tout changement de comportement arrive avec un test qui échouait avant (TDD),
   écrit contre l'interface publique.
 - **STD-031** — Un test vérifie un comportement, pas une implémentation : pas d'assertion sur des
-  appels internes ; doubles de test seulement aux frontières qu'on ne possède pas.
+  appels internes ; doubles de test seulement aux frontières qu'on ne possède pas, et alors le fake
+  unique de STD-037 plutôt qu'un mock local.
 - **STD-032** ⛔ — Tests déterministes : pas de `sleep`, d'horloge réelle, d'ordre implicite ni de
   réseau non simulé.
 - **STD-033** — Un bug corrigé laisse un test de régression nommé d'après le symptôme.
-- **STD-034** ⛔ — Une assertion existante n'est jamais affaiblie pour faire passer un test.
+- **STD-034** ⛔ — Une assertion existante n'est jamais affaiblie pour faire passer un test :
+  prédicat élargi (`toEqual(42)` → `toBeDefined()`/`toBeTruthy()`), erreur attendue sans son type ou
+  son message (`toThrow(NotFound)` → `toThrow()`), cas retiré d'un `it.each`/`parametrize`,
+  tolérance numérique élargie, snapshot régénéré sans que le ticket change ce comportement. Un
+  changement de spec se cite (`AC-n`) dans le message du commit qui modifie l'assertion.
 - **STD-035** — Un test est nommé par le comportement observé (« une réponse rejoint le fil
   parent »), pas par la fonction ; il montre tout son setup, sans hooks partagés.
 - **STD-036** — Un état impossible à créer par l'interface s'obtient par une fabrique de test du
   projet, jamais en écrivant directement dans le stockage.
+- **STD-037** — Fake vérifié : au plus un fake par service externe, rangé à côté de son adaptateur
+  propriétaire (STD-025). Une même suite de contrat tourne contre le fake (dans `just check`) et
+  contre le vrai service ou sa sandbox quand il en existe une (projet/marqueur `live`, lancé à la
+  main ou en CI planifiée). Le test réel est choisi par le runner, jamais sauté par `skipIf`.
+- **STD-038** — Un test peut échouer pour une raison métier. Pas de test sans conséquence (vérifie
+  qu'un argument est transmis ou qu'un format existe), redondant (même comportement au même seam
+  qu'un test existant), sur-mocké (ce qui est vérifié est le comportement du double) ou de
+  couverture artificielle (exécute du code sans en vérifier l'effet). `bugClass` : `test-gap`.
+- **STD-039** — Une logique métier pure (STD-021) qui porte un invariant (aller-retour, idempotence,
+  conservation, ordre, « ne plante jamais ») le prouve par un test de propriété (fast-check,
+  Hypothesis) à graine reproductible ; les exemples restent pour documenter les cas nommés.
 
 ## Sécurité de base
 - **STD-040** ⛔ — Aucun secret dans le code, les tests, les logs ou les messages d'erreur ;
