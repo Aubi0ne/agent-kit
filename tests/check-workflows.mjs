@@ -15,6 +15,10 @@ process.removeAllListeners("warning"); // stripTypeScriptTypes est encore « exp
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dirs = ["harness", ".t3/workflows", ".t3/workflows/lib", "tests"].map((d) => join(root, d));
 const files = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".ts")).map((f) => join(d, f)));
+// Effect v4 (global T3) ne garde que la première valeur de `Schema.Literal(a, b, …)` : utiliser
+// `Schema.Literals([...])` pour une liste fermée. Piège silencieux : le run échoue seulement au step.
+const multipleLiterals = (source) =>
+  [...source.matchAll(/Schema\.Literal\s*\(([^)]*)\)/g)].some((match) => match[1].includes(","));
 const scratch = mkdtempSync(join(tmpdir(), "check-workflows-"));
 let failed = 0;
 for (const file of files) {
@@ -22,6 +26,7 @@ for (const file of files) {
   const source = readFileSync(file, "utf8");
   const problems = [];
   if (/from\s+["']effect(\/[^"']*)?["']/.test(source)) problems.push("import d'effect interdit : utiliser les globals T3");
+  if (multipleLiterals(source)) problems.push("Schema.Literal multi-valeurs : Effect v4 n'en garde qu'une ; utiliser Schema.Literals([...])");
   try {
     const js = join(scratch, `${name.replace(/[/.]/g, "_")}.mjs`);
     writeFileSync(js, stripTypeScriptTypes(source, { mode: "strip" }));
@@ -73,6 +78,7 @@ globalThis.T3 = {
   Tick: stub(),
 };
 
+// ── Définitions : le moteur refuse une option inconnue au chargement (T3 Code v0.1.13).
 // Canary : sans lui, une liste d'options cassée ferait passer le contrôle pour de bon.
 // 1. Une option inconnue doit être détectée.
 const canaryFile = join(scratch, "canary-workflow.ts");
@@ -105,6 +111,12 @@ if (acceptedError !== undefined || accepted.length !== 1 || definitionProblems(a
   failed++;
   console.error(`FAIL canary : concurrency est refusée${acceptedError === undefined ? "" : ` (${acceptedError.message.split("\n")[0]})`}`);
 } else console.log("ok   canary : concurrency est acceptée");
+
+// 3. `Schema.Literal` multi-valeurs est un piège Effect v4 : le contrôle statique doit le voir.
+if (!multipleLiterals('const x = Schema.Literal("a", "b");') || multipleLiterals('const x = Schema.Literals(["a", "b"]);')) {
+  failed++;
+  console.error("FAIL canary : Schema.Literal multi-valeurs n'est pas détecté");
+} else console.log("ok   canary : Schema.Literal multi-valeurs est détecté");
 
 const workflowDir = join(root, ".t3/workflows");
 for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {
