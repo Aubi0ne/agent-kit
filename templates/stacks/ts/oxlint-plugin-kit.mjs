@@ -80,10 +80,7 @@ const noRealTimeWaitInTests = {
 const testCall = (callee) => {
   if (callee.type === "Identifier") return callee.name === "it" || callee.name === "test";
   if (callee.type === "CallExpression") return testCall(callee.callee);
-  if (callee.type === "MemberExpression") {
-    if (callee.object.type === "Identifier") return callee.object.name === "it" || callee.object.name === "test";
-    if (callee.object.type === "CallExpression") return testCall(callee.object.callee);
-  }
+  if (callee.type === "MemberExpression") return testCall(callee.object);
   return false;
 };
 
@@ -93,6 +90,8 @@ const noTestTimeoutOrUnreasonedSkip = {
     schema: [],
   },
   create(context) {
+    const filename = context.filename ?? context.getFilename?.() ?? "";
+    if (!isTestFile(filename)) return {};
     const report = (property, name) =>
       context.report({
         node: property,

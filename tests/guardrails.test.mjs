@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -243,22 +243,30 @@ test("kit/no-test-timeout-or-unreasoned-skip refuse retry et timeout des tests",
     callee,
     arguments: [{ type: "Literal" }, { type: "ObjectExpression", properties }, { type: "ArrowFunctionExpression" }],
   });
-  const run = (node) => {
+  const run = (filename, node) => {
     const reports = [];
-    kit.rules["no-test-timeout-or-unreasoned-skip"].create({ report: (finding) => reports.push(finding) }).CallExpression(node);
+    kit.rules["no-test-timeout-or-unreasoned-skip"]
+      .create({ filename, report: (finding) => reports.push(finding) })
+      .CallExpression?.(node);
     return reports;
   };
-  assert.equal(run(call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 1);
-  assert.equal(run(call({ type: "Identifier", name: "test" }, [property("retry")])).length, 1);
-  assert.equal(run(call({ type: "Identifier", name: "test" }, [property("skip")])).length, 0);
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 1);
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "test" }, [property("retry")])).length, 1);
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "test" }, [property("skip")])).length, 0);
+  assert.equal(run("src/app.ts", call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 0, "code applicatif");
   assert.equal(
     run(
+      "src/a.test.ts",
       call(
         {
           type: "CallExpression",
           callee: {
             type: "MemberExpression",
-            object: { type: "Identifier", name: "it" },
+            object: {
+              type: "MemberExpression",
+              object: { type: "Identifier", name: "it" },
+              property: { type: "Identifier", name: "concurrent" },
+            },
             property: { type: "Identifier", name: "each" },
           },
         },
@@ -266,6 +274,7 @@ test("kit/no-test-timeout-or-unreasoned-skip refuse retry et timeout des tests",
       ),
     ).length,
     1,
+    "it.concurrent.each",
   );
 });
 
@@ -451,6 +460,42 @@ test("le blast radius lit les suppressions ajoutées, suivies ou non", () => {
   assert.equal(tracked.code, 0, tracked.out);
   assert.match(tracked.out, /RISK: medium/);
   assert.match(tracked.out, /suppression inline/);
+});
+
+test("un fichier non suivi illisible est classé high, jamais low", () => {
+  const dir = repo("unreadable-untracked");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  symlinkSync("cible-absente", join(dir, "tests/b.test.ts"));
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /illisible/);
+});
+
+test("une ligne ajoutée commençant par ++ n'est pas un en-tête de diff", () => {
+  const dir = repo("plus-plus-content");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  put(dir, "tests/b.test.ts", "++ n;\n// @ts-ignore\nexpect(1).toBe(1);\n");
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /suppression inline/);
+});
+
+test("un chemin non-ASCII reste associé à ses lignes ajoutées", () => {
+  const dir = repo("unicode-path");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  put(dir, "tests/é.test.ts", "// @ts-ignore\nexpect(1).toBe(1);\n");
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /suppression inline/);
 });
 
 test("base égale à HEAD ou introuvable : erreur et high, jamais low", () => {

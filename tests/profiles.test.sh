@@ -100,17 +100,36 @@ if (missing.length) {
   process.exit(1);
 }
 const oxlint = JSON.parse(fs.readFileSync(oxlintPath, "utf8"));
-const restricted = (oxlint.overrides ?? [])
-  .flatMap((override) => Object.entries(override.rules ?? {}))
-  .filter(([id]) => id.endsWith("no-restricted-imports"));
+const restricted = (oxlint.overrides ?? []).flatMap((override) =>
+  Object.entries(override.rules ?? {})
+    .filter(([id]) => id.endsWith("no-restricted-imports"))
+    .map(([, options]) => ({ files: override.files, options })),
+);
 if (restricted.length === 0) {
   console.error("gabarit no-restricted-imports absent");
   process.exit(1);
 }
-const messages = restricted.flatMap(([, options]) => (options[1]?.patterns ?? []).map((pattern) => pattern.message));
-if (messages.length === 0 || messages.some((message) => typeof message !== "string" || message.trim() === "")) {
-  console.error("no-restricted-imports : message non vide requis");
+if (JSON.stringify(restricted[0].files) !== JSON.stringify(["src/**"])) {
+  console.error(`no-restricted-imports : files attendu ["src/**"], lu ${JSON.stringify(restricted[0].files)}`);
   process.exit(1);
+}
+const pattern = restricted[0].options[1]?.patterns?.[0];
+if (typeof pattern?.regex !== "string" || typeof pattern.message !== "string" || pattern.message.trim() === "") {
+  console.error("no-restricted-imports : regex et message non vides requis");
+  process.exit(1);
+}
+const forbidden = new RegExp(pattern.regex);
+for (const specifier of ["./modules/greeting/lib/format.ts", "../greeting/lib/format.ts", "../../greeting/lib/format.ts", "src/modules/greeting/lib/format.ts"]) {
+  if (!forbidden.test(specifier)) {
+    console.error(`no-restricted-imports : import interdit non détecté : ${specifier}`);
+    process.exit(1);
+  }
+}
+for (const specifier of ["./lib/format.ts", "./modules/greeting/index.ts"]) {
+  if (forbidden.test(specifier)) {
+    console.error(`no-restricted-imports : import autorisé rejeté : ${specifier}`);
+    process.exit(1);
+  }
 }
 EOF
 

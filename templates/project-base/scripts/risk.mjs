@@ -4,13 +4,13 @@
 // un chemin inconnu est medium. Données, déploiement, dépendances, CI, gate, configs lint/types,
 // secrets, auth et tests modifiés ou supprimés sont des portes à sens unique (high). Le diff ajouté
 // est aussi inspecté : une suppression inline de type ou de règle de correctness est high, une autre
-// suppression de lint est medium (jamais low).
+// suppression de lint est medium (jamais low) ; un fichier non suivi illisible est high.
 // Avec `pr.gate: auto` (lu dans harness.json **sur la base**, jamais sur la branche), seul un rayon
 // faible passe sans humain : le harness (core.prGateReasons) l'exige avant d'ouvrir la PR.
 // Usage : risk.mjs [base] [--json]. Base par défaut : AGENT_GUARD_BASE, sinon origin/HEAD, sinon main.
 // Sorties : 0 = classé ; 2 = base introuvable ou égale à HEAD (RISK: high, AUTO-MERGE: no).
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -131,6 +131,12 @@ export function classify(files) {
     const reason = reasons.get(rule.label) ?? { risk: rule.risk, paths: [] };
     reason.paths.push(file.status === "M" ? file.path : `${file.path} (${file.status})`);
     reasons.set(rule.label, reason);
+    if (file.unreadable) {
+      const label = "fichier non suivi illisible (fermé par défaut)";
+      const found = reasons.get(label) ?? { risk: "high", paths: [] };
+      found.paths.push(file.path);
+      reasons.set(label, found);
+    }
     const suppression = suppressionRisk(file);
     if (suppression) {
       const found = reasons.get(suppression.label) ?? { risk: suppression.risk, paths: [] };
@@ -196,29 +202,48 @@ export function resolveBase(requested, cwd) {
 
 /** Lignes ajoutées par fichier depuis la merge-base (diff suivi, sans les métadonnées). */
 function addedByFile(cwd, mergeBase) {
-  const diff = git(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", mergeBase]);
+  const diff = git(cwd, [
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "-U0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--no-prefix",
+    mergeBase,
+  ]);
   if (!diff.ok) throw new Error(diff.err);
   const added = new Map();
   let current = null;
+  let inHunk = false;
   for (const line of diff.out.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) {
+      current = null;
+      inHunk = false;
+    } else if (line.startsWith("@@")) {
+      inHunk = true;
+    } else if (!inHunk && line.startsWith("+++ ")) {
       const target = (line.slice(4).split("\t")[0] ?? "").trim();
-      current = target === "/dev/null" ? null : target.replace(/^b\//, "");
+      current = target === "/dev/null" ? null : target;
       if (current !== null && !added.has(current)) added.set(current, []);
-    } else if (current !== null && line.startsWith("+")) {
+    } else if (inHunk && current !== null && line.startsWith("+")) {
       added.get(current).push(line.slice(1));
     }
   }
   return added;
 }
 
-/** Contenu d'un fichier non suivi (toutes ses lignes sont ajoutées) ; binaire ou illisible : rien. */
+/** Contenu d'un fichier non suivi (toutes ses lignes sont ajoutées) ; binaire ou illisible :
+ *  lignes vides avec `unreadable`, que `classify` classe high (fermé par défaut). */
 function untrackedLines(cwd, path) {
   try {
-    const text = readFileSync(join(cwd, path), "utf8");
-    return text.includes("\0") ? [] : text.split(/\r?\n/);
+    const file = join(cwd, path);
+    if (!statSync(file).isFile()) return { lines: [], unreadable: true };
+    const text = readFileSync(file, "utf8");
+    return { lines: text.includes("\0") ? [] : text.split(/\r?\n/), unreadable: false };
   } catch {
-    return [];
+    return { lines: [], unreadable: true };
   }
 }
 
@@ -227,7 +252,7 @@ function untrackedLines(cwd, path) {
 export function changed(base, cwd) {
   const mergeBase = git(cwd, ["merge-base", base, "HEAD"]);
   if (!mergeBase.ok) throw new Error(`merge-base ${base} HEAD : ${mergeBase.err}`);
-  const diff = git(cwd, ["diff", "--name-status", "--no-renames", mergeBase.out]);
+  const diff = git(cwd, ["-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", mergeBase.out]);
   if (!diff.ok) throw new Error(diff.err);
   const added = addedByFile(cwd, mergeBase.out);
   const tracked = diff.out
@@ -239,10 +264,13 @@ export function changed(base, cwd) {
       const file = path.join("\t");
       return { status: letter === "A" || letter === "D" ? letter : "M", path: file, added: added.get(file) ?? [] };
     });
-  const untracked = git(cwd, ["ls-files", "--others", "--exclude-standard"])
+  const untracked = git(cwd, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"])
     .out.split("\n")
     .filter(Boolean)
-    .map((path) => ({ status: "A", path, added: untrackedLines(cwd, path) }));
+    .map((path) => {
+      const content = untrackedLines(cwd, path);
+      return { status: "A", path, added: content.lines, unreadable: content.unreadable };
+    });
   return [...tracked, ...untracked];
 }
 

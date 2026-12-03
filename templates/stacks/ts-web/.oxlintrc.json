@@ -44,14 +44,14 @@
   },
   "overrides": [
     {
-      "files": ["src/modules/*/lib/**"],
+      "files": ["src/**"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["**/modules/*/lib/**"],
+                "regex": "^(?:\\.\\./|\\./modules/|modules/|src/modules/).*?/lib(?:/|$)",
                 "message": "Passe par le point d'entrée du module (index.ts) : les internes de lib/ sont privés (cf. .dependency-cruiser.cjs)."
               }
             ]
