@@ -3,12 +3,12 @@
 Specs et tickets du Kit : les **specs restent des fichiers Markdown versionnés** dans `docs/specs/`,
 les **tickets vivent sur GitHub** (`https://github.com/Aubi0ne/agent-kit/issues`). Ce choix est déclaré
 par `harness.json` (`tickets.kind: "github"`) et lu par `ticketPort` / `ticket-to-pr` / `dispatch`.
+Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/specs.md`, qui prime.
 
 ## Conventions
 
-- Une spec par fonctionnalité : `docs/specs/<feature-slug>.md`.
-- Un ticket = une issue GitHub, avec un titre actionnable (`fix(...)`, `feat(...)`) et un corps au format
-  de `templates/project-base/docs/tickets/_TEMPLATE.md`.
+- Un ticket = une issue GitHub atomique, avec un titre actionnable (`fix(...)`, `feat(...)`), un corps
+  au format de `templates/project-base/docs/tickets/_TEMPLATE.md` et un lien vers sa spec.
 - Dépendances : ligne `**Blocked by:** #N, #M` dans le corps ; une issue fermée ne bloque plus, un texte
   libre (non `#N`) bloque toujours.
 - Labels de cycle de vie : `ready-for-agent` (prêt), `agent:in-progress` (run en cours),
