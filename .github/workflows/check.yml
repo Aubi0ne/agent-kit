@@ -7,6 +7,12 @@ on:
   push:
     branches: [main]
 
+# Une PR déclenche plusieurs événements (opened, labeled, edited) : seule la dernière suite compte,
+# les précédentes sont annulées au lieu de tourner en parallèle et de laisser un FAILURE périmé.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
