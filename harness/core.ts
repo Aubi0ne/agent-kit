@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, SANDBOX_PREREQUISITES, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { MODELS_FILE, readModelsConfig, resolveModel, type ModelSpec, type WorkflowRole } from "./models.ts";
 import { ticketPort } from "./tickets.ts";
 
@@ -436,6 +436,51 @@ const loadTicketFromContract = async (
   };
 };
 
+export interface SandboxAvailability {
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+/**
+ * Sonde de disponibilité d'un sandbox. Fail-closed : une sonde qui ne peut pas s'exécuter
+ * (binaire absent, sortie illisible) rend `ok: false`, jamais une exception.
+ */
+export const sandboxAvailable = async (sandbox: SandboxCapabilities, cwd: string): Promise<SandboxAvailability> => {
+  if (sandbox.kind === "none") return { ok: true, detail: "aucune frontière déclarée" };
+  try {
+    if (sandbox.kind === "environment") {
+      const out = await exec("t3", ["environment", "list", "--json"], { cwd, timeoutMs: 15_000 });
+      if (out.code !== 0) return { ok: false, detail: tail(out.stderr, 300).trim() || `t3 → code ${out.code}` };
+      const environments: unknown = JSON.parse(out.stdout);
+      return Array.isArray(environments) && environments.length > 0
+        ? { ok: true, detail: `${environments.length} environnement(s) lié(s)` }
+        : { ok: false, detail: "aucun environnement lié" };
+    }
+    const binary = sandbox.kind === "bwrap" ? "bwrap" : "podman";
+    const out = await exec("/bin/sh", ["-c", `command -v ${binary}`], { cwd, timeoutMs: 10_000 });
+    const found = out.stdout.trim();
+    return out.code === 0 && found !== ""
+      ? { ok: true, detail: found }
+      : { ok: false, detail: `\`command -v ${binary}\` n'a rien trouvé` };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+/** Préflight du contrat `sandbox` : journalise les avertissements et refuse un kind requis indisponible. */
+const sandboxPreflight = async (sandbox: SandboxCapabilities, cwd: string): Promise<void> => {
+  if (!sandbox.required) return;
+  if (sandbox.kind === "none") {
+    throw new Error('sandbox "none" ne peut pas être requis : choisir bwrap, container ou environment dans harness.json');
+  }
+  const prerequisite = SANDBOX_PREREQUISITES[sandbox.kind];
+  const availability = await sandboxAvailable(sandbox, cwd);
+  if (availability.ok) return;
+  throw new Error(
+    `sandbox "${sandbox.kind}" requis mais indisponible (sonde : ${prerequisite.probe} ; ${availability.detail}) : ${prerequisite.fix}. Le run est refusé avant tout worktree.`,
+  );
+};
+
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
 export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home?: string): Promise<Resolved> => {
   const proj = resolveProject(repoPath, home);
@@ -452,6 +497,8 @@ export const resolveTicket = async (repoPath: string, ticketPath: string, baseBr
   if (!contract.ok || contract.capabilities === undefined) {
     throw new Error(contract.errors.join("\n"));
   }
+  for (const warning of contract.warnings) console.warn(`WARN ${warning}`);
+  await sandboxPreflight(contract.capabilities.sandbox, repo);
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
