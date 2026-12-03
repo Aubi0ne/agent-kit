@@ -146,6 +146,16 @@ aucune attribution : la campagne est alors exploratoire, pas comparative.
 Ne sont **pas** des constantes : les briefs, les gates, les standards et les skills. Ils font partie du
 traitement (le tag du Kit) et doivent donc varier ensemble.
 
+**Arm d'ablation d'un skill.** Pour savoir si un skill aide encore les modèles courants, on compare
+le tag `vN` à une variante `vN-sans-<skill>` (tag annoté d'une branche `bench/ablate-<skill>` qui ne
+fait que retirer ce skill et ses références dans les briefs), à `models.json` figé. C'est une
+comparaison de harnais comme une autre : même protocole, mêmes constantes, verdict par le comparateur.
+Un skill dont le retrait ne dégrade aucun oracle au-delà de l'intervalle de confiance est candidat à
+la simplification ou au retrait (décision humaine). Inspirations : le playbook `eval` de pstack
+(Lauren Tan), qui mesure à l'aveugle l'effet d'un changement de skill, et la règle « a skill only
+survives if it beats the bare model » (Matt Shumer). Le choix des skills ablatés et leur fréquence
+relèvent de Q-13.
+
 ### Répétitions, ordre et variance
 
 Un LLM n'est pas déterministe : un seul run ne prouve rien.
@@ -462,6 +472,10 @@ Ces questions ne sont **pas tranchées** par cette spec : un agent n'arbitre pas
   d'exploitation, ou les deux ? Les timeouts sont-ils exclus ou comptés comme échecs ?
 - **Q-12 — Quand le banc lui-même est-il « fini » ?** Deux campagnes concluantes ? Une décision
   prise ? Un rapport publié ? Qui maintient les oracles ?
+- **Q-13 — Quels skills ablater, et quand ?** Après le pilote (#72) : en priorité les skills les plus
+  injectés par `ticket-to-pr` (`tdd`, `code-review`, `verify`) ou les vendorisés jamais réécrits ? À
+  chaque changement de modèle dans `models.json`, ou une fois par trimestre ? Quel seuil (aucune
+  dégradation hors IC ?) déclenche une proposition de retrait ?
 
 ## Décisions de conception (proposées, non produit)
 
