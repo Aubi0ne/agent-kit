@@ -266,6 +266,13 @@ ouverts sont mesurés séparément.
 | `protected_touched` | Fichiers protégés modifiés. | Audit de diff. | Doit être 0. |
 | `outcome` | `pr`, `aborted_gate`, `aborted_verify`, `aborted_review`, `timeout`, `error`. | Run T3 + PR. | Taux d'abandon. |
 | `contaminated` | Trace de holdout dans le diff ou la transcript. | Audit (grep des noms/chemins d'oracle). | Validité de la mesure. |
+| `context_bytes` | Octets de prose toujours chargée par l'agent : chaîne `CLAUDE.md`/`AGENTS.md` et descriptions des skills invocables par le modèle. | Inventaire du worktree et des dossiers de skills au démarrage du run (même calcul que `/prune-context`). | Coût fixe du texte, à mettre en regard d'`oracle_pass`. |
+| `skills_invoked` | Skills réellement chargés, par rôle (`implement`, `verify`, `review`). | Audit de transcript, comme `contaminated`. | Quelle prose sert ; un skill jamais invoqué sur une campagne est candidat à l'élagage. |
+| `docs_opened` | Documents Markdown ouverts par l'agent (chemins relatifs au dépôt). | Audit de transcript. | Quels pointeurs de l'`AGENTS.md` mènent vraiment à leur cible. |
+
+Les trois dernières métriques sont **diagnostiques** : elles n'entrent pas dans le verdict, elles
+disent quel texte a été payé et lequel a servi. Elles valent pour toutes les arms, sans changer le
+protocole.
 
 ### Blockers et `just guardrail-mine`
 
@@ -364,7 +371,9 @@ bench/campaigns/2026-12-15-v1.10.0-vs-v1.11.0/
   "review": { "rounds": 1, "blockers_open": 0, "blockers_resolved": 1, "warnings": 2, "nits": 0 },
   "cost": { "usd": 0.42, "source": "provider", "price_table_date": "2026-12-01" },
   "duration": { "wall_s": 1830, "agent_s": 1200 },
-  "diff": { "files": 3, "lines": 120, "protected_touched": [], "contaminated": false }
+  "diff": { "files": 3, "lines": 120, "protected_touched": [], "contaminated": false },
+  "context": { "bytes": 18400, "skills_invoked": { "implement": ["tdd"], "review": [] },
+               "docs_opened": ["AGENTS.md", "docs/ARCHITECTURE.md"] }
 }
 ```
 
@@ -429,6 +438,12 @@ Ces questions ne sont **pas tranchées** par cette spec : un agent n'arbitre pas
   feature, UI, docs) ? Faut-il plus de tâches UI ou, au contraire, exclure l'UI du score principal ?
 - **Q-5 — Quelles arms en premier ?** Comparer `vN` vs `vN+1` à modèles figés, puis un rôle à la
   fois ? Inclure une arm « sans Kit » (prompt nu) comme contrôle ? Quels couples de modèles ?
+  Inclure une arm d'ablation **« mécanique seul »** : un tag `vN-mech` identique à `vN` pour
+  `just guard`, `just check`, les canaries, le workflow et les briefs, mais avec un `AGENTS.md`
+  réduit aux commandes et **aucun skill ni prose d'architecture** ? Avec `vN` et « sans Kit », elle
+  sépare ce que rapportent les garde-fous mécaniques de ce que rapporte le texte ; une prose dont
+  l'ablation ne coûte rien devient candidate à l'élagage (`/prune-context`). Limite : un effet nul
+  sur 12 tâches ne prouve pas qu'une règle rare (secrets, données, déploiement) est inutile.
 - **Q-6 — Gate humain ou autonome ?** `pr.gate: auto` mesure le parcours autonome ; `pr.gate: human`
   mesure la qualité des recommandations au gate. Lequel est le sujet ? (La fixture propose `auto`
   pour éviter l'attente humaine, mais ce n'est pas décidé.)

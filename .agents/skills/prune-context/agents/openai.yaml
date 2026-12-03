@@ -1,0 +1,5 @@
+interface:
+  display_name: "Prune Context"
+  short_description: "Élague la prose agentique toujours chargée"
+policy:
+  allow_implicit_invocation: false

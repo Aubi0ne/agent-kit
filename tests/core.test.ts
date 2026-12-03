@@ -998,6 +998,8 @@ test("readProjects et brief : format AGENTS.md v1, fichier custom et AGENT_HOME_
   const prompt = brief.analyse({ since: "2026-11-20T00:00:00Z", dir: base, file: join(base, "facts.json"), prs: 1, findings: 0, skipped: [] }, 5, home);
   assert.ok(prompt.includes(join(home, "AGENTS.md")));
   assert.doesNotMatch(prompt, /INSTANCE\.md/);
+  // Mécaniser une règle retire sa prose dans le même ticket (STD-000) : sinon la prose s'accumule.
+  assert.match(prompt, /prose[^\n]*redondante[^\n]*même ticket/);
 });
 
 test("validateHome : schéma v1, erreurs actionnables et tolérance legacy INSTANCE.md", () => {

@@ -93,5 +93,6 @@ Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/d
 3. verify : une étape ou un critère d'échec de plus dans .agents/skills/verify/SKILL.md du projet ;
 4. standards : une règle STD-xxx nouvelle ou précisée (jamais pour ce qu'un outil peut vérifier).
 5. prune (no-ops) : une consigne redondante, périmée ou sans effet à retirer de l'AGENTS.md d'un projet, de global/AGENTS.md du Home ou de harness/briefs.ts (cible \`prune\`, \`change\` = le retrait exact).
+Quand un durcissement 1 à 3 rend une consigne en prose redondante (AGENTS.md du même projet), ajoute la proposition prune qui la retire, pour le même ticket : la règle mécanisée remplace la prose (STD-000). Un STD-xxx devenu redondant : proposition standards distincte, repo du Kit.
 Lis les fichiers visés avant de proposer ; \`change\` doit être applicable tel quel ; \`evidence\` cite les URLs ou ids de findings. Rien de récurrent ni de redondant ⇒ proposals : [].`;
 };
