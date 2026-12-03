@@ -8,9 +8,9 @@ disable-model-invocation: true
 
 La prose qu'un agent lit à chaque tour est un passif : elle coûte des tokens et de l'attention même
 quand elle ne sert pas, et elle dérive du code qu'elle décrit (STD-000). Ce skill fait l'inverse
-de l'échelle de correction : il **retire** ce qui est devenu inutile. Vocabulaire repris de
-[`writing-for-agents`](https://github.com/mattpocock/skills/blob/6f7f7831a625f040a8e06a0e7954826b87ce775a/skills/productivity/writing-for-agents/SKILL.md)
-(Matt Pocock, MIT) : _pointeur_, _duplication_, _cache_, _no-op_.
+de l'échelle de correction : il **retire** ce qui est devenu inutile. Vocabulaire (_pointeur_,
+_duplication_, _cache_, _no-op_) et règles d'écriture : skill `writing-for-agents`, à charger avant
+de rédiger une édition.
 
 Lecture seule : tu rends un **plan d'élagage** ; un humain le valide, puis les éditions passent par
 le circuit normal du dépôt visé (worktree, `just guard && just check`, PR).
