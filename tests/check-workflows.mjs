@@ -129,9 +129,10 @@ try {
   console.error(`FAIL .t3/workflows/versions.json\n     illisible : ${error.message.split("\n")[0]}`);
 }
 
-// ── Versionnage : T3 pin la définition par `name@version`, donc un contrat modifié sans bump
-// rejoue l'ancien schéma (issue #77 : `blast-radius: Expected "low"`). L'empreinte ignore les
-// lignes de commentaire : un commentaire seul ne force pas de bump, un changement de contrat si.
+// ── Versionnage : T3 identifie la définition par `name@version`. Un contrat modifié sans bump
+// rend deux schémas indistinguables dans les runs et les journaux (issue #77) ; l'empreinte rend
+// l'écart visible avant le merge. Elle ignore les lignes de commentaire : un commentaire seul ne
+// force pas de bump, un changement de contrat si.
 const contractHash = (source) =>
   createHash("sha256")
     .update(
