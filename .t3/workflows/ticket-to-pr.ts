@@ -201,7 +201,7 @@ export default workflow(
 
     // 5. Gate avant tout effet externe : humain si pr.gate le veut (human, ou auto avec une raison), sinon PR directe.
     // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low passe sans humain en pr.gate auto.
-    const risk = yield* step("blast-radius", { returns: Schema.Literal("low", "medium", "high", "unknown") }, io(() => core.blastRadius(wt.path, wt.baseSha)));
+    const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
     const reasons = core.prGateReasons(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
     if (reasons.length > 0) {
       const decision = yield* ask("open-pr", {
