@@ -12,7 +12,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 4. Nouveau Projet : `/new-project` (runbook complet, reprise via `just project-status <nom>`).
 
 ## Modes et « terminé »
-- **Interactif** (arbitrages produit) : `grill-me` → `to-spec` (`docs/specs/`) → `to-tickets` (`docs/tickets/`). Un agent n'arbitre pas le produit.
+- **Interactif** (arbitrages produit) : `grill-me` → `to-spec` (`docs/specs/`) → `to-tickets` (issues GitHub). Un agent n'arbitre pas le produit.
 - **Autonome** (`ticket-to-pr`, séquence de référence dans `harness/core.ts`) : TDD → `just guard && just check` → `/verify` → `code-review` → gate humain → PR (`pr.gate: auto` : PR directe sauf raison, ADR 0012).
 - **Terminé** = `just guard && just check` verts + preuve `/verify` sur le même commit + review sans blocker + validation humaine avant PR (ou au merge en `pr.gate: auto`). Seul un humain merge.
 - Ne jamais lancer `just fix` (le pre-commit corrige), ni `--no-verify`. Bloqué ? S'arrêter et le dire.
@@ -28,7 +28,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 | `justfile` | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
 
 ## Agent skills
-- **Issue tracker** : Markdown local (`docs/specs/`, `docs/tickets/`). See `docs/agents/issue-tracker.md`.
+- **Issue tracker** : specs dans `docs/specs/` (Git), tickets en issues GitHub, jamais d'issue chapeau. See `docs/agents/issue-tracker.md`.
 - **Triage labels** : rôles canoniques. See `docs/agents/triage-labels.md`.
 - **Domain docs** : single-context (`GLOSSARY.md`, `docs/adr/`). See `docs/agents/domain.md`.
 - **Workflows T3** : version, manifeste d'empreinte et redémarrage. See `docs/agents/workflows.md`.
