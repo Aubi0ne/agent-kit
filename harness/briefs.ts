@@ -87,10 +87,11 @@ export const analyse = (facts: RetroFacts, maxProposals: number, home?: string):
 Faits de la semaine (PRs mergées, reviews, commentaires inline, findings de ticket-to-pr avec bugClass) : ${facts.file}
 Projets et chemins : table « ## Projets » de ${table} (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
 
-Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et propose au plus ${maxProposals} durcissements concrets, du plus mécanique au moins mécanique :
+Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et les no-ops (consignes redondantes ou périmées), puis propose au plus ${maxProposals} actions concrètes, du plus mécanique au moins mécanique :
 1. lint : une règle d'un linter DÉJÀ présent dans le projet qui rend le problème impossible (clé de config exacte) ; jamais installer un nouveau linter ;
 2. guard : un motif ou un fichier protégé de plus dans scripts/agent-guard.sh du projet ;
 3. verify : une étape ou un critère d'échec de plus dans .agents/skills/verify/SKILL.md du projet ;
 4. standards : une règle STD-xxx nouvelle ou précisée (jamais pour ce qu'un outil peut vérifier).
-Lis les fichiers visés avant de proposer ; \`change\` doit être applicable tel quel ; \`evidence\` cite les URLs ou ids de findings. Rien de récurrent ⇒ proposals : [].`;
+5. prune (no-ops) : une consigne redondante, périmée ou sans effet à retirer de l'AGENTS.md d'un projet, de global/AGENTS.md du Home ou de harness/briefs.ts (cible \`prune\`, \`change\` = le retrait exact).
+Lis les fichiers visés avant de proposer ; \`change\` doit être applicable tel quel ; \`evidence\` cite les URLs ou ids de findings. Rien de récurrent ni de redondant ⇒ proposals : [].`;
 };
