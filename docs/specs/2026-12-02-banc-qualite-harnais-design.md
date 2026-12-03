@@ -501,8 +501,9 @@ L'instrument doit être plus fiable que ce qu'il mesure ; il se prouve avant la 
 
 Le découpage est suivi par six issues, dans l'ordre des dépendances : #68 (fixture), #69 (corpus et
 oracles), #70 (runner et manifeste), #71 (métriques et rapport), #72 (pilote), #73 (isolation,
-bloquée par #57). Aucune n'est labellisée `ready-for-agent` : le lancement et les arbitrages produit
-reviennent à un humain.
+bloquée par #57). Seule #68 est labellisée `ready-for-agent` (2026-12-02) : elle ne dépend d'aucun
+arbitrage produit. #69-#71 attendent leurs dépendances, et #72/#73 les décisions humaines (Q-3, Q-5,
+Q-6, Q-8).
 
 ## Hors périmètre
 

@@ -1,6 +1,6 @@
 # Sandbox des agents des workflows
 
-**Statut :** proposition — les questions de la section « Arbitrages humains » ne sont pas tranchées
+**Statut :** proposition — 4 arbitrages tranchés le 2026-12-02 (Q4, Q8, Q10, Q11), 7 en attente du spike #63
 **Portée :** Kit (`.t3/workflows/`, `harness/`, `templates/project-base/`, `docs/`) et prérequis d'hôte (hors dépôt)
 **Décisions liées :** ADR 0001 (harness indépendant du moteur), ADR 0002 (garde-fous et levée humaine), ADR 0012 (gate PR), ADR 0015 (preuves et guardrails), ADR 0016 (rayon fermé) ; spec `2026-11-27-contrat-capacites-harness-design.md`
 
@@ -356,7 +356,7 @@ Séquencement :
 
 ## Découpage en tickets
 
-Les tickets vivent sur GitHub Issues, conformément à `docs/agents/issue-tracker.md` (`harness.json` → `tickets.kind: "github"`). L'issue parente est [#57](https://github.com/Aubi0ne/agent-kit/issues/57) ; les six sous-issues sont créées sans label `ready-for-agent` — la décision de lancer revient à l'humain.
+Les tickets vivent sur GitHub Issues, conformément à `docs/agents/issue-tracker.md` (`harness.json` → `tickets.kind: "github"`). L'issue parente est [#57](https://github.com/Aubi0ne/agent-kit/issues/57) ; seul le spike [#63](https://github.com/Aubi0ne/agent-kit/issues/63) est labellisé `ready-for-agent` (2026-12-02), [#62](https://github.com/Aubi0ne/agent-kit/issues/62) a sa PR (#74) et les autres restent bloqués par leurs dépendances.
 
 | Ticket | Titre | Dépend de | Preuve principale |
 | :--- | :--- | :--- | :--- |
@@ -369,16 +369,26 @@ Les tickets vivent sur GitHub Issues, conformément à `docs/agents/issue-tracke
 
 ## Arbitrages humains (à ne pas trancher par un agent)
 
-1. **Installer `bubblewrap` et un profil AppArmor sur le VPS ?** C'est une modification d'hôte (sudo, profil noyau). L'alternative `sysctl kernel.apparmor_restrict_unprivileged_userns=0` affaiblit **tous** les processus de l'hôte ; elle n'est pas recommandée, mais c'est un choix humain. Qui possède le profil, et comment le met-on à jour ?
-2. **Retirer `dev` du groupe `docker` ?** Aujourd'hui tout agent est root via le socket. La sandbox masque le socket, mais un chemin oublié suffit. Retirer le groupe casse l'usage interactif de Docker par `dev` ; faut-il un groupe dédié, un proxy Docker, ou accepte-t-on le risque résiduel ?
-3. **Quel point d'insertion T3 ?** Un shim `PATH` conditionnel (simple, mais global et fragile), un hook T3 en amont (propre, mais dépend d'une version future), ou un environnement lié (plus lourd, mais natif) ? Le spike 06 éclaire, l'humain décide.
-4. **Quel périmètre réseau ?** `open` (FS isolé seulement), `allowlist` (proxy à maintenir : API des providers, registres pnpm/uv, `gh`, Playwright, MCP), ou `none` (builds hors ligne) ? Quelles destinations sont autorisées, et qui les met à jour ?
-5. **Les credentials du provider dans la sandbox.** Le CLI doit lire son jeton pour appeler le modèle ; l'agent peut donc le lire. Accepte-t-on ce risque, ou faut-il des jetons courte durée / un proxy de credentials ?
-6. **Où vivent les holdouts ?** Même hôte + sandbox prouvée, ou environnement séparé (E) ? Un holdout sur le même hôte reste accessible au processus qui n'est pas dans la sandbox (le harness, les scripts de setup).
-7. **Quelles stacks d'abord ?** Le sandbox bwrap est indépendant de la stack, mais `just verify` (ports, Playwright) et `ci-setup` (install réseau) sont les points qui cassent. Faut-il commencer par le kit (sans dépendances), `maisonnee` (Bun), puis `ts-web`/`python` ?
-8. **Le gate doit-il avoir le réseau ?** `just check` peut avoir besoin de `gh`, de `npx`, de Playwright. Un gate sans réseau est plus sûr mais peut être infidèle à la CI. Décision produit.
-9. **Le coût d'un conteneur par run est-il acceptable** si bwrap n'est pas obtainable ? 0,75–1,2 s de démarrage et une image par stack, contre une frontière plus uniforme. C'est un arbitrage coût/risque.
-10. **Quel engagement de temps ?** Le sandboxing est un prérequis des builds de nuit et des holdouts ; faut-il bloquer ces fonctionnalités jusqu'à T6, ou les lancer avec un avertissement « non sandboxé » ?
+Source : commentaire d'arbitrage du 2026-12-02 sur [#57](https://github.com/Aubi0ne/agent-kit/issues/57#issuecomment-7361986), après challenge des recommandations par Orchestrator (Neon) et vérification des faits sur le VPS. Les numéros sont ceux de cette section ; le commentaire ajoute une question Q11 absente à l'origine (voir plus bas).
+
+**Tranchés (décision humaine, 2026-12-02) :**
+
+- **Q4 — Périmètre réseau.** Aucune route vers le loopback, le LAN, le Tailnet ni les réseaux Docker dès le départ (`127.0.0.0/8`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `169.254/16`). La liste des destinations Internet autorisées est portée par [#66](https://github.com/Aubi0ne/agent-kit/issues/66). Raison : une sandbox qui n'isole que les fichiers peut encore appeler les ~25 services locaux (T3, OpenCode, Dokploy, Hermes…) et en ressortir.
+- **Q8 — Réseau du gate.** `just check` tourne sans réseau par défaut (`--unshare-net` ou équivalent), avec une exception déclarée explicitement par projet. `ci-setup` reste hors de cette règle.
+- **Q10 — Engagement de temps.** Les builds de nuit et les holdouts sont bloqués tant que les canaris de [#67](https://github.com/Aubi0ne/agent-kit/issues/67) ne sont pas verts. Les runs manuels et supervisés continuent.
+- **Q11 — agent-kit (ajoutée).** Démarrage manuel, pas de `## Dispatch` : `startTicketRun` ne transmet pas `allowGuardChanges`, `concurrency: 2` est commun à tous les projets (un run en attente occupe un emplacement de `maisonnee`), et sans sandbox un agent peut modifier les workflows liés dans `~/.t3/workflows/`.
+
+**En attente du spike [#63](https://github.com/Aubi0ne/agent-kit/issues/63) (orientation, pas décision) :**
+
+1. **bubblewrap + profil AppArmor ?** Orientation : oui si le profil est maintenable ; le spike et l'installation restent des décisions d'hôte. L'alternative `sysctl kernel.apparmor_restrict_unprivileged_userns=0` affaiblit **tous** les processus de l'hôte.
+2. **Retirer `dev` du groupe `docker` ?** Orientation : utilisateur Unix dédié `t3-agent`, hors `docker` et `sudo`, lancé par un service système.
+3. **Point d'insertion T3 ?** Spike #63. Fait mesuré : T3 utilise **un seul** `opencode serve` pour toutes ses sessions (port 35949), distinct de celui d'OpenChamber.
+5. **Credentials du provider.** Orientation : jeton LLM accepté dans la frontière ; `~/.config/gh` exclu dès [#64](https://github.com/Aubi0ne/agent-kit/issues/64).
+6. **Où vivent les holdouts ?** Orientation : environnement séparé ou utilisateur distinct, pas seulement le même hôte.
+7. **Quelles stacks d'abord ?** Orientation : le kit (sans dépendances), puis `maisonnee` aussitôt.
+9. **Coût d'un conteneur par run ?** Orientation : plutôt un serveur T3 lié en Podman rootless qu'un conteneur par run.
+
+**Constat à traiter (#63, AC-R4) :** la configuration `~/.config/opencode/opencode.json` charge les MCP `postgres` (`docker exec` dans les bases) et `sqlite` (parcours de `/home/dev`) pour tous les runs autonomes. Le spike doit proposer comment ne pas les charger dans un run.
 
 ## Stratégie de tests et vérification
 
