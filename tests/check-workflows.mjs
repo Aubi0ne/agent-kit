@@ -5,6 +5,7 @@
 // (`node --check fichier.ts` seul ne détecte rien sur un module ESM.)
 // Ensuite, les définitions sont chargées avec les globals T3 pour vérifier les options de `workflow(...)`.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -119,8 +120,61 @@ if (!multipleLiterals('const x = Schema.Literal("a", "b");') || multipleLiterals
 } else console.log("ok   canary : Schema.Literal multi-valeurs est détecté");
 
 const workflowDir = join(root, ".t3/workflows");
+const VERSIONS_FILE = join(workflowDir, "versions.json");
+let versions = {};
+try {
+  versions = JSON.parse(readFileSync(VERSIONS_FILE, "utf8"));
+} catch (error) {
+  failed++;
+  console.error(`FAIL .t3/workflows/versions.json\n     illisible : ${error.message.split("\n")[0]}`);
+}
+
+// ── Versionnage : T3 pin la définition par `name@version`, donc un contrat modifié sans bump
+// rejoue l'ancien schéma (issue #77 : `blast-radius: Expected "low"`). L'empreinte ignore les
+// lignes de commentaire : un commentaire seul ne force pas de bump, un changement de contrat si.
+const contractHash = (source) =>
+  createHash("sha256")
+    .update(
+      source
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .filter((line) => !/^\s*(\/\/|\/\*|\*|\*\/)/.test(line))
+        .join("\n"),
+    )
+    .digest("hex")
+    .slice(0, 16);
+const versionProblems = (name, version, hash, entry) => {
+  if (entry === undefined) {
+    return [`absent de versions.json : ajouter "${name}": { "version": ${version}, "sha256": "${hash}" }`];
+  }
+  const problems = [];
+  if (entry.version !== version) {
+    problems.push(`versions.json déclare la version ${entry.version}, le fichier ${version} : aligner les deux`);
+  }
+  if (entry.sha256 !== hash) {
+    problems.push(`contrat modifié sans bump : empreinte ${hash}, attendue ${entry.sha256} ; bumper \`version\` puis reporter l'empreinte dans versions.json`);
+  }
+  return problems;
+};
+
+// Canary : sans lui, une comparaison cassée laisserait passer un contrat modifié sans bump.
+for (const [label, version, hash, entry, expected] of [
+  ["sans bump", 2, "aaa", { version: 2, sha256: "bbb" }, 1],
+  ["bump non reporté", 3, "bbb", { version: 2, sha256: "aaa" }, 2],
+  ["aligné", 2, "aaa", { version: 2, sha256: "aaa" }, 0],
+  ["absent du manifeste", 1, "aaa", undefined, 1],
+]) {
+  const count = versionProblems("canary", version, hash, entry).length;
+  if (count === expected) console.log(`ok   canary version : ${label}`);
+  else {
+    failed++;
+    console.error(`FAIL canary version : ${label} (attendu ${expected} problème(s), obtenu ${count})`);
+  }
+}
+
 for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {
   const name = relative(root, join(workflowDir, file));
+  const source = readFileSync(join(workflowDir, file), "utf8");
   const before = loaded.length;
   try {
     await import(pathToFileURL(join(workflowDir, file)).href);
@@ -132,7 +186,10 @@ for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {
   const definitions = loaded.slice(before);
   const problems = [];
   if (definitions.length !== 1) problems.push(`${definitions.length} workflow(s) exporté(s), attendu 1`);
-  for (const definition of definitions) problems.push(...definitionProblems(definition));
+  for (const definition of definitions) {
+    problems.push(...definitionProblems(definition));
+    problems.push(...versionProblems(definition.name, definition.options.version, contractHash(source), versions[definition.name]));
+  }
   if (problems.length === 0) console.log(`ok   ${name} (${definitions.map((d) => d.name).join(", ")})`);
   else {
     failed++;

@@ -31,3 +31,4 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 - **Issue tracker** : Markdown local (`docs/specs/`, `docs/tickets/`). See `docs/agents/issue-tracker.md`.
 - **Triage labels** : rôles canoniques. See `docs/agents/triage-labels.md`.
 - **Domain docs** : single-context (`GLOSSARY.md`, `docs/adr/`). See `docs/agents/domain.md`.
+- **Workflows T3** : version, manifeste d'empreinte et redémarrage. See `docs/agents/workflows.md`.
