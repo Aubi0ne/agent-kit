@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -20,6 +20,7 @@ import {
   renderReport,
   repeated,
 } from "../templates/project-base/scripts/guardrail-mine.mjs";
+import kit from "../templates/stacks/ts/oxlint-plugin-kit.mjs";
 
 const MAP = `# Aujourd'hui
 
@@ -179,6 +180,93 @@ test("une suppression inline ajoutée élève le risque selon ce qu'elle coupe",
   assert.equal(classify(added("// biome-ignore lint/suspicious/noExplicitAny: legacy")).risk, "high");
   assert.equal(classify(added("const x = 1; // noqa")).risk, "medium");
   assert.equal(classify(added("// simple commentaire")).risk, "low");
+});
+
+// ── Plugin oxlint local kit/* : les règles se prouvent sans installer toute la stack ───────────
+const comments = (...values) =>
+  values.map((value, index) => ({ value, loc: { start: { line: index + 1 }, end: { line: index + 1 } } }));
+
+test("le profil ts charge le plugin kit et active ses trois règles en error", () => {
+  const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "../templates/stacks/ts/.oxlintrc.json"), "utf8"));
+  assert.deepEqual(config.jsPlugins, ["./oxlint-plugin-kit.mjs"]);
+  for (const rule of ["require-suppression-reason", "no-real-time-wait-in-tests", "no-test-timeout-or-unreasoned-skip"]) {
+    assert.equal(config.rules[`kit/${rule}`], "error", rule);
+  }
+});
+
+test("kit/require-suppression-reason exige une raison ou un commentaire juste au-dessus", () => {
+  const run = (...values) => {
+    const reports = [];
+    const context = { sourceCode: { getAllComments: () => comments(...values) }, report: (finding) => reports.push(finding) };
+    kit.rules["require-suppression-reason"].create(context).Program();
+    return reports;
+  };
+  assert.equal(run(" @ts-expect-error").length, 1);
+  assert.equal(run(" @ts-expect-error -- le mock est partiel").length, 0);
+  assert.equal(run(" Le mock est partiel.", " @ts-expect-error").length, 0);
+  assert.equal(run(" @ts-ignore").length, 1);
+  assert.equal(run(" oxlint-disable-next-line no-console").length, 1);
+  assert.equal(run(" oxlint-disable-next-line no-console -- sortie CLI").length, 0);
+});
+
+test("kit/no-real-time-wait-in-tests ne vise que les attentes réelles des tests", () => {
+  const run = (filename, callee) => {
+    const reports = [];
+    const visitors = kit.rules["no-real-time-wait-in-tests"].create({ filename, report: (finding) => reports.push(finding) });
+    visitors.CallExpression?.({ callee });
+    return reports;
+  };
+  assert.equal(run("src/a.test.ts", { type: "Identifier", name: "setTimeout" }).length, 1);
+  assert.equal(run("src/a.spec.ts", { type: "Identifier", name: "setInterval" }).length, 1);
+  assert.equal(run("src/a.ts", { type: "Identifier", name: "setTimeout" }).length, 0);
+  assert.equal(
+    run("src/a.test.ts", {
+      type: "MemberExpression",
+      object: { type: "Identifier", name: "globalThis" },
+      property: { type: "Identifier", name: "setTimeout" },
+    }).length,
+    1,
+  );
+  assert.equal(
+    run("src/a.test.ts", {
+      type: "MemberExpression",
+      object: { type: "Identifier", name: "clock" },
+      property: { type: "Identifier", name: "setTimeout" },
+    }).length,
+    0,
+  );
+});
+
+test("kit/no-test-timeout-or-unreasoned-skip refuse retry et timeout des tests", () => {
+  const property = (name) => ({ type: "Property", computed: false, key: { type: "Identifier", name }, value: { type: "Literal" } });
+  const call = (callee, properties) => ({
+    callee,
+    arguments: [{ type: "Literal" }, { type: "ObjectExpression", properties }, { type: "ArrowFunctionExpression" }],
+  });
+  const run = (node) => {
+    const reports = [];
+    kit.rules["no-test-timeout-or-unreasoned-skip"].create({ report: (finding) => reports.push(finding) }).CallExpression(node);
+    return reports;
+  };
+  assert.equal(run(call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 1);
+  assert.equal(run(call({ type: "Identifier", name: "test" }, [property("retry")])).length, 1);
+  assert.equal(run(call({ type: "Identifier", name: "test" }, [property("skip")])).length, 0);
+  assert.equal(
+    run(
+      call(
+        {
+          type: "CallExpression",
+          callee: {
+            type: "MemberExpression",
+            object: { type: "Identifier", name: "it" },
+            property: { type: "Identifier", name: "each" },
+          },
+        },
+        [property("retry")],
+      ),
+    ).length,
+    1,
+  );
 });
 
 test("seul un rayon faible passe en auto-merge avec pr.gate auto", () => {
