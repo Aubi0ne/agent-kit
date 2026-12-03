@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Faits d'usage pour /prune-context, en lecture seule : charge permanente des skills et usage réel
-# dans les transcripts Claude Code. Sortie TSV sur stdout, une section par bloc.
+# Faits d'usage pour /prune-context, en lecture seule : charge permanente des skills (dépôt courant
+# puis ~/.claude et ~/.agents) et usage réel dans les transcripts Claude Code. Sortie TSV, une section par bloc.
 #   usage.sh [jours=30] [dossier des transcripts=~/.claude/projects]
 set -euo pipefail
 days="${1:-30}"
 projects="${2:-$HOME/.claude/projects}"
-skill_dirs=("$HOME/.claude/skills" "$HOME/.agents/skills")
+repo=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+skill_dirs=("$repo/.agents/skills" "$repo/.claude/skills" "$HOME/.claude/skills" "$HOME/.agents/skills")
 
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "usage.sh : jours attendu entier, reçu « $days »" >&2; exit 2; }
 
@@ -43,6 +44,6 @@ done | sort -t$'\t' -k4,4n -k3,3nr
 echo "# document_lu	lectures"
 if ((${#transcripts[@]} > 0)); then
   grep -ohE '"name":"Read","input":\{"file_path":"[^"]+\.md"' "${transcripts[@]}" \
-    | sed -E 's/.*"file_path":"([^"]+)"$/\1/; s#^.*/\.?worktrees/[^/]+/[^/]+/##; s#^'"$HOME"'/workspace/##' | sort | uniq -c | sort -rn \
-    | awk '{ printf "%s\t%s\n", $2, $1 }' || true
+    | sed -E 's/.*"file_path":"([^"]+)"$/\1/; s#^.*/\.worktrees/([^/]+)/[^/]+/#\1/#; s#^.*/([^/]+)/worktrees/[^/]+/[^/]+/#\1/#; s#^'"$HOME"'/workspace/##' | sort | uniq -c | sort -rn \
+    | sed -E 's/^ *([0-9]+) (.*)$/\2\t\1/' || true
 fi

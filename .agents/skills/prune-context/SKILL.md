@@ -1,6 +1,6 @@
 ---
 name: prune-context
-description: Élague la prose agentique toujours chargée (AGENTS.md, CLAUDE.md, descriptions de skills) — chaque ligne mécanisée, dupliquée, cache de l'environnement, no-op ou jamais utilisée. Rend un plan, n'édite rien.
+description: Audite la prose agentique toujours chargée (AGENTS.md, CLAUDE.md, descriptions de skills) et rend un plan d'élagage chiffré, sans rien éditer.
 disable-model-invocation: true
 ---
 
@@ -10,7 +10,7 @@ La prose qu'un agent lit à chaque tour est un passif : elle coûte des tokens e
 quand elle ne sert pas, et elle dérive du code qu'elle décrit (STD-000). Ce skill fait l'inverse
 de l'échelle de correction : il **retire** ce qui est devenu inutile. Vocabulaire repris de
 [`writing-for-agents`](https://github.com/mattpocock/skills/blob/6f7f7831a625f040a8e06a0e7954826b87ce775a/skills/productivity/writing-for-agents/SKILL.md)
-(Matt Pocock, MIT) : _pointeur_, _duplication_, _cache_, _no-op_, _sédiment_.
+(Matt Pocock, MIT) : _pointeur_, _duplication_, _cache_, _no-op_.
 
 Lecture seule : tu rends un **plan d'élagage** ; un humain le valide, puis les éditions passent par
 le circuit normal du dépôt visé (worktree, `just guard && just check`, PR).
@@ -21,7 +21,7 @@ Périmètre par défaut : le dépôt courant et la chaîne qui le charge (`CLAUD
 `~/.claude/CLAUDE.md` → `global/AGENTS.md` du Home Repo, `AGENTS.md` du Home). Ajoute les skills :
 
 ```bash
-~/.agents/skills/prune-context/usage.sh 30 > "${TMPDIR:-/tmp}/prune-usage.tsv"   # jours, transcripts Claude Code
+~/.agents/skills/prune-context/usage.sh 30 > "${TMPDIR:-/tmp}/prune-usage.tsv"   # depuis le dépôt audité
 ```
 
 Seule la charge permanente est en jeu : fichiers importés au démarrage et descriptions des skills

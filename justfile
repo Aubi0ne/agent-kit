@@ -53,7 +53,7 @@ project-status target *args:
 check-templates:
     #!/usr/bin/env bash
     set -euo pipefail
-    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh scripts/compose.sh scripts/link-skills.sh scripts/link-global-rules.sh; do
+    for f in templates/project-base/scripts/*.sh templates/project-base/.githooks/* templates/stacks/*/canaries/_setup.sh scripts/compose.sh scripts/link-skills.sh scripts/link-global-rules.sh .agents/skills/prune-context/usage.sh; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
