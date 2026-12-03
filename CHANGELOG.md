@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-03
+
+### ✨ Added
+
+- **harness:** Contrat sandbox et préflight fail-closed (#62) (#74)
+- **harness:** Spike du point d'insertion d'une sandbox dans T3 Code (#63) (#76)
+
+### 🐛 Fixed
+
+- **workflows:** Schema.Literals pour le rayon d'impact (Effect v4) (#78)
+- **workflows:** Versionner ticket-to-pr en v2 et garder le manifeste (#77) (#79)
+- **workflows:** Réaligner l'empreinte v2 et corriger la cause documentée (#77) (#81)
+- **harness:** Durcir le préflight sandbox et la CLI contract (suivi #62) (#82)
+
 ## [1.11.0] - 2026-12-02
 
 ### ✨ Added
