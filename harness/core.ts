@@ -467,7 +467,7 @@ export const sandboxAvailable = async (sandbox: SandboxCapabilities, cwd: string
   }
 };
 
-/** Préflight du contrat `sandbox` : journalise les avertissements et refuse un kind requis indisponible. */
+/** Préflight du contrat `sandbox` : refuse un kind requis sans frontière tenable (sonde d'hôte puis wrapper). */
 const sandboxPreflight = async (sandbox: SandboxCapabilities, cwd: string): Promise<void> => {
   if (!sandbox.required) return;
   if (sandbox.kind === "none") {
@@ -475,9 +475,13 @@ const sandboxPreflight = async (sandbox: SandboxCapabilities, cwd: string): Prom
   }
   const prerequisite = SANDBOX_PREREQUISITES[sandbox.kind];
   const availability = await sandboxAvailable(sandbox, cwd);
-  if (availability.ok) return;
+  if (!availability.ok) {
+    throw new Error(
+      `sandbox "${sandbox.kind}" requis mais indisponible (sonde : ${prerequisite.probe} ; ${availability.detail}) : ${prerequisite.fix}. Le run est refusé avant tout worktree.`,
+    );
+  }
   throw new Error(
-    `sandbox "${sandbox.kind}" requis mais indisponible (sonde : ${prerequisite.probe} ; ${availability.detail}) : ${prerequisite.fix}. Le run est refusé avant tout worktree.`,
+    `sandbox "${sandbox.kind}" requis mais aucun wrapper sandbox n'est encore implémenté (#64-#67) : le run serait full-access sans frontière, malgré ${prerequisite.probe} (${availability.detail}). Repasser "sandbox.required" à false pour l'assumer explicitement, ou attendre le wrapper. Le run est refusé avant tout worktree.`,
   );
 };
 

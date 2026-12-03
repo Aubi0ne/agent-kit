@@ -821,6 +821,44 @@ test("sandbox requis et indisponible : resolveTicket refuse avant tout worktree 
   assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
 });
 
+test("sandbox requis et binaire présent : resolveTicket refuse quand même, aucun wrapper implémenté", async () => {
+  const { home, repo } = fixture("sandbox-preflight-present");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: sandbox requis");
+
+  const bin = join(root, "sandbox-preflight-present-bin");
+  mkdirSync(bin);
+  for (const tool of ["git", "just", "bash", "sh"]) {
+    symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
+  }
+  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(bin, "bwrap"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), (error: Error) => {
+      assert.match(error.message, /sandbox "bwrap" requis mais aucun wrapper sandbox n'est encore implémenté/);
+      assert.match(error.message, /#64-#67/);
+      assert.match(error.message, /avant tout worktree/);
+      return true;
+    });
+  } finally {
+    process.env.PATH = oldPath;
+  }
+
+  const listed = git(repo, "worktree", "list", "--porcelain");
+  assert.equal(
+    listed.split("\n").filter((line) => line.startsWith("worktree ")).length,
+    1,
+    "aucun worktree créé par le préflight",
+  );
+  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
+});
+
 test("sandboxAvailable : sondes bwrap, podman et environnement fail-closed, sans exception", async () => {
   const bin = join(root, "sandbox-probes-bin");
   mkdirSync(bin);
@@ -1542,6 +1580,28 @@ test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et
   const goodJust = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
   assert.equal(goodJust.code, 0);
   assert.match(goodJust.stdout, /ok   contract :/);
+
+  const goodJustJson = await core.exec("just", ["check-contract", repo, "--json"], { cwd: core.KIT_ROOT });
+  assert.equal(goodJustJson.code, 0);
+  const parsedJust = JSON.parse(goodJustJson.stdout) as {
+    ok: boolean;
+    capabilities: { sandbox: { kind: string; required: boolean } };
+  };
+  assert.equal(parsedJust.ok, true);
+  assert.deepEqual(parsedJust.capabilities.sandbox, { kind: "bwrap", required: true });
+
+  const jsonFirst = await core.exec("node", [cli, "--json", repo], { cwd: core.KIT_ROOT });
+  assert.equal(jsonFirst.code, 0);
+  assert.equal((JSON.parse(jsonFirst.stdout) as { ok: boolean }).ok, true);
+
+  const unknownOption = await core.exec("node", [cli, repo, "--jso"], { cwd: core.KIT_ROOT });
+  assert.equal(unknownOption.code, 1);
+  assert.match(unknownOption.stderr, /option inconnue : --jso/);
+  assert.match(unknownOption.stderr, /usage : scripts\/check-contract\.mjs/);
+
+  const extraArgument = await core.exec("node", [cli, repo, repo], { cwd: core.KIT_ROOT });
+  assert.equal(extraArgument.code, 1);
+  assert.match(extraArgument.stderr, /argument inattendu/);
 
   writeFileSync(
     join(repo, "harness.json"),

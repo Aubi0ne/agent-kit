@@ -69,7 +69,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 | `ci.kind` | `none`, `github-actions`, `gitlab-ci`, `recipe` | `none` |
 | `pr.gate` | `human` (validation avant PR), `auto` (PR seule sauf blocker ouvert, levée du guard ou `/verify` corrigé ; ADR 0012) | `human` |
 | `sandbox.kind` | `none`, `bwrap`, `container`, `environment` (voir « Sandbox ») | `none` |
-| `sandbox.required` | booléen ; `true` refuse le run avant le worktree si la sonde du kind échoue | `false` |
+| `sandbox.required` | booléen ; `true` refuse le run avant le worktree si la sonde du kind échoue, et tant que son wrapper n'est pas livré (#64-#67) | `false` |
 | `sandbox.network` | `open`, `none`, `allowlist` — exigence déclarative, pas encore appliquée (#66) | absent |
 | `dispatch` | absent = manuel, ou `{ every, wip }` | manuel |
 
@@ -88,8 +88,8 @@ Le bloc `sandbox` déclare la frontière qu'un projet **exige** ; il n'en constr
 | `environment` | Runtime managé : environnement T3 lié ou VM dédiée, aucun secret de l'hôte. | Au moins un environnement lié (`t3 environment list --json` non vide). |
 
 - **Défaut** : bloc absent ⇒ `{ "kind": "none", "required": false }` et un avertissement non bloquant journalisé par `resolveTicket` ; un `kind` non `none` déclaré sans `required: true` produit le même avertissement.
-- **Fail-closed** : avec `required: true`, `resolveTicket` sonde le kind **avant** `createWorktree` et refuse le run si la sonde échoue. Le message nomme le kind, la sonde et le correctif attendu. `none` + `required: true` est une erreur de contrat.
-- **Pas encore de frontière** : ces valeurs décrivent une exigence, pas un wrapper. Aucun document ne peut dire qu'un run est sandboxé avant que les tickets #64-#67 soient verts ; `required: true` refuse tant que la sonde d'hôte manque.
+- **Fail-closed** : avec `required: true`, `resolveTicket` sonde le kind **avant** `createWorktree`, puis refuse le run si la sonde échoue **ou si le wrapper du kind n'est pas encore implémenté** (#64-#67). Le message nomme le kind, la sonde et le correctif attendu. `none` + `required: true` est une erreur de contrat.
+- **Pas encore de frontière** : ces valeurs décrivent une exigence, pas un wrapper. Un binaire présent (`bwrap`, `podman`, environnement T3 lié) ne prouve pas l'isolation : `required: true` refuse donc tout run tant que les tickets #64-#67 ne sont pas verts, même quand la sonde d'hôte réussit.
 
 ## Protocole `recipe`
 
