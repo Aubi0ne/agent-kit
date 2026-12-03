@@ -2,8 +2,8 @@
   "sources": [
     {
       "repo": "https://github.com/mattpocock/skills.git",
-      "ref": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
-      "date": "2026-11-25",
+      "ref": "58af1d77d729302e277e034758973e42561a63f8",
+      "date": "2026-12-03",
       "license": "MIT",
       "licenseFile": ".agents/licenses/mattpocock-skills.txt",
       "skills": {
@@ -25,7 +25,8 @@
         "to-spec": "skills/engineering/to-spec",
         "to-tickets": "skills/engineering/to-tickets",
         "triage": "skills/engineering/triage",
-        "wayfinder": "skills/engineering/wayfinder"
+        "wayfinder": "skills/engineering/wayfinder",
+        "writing-for-agents": "skills/productivity/writing-for-agents"
       }
     }
   ]

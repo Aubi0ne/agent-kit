@@ -59,7 +59,7 @@ export const Checked = Schema.Struct({ ...proofFields, problems: Schema.Array(Sc
 export const Proposal = Schema.Struct({
   id: Schema.String,
   repo: Schema.String,
-  target: Schema.Literals(["standards", "lint", "guard", "verify"]),
+  target: Schema.Literals(["standards", "lint", "guard", "verify", "prune"]),
   file: Schema.String,
   change: Schema.String,
   rationale: Schema.String,

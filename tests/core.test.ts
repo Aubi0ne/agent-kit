@@ -217,6 +217,9 @@ esac\n`);
   assert.match(ticket, /AC-1 \(P1, lint\)/);
   assert.match(ticket, /## Preuve \/verify attendue/);
   assert.equal(core.needsGuardOverride(proposals), true);
+
+  const prune: Array<core.Proposal> = [{ id: "P2", repo: "app", target: "prune", file: "harness/briefs.ts", change: "supprimer la consigne redondante", rationale: "no-op constaté", evidence: ["#7"] }];
+  assert.match(readFileSync(core.writeRetroTicket(facts, "app", prune), "utf8"), /AC-1 \(P2, prune\)/);
 });
 
 test("forges : GitHub et GitLab reconnus depuis le remote, hôte interne via GITLAB_HOSTS", () => {
@@ -548,6 +551,16 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
   assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
+});
+
+test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
+  const home = join(root, "briefs-prune-home");
+  const prompt = brief.analyse({ since: "2026-11-20T00:00:00Z", dir: join(home, "retro"), file: join(home, "retro", "facts.json"), prs: 1, findings: 0, skipped: [] }, 5, home);
+  assert.match(prompt, /\bprune\b/);
+  assert.match(prompt, /no-ops/);
+  assert.match(prompt, /AGENTS\.md/);
+  assert.match(prompt, /global\/AGENTS\.md/);
+  assert.match(prompt, /harness\/briefs\.ts/);
 });
 
 test("resolveTicket : issue GitHub (#N), issue GitLab (#N) et tracker externe (just ticket)", async () => {

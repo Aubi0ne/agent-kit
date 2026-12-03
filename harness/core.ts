@@ -1046,7 +1046,7 @@ export const homeState = (home?: string): Promise<string> =>
 export interface Proposal {
   readonly id: string;
   readonly repo: string; // nom de la table ## Projets
-  readonly target: "standards" | "lint" | "guard" | "verify";
+  readonly target: "standards" | "lint" | "guard" | "verify" | "prune";
   readonly file: string;
   readonly change: string;
   readonly rationale: string;
