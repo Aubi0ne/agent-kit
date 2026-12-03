@@ -4,8 +4,9 @@
  * raison de demander (core.prGateReasons) et l'humain garde le merge. Séquence et verdicts : harness/core.ts (indépendant du moteur). Ce fichier n'ajoute
  * que la durabilité T3 : étapes journalisées, threads d'agents, questions, store.
  *
- * Versionnage : T3 pin la définition par `name@version`. Toute modification de ce fichier exige un
- * bump de `version` et la mise à jour de `.t3/workflows/versions.json` (voir `docs/agents/workflows.md`).
+ * Versionnage : T3 identifie la définition par `name@version`. Toute modification de ce fichier
+ * exige un bump de `version` et la mise à jour de `.t3/workflows/versions.json`
+ * (voir `docs/agents/workflows.md`).
  *
  * Lancer : t3 workflow start ticket-to-pr --key <projet>/<ticket> \
  *            --input '{"repoPath":"<projet>","ticketPath":"docs/tickets/<ticket>.md"}'

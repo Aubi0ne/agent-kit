@@ -2,19 +2,22 @@
 
 ## Pourquoi
 
-T3 enregistre chaque workflow sous `name@version` (`engine_tag`) et **pin la définition au démarrage
-du run**. Modifier le fichier sans bumper `version` laisse le moteur servir l'ancien schéma, et le run
-échoue à la validation du retour.
+T3 enregistre chaque workflow sous `name@version` (`engine_tag`). Sans bump, deux contrats
+différents portent le même tag : les runs et les journaux ne permettent plus de dire quel schéma a
+tourné.
 
-Cas réel ([#77](https://github.com/Aubi0ne/agent-kit/issues/77)) : `ticket-to-pr` v1 attendait
-`Schema.Literal("low")` alors que le fichier déclarait `low|medium|high|unknown` depuis #49. Le run du
-spike #63 a passé `implement`, `verify` et deux `review`, puis échoué au dernier step :
+Deux dérives silencieuses ont coûté des runs le 2026-12-02 :
 
-```
-blast-radius  failed (6 tries)  Expected "low"
-```
+- **Un schéma faux mais valide** : `Schema.Literal("low", "medium", "high", "unknown")` ne garde que
+  `"low"` sous Effect v4. Le step `blast-radius` exigeait donc `"low"` pour tout run, et échouait
+  après `implement`, `verify` et deux `review`, juste avant le gate
+  ([#78](https://github.com/Aubi0ne/agent-kit/pull/78), corrigé par `Schema.Literals([...])` + un
+  contrôle statique).
+- **Une définition modifiée restée taguée `ticket-to-pr@1`** ([#77](https://github.com/Aubi0ne/agent-kit/issues/77)) :
+  le tag ne distinguait plus l'ancien contrat du nouveau.
 
-Un redémarrage du serveur n'a pas suffi : la définition est pinnée par la version.
+D'où la règle : un changement de contrat se date par un bump, et son empreinte est vérifiée avant le
+merge. Le résultat d'un run (`engine_tag`, `blast-radius`) redevient interprétable.
 
 ## Règle
 
