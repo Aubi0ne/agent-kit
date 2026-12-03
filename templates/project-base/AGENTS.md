@@ -43,6 +43,7 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 
 ## Pointeurs
 - Langage du domaine : `GLOSSARY.md`. Décisions : `docs/adr/` (append-only).
+- Specs (`docs/specs/`, statut, préséance, jamais d'issue chapeau) : `docs/agents/specs.md`, qui prime sur `to-spec` et survit à `/setup-matt-pocock-skills`.
 - Architecture, frontières, propriétaires, invariants : `docs/ARCHITECTURE.md`.
 - Contrat de capacités : `harness.json` (tickets, shots, ci, pr.gate, sandbox) ; `just check-contract .` le valide.
 - Contrat d'architecture pour les agents, échelle de correction : `docs/architecture-contract.md`.
