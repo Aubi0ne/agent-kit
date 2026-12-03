@@ -39,8 +39,9 @@ check-home path="":
 
 # Valide le contrat harness.json d'un dépôt cible (schéma + cohérence avec le dépôt).
 [no-cd]
-check-contract path:
-    node "{{ justfile_directory() }}/scripts/check-contract.mjs" "{{ path }}"
+[positional-arguments]
+check-contract path *args:
+    node "{{ justfile_directory() }}/scripts/check-contract.mjs" "$@"
 
 # Mesure l'avancement d'onboarding d'un Projet (8 étapes, sans état stocké).
 [no-cd]

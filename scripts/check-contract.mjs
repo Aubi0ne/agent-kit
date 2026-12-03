@@ -2,13 +2,33 @@
 import { resolve } from "node:path";
 import { CAPABILITIES_FILE, validateProjectContract } from "../harness/capabilities.ts";
 
-const args = process.argv.slice(2);
-const json = args.includes("--json");
-const rawTarget = args.find((arg) => arg !== "--json")?.trim();
-if (!rawTarget) {
-  console.error("usage : scripts/check-contract.mjs <chemin-du-depot> [--json]");
+const USAGE = "usage : scripts/check-contract.mjs <chemin-du-depot> [--json]";
+
+const failUsage = (message) => {
+  if (message) console.error(`FAIL check-contract : ${message}`);
+  console.error(USAGE);
   process.exit(1);
+};
+
+const args = process.argv.slice(2);
+let rawTarget;
+let json = false;
+
+for (const arg of args) {
+  if (arg === "-h" || arg === "--help") {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  if (arg === "--json") {
+    json = true;
+    continue;
+  }
+  if (arg.startsWith("-")) failUsage(`option inconnue : ${arg}`);
+  if (rawTarget !== undefined) failUsage(`argument inattendu : ${arg}`);
+  rawTarget = arg.trim();
 }
+
+if (!rawTarget) failUsage();
 const target = resolve(rawTarget);
 try {
   const res = await validateProjectContract(target);
