@@ -7,6 +7,9 @@
     "src/**/*.{ts,tsx}",
     "e2e/**/*.ts"
   ],
+  "ignoreFiles": [
+    "oxlint-plugin-kit.mjs"
+  ],
   "ignoreDependencies": [
     "@biomejs/biome",
     "@stryker-mutator/core",

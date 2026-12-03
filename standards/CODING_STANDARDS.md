@@ -67,7 +67,10 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
   appels internes ; doubles de test seulement aux frontières qu'on ne possède pas, et alors le fake
   unique de STD-037 plutôt qu'un mock local.
 - **STD-032** ⛔ — Tests déterministes : pas de `sleep`, d'horloge réelle, d'ordre implicite ni de
-  réseau non simulé.
+  réseau non simulé. Les profils TS le mécanisent : `kit/no-real-time-wait-in-tests` (pas de
+  `setTimeout`/`setInterval` dans `*.test.*`/`*.spec.*`), `kit/no-test-timeout-or-unreasoned-skip`
+  (pas de `retry`/`timeout` par test), `retry: 0` dans `vitest.config.ts` ; toute suppression inline
+  nomme sa raison via `kit/require-suppression-reason` (STD-034).
 - **STD-033** — Un bug corrigé laisse un test de régression nommé d'après le symptôme.
 - **STD-034** ⛔ — Une assertion existante n'est jamais affaiblie pour faire passer un test :
   prédicat élargi (`toEqual(42)` → `toBeDefined()`/`toBeTruthy()`), erreur attendue sans son type ou

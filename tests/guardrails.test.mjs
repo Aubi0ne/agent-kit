@@ -168,6 +168,19 @@ test("le gate, le harness et les templates ne sont pas réversibles", () => {
   assert.equal(classify(["templates/project-base/docs/a.md"]).risk, "medium");
 });
 
+test("une suppression inline ajoutée élève le risque selon ce qu'elle coupe", () => {
+  const added = (line) => [{ status: "A", path: "tests/a.test.ts", added: [line] }];
+  assert.equal(classify(added("// @ts-expect-error -- le mock est partiel")).risk, "high");
+  assert.equal(classify(added("// @ts-ignore")).risk, "high");
+  assert.equal(classify(added("// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment")).risk, "high");
+  assert.equal(classify(added("// oxlint-disable-next-line typescript/no-floating-promises")).risk, "high");
+  assert.equal(classify(added("// oxlint-disable-next-line no-console")).risk, "medium");
+  assert.equal(classify(added("// biome-ignore lint/style/useConst: legacy")).risk, "medium");
+  assert.equal(classify(added("// biome-ignore lint/suspicious/noExplicitAny: legacy")).risk, "high");
+  assert.equal(classify(added("const x = 1; // noqa")).risk, "medium");
+  assert.equal(classify(added("// simple commentaire")).risk, "low");
+});
+
 test("seul un rayon faible passe en auto-merge avec pr.gate auto", () => {
   const low = classify(["docs/a.md"]);
   assert.equal(autoMergeable(low, "auto"), true);
@@ -331,6 +344,25 @@ test("les changements non commités et non suivis comptent", () => {
   const { out } = risk(dir, ["main"]);
   assert.match(out, /RISK: high/);
   assert.match(out, /migrations\/002\.sql/);
+});
+
+test("le blast radius lit les suppressions ajoutées, suivies ou non", () => {
+  const untrackedRepo = repo("suppression-untracked");
+  put(untrackedRepo, "docs/b.md", "# B\n");
+  commitAll(untrackedRepo);
+  put(untrackedRepo, "src/app.ts", "// @ts-expect-error\nexport const x: number = \"x\";\n");
+  const untracked = risk(untrackedRepo, ["main"]);
+  assert.equal(untracked.code, 0, untracked.out);
+  assert.match(untracked.out, /RISK: high/);
+  assert.match(untracked.out, /suppression inline/);
+
+  const trackedRepo = repo("suppression-tracked");
+  put(trackedRepo, "tests/b.test.ts", "// eslint-disable-next-line no-console\nexpect(1).toBe(1);\n");
+  commitAll(trackedRepo);
+  const tracked = risk(trackedRepo, ["main"]);
+  assert.equal(tracked.code, 0, tracked.out);
+  assert.match(tracked.out, /RISK: medium/);
+  assert.match(tracked.out, /suppression inline/);
 });
 
 test("base égale à HEAD ou introuvable : erreur et high, jamais low", () => {

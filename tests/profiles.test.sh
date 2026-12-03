@@ -89,4 +89,33 @@ for (const child of fs.readdirSync(root)) {
 if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
 EOF
 
+# ── Frontières : chaque règle interdite nomme sa raison et l'alternative ──
+if node - "$repo/templates/stacks/ts/.dependency-cruiser.cjs" "$repo/templates/stacks/ts/.oxlintrc.json" >"$work/out" 2>&1 <<'EOF'; then ok "frontières : comment non vide sur chaque règle, message sur no-restricted-imports"; else ko "frontières"; fi
+const fs = require("node:fs");
+const [configPath, oxlintPath] = process.argv.slice(2);
+const config = require(configPath);
+const missing = (config.forbidden ?? []).filter((rule) => typeof rule.comment !== "string" || rule.comment.trim() === "");
+if (missing.length) {
+  console.error(`règles sans comment : ${missing.map((rule) => rule.name).join(", ")}`);
+  process.exit(1);
+}
+const oxlint = JSON.parse(fs.readFileSync(oxlintPath, "utf8"));
+const restricted = (oxlint.overrides ?? [])
+  .flatMap((override) => Object.entries(override.rules ?? {}))
+  .filter(([id]) => id.endsWith("no-restricted-imports"));
+if (restricted.length === 0) {
+  console.error("gabarit no-restricted-imports absent");
+  process.exit(1);
+}
+const messages = restricted.flatMap(([, options]) => (options[1]?.patterns ?? []).map((pattern) => pattern.message));
+if (messages.length === 0 || messages.some((message) => typeof message !== "string" || message.trim() === "")) {
+  console.error("no-restricted-imports : message non vide requis");
+  process.exit(1);
+}
+EOF
+
+if grep -q 'retry: 0' "$repo/templates/stacks/ts/vitest.config.ts" && ! grep -q 'fakeTimers' "$repo/templates/stacks/ts/vitest.config.ts"; then
+  ok "vitest : retry: 0 explicite, aucun fakeTimers global"
+else ko "vitest retry"; fi
+
 [ "$failures" -eq 0 ] && echo "profils : tous les cas passent" || { echo "profils : $failures cas en échec" >&2; exit 1; }

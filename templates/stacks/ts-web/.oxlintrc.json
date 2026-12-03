@@ -11,6 +11,7 @@
     "react",
     "jsx-a11y"
   ],
+  "jsPlugins": ["./oxlint-plugin-kit.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -36,12 +37,34 @@
     "eslint/no-console": "error",
     "eslint/no-param-reassign": "error",
     "unicorn/prefer-node-protocol": "error",
-    "react/react-in-jsx-scope": "off"
+    "react/react-in-jsx-scope": "off",
+    "kit/require-suppression-reason": "error",
+    "kit/no-real-time-wait-in-tests": "error",
+    "kit/no-test-timeout-or-unreasoned-skip": "error"
   },
+  "overrides": [
+    {
+      "files": ["src/modules/*/lib/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/modules/*/lib/**"],
+                "message": "Passe par le point d'entrée du module (index.ts) : les internes de lib/ sont privés (cf. .dependency-cruiser.cjs)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "ignorePatterns": [
     "canaries/**",
     "coverage/**",
     "dist/**",
+    "oxlint-plugin-kit.mjs",
     "playwright-report/**",
     "test-results/**"
   ]
