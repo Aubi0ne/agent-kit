@@ -3,6 +3,8 @@
 #
 # Trois exécutions minimum (shim inactif, shim actif, code de sortie non nul) ; les lignes de
 # commande et les codes sont archivés dans $VERIFY_ARTIFACTS_DIR/t3-sandbox-hook.log.
+# Le journal de travail est privé au processus et l'artefact est publié par rename atomique :
+# deux /verify concurrents sur le même répertoire d'artefacts ne s'entrelacent pas.
 # `PATH` est contrôlé (un leurre porte le nom du provider) et `HOME` est un répertoire temporaire :
 # le shim ne doit résoudre le provider que par son chemin absolu, comme T3 le fait.
 set -euo pipefail
@@ -11,7 +13,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 shim="$root/scripts/spikes/t3-provider-shim.sh"
 fake="$root/scripts/spikes/fake-provider.sh"
 work=$(cd "$(mktemp -d)" && pwd -P)
-trap 'rm -rf "$work"' EXIT
 
 export HOME="$work/home"
 export PATH="$work/bin:/usr/bin:/bin"
@@ -20,11 +21,22 @@ mkdir -p "$HOME" "$work/bin" "$work/workspace/agent-kit" \
 
 artifacts=${VERIFY_ARTIFACTS_DIR:-$work/artifacts}
 mkdir -p "$artifacts"
-log="$artifacts/t3-sandbox-hook.log"
-: > "$log"
+runlog="$work/t3-sandbox-hook.log"   # privé : deux /verify concurrents ne s'entrelacent pas
+log="$artifacts/t3-sandbox-hook.log" # artefact publié atomiquement en fin de test
+: > "$runlog"
+
+published=0
+publish() {
+  [ "$published" = 1 ] && return 0
+  tmp="$artifacts/.t3-sandbox-hook.$$.log"
+  cp "$runlog" "$tmp" || return 1
+  mv "$tmp" "$log" || return 1
+  published=1
+}
+trap 'publish || true; rm -rf "$work"' EXIT
 
 failures=0
-say() { printf '%s\n' "$*" >>"$log"; printf '%s\n' "$*"; }
+say() { printf '%s\n' "$*" >>"$runlog"; printf '%s\n' "$*"; }
 pass() { say "ok   $*"; }
 fail() { say "FAIL $*"; failures=$((failures + 1)); }
 
@@ -71,13 +83,13 @@ run_case() {
   out="$work/out-$runs" err="$work/err-$runs"
   runs=$((runs + 1))
   say "== cas $runs : $label"
-  before=$(wc -l <"$log")
+  before=$(wc -l <"$runlog")
   set +e
   (
     cd "$cwd"
     printf '%s\n' "$request" |
       env T3_SPIKE_SENTINEL="sentinel-$runs" \
-        T3_SHIM_LOG="$log" T3_PROVIDER_LOG="$log" T3_PROVIDER_PS_LOG="$log" \
+        T3_SHIM_LOG="$runlog" T3_PROVIDER_LOG="$runlog" T3_PROVIDER_PS_LOG="$runlog" \
         T3_SANDBOX_WRAPPER="$wrapper" "$@" "$shim" "$fake" --flag "arg with space"
   ) >"$out" 2>"$err"
   code=$?
@@ -95,7 +107,7 @@ run_case() {
   contains "$err" "argv=--flag arg with space" "$label : arguments préservés"
   not_contains "$out" "DECOY" "$label : provider résolu par chemin absolu, pas par PATH"
 
-  wrapper_lines=$(tail -n +"$((before + 1))" "$log" | grep -c '^wrapper pid=' || true)
+  wrapper_lines=$(tail -n +"$((before + 1))" "$runlog" | grep -c '^wrapper pid=' || true)
   if [ "$want_wrapper" = 1 ]; then
     equals 1 "$wrapper_lines" "$label : wrapper exécuté une fois"
   else
@@ -116,16 +128,16 @@ run_case "run workspace/.worktrees" "$work/workspace/.worktrees/proj/run-2" 0 1 
 run_case "code de sortie 42" "$HOME/.t3/worktrees/proj/run-1" 42 1 1 FAKE_PROVIDER_EXIT=42
 
 # Les deux modes laissent une ligne de commande archivée.
-modes=$(grep -o 'mode=[a-z-]*' "$log" | sort | uniq -c | tr '\n' ' ')
+modes=$(grep -o 'mode=[a-z-]*' "$runlog" | sort | uniq -c | tr '\n' ' ')
 say "modes observés : $modes"
-contains "$log" "mode=inactive" "archive : exécution interactive"
-contains "$log" "mode=active" "archive : exécution de run"
+contains "$runlog" "mode=inactive" "archive : exécution interactive"
+contains "$runlog" "mode=active" "archive : exécution de run"
 equal_modes=$(printf '%s\n' "$modes" | grep -c 'mode=active' || true)
 if [ "$equal_modes" -ge 1 ]; then pass "archive : les deux modes coexistent"; else fail "archive : mode actif absent"; fi
 
 # Preuve ps : le provider est un enfant du wrapper (lui-même issu du shim par exec).
-provider_line=$(grep '^fake-provider pid=' "$log" | tail -1 || true)
-wrapper_ps=$(grep -E '^ *[0-9]+ +[0-9]+ +([^ ]*/)?bash .*wrapper\.sh' "$log" | tail -1 || true)
+provider_line=$(grep '^fake-provider pid=' "$runlog" | tail -1 || true)
+wrapper_ps=$(grep -E '^ *[0-9]+ +[0-9]+ +([^ ]*/)?bash .*wrapper\.sh' "$runlog" | tail -1 || true)
 if [ -n "$provider_line" ] && [ -n "$wrapper_ps" ]; then
   provider_ppid=$(printf '%s\n' "$provider_line" | sed -nE 's/.*ppid=([0-9]+).*/\1/p')
   wrapper_pid=$(printf '%s\n' "$wrapper_ps" | awk '{print $1}')
@@ -149,6 +161,11 @@ bash -n "$fake" && pass "syntaxe faux provider" || fail "syntaxe faux provider"
 say "runs=$runs failures=$failures log=$log"
 if [ "$failures" -ne 0 ]; then
   say "ÉCHEC : $failures assertion(s)"
+  publish || true
   exit 1
 fi
 say "OK : shim transparent, activation conditionnelle prouvée"
+if ! publish; then
+  say "FAIL publication du log : $log"
+  exit 1
+fi
