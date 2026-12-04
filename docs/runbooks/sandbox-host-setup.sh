@@ -272,6 +272,8 @@ echo "opencode de $AGENT_USER : daemon sur 127.0.0.1:$OPENCODE_PORT"
 # Réglages T3 de l'environnement. Sans linkedEnvironmentsEnabled, il refuse le lien
 # depuis le T3 de dev ; sans providerInstances.opencode, aucun agent ne démarre.
 # (« Linked environments is off on that machine »). Fusion, sans écraser le reste.
+# Serveur arrêté pendant l'écriture : il ne doit pas réécrire le fichier par-dessus.
+systemctl stop "$UNIT" 2>/dev/null || true
 runuser -u "$AGENT_USER" -- install -d -m 0700 "$AGENT_HOME/.t3/userdata"
 runuser -u "$AGENT_USER" -- python3 -c '
 import json, os, sys
