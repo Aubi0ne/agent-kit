@@ -8,7 +8,7 @@
 # Ce que fait le script (idempotent : on peut le relancer) :
 #   1. crée l'utilisateur système `t3-agent` (aucun groupe docker/sudo/dev) ;
 #   2. copie une toolchain FIGÉE et en lecture seule dans /opt/t3-agent
-#      (t3 0.1.13, node, opencode, just, bun, uv), sans rien lire en root
+#      (t3 à la version du service de dev, node, opencode, just, bun, uv), sans rien lire en root
 #      dans le dépôt git de dev ;
 #   3. crée /srv/t3-agent et y clone agent-kit (le clone est fait EN TANT QUE
 #      dev, puis donné à t3-agent : jamais de `git worktree add` partagé) ;
@@ -31,13 +31,17 @@ OPT=/opt/t3-agent                     # toolchain root:root, lecture seule
 SRV=/srv/t3-agent                     # clones et worktrees de l'agent
 UNIT=t3-agent-t3.service
 PORT=3780                             # loopback uniquement
-T3_VERSION=0.1.13
 MEMORY_MAX=1500M
 MEMORY_HIGH=1200M
 
 DEV_USER=dev
 DEV_HOME=/home/dev
-SRC_T3="$DEV_HOME/.t3/runtime/versions/$T3_VERSION"
+# Version de T3 : celle que lance réellement le service t3code de dev (ExecStart),
+# pour que les deux serveurs restent identiques. Surcharge possible : T3_BIN=/chemin/t3.
+DEV_T3_UNIT="$DEV_HOME/.config/systemd/user/t3code.service"
+T3_BIN="${T3_BIN:-$(sed -n 's/^ExecStart=\([^ ]*\/t3\) .*/\1/p' "$DEV_T3_UNIT" 2>/dev/null | head -1)}"
+SRC_T3="$(dirname "${T3_BIN:-/introuvable/t3}")"
+T3_VERSION="$(basename "$SRC_T3")"
 SRC_NODE="$DEV_HOME/.local/share/nvm/versions/node/v24.17.0"
 SRC_JUST="$DEV_HOME/.local/share/uv/tools/rust-just/bin/just"
 SRC_BUN="$DEV_HOME/.local/share/bun/bin/bun"
@@ -67,6 +71,7 @@ EOF
 # -----------------------------------------------------------------------------
 say "0. Vérifications"
 [[ $EUID -eq 0 ]] || die "À lancer en root : sudo bash $0"
+echo "T3 du service de dev : $T3_VERSION ($SRC_T3)"
 for p in "$SRC_T3/t3" "$SRC_NODE/bin/node" "$SRC_NODE/lib/node_modules/@opencode/cli" \
          "$SRC_JUST" "$SRC_BUN" "$SRC_UV" "$SRC_REPO/.git"; do
   [[ -e "$p" ]] || die "Source introuvable : $p"
