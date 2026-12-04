@@ -269,6 +269,16 @@ EOF
 runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" PATH="$OPT/bin:/usr/bin:/bin" \
   opencode service set port "$OPENCODE_PORT" >/dev/null
 echo "opencode de $AGENT_USER : daemon sur 127.0.0.1:$OPENCODE_PORT"
+# Sans ce réglage, l'environnement refuse le lien depuis le T3 de dev
+# (« Linked environments is off on that machine »). Fusion, sans écraser le reste.
+runuser -u "$AGENT_USER" -- install -d -m 0700 "$AGENT_HOME/.t3/userdata"
+runuser -u "$AGENT_USER" -- python3 -c '
+import json, os, sys
+p = sys.argv[1]
+d = json.load(open(p)) if os.path.exists(p) else {}
+d["linkedEnvironmentsEnabled"] = True
+json.dump(d, open(p, "w"), indent=2)
+' "$AGENT_HOME/.t3/userdata/settings.json"
 systemctl daemon-reload
 systemctl enable --now "$UNIT"
 sleep 5
