@@ -269,7 +269,8 @@ EOF
 runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" PATH="$OPT/bin:/usr/bin:/bin" \
   opencode service set port "$OPENCODE_PORT" >/dev/null
 echo "opencode de $AGENT_USER : daemon sur 127.0.0.1:$OPENCODE_PORT"
-# Sans ce réglage, l'environnement refuse le lien depuis le T3 de dev
+# Réglages T3 de l'environnement. Sans linkedEnvironmentsEnabled, il refuse le lien
+# depuis le T3 de dev ; sans providerInstances.opencode, aucun agent ne démarre.
 # (« Linked environments is off on that machine »). Fusion, sans écraser le reste.
 runuser -u "$AGENT_USER" -- install -d -m 0700 "$AGENT_HOME/.t3/userdata"
 runuser -u "$AGENT_USER" -- python3 -c '
@@ -277,6 +278,16 @@ import json, os, sys
 p = sys.argv[1]
 d = json.load(open(p)) if os.path.exists(p) else {}
 d["linkedEnvironmentsEnabled"] = True
+# OpenCode seul, limité aux fournisseurs opencode / opencode-go (clé dédiée).
+policy = {"$schema": "https://opencode.ai/config.json",
+  "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
+               {"action": "provider.use", "resource": "opencode", "effect": "allow"},
+               {"action": "provider.use", "resource": "opencode-go", "effect": "allow"}]}
+inst = d.setdefault("providerInstances", {})
+inst["opencode"] = {"driver": "opencode", "enabled": True,
+  "environment": [{"name": "OPENCODE_CONFIG_CONTENT", "value": json.dumps(policy), "sensitive": False}]}
+for other in ("codex", "claudeAgent", "antigravity", "cursor"):
+    inst.setdefault(other, {"driver": other})["enabled"] = False
 json.dump(d, open(p, "w"), indent=2)
 ' "$AGENT_HOME/.t3/userdata/settings.json"
 systemctl daemon-reload
