@@ -51,7 +51,7 @@
           {
             "patterns": [
               {
-                "regex": "^(?:\\.\\./|\\./modules/|modules/|src/modules/).*?/lib(?:/|$)",
+                "regex": "^(?:(?:\\.\\./)+(?:(?:src/)?modules/)?|\\./modules/|(?:src/)?modules/)[^./][^/]*/lib(?:/|$)",
                 "message": "Passe par le point d'entrée du module (index.ts) : les internes de lib/ sont privés (cf. .dependency-cruiser.cjs)."
               }
             ]
