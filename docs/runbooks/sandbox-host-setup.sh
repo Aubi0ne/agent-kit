@@ -37,6 +37,7 @@ OPT=/opt/t3-agent                     # toolchain root:root, lecture seule
 SRV=/srv/t3-agent                     # clones et worktrees de l'agent
 UNIT=t3-agent-t3.service
 PORT=3780                             # loopback uniquement
+OPENCODE_PORT=49375                   # daemon opencode de t3-agent (dev : 49374)
 MEMORY_MAX=1500M
 MEMORY_HIGH=1200M
 SYNC_BIN=/usr/local/libexec/t3-agent-setup   # copie root de CE script (jamais exécuté depuis le home de dev)
@@ -261,6 +262,13 @@ OOMScoreAdjust=500
 [Install]
 WantedBy=multi-user.target
 EOF
+# opencode lance un daemon « géré » sur un port FIXE (49374 par défaut). Ce port
+# est déjà pris par le daemon de dev : sans port dédié, l'opencode de t3-agent
+# parlerait au daemon de dev en loopback (constaté : `auth login` → 500).
+# La vraie coupure du loopback de l'hôte arrive avec PrivateNetwork (#66).
+runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" PATH="$OPT/bin:/usr/bin:/bin" \
+  opencode service set port "$OPENCODE_PORT" >/dev/null
+echo "opencode de $AGENT_USER : daemon sur 127.0.0.1:$OPENCODE_PORT"
 systemctl daemon-reload
 systemctl enable --now "$UNIT"
 sleep 5
@@ -310,7 +318,7 @@ say "6. À faire à la main (dans l'ordre)"
 cat <<EOF
 
  a) Clé OpenCode Go DÉDIÉE (créer une clé neuve avec plafond de dépense, PAS la tienne) :
-      $AS_AGENT opencode auth login
+      $AS_AGENT opencode auth login --standalone
 
  b) Vérifier qu'aucun MCP de l'hôte n'est vu (attendu : 0) :
       $AS_AGENT opencode debug config --standalone | grep -cE '"(postgres|sqlite)"'
