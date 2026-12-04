@@ -189,13 +189,17 @@ export const githubTicketPort = (
     JSON.parse(
       await gh(repo, ["issue", "view", issueNumber(ref), "--repo", options.slug, "--json", fields]),
     ) as Record<string, unknown>;
-  /** Blockers encore ouverts : une issue `#N` fermée ne bloque plus ; un texte libre bloque toujours. */
+  /**
+   * Blockers encore ouverts : une issue `#N` fermée ou une PR mergée (`gh issue view` répond
+   * `MERGED`, cas de la PR du grill) ne bloque plus ; un texte libre bloque toujours.
+   */
   const stillOpen = async (repo: string, blockers: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
     const open = await Promise.all(
       blockers.map(async (blocker) => {
         if (!/^#\d+$/.test(blocker)) return true;
         const issue = await view(repo, blocker, "state");
-        return String(issue.state).toUpperCase() !== "CLOSED";
+        const state = String(issue.state).toUpperCase();
+        return state !== "CLOSED" && state !== "MERGED";
       }),
     );
     return blockers.filter((_, index) => open[index]);
