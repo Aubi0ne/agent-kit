@@ -552,6 +552,7 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
   assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
+  assert.match(brief.verify(r, "/tmp/v"), /Non prouvé/);
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
@@ -589,7 +590,7 @@ esac\n`);
     assert.match(gh.ticket, /AC-1 : login/);
     const wt = await core.createWorktree(gh, "run_gh0006");
     assert.match(wt.branch, /^agent\/issue-6-feat-auth-connexion-/);
-    const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
+    const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, risk: "low", rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
     assert.match(body, /Closes #6/);
 
     writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
@@ -657,12 +658,13 @@ else exit 1; fi
       ticket: core.ticketRelative(gh),
       ticketUrl: gh.ticketUrl,
       proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+      risk: "medium",
       rounds: 1,
       ledger: [],
       allowGuardChanges: false,
       runRef: "test",
     });
-    assert.match(body, /Ticket : https:\/\/github\.com\/o\/app\/issues\/6/);
+    assert.match(body, /## Ticket\nhttps:\/\/github\.com\/o\/app\/issues\/6/);
     assert.match(body, /Closes #6/);
   } finally {
     process.env.PATH = oldPath;
@@ -3294,6 +3296,7 @@ test("guardrail-mine compte les blockers du corps de PR, résolus compris", asyn
     summary: "ok",
     ticket: "docs/tickets/x.md",
     proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    risk: "high",
     rounds: 2,
     ledger: [finding("R1-1", "blocker", "resolved", 3), finding("R1-2", "blocker", "open", 9), finding("R1-3", "warning", "open", 12)],
     allowGuardChanges: false,
@@ -3322,6 +3325,7 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
     summary: "ok",
     ticket: "docs/tickets/x.md",
     proof: { passed: true, proofSummary: "ok", artifacts: ["/tmp/verify/scenario.log"], problems: [], sha: "12345678" },
+    risk: "low",
     rounds: 2,
     ledger: [tracked("R1-1", "blocker", "resolved"), tracked("R1-2", "warning", "resolved")],
     allowGuardChanges: false,
@@ -3330,6 +3334,78 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
   assert.doesNotMatch(body, /\n\n\n/);
   assert.match(body, /Blockers résolus : 1 · ouverts : 0/);
   assert.equal(body.split("`R1-2`").length - 1, 1);
+});
+
+test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non prouvé) et sections vides omises", () => {
+  const full = core.prBody({
+    summary: "Le corps porte le risque et la preuve.",
+    ticket: "docs/tickets/x.md",
+    risk: "high",
+    proof: {
+      passed: true,
+      proofSummary: "scénario rejoué : code 0",
+      before: "test rouge : attendait 2",
+      unproven: "comportement sous charge",
+      proofLevel: 5,
+      artifacts: ["/tmp/verify/scenario.log"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(full, /## Risque\n\*\*high\*\* — `just risk <base>` : porte à sens unique/);
+  assert.match(full, /## Preuves\n\*\*Niveau de preuve : 5\/5\*\* — scénario \+ cas limite\/erreur sur le commit livré/);
+  assert.match(full, /\*\*Avant :\*\* test rouge : attendait 2/);
+  assert.match(full, /\*\*Après :\*\* scénario rejoué : code 0/);
+  assert.match(full, /\*\*Non prouvé :\*\* comportement sous charge/);
+  assert.match(full, /<details><summary>Artefacts \(machine du run, 1\)<\/summary>/);
+  assert.match(full, /## Assistance IA\n.*ticket-to-pr/);
+
+  const bare = core.prBody({
+    summary: "",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { passed: true, proofSummary: "Non prouvé : rien\nsortie ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(bare, /## Risque\n\*\*low\*\* — `just risk <base>` : porte réversible/);
+  assert.match(bare, /\*\*Niveau de preuve : 2\/5\*\* — déclarative \(`just check` seul, aucun artefact\) \(déduit\)/);
+  assert.match(bare, /\*\*Après :\*\* sortie ok/);
+  assert.match(bare, /\*\*Non prouvé :\*\* rien/);
+  assert.doesNotMatch(bare, /\*\*Avant :\*\*|Artefacts|## Review agentique|## Changement/, "les sections vides sont omises");
+  assert.doesNotMatch(bare, /\n\n\n/);
+
+  const observed = core.prBody({
+    summary: "Preuve déduite du plan boîte noire.",
+    ticket: "docs/tickets/x.md",
+    risk: "medium",
+    proof: { passed: true, proofSummary: "AC-1 observé", artifacts: ["/tmp/verify/plan.md", "/tmp/verify/log"], problems: [], sha: "12345678" },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(observed, /\*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé \(déduit\)/);
+  assert.doesNotMatch(observed, /\*\*Non prouvé :\*\*/, "niveau 4 sans angle mort : pas de section vide");
+
+  const failed = core.prBody({
+    summary: "Preuve rouge.",
+    ticket: "docs/tickets/x.md",
+    risk: "unknown",
+    proof: { passed: false, proofSummary: "échec", artifacts: [], problems: ["artefact absent"], sha: "12345678" },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(failed, /\*\*Niveau de preuve : 1\/5\*\* — aucune preuve exécutée/);
+  assert.match(failed, /\*\*Non prouvé :\*\* artefact absent/);
 });
 
 // ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home, sans réseau.

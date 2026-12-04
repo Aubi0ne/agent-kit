@@ -118,6 +118,18 @@ fresh; printf 'lint:\n\ttrue\n' > stack.just
 expect 1 "recettes de stack (stack.just) protégées"
 fresh; mkdir -p .github/actions/setup && printf 'runs: {}\n' > .github/actions/setup/action.yml
 expect 1 "action composite de CI protégée"
+
+# Assets de PR : ils se joignent à la PR/MR, jamais dans l'historique (règle 10, levée humaine).
+fresh; mkdir -p .github/pr-assets && printf 'png\n' > .github/pr-assets/capture.png && git add -A && git commit -qm asset
+expect 1 "asset de PR commité (.github/pr-assets/)"
+expect 0 "asset de PR : levée humaine" ALLOW_GUARD_CHANGES=1
+fresh; mkdir -p .gitlab/pr-assets && printf 'png\n' > .gitlab/pr-assets/capture.png
+expect 1 "asset de PR non suivi (.gitlab/pr-assets/)"
+fresh; mkdir -p .github/assets && printf 'png\n' > .github/assets/capture.png
+expect 0 "image hors pr-assets/ : pas de faux positif"
+fresh; mkdir -p .github/pr-assets && printf 'png\n' > .github/pr-assets/capture.png && git add -A && git commit -qm asset \
+  && git checkout -q main && git merge -q work && git checkout -q work && git rm -q .github/pr-assets/capture.png
+expect 0 "suppression d'un asset hérité : nettoyage autorisé"
 for script in check-feature-map.mjs risk.mjs guardrail-mine.mjs; do
   fresh; mkdir -p scripts && printf '// assoupli\n' > "scripts/$script"
   expect 1 "outil de garde-fou protégé (scripts/$script)"

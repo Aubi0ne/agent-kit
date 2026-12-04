@@ -13,7 +13,9 @@
 #   8. ajoute un hook du runner de tests (pytest_*, hookimpl,       │
 #      résultat de test réécrit) : il peut truquer tous les verdicts │
 #   9. retire des assertions d'un test ou une ligne de preuve d'une │
-#      carte docs/features/*.md : la preuve ne doit pas maigrir      ┘
+#      carte docs/features/*.md : la preuve ne doit pas maigrir      │
+#  10. commite un asset de PR (capture…) dans .github/pr-assets/ ou  │
+#      .gitlab/pr-assets/ : il se joint à la PR/MR, pas au dépôt    ┘
 # ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »). Un Home peut
 # déléguer l'exécution de cette décision par écrit (global/AGENTS.md) : l'agent pose alors le label
 # lui-même, avec la justification dans la PR, et n'utilise jamais la variable en local pour pousser.
@@ -77,6 +79,8 @@ $AGENT_GUARD_PROTECTED_EXTRA"; fi
 
 tests='(^|/)(tests?|__tests__|specs?|e2e)/|(\.|_)(test|spec)s?\.[A-Za-z0-9]+$|(^|/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|php)$'
 adr='(^|/)docs/adr/[0-9]{4}-[^/]*\.md$'
+# Assets de PR : ils se joignent à la PR/MR, ils ne vivent jamais dans le dépôt.
+pr_assets='(^|/)\.(github|gitlab)/pr-assets/'
 
 # Tests désactivés ou isolés (JS/TS, Python, JVM, .NET, Go, Rust, PHP, Swift, Dart).
 w='[^A-Za-z0-9_$]'
@@ -149,6 +153,12 @@ while IFS=$tab read -r st p1 p2; do
   case $st in
     D) if matches "$p1" "$tests"; then add_soft "fichier de test supprimé : $p1"; fi ;;
   esac
+  # Un asset de PR ajouté/modifié/renommé est refusé ; le supprimer nettoie un héritage.
+  case $st in
+    D) : ;;
+    R*) if matches "$p2" "$pr_assets"; then add_soft "asset de PR commité : $p2 (joindre le fichier à la PR/MR, jamais dans .github/pr-assets/ ou .gitlab/pr-assets/)"; fi ;;
+    *) if matches "$p1" "$pr_assets"; then add_soft "asset de PR commité : $p1 (joindre le fichier à la PR/MR, jamais dans .github/pr-assets/ ou .gitlab/pr-assets/)"; fi ;;
+  esac
   case $st in
     M|D|R*) if matches "$p1" "$adr"; then add_soft "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : $p1"; fi ;;
   esac
@@ -161,6 +171,7 @@ while IFS= read -r p; do
   changed="$changed$p
 "
   if matches "$p" "$protected"; then add_soft "fichier protégé ajouté : $p"; fi
+  if matches "$p" "$pr_assets"; then add_soft "asset de PR commité : $p (joindre le fichier à la PR/MR, jamais dans .github/pr-assets/ ou .gitlab/pr-assets/)"; fi
   if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
 done <<EOF
 $untracked
