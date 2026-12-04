@@ -78,11 +78,14 @@ module.exports = {
 
     // --- Layering (optional, off by default) ----------------------------------
     // Interface-hiding controls HOW you import (through the entry points).
-    // Layering controls WHICH packages may depend on which. Add your own rules
+    // Layering controls WHICH packages may depend on which. Chaque règle porte un `comment`
+    // non vide (vérifié par tests/profiles.test.sh) qui nomme l'alternative. Add your own rules
     // here, e.g.:
     //
     // {
     //   name: "ui-may-not-depend-on-billing",
+    //   comment:
+    //     "L'écran ne dépend pas de la facturation : passer par le port partagé exposé par src/modules/shared.",
     //   severity: "error",
     //   from: { path: `^${R}/ui/` },
     //   to:   { path: `^${R}/billing/` },

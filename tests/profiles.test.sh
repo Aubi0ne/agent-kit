@@ -89,4 +89,54 @@ for (const child of fs.readdirSync(root)) {
 if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
 EOF
 
+# ── Frontières : chaque règle interdite nomme sa raison et l'alternative ──
+if node - "$repo/templates/stacks/ts/.dependency-cruiser.cjs" "$repo/templates/stacks/ts/.oxlintrc.json" "$repo/templates/stacks/ts-web/.oxlintrc.json" >"$work/out" 2>&1 <<'EOF'; then ok "frontières : comment non vide sur chaque règle, message sur no-restricted-imports"; else ko "frontières"; fi
+const fs = require("node:fs");
+const [configPath, ...oxlintPaths] = process.argv.slice(2);
+const config = require(configPath);
+const missing = (config.forbidden ?? []).filter((rule) => typeof rule.comment !== "string" || rule.comment.trim() === "");
+if (missing.length) {
+  console.error(`règles sans comment : ${missing.map((rule) => rule.name).join(", ")}`);
+  process.exit(1);
+}
+for (const oxlintPath of oxlintPaths) {
+  const oxlint = JSON.parse(fs.readFileSync(oxlintPath, "utf8"));
+  const restricted = (oxlint.overrides ?? []).flatMap((override) =>
+    Object.entries(override.rules ?? {})
+      .filter(([id]) => id.endsWith("no-restricted-imports"))
+      .map(([, options]) => ({ files: override.files, options })),
+  );
+  if (restricted.length === 0) {
+    console.error(`${oxlintPath} : gabarit no-restricted-imports absent`);
+    process.exit(1);
+  }
+  if (JSON.stringify(restricted[0].files) !== JSON.stringify(["src/**"])) {
+    console.error(`${oxlintPath} : no-restricted-imports : files attendu ["src/**"], lu ${JSON.stringify(restricted[0].files)}`);
+    process.exit(1);
+  }
+  const pattern = restricted[0].options[1]?.patterns?.[0];
+  if (typeof pattern?.regex !== "string" || typeof pattern.message !== "string" || pattern.message.trim() === "") {
+    console.error(`${oxlintPath} : no-restricted-imports : regex et message non vides requis`);
+    process.exit(1);
+  }
+  const forbidden = new RegExp(pattern.regex);
+  for (const specifier of ["./modules/greeting/lib/format.ts", "../greeting/lib/format.ts", "../../greeting/lib/format.ts", "src/modules/greeting/lib/format.ts"]) {
+    if (!forbidden.test(specifier)) {
+      console.error(`${oxlintPath} : no-restricted-imports : import interdit non détecté : ${specifier}`);
+      process.exit(1);
+    }
+  }
+  for (const specifier of ["./lib/format.ts", "../lib/shared.ts", "../../lib/shared.ts", "./modules/greeting/index.ts"]) {
+    if (forbidden.test(specifier)) {
+      console.error(`${oxlintPath} : no-restricted-imports : import autorisé rejeté : ${specifier}`);
+      process.exit(1);
+    }
+  }
+}
+EOF
+
+if grep -q 'retry: 0' "$repo/templates/stacks/ts/vitest.config.ts" && ! grep -q 'fakeTimers' "$repo/templates/stacks/ts/vitest.config.ts"; then
+  ok "vitest : retry: 0 explicite, aucun fakeTimers global"
+else ko "vitest retry"; fi
+
 [ "$failures" -eq 0 ] && echo "profils : tous les cas passent" || { echo "profils : $failures cas en échec" >&2; exit 1; }

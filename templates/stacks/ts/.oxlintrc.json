@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "vitest"],
+  "jsPlugins": ["./oxlint-plugin-kit.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -25,7 +26,28 @@
     "eslint/eqeqeq": "error",
     "eslint/no-console": "error",
     "eslint/no-param-reassign": "error",
-    "unicorn/prefer-node-protocol": "error"
+    "unicorn/prefer-node-protocol": "error",
+    "kit/require-suppression-reason": "error",
+    "kit/no-real-time-wait-in-tests": "error",
+    "kit/no-test-timeout-or-unreasoned-skip": "error"
   },
-  "ignorePatterns": ["canaries/**", "coverage/**", "dist/**"]
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(?:(?:\\.\\./)+(?:(?:src/)?modules/)?|\\./modules/|(?:src/)?modules/)[^./][^/]*/lib(?:/|$)",
+                "message": "Passe par le point d'entrée du module (index.ts) : les internes de lib/ sont privés (cf. .dependency-cruiser.cjs)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": ["canaries/**", "coverage/**", "dist/**", "oxlint-plugin-kit.mjs"]
 }

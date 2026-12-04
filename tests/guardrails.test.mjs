@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -20,6 +20,7 @@ import {
   renderReport,
   repeated,
 } from "../templates/project-base/scripts/guardrail-mine.mjs";
+import kit from "../templates/stacks/ts/oxlint-plugin-kit.mjs";
 
 const MAP = `# Aujourd'hui
 
@@ -166,6 +167,115 @@ test("le gate, le harness et les templates ne sont pas réversibles", () => {
   assert.equal(classify(["justfile"]).risk, "high");
   assert.equal(classify(["harness/core.ts"]).risk, "high");
   assert.equal(classify(["templates/project-base/docs/a.md"]).risk, "medium");
+});
+
+test("une suppression inline ajoutée élève le risque selon ce qu'elle coupe", () => {
+  const added = (line) => [{ status: "A", path: "tests/a.test.ts", added: [line] }];
+  assert.equal(classify(added("// @ts-expect-error -- le mock est partiel")).risk, "high");
+  assert.equal(classify(added("// @ts-ignore")).risk, "high");
+  assert.equal(classify(added("// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment")).risk, "high");
+  assert.equal(classify(added("// oxlint-disable-next-line typescript/no-floating-promises")).risk, "high");
+  assert.equal(classify(added("// oxlint-disable-next-line no-console")).risk, "medium");
+  assert.equal(classify(added("// biome-ignore lint/style/useConst: legacy")).risk, "medium");
+  assert.equal(classify(added("// biome-ignore lint/suspicious/noExplicitAny: legacy")).risk, "high");
+  assert.equal(classify(added("const x = 1; // noqa")).risk, "medium");
+  assert.equal(classify(added("// simple commentaire")).risk, "low");
+});
+
+// ── Plugin oxlint local kit/* : les règles se prouvent sans installer toute la stack ───────────
+const comments = (...values) =>
+  values.map((value, index) => ({ value, loc: { start: { line: index + 1 }, end: { line: index + 1 } } }));
+
+test("le profil ts charge le plugin kit et active ses trois règles en error", () => {
+  const config = JSON.parse(readFileSync(resolve(import.meta.dirname, "../templates/stacks/ts/.oxlintrc.json"), "utf8"));
+  assert.deepEqual(config.jsPlugins, ["./oxlint-plugin-kit.mjs"]);
+  for (const rule of ["require-suppression-reason", "no-real-time-wait-in-tests", "no-test-timeout-or-unreasoned-skip"]) {
+    assert.equal(config.rules[`kit/${rule}`], "error", rule);
+  }
+});
+
+test("kit/require-suppression-reason exige une raison ou un commentaire juste au-dessus", () => {
+  const run = (...values) => {
+    const reports = [];
+    const context = { sourceCode: { getAllComments: () => comments(...values) }, report: (finding) => reports.push(finding) };
+    kit.rules["require-suppression-reason"].create(context).Program();
+    return reports;
+  };
+  assert.equal(run(" @ts-expect-error").length, 1);
+  assert.equal(run(" @ts-expect-error -- le mock est partiel").length, 0);
+  assert.equal(run(" Le mock est partiel.", " @ts-expect-error").length, 0);
+  assert.equal(run(" @ts-ignore").length, 1);
+  assert.equal(run(" oxlint-disable-next-line no-console").length, 1);
+  assert.equal(run(" oxlint-disable-next-line no-console -- sortie CLI").length, 0);
+});
+
+test("kit/no-real-time-wait-in-tests ne vise que les attentes réelles des tests", () => {
+  const run = (filename, callee) => {
+    const reports = [];
+    const visitors = kit.rules["no-real-time-wait-in-tests"].create({ filename, report: (finding) => reports.push(finding) });
+    visitors.CallExpression?.({ callee });
+    return reports;
+  };
+  assert.equal(run("src/a.test.ts", { type: "Identifier", name: "setTimeout" }).length, 1);
+  assert.equal(run("src/a.spec.ts", { type: "Identifier", name: "setInterval" }).length, 1);
+  assert.equal(run("src/a.ts", { type: "Identifier", name: "setTimeout" }).length, 0);
+  assert.equal(
+    run("src/a.test.ts", {
+      type: "MemberExpression",
+      object: { type: "Identifier", name: "globalThis" },
+      property: { type: "Identifier", name: "setTimeout" },
+    }).length,
+    1,
+  );
+  assert.equal(
+    run("src/a.test.ts", {
+      type: "MemberExpression",
+      object: { type: "Identifier", name: "clock" },
+      property: { type: "Identifier", name: "setTimeout" },
+    }).length,
+    0,
+  );
+});
+
+test("kit/no-test-timeout-or-unreasoned-skip refuse retry et timeout des tests", () => {
+  const property = (name) => ({ type: "Property", computed: false, key: { type: "Identifier", name }, value: { type: "Literal" } });
+  const call = (callee, properties) => ({
+    callee,
+    arguments: [{ type: "Literal" }, { type: "ObjectExpression", properties }, { type: "ArrowFunctionExpression" }],
+  });
+  const run = (filename, node) => {
+    const reports = [];
+    kit.rules["no-test-timeout-or-unreasoned-skip"]
+      .create({ filename, report: (finding) => reports.push(finding) })
+      .CallExpression?.(node);
+    return reports;
+  };
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 1);
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "test" }, [property("retry")])).length, 1);
+  assert.equal(run("src/a.test.ts", call({ type: "Identifier", name: "test" }, [property("skip")])).length, 0);
+  assert.equal(run("src/app.ts", call({ type: "Identifier", name: "it" }, [property("timeout")])).length, 0, "code applicatif");
+  assert.equal(
+    run(
+      "src/a.test.ts",
+      call(
+        {
+          type: "CallExpression",
+          callee: {
+            type: "MemberExpression",
+            object: {
+              type: "MemberExpression",
+              object: { type: "Identifier", name: "it" },
+              property: { type: "Identifier", name: "concurrent" },
+            },
+            property: { type: "Identifier", name: "each" },
+          },
+        },
+        [property("retry")],
+      ),
+    ).length,
+    1,
+    "it.concurrent.each",
+  );
 });
 
 test("seul un rayon faible passe en auto-merge avec pr.gate auto", () => {
@@ -331,6 +441,61 @@ test("les changements non commités et non suivis comptent", () => {
   const { out } = risk(dir, ["main"]);
   assert.match(out, /RISK: high/);
   assert.match(out, /migrations\/002\.sql/);
+});
+
+test("le blast radius lit les suppressions ajoutées, suivies ou non", () => {
+  const untrackedRepo = repo("suppression-untracked");
+  put(untrackedRepo, "docs/b.md", "# B\n");
+  commitAll(untrackedRepo);
+  put(untrackedRepo, "src/app.ts", "// @ts-expect-error\nexport const x: number = \"x\";\n");
+  const untracked = risk(untrackedRepo, ["main"]);
+  assert.equal(untracked.code, 0, untracked.out);
+  assert.match(untracked.out, /RISK: high/);
+  assert.match(untracked.out, /suppression inline/);
+
+  const trackedRepo = repo("suppression-tracked");
+  put(trackedRepo, "tests/b.test.ts", "// eslint-disable-next-line no-console\nexpect(1).toBe(1);\n");
+  commitAll(trackedRepo);
+  const tracked = risk(trackedRepo, ["main"]);
+  assert.equal(tracked.code, 0, tracked.out);
+  assert.match(tracked.out, /RISK: medium/);
+  assert.match(tracked.out, /suppression inline/);
+});
+
+test("un fichier non suivi illisible est classé high, jamais low", () => {
+  const dir = repo("unreadable-untracked");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  symlinkSync("cible-absente", join(dir, "tests/b.test.ts"));
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /illisible/);
+});
+
+test("une ligne ajoutée commençant par ++ n'est pas un en-tête de diff", () => {
+  const dir = repo("plus-plus-content");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  put(dir, "tests/b.test.ts", "++ n;\n// @ts-ignore\nexpect(1).toBe(1);\n");
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /suppression inline/);
+});
+
+test("un chemin non-ASCII reste associé à ses lignes ajoutées", () => {
+  const dir = repo("unicode-path");
+  put(dir, "docs/b.md", "# B\n");
+  commitAll(dir);
+  put(dir, "tests/é.test.ts", "// @ts-ignore\nexpect(1).toBe(1);\n");
+  commitAll(dir);
+  const { code, out } = risk(dir, ["main"]);
+  assert.equal(code, 0, out);
+  assert.match(out, /RISK: high/);
+  assert.match(out, /suppression inline/);
 });
 
 test("base égale à HEAD ou introuvable : erreur et high, jamais low", () => {
