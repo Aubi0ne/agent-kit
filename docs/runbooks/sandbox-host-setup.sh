@@ -313,7 +313,7 @@ echo "Journal des synchronisations : journalctl -u $SYNC_SERVICE"
 # -----------------------------------------------------------------------------
 # 6. Étapes manuelles restantes
 # -----------------------------------------------------------------------------
-AS_AGENT="sudo -u $AGENT_USER env HOME=$AGENT_HOME T3CODE_HOME=$AGENT_HOME/.t3 PATH=$OPT/bin:/usr/bin:/bin"
+AS_AGENT="cd / && sudo -u $AGENT_USER env HOME=$AGENT_HOME T3CODE_HOME=$AGENT_HOME/.t3 PATH=$OPT/bin:/usr/bin:/bin"
 say "6. À faire à la main (dans l'ordre)"
 cat <<EOF
 
