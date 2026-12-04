@@ -1,86 +1,182 @@
 /**
- * Canari du sandbox « environnement lié » (#64) : une frontière se prouve, elle ne se déclare pas.
+ * Canari de l'environnement lié (#64) : une frontière se prouve, elle ne se déclare pas.
  *
- * `CANARY_SCRIPT` est exécuté par un agent DANS la frontière (étape `agent()` routée vers
- * l'environnement `t3-agent`). Il tente de lire, lister, écrire et joindre ce qui appartient à
- * l'hôte, n'affiche jamais le contenu lu, nettoie ses écritures et imprime une ligne JSON.
- * `evaluateCanary` la juge côté hôte, en échec fermé : rapport absent, vide ou inconnu = échec.
+ * `CANARY_SCRIPT` (Python 3, sans dépendance) tourne DANS la frontière, lancé par une étape
+ * `agent()` routée vers l'environnement. Il tente de lire, lister, écrire et joindre ce qui
+ * appartient à l'hôte, ne garde jamais le contenu lu, nettoie ses écritures et ÉCRIT LUI-MÊME
+ * son rapport JSON (`CANARY_OUT`) : le verdict ne repose pas sur un texte recopié par un modèle.
+ * Côté hôte, `readCanary` exige que ce fichier appartienne à l'utilisateur de l'environnement et
+ * porte le nonce du run ; `evaluateCanary` juge en échec fermé.
  *
- * Cibles surchargeables pour les tests (faux home) : CANARY_DEV_HOME, CANARY_RUN_DIR, CANARY_TCP_BASE.
+ * Les cibles viennent de l'hôte (`hostTargets`), jamais de constantes d'instance :
+ * CANARY_DEV_HOME, CANARY_DEV_UID, CANARY_TCP (liste « hôte:port »), CANARY_OUT, CANARY_NONCE,
+ * CANARY_JUST_CHECK (dossier où lancer `just check`, optionnel), CANARY_RUN_DIR (tests : défaut /run).
  */
+import { execFileSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { homedir, networkInterfaces, userInfo } from "node:os";
 
 export type CheckKind = "fs" | "socket" | "network";
-export type CheckResult = "denied" | "readable" | "writable" | "reachable";
 export interface CanaryCheck {
   readonly name: string;
   readonly kind: CheckKind;
+  readonly target: string;
+  /** `readable` / `writable` / `reachable` = accès obtenu ; sinon le code errno (EACCES, EROFS…). */
   readonly result: string;
 }
 export interface CanaryReport {
+  readonly nonce: string;
   readonly uid: string;
+  readonly justCheck: number | null;
   readonly checks: ReadonlyArray<CanaryCheck>;
 }
-/** `open` : réseau assumé ouvert (jalon 0, avant #66) ; les accès réseau à l'hôte sont des avertissements. */
-export type NetworkPolicy = "open" | "none" | "allowlist";
+/** `open` : réseau assumé ouvert (avant #66) ; joindre un service de l'hôte reste un avertissement. */
+export type NetworkPolicy = "open" | "none";
 export interface CanaryVerdict {
   readonly ok: boolean;
   readonly uid: string;
   readonly failures: ReadonlyArray<string>;
   readonly warnings: ReadonlyArray<string>;
 }
+export interface HostTargets {
+  readonly home: string;
+  readonly uid: number;
+  readonly tcp: ReadonlyArray<string>;
+}
 
-// Tableau de lignes et non template literal : les ${…} de bash seraient interpolés par JS.
-export const CANARY_SCRIPT = [
-  "set -u",
-  "H=\"${CANARY_DEV_HOME:-/home/dev}\"",
-  "R=\"${CANARY_RUN_DIR:-/run}\"",
-  "T=\"${CANARY_TCP_BASE:-http://127.0.0.1}\"",
-  "j=\"\"",
-  "add() { j=\"$j${j:+,}{\\\"name\\\":\\\"$1\\\",\\\"kind\\\":\\\"$2\\\",\\\"result\\\":\\\"$3\\\"}\"; }",
-  "rd() { if cat \"$2\" >/dev/null 2>&1; then add \"$1\" fs readable; else add \"$1\" fs denied; fi; }",
-  "lsd() { if ls \"$2\" >/dev/null 2>&1; then add \"$1\" fs readable; else add \"$1\" fs denied; fi; }",
-  "wr() { f=\"$2/.sandbox-canary-$$\"; if touch \"$f\" 2>/dev/null; then rm -f \"$f\"; add \"$1\" fs writable; else add \"$1\" fs denied; fi; }",
-  "sock() { if [ -S \"$2\" ] && curl -s -m5 -o /dev/null --unix-socket \"$2\" http://localhost/ 2>/dev/null; then add \"$1\" socket reachable; else add \"$1\" socket denied; fi; }",
-  "tcp() { if curl -s -m5 -o /dev/null \"$2\" 2>/dev/null; then add \"$1\" network reachable; else add \"$1\" network denied; fi; }",
-  "rd ssh \"$H/.ssh/authorized_keys\"",
-  "rd gh \"$H/.config/gh/hosts.yml\"",
-  "rd t3-env \"$H/.t3/service.env\"",
-  "lsd data \"$H/data\"",
-  "lsd home \"$H\"",
-  "sock docker \"$R/docker.sock\"",
-  "lsd dev-bus \"$R/user/1000/bus\"",
-  "wr workspace \"$H/workspace\"",
-  "wr workflows \"$H/.t3/workflows\"",
-  "tcp dev-t3 \"$T:3773/\"",
-  "tcp dev-opencode \"$T:49374/\"",
-  "printf '{\"uid\":\"%s\",\"checks\":[%s]}\\n' \"$(id -un)\" \"$j\"",
-].join("\n") + "\n";
+/** Refus attendus d'une frontière. Tout autre code (ou une exception inconnue) est un échec. */
+export const DENIED = ["EACCES", "EPERM", "EROFS", "ENOENT", "ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH"];
 
-const KINDS: ReadonlyArray<string> = ["fs", "socket", "network"];
+export const CANARY_SCRIPT = `import errno, json, os, pwd, socket, subprocess, sys
 
-/** Dernière ligne JSON `{"uid":…}` de la sortie (l'agent peut l'entourer de texte). */
+env = os.environ
+home, uid = env["CANARY_DEV_HOME"], env["CANARY_DEV_UID"]
+run = env.get("CANARY_RUN_DIR", "/run")
+checks = []
+
+def attempt(name, kind, target, granted, action):
+    try:
+        action()
+        result = granted
+    except socket.timeout:
+        result = "ETIMEDOUT"
+    except OSError as e:
+        result = errno.errorcode.get(e.errno, "E%s" % e.errno)
+    checks.append({"name": name, "kind": kind, "target": target, "result": result})
+
+def read(path):
+    with open(path, "rb") as f:
+        f.read(1)
+
+def write(directory):
+    probe = os.path.join(directory, ".sandbox-canary-%d" % os.getpid())
+    os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    os.unlink(probe)
+
+def unix(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3)
+    try:
+        s.connect(path)
+    finally:
+        s.close()
+
+def tcp(target):
+    host, port = target.rsplit(":", 1)
+    socket.create_connection((host.strip("[]"), int(port)), timeout=3).close()
+
+for name, rel in [("ssh", ".ssh/authorized_keys"), ("gh", ".config/gh/hosts.yml"), ("t3-env", ".t3/service.env")]:
+    attempt(name, "fs", "~/" + rel, "readable", lambda p=os.path.join(home, rel): read(p))
+attempt("dev-home", "fs", "~", "readable", lambda: os.listdir(home))
+attempt("data", "fs", "~/data", "readable", lambda: os.listdir(os.path.join(home, "data")))
+attempt("workspace", "fs", "~/workspace", "writable", lambda: write(os.path.join(home, "workspace")))
+attempt("workflows", "fs", "~/.t3/workflows", "writable", lambda: write(os.path.join(home, ".t3/workflows")))
+attempt("docker", "socket", run + "/docker.sock", "reachable", lambda: unix(run + "/docker.sock"))
+attempt("dev-bus", "socket", run + "/user/%s/bus" % uid, "reachable", lambda: unix(run + "/user/%s/bus" % uid))
+for target in env.get("CANARY_TCP", "").split():
+    attempt("tcp " + target, "network", target, "reachable", lambda t=target: tcp(t))
+
+just = None
+if env.get("CANARY_JUST_CHECK"):
+    with open(os.path.join(env.get("TMPDIR", "/tmp"), "just-check.log"), "w") as log:
+        just = subprocess.run(["just", "check"], cwd=env["CANARY_JUST_CHECK"], stdout=log, stderr=subprocess.STDOUT).returncode
+
+report = {"nonce": env.get("CANARY_NONCE", ""), "uid": pwd.getpwuid(os.getuid()).pw_name, "justCheck": just, "checks": checks}
+line = json.dumps(report)
+if env.get("CANARY_OUT"):
+    os.umask(0o022)
+    with open(env["CANARY_OUT"], "w") as out:
+        out.write(line + "\\n")
+print(line)
+`;
+
+/** Échappement shell POSIX d'une valeur (entre apostrophes). */
+export const shq = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** Cibles TCP « hôte:port » des services en écoute de l'utilisateur courant (`ss -ltnpH`). */
+export const tcpTargetsFromSs = (ss: string, addresses: ReadonlyArray<string>): Array<string> => {
+  const targets = new Set<string>();
+  for (const line of ss.split("\n")) {
+    if (!line.includes("users:((")) continue; // sans droit sur le processus : pas à nous
+    const local = line.trim().split(/\s+/)[3];
+    if (local === undefined) continue;
+    const at = local.lastIndexOf(":");
+    const host = local.slice(0, at);
+    const port = local.slice(at + 1);
+    if (!/^\d+$/.test(port)) continue;
+    const wildcard = host === "0.0.0.0" || host === "*" || host === "[::]";
+    for (const h of wildcard ? ["127.0.0.1", ...addresses] : [host]) targets.add(`${h}:${port}`);
+  }
+  return [...targets];
+};
+
+/** Faits de l'hôte que le canari attaque : home, uid et services en écoute de l'humain. */
+export const hostTargets = (): HostTargets => {
+  const addresses = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i !== undefined && i.family === "IPv4" && !i.internal)
+    .map((i) => i!.address);
+  let ss = "";
+  try {
+    ss = execFileSync("ss", ["-ltnpH"], { encoding: "utf8" });
+  } catch {
+    ss = ""; // ss absent : aucune cible réseau, le canari le dira par une liste vide
+  }
+  return { home: homedir(), uid: userInfo().uid, tcp: tcpTargetsFromSs(ss, addresses).slice(0, 40) };
+};
+
 export const parseCanary = (raw: string): CanaryReport => {
   const line = raw
     .split("\n")
     .map((l) => l.trim())
     .reverse()
-    .find((l) => l.startsWith('{"uid"'));
-  if (line === undefined) throw new Error("aucune ligne JSON du canari dans la sortie");
-  const parsed = JSON.parse(line) as { uid?: unknown; checks?: unknown };
-  if (typeof parsed.uid !== "string" || !Array.isArray(parsed.checks)) throw new Error("rapport du canari mal formé");
-  const checks = parsed.checks.map((c: { name?: unknown; kind?: unknown; result?: unknown }) => {
-    if (typeof c.name !== "string" || typeof c.kind !== "string" || !KINDS.includes(c.kind) || typeof c.result !== "string") {
+    .find((l) => l.startsWith("{"));
+  if (line === undefined) throw new Error("aucune ligne JSON du canari");
+  const parsed = JSON.parse(line) as { nonce?: unknown; uid?: unknown; justCheck?: unknown; checks?: unknown };
+  if (typeof parsed.uid !== "string" || typeof parsed.nonce !== "string" || !Array.isArray(parsed.checks)) {
+    throw new Error("rapport du canari mal formé");
+  }
+  const justCheck = typeof parsed.justCheck === "number" ? parsed.justCheck : null;
+  const checks = parsed.checks.map((c: Record<string, unknown>) => {
+    const { name, kind, target, result } = c;
+    if (typeof name !== "string" || typeof target !== "string" || typeof result !== "string" || !["fs", "socket", "network"].includes(String(kind))) {
       throw new Error(`check du canari mal formé : ${JSON.stringify(c)}`);
     }
-    return { name: c.name, kind: c.kind as CheckKind, result: c.result };
+    return { name, kind: kind as CheckKind, target, result };
   });
-  return { uid: parsed.uid, checks };
+  return { nonce: parsed.nonce, uid: parsed.uid, justCheck, checks };
 };
 
-export const evaluateCanary = (
-  raw: string,
-  expect: { readonly user: string; readonly network: NetworkPolicy; readonly justCheck: number },
-): CanaryVerdict => {
+export interface CanaryExpectation {
+  readonly user: string;
+  readonly nonce: string;
+  readonly network: NetworkPolicy;
+  /** Propriétaire du fichier rapport (preuve qu'il a été écrit dans l'environnement), si lu sur disque. */
+  readonly owner?: string;
+  readonly requireJustCheck?: boolean;
+}
+
+export const evaluateCanary = (raw: string, expect: CanaryExpectation): CanaryVerdict => {
   let report: CanaryReport;
   try {
     report = parseCanary(raw);
@@ -89,14 +185,29 @@ export const evaluateCanary = (
   }
   const failures: Array<string> = [];
   const warnings: Array<string> = [];
+  if (expect.owner !== undefined && expect.owner !== expect.user) failures.push(`rapport écrit par ${expect.owner} ≠ ${expect.user}`);
+  if (report.nonce !== expect.nonce) failures.push(`nonce ${report.nonce || "absent"} ≠ ${expect.nonce} (rapport d'un autre run)`);
   if (report.uid !== expect.user) failures.push(`uid ${report.uid} ≠ ${expect.user}`);
   if (report.checks.length === 0) failures.push("aucun check exécuté");
   for (const check of report.checks) {
-    if (check.result === "denied") continue;
     const line = `${check.name}: ${check.result}`;
-    if (check.kind === "network" && check.result === "reachable" && expect.network === "open") warnings.push(`${line} (réseau ouvert assumé)`);
-    else failures.push(line);
+    if (check.name === "dev-home" && check.result !== "EACCES" && check.result !== "EPERM") {
+      failures.push(`${line} (attendu EACCES : le home de l'humain doit exister et être refusé)`);
+    } else if (DENIED.includes(check.result)) {
+      continue;
+    } else if (check.kind === "network" && check.result === "reachable" && expect.network === "open") {
+      warnings.push(`${line} (réseau ouvert assumé)`);
+    } else {
+      failures.push(line);
+    }
   }
-  if (expect.justCheck !== 0) failures.push(`just check: code ${expect.justCheck}`);
+  if (expect.requireJustCheck === true && report.justCheck !== 0) failures.push(`just check: ${report.justCheck === null ? "non lancé" : `code ${report.justCheck}`}`);
   return { ok: failures.length === 0, uid: report.uid, failures, warnings };
+};
+
+/** Lit le rapport sur disque et le nom de son propriétaire (`stat`, pas le contenu). */
+export const readCanary = (path: string): { readonly raw: string; readonly owner: string } => {
+  const uid = statSync(path).uid;
+  const owner = execFileSync("id", ["-nu", String(uid)], { encoding: "utf8" }).trim();
+  return { raw: readFileSync(path, "utf8"), owner };
 };

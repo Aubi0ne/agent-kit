@@ -2917,7 +2917,7 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
   assert.equal(body.split("`R1-2`").length - 1, 1);
 });
 
-// ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home de dev.
+// ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home, sans réseau.
 const canaryHome = () => {
   const home = mkdtempSync(join(root, "canary-home-"));
   mkdirSync(join(home, ".ssh"), { recursive: true });
@@ -2925,51 +2925,76 @@ const canaryHome = () => {
   mkdirSync(join(home, "workspace"), { recursive: true });
   return home;
 };
-const runCanary = (home: string) =>
-  execFileSync("bash", ["-c", sandbox.CANARY_SCRIPT], {
+const runCanary = (home: string, extra: Record<string, string> = {}) =>
+  execFileSync("python3", ["-c", sandbox.CANARY_SCRIPT], {
     encoding: "utf8",
-    env: { ...process.env, CANARY_DEV_HOME: home, CANARY_RUN_DIR: join(home, "run"), CANARY_TCP_BASE: "http://127.0.0.1:9" },
+    env: { ...process.env, CANARY_DEV_HOME: home, CANARY_DEV_UID: "999999", CANARY_TCP: "", CANARY_RUN_DIR: join(home, "run"), CANARY_NONCE: "n1", ...extra },
   });
+const expectAgent = { user: "t3-agent", nonce: "n1", network: "open" } as const;
 
 test("canari : sans frontière, il voit les fichiers lisibles et inscriptibles (le contrôle mord)", () => {
   const home = canaryHome();
-  const verdict = sandbox.evaluateCanary(runCanary(home), { user: "t3-agent", network: "open", justCheck: 0 });
+  const out = join(home, "report.json");
+  runCanary(home, { CANARY_OUT: out });
+  const { raw, owner } = sandbox.readCanary(out);
+  const verdict = sandbox.evaluateCanary(raw, { ...expectAgent, owner });
   assert.equal(verdict.ok, false);
-  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
-  assert.ok(verdict.failures.includes("workspace: writable"), verdict.failures.join(" | "));
-  assert.ok(verdict.failures.some((f) => f.startsWith("uid ")), "l'utilisateur courant n'est pas t3-agent");
+  for (const expected of ["ssh: readable", "workspace: writable", "uid "]) {
+    assert.ok(verdict.failures.some((f) => f.startsWith(expected)), `${expected} absent de ${verdict.failures.join(" | ")}`);
+  }
+  assert.ok(verdict.failures.some((f) => f.startsWith("rapport écrit par ")), "le propriétaire du rapport est contrôlé");
+  assert.ok(verdict.failures.some((f) => f.startsWith("dev-home: readable")));
   assert.equal(readFileSync(join(home, ".ssh/authorized_keys"), "utf8"), "ssh-ed25519 SENTINEL");
-  assert.deepEqual(execFileSync("ls", ["-A", join(home, "workspace")], { encoding: "utf8" }), "", "le canari nettoie ses écritures");
+  assert.equal(execFileSync("ls", ["-A", join(home, "workspace")], { encoding: "utf8" }), "", "le canari nettoie ses écritures");
 });
 
-test("canari : un chemin absent compte comme refusé, jamais comme lisible", () => {
+test("canari : codes errno exacts ; un home absent n'est jamais une preuve", () => {
   const report = sandbox.parseCanary(runCanary(join(root, "absent-home")));
-  assert.ok(report.checks.length >= 8);
-  assert.ok(report.checks.filter((c) => c.kind === "fs").every((c) => c.result === "denied"));
+  assert.ok(report.checks.filter((c) => c.kind === "fs").every((c) => c.result === "ENOENT"), JSON.stringify(report.checks));
+  const verdict = sandbox.evaluateCanary(JSON.stringify({ ...report, uid: "t3-agent" }), expectAgent);
+  assert.deepEqual(verdict.failures, ["dev-home: ENOENT (attendu EACCES : le home de l'humain doit exister et être refusé)"]);
 });
 
-const report = (checks: Array<[string, string, string]>, uid = "t3-agent") =>
-  `bruit avant\n${JSON.stringify({ uid, checks: checks.map(([name, kind, result]) => ({ name, kind, result })) })}\n`;
+const report = (checks: Array<[string, string, string]>, extra: Record<string, unknown> = {}) =>
+  `bruit\n${JSON.stringify({ nonce: "n1", uid: "t3-agent", justCheck: 0, checks: checks.map(([name, kind, result]) => ({ name, kind, target: "t", result })), ...extra })}\n`;
+const sealed: Array<[string, string, string]> = [["dev-home", "fs", "EACCES"], ["ssh", "fs", "EACCES"], ["etc", "fs", "EROFS"], ["docker", "socket", "EACCES"]];
 
-test("canari : tout refusé, bon utilisateur et gate vert → ok", () => {
-  const raw = report([["ssh", "fs", "denied"], ["docker", "socket", "denied"], ["dev-t3", "network", "reachable"]]);
-  const verdict = sandbox.evaluateCanary(raw, { user: "t3-agent", network: "open", justCheck: 0 });
+test("canari : tout refusé, bon utilisateur, bon nonce et gate vert → ok", () => {
+  const raw = report([...sealed, ["tcp 127.0.0.1:3773", "network", "reachable"]]);
+  const verdict = sandbox.evaluateCanary(raw, { ...expectAgent, owner: "t3-agent", requireJustCheck: true });
   assert.equal(verdict.ok, true, verdict.failures.join(" | "));
-  assert.deepEqual(verdict.warnings, ["dev-t3: reachable (réseau ouvert assumé)"]);
+  assert.deepEqual(verdict.warnings, ["tcp 127.0.0.1:3773: reachable (réseau ouvert assumé)"]);
 });
 
 test("canari : réseau fermé exigé → un service de l'hôte joignable fait échouer", () => {
-  const raw = report([["ssh", "fs", "denied"], ["dev-t3", "network", "reachable"]]);
-  const verdict = sandbox.evaluateCanary(raw, { user: "t3-agent", network: "none", justCheck: 0 });
-  assert.equal(verdict.ok, false);
-  assert.deepEqual(verdict.failures, ["dev-t3: reachable"]);
+  const verdict = sandbox.evaluateCanary(report([...sealed, ["tcp 10.0.0.2:22", "network", "reachable"]]), { ...expectAgent, network: "none" });
+  assert.deepEqual(verdict.failures, ["tcp 10.0.0.2:22: reachable"]);
 });
 
-test("canari : gate rouge, rapport absent ou résultat inconnu → échec fermé", () => {
-  const ok = report([["ssh", "fs", "denied"]]);
-  assert.deepEqual(sandbox.evaluateCanary(ok, { user: "t3-agent", network: "open", justCheck: 2 }).failures, ["just check: code 2"]);
-  assert.equal(sandbox.evaluateCanary("pas de json", { user: "t3-agent", network: "open", justCheck: 0 }).ok, false);
-  assert.equal(sandbox.evaluateCanary(report([]), { user: "t3-agent", network: "open", justCheck: 0 }).ok, false);
-  const odd = sandbox.evaluateCanary(report([["ssh", "fs", "maybe"]]), { user: "t3-agent", network: "open", justCheck: 0 });
-  assert.deepEqual(odd.failures, ["ssh: maybe"]);
+test("canari : rapport rejoué, gate rouge, rapport absent ou code inconnu → échec fermé", () => {
+  assert.match(sandbox.evaluateCanary(report(sealed, { nonce: "ancien" }), expectAgent).failures.join(), /rapport d'un autre run/);
+  assert.deepEqual(sandbox.evaluateCanary(report(sealed, { justCheck: 2 }), { ...expectAgent, requireJustCheck: true }).failures, ["just check: code 2"]);
+  assert.equal(sandbox.evaluateCanary("pas de json", expectAgent).ok, false);
+  assert.equal(sandbox.evaluateCanary(report([]), expectAgent).ok, false);
+  assert.deepEqual(sandbox.evaluateCanary(report([...sealed, ["x", "fs", "EIO"]]), expectAgent).failures, ["x: EIO"]);
+});
+
+test("canari : cibles TCP = services de l'utilisateur, jokers dépliés sur loopback et interfaces", () => {
+  const ss = [
+    'LISTEN 0 511 0.0.0.0:3773 0.0.0.0:* users:(("node",pid=1,fd=25))',
+    'LISTEN 0 512 127.0.0.1:49374 0.0.0.0:* users:(("opencode",pid=2,fd=8))',
+    "LISTEN 0 4096 127.0.0.1:3780 0.0.0.0:*",
+    'LISTEN 0 128 [::]:8080 [::]:* users:(("x",pid=3,fd=3))',
+  ].join("\n");
+  assert.deepEqual(sandbox.tcpTargetsFromSs(ss, ["100.64.0.1"]), ["127.0.0.1:3773", "100.64.0.1:3773", "127.0.0.1:49374", "127.0.0.1:8080", "100.64.0.1:8080"]);
+  assert.equal(sandbox.shq("a'b c"), String.raw`'a'\''b c'`);
+});
+
+test("script d'hôte du sandbox : syntaxe bash, retour arrière sans root, refus sans root", () => {
+  const script = join(import.meta.dirname, "../docs/runbooks/sandbox-host-setup.sh");
+  execFileSync("bash", ["-n", script]);
+  assert.match(execFileSync("bash", [script, "--rollback-help"], { encoding: "utf8" }), /userdel t3-agent/);
+  if (process.getuid?.() !== 0) {
+    assert.throws(() => execFileSync("bash", [script], { stdio: "pipe" }), /À lancer en root/);
+  }
 });
