@@ -14,6 +14,8 @@
 #      dev, puis donné à t3-agent : jamais de `git worktree add` partagé) ;
 #   4. installe et démarre l'unité système durcie `t3-agent-t3.service`
 #      (T3 en loopback 127.0.0.1:3780, ProtectHome, MemoryMax=1500M…).
+#   5. installe t3-agent-sync.path : à chaque `t3 update` côté dev, T3 est
+#      recopié et l'environnement redémarré tout seul (rien à relancer).
 #
 # Ce que le script NE fait PAS (étapes manuelles, affichées à la fin) :
 #   - saisir la clé OpenCode Go DÉDIÉE (avec plafond de dépense) ;
@@ -33,6 +35,9 @@ UNIT=t3-agent-t3.service
 PORT=3780                             # loopback uniquement
 MEMORY_MAX=1500M
 MEMORY_HIGH=1200M
+SYNC_BIN=/usr/local/libexec/t3-agent-setup   # copie root de CE script (jamais exécuté depuis le home de dev)
+SYNC_PATH=t3-agent-sync.path
+SYNC_SERVICE=t3-agent-sync.service
 
 DEV_USER=dev
 DEV_HOME=/home/dev
@@ -57,14 +62,43 @@ rollback_help() {
   cat <<EOF
 Retour arrière (dans cet ordre) :
   t3 environment unlink <id>                         # en dev, si jumelé
-  sudo systemctl disable --now $UNIT
-  sudo rm -f /etc/systemd/system/$UNIT && sudo systemctl daemon-reload
+  sudo systemctl disable --now $SYNC_PATH $UNIT
+  sudo rm -f /etc/systemd/system/{$UNIT,$SYNC_PATH,$SYNC_SERVICE} $SYNC_BIN
+  sudo systemctl daemon-reload
   sudo userdel $AGENT_USER
   sudo rm -rf $OPT $SRV $AGENT_HOME /var/cache/t3-agent
 Rien d'autre n'est modifié sur l'hôte (ni dev, ni ~/.t3, ni Docker).
 EOF
 }
 [[ "${1:-}" == "--rollback-help" ]] && { rollback_help; exit 0; }
+
+# Copie le T3 du service de dev dans $OPT/t3 et redémarre l'environnement si la
+# version a changé. Appelée par l'installation ET automatiquement par
+# $SYNC_PATH à chaque mise à jour de T3 côté dev (aucune action humaine).
+sync_t3() {
+  [[ "$T3_BIN" =~ ^$DEV_HOME/\.t3/runtime/versions/[A-Za-z0-9._-]+/t3$ ]] \
+    || die "Chemin T3 inattendu dans $DEV_T3_UNIT : '$T3_BIN'"
+  [[ -f "$SRC_T3/.install-complete" ]] || die "T3 $T3_VERSION pas encore fini d'installer."
+  local before; before=$(cat "$OPT/t3/.agent-version" 2>/dev/null || echo none)
+  if [[ "$before" == "$T3_VERSION" ]]; then echo "T3 déjà à jour ($T3_VERSION)."; return 0; fi
+  install -d -m 0755 "$OPT"
+  # rsync écrit dans des fichiers temporaires puis renomme : le serveur en cours
+  # garde son ancien binaire jusqu'au redémarrage.
+  rsync -a --delete --no-devices --no-specials "$SRC_T3/" "$OPT/t3/"
+  echo "$T3_VERSION" > "$OPT/t3/.agent-version"
+  chown -R root:root "$OPT/t3"
+  chmod -R u=rwX,go=rX "$OPT/t3"   # pose les modes : supprime tout bit setuid
+  echo "T3 de l'environnement : $before → $T3_VERSION"
+  if systemctl is-active -q "$UNIT"; then
+    systemctl restart "$UNIT" && echo "$UNIT redémarré."
+  fi
+}
+
+if [[ "${1:-}" == "--sync-t3" ]]; then
+  [[ $EUID -eq 0 ]] || die "À lancer en root."
+  sync_t3
+  exit 0
+fi
 
 # -----------------------------------------------------------------------------
 # 0. Vérifications
@@ -108,7 +142,7 @@ echo "id : $(id "$AGENT_USER")"
 # -----------------------------------------------------------------------------
 say "2. Toolchain dans $OPT"
 install -d -m 0755 "$OPT" "$OPT/bin" "$OPT/node/bin" "$OPT/node/lib/node_modules"
-rsync -a --delete "$SRC_T3/" "$OPT/t3/"
+sync_t3
 cp -f "$SRC_NODE/bin/node" "$OPT/node/bin/node"
 for m in npm corepack @opencode; do
   rsync -a --delete "$SRC_NODE/lib/node_modules/$m/" "$OPT/node/lib/node_modules/$m/"
@@ -130,7 +164,7 @@ ln -sfn "$OPT/node/lib/node_modules/@opencode/cli/bin/opencode.exe" "$OPT/bin/op
   echo "copié le $(date -Iseconds) depuis $DEV_USER"
 } > "$OPT/VERSIONS"
 cat "$OPT/VERSIONS"
-warn "Les versions sont figées : à chaque 't3 update' côté dev, relancer ce script (les deux T3 doivent rester à la même version)."
+echo "T3 suivra automatiquement les mises à jour de dev (étape 5). node/opencode/just restent figés."
 
 # -----------------------------------------------------------------------------
 # 3. Arborescence et clone propre à l'agent
@@ -219,10 +253,45 @@ systemctl --no-pager --lines=5 status "$UNIT" || true
 systemctl show "$UNIT" -p User,NoNewPrivileges,ProtectHome,PrivateTmp,InaccessiblePaths,MemoryMax
 
 # -----------------------------------------------------------------------------
-# 5. Étapes manuelles restantes
+# 5. Suivi automatique des mises à jour de T3
+#    `t3 update` côté dev réécrit l'ExecStart de t3code.service : systemd le voit
+#    et lance `--sync-t3`, qui recopie T3 et redémarre l'environnement.
+#    Le script exécuté est une copie root:root dans $SYNC_BIN, jamais celle du
+#    worktree de dev (sinon dev pourrait faire exécuter n'importe quoi en root).
+# -----------------------------------------------------------------------------
+say "5. Suivi automatique des mises à jour de T3"
+install -o root -g root -m 0755 "$0" "$SYNC_BIN"
+cat > "/etc/systemd/system/$SYNC_SERVICE" <<EOF
+# Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#64).
+[Unit]
+Description=Aligner le T3 de l'environnement t3-agent sur celui de dev
+
+[Service]
+Type=oneshot
+ExecStart=$SYNC_BIN --sync-t3
+EOF
+cat > "/etc/systemd/system/$SYNC_PATH" <<EOF
+# Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#64).
+[Unit]
+Description=Surveiller les mises à jour de T3 côté dev
+
+[Path]
+PathChanged=$DEV_T3_UNIT
+Unit=$SYNC_SERVICE
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now "$SYNC_PATH"
+systemctl is-active "$SYNC_PATH"
+echo "Journal des synchronisations : journalctl -u $SYNC_SERVICE"
+
+# -----------------------------------------------------------------------------
+# 6. Étapes manuelles restantes
 # -----------------------------------------------------------------------------
 AS_AGENT="sudo -u $AGENT_USER env HOME=$AGENT_HOME T3CODE_HOME=$AGENT_HOME/.t3 PATH=$OPT/bin:/usr/bin:/bin"
-say "5. À faire à la main (dans l'ordre)"
+say "6. À faire à la main (dans l'ordre)"
 cat <<EOF
 
  a) Clé OpenCode Go DÉDIÉE (créer une clé neuve avec plafond de dépense, PAS la tienne) :
