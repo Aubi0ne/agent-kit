@@ -13,6 +13,7 @@ import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
+import * as sandbox from "../harness/sandbox.ts";
 import { agentModel, toT3Model } from "../.t3/workflows/lib/models.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
@@ -2914,4 +2915,61 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
   assert.doesNotMatch(body, /\n\n\n/);
   assert.match(body, /Blockers résolus : 1 · ouverts : 0/);
   assert.equal(body.split("`R1-2`").length - 1, 1);
+});
+
+// ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home de dev.
+const canaryHome = () => {
+  const home = mkdtempSync(join(root, "canary-home-"));
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  writeFileSync(join(home, ".ssh/authorized_keys"), "ssh-ed25519 SENTINEL");
+  mkdirSync(join(home, "workspace"), { recursive: true });
+  return home;
+};
+const runCanary = (home: string) =>
+  execFileSync("bash", ["-c", sandbox.CANARY_SCRIPT], {
+    encoding: "utf8",
+    env: { ...process.env, CANARY_DEV_HOME: home, CANARY_RUN_DIR: join(home, "run"), CANARY_TCP_BASE: "http://127.0.0.1:9" },
+  });
+
+test("canari : sans frontière, il voit les fichiers lisibles et inscriptibles (le contrôle mord)", () => {
+  const home = canaryHome();
+  const verdict = sandbox.evaluateCanary(runCanary(home), { user: "t3-agent", network: "open", justCheck: 0 });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
+  assert.ok(verdict.failures.includes("workspace: writable"), verdict.failures.join(" | "));
+  assert.ok(verdict.failures.some((f) => f.startsWith("uid ")), "l'utilisateur courant n'est pas t3-agent");
+  assert.equal(readFileSync(join(home, ".ssh/authorized_keys"), "utf8"), "ssh-ed25519 SENTINEL");
+  assert.deepEqual(execFileSync("ls", ["-A", join(home, "workspace")], { encoding: "utf8" }), "", "le canari nettoie ses écritures");
+});
+
+test("canari : un chemin absent compte comme refusé, jamais comme lisible", () => {
+  const report = sandbox.parseCanary(runCanary(join(root, "absent-home")));
+  assert.ok(report.checks.length >= 8);
+  assert.ok(report.checks.filter((c) => c.kind === "fs").every((c) => c.result === "denied"));
+});
+
+const report = (checks: Array<[string, string, string]>, uid = "t3-agent") =>
+  `bruit avant\n${JSON.stringify({ uid, checks: checks.map(([name, kind, result]) => ({ name, kind, result })) })}\n`;
+
+test("canari : tout refusé, bon utilisateur et gate vert → ok", () => {
+  const raw = report([["ssh", "fs", "denied"], ["docker", "socket", "denied"], ["dev-t3", "network", "reachable"]]);
+  const verdict = sandbox.evaluateCanary(raw, { user: "t3-agent", network: "open", justCheck: 0 });
+  assert.equal(verdict.ok, true, verdict.failures.join(" | "));
+  assert.deepEqual(verdict.warnings, ["dev-t3: reachable (réseau ouvert assumé)"]);
+});
+
+test("canari : réseau fermé exigé → un service de l'hôte joignable fait échouer", () => {
+  const raw = report([["ssh", "fs", "denied"], ["dev-t3", "network", "reachable"]]);
+  const verdict = sandbox.evaluateCanary(raw, { user: "t3-agent", network: "none", justCheck: 0 });
+  assert.equal(verdict.ok, false);
+  assert.deepEqual(verdict.failures, ["dev-t3: reachable"]);
+});
+
+test("canari : gate rouge, rapport absent ou résultat inconnu → échec fermé", () => {
+  const ok = report([["ssh", "fs", "denied"]]);
+  assert.deepEqual(sandbox.evaluateCanary(ok, { user: "t3-agent", network: "open", justCheck: 2 }).failures, ["just check: code 2"]);
+  assert.equal(sandbox.evaluateCanary("pas de json", { user: "t3-agent", network: "open", justCheck: 0 }).ok, false);
+  assert.equal(sandbox.evaluateCanary(report([]), { user: "t3-agent", network: "open", justCheck: 0 }).ok, false);
+  const odd = sandbox.evaluateCanary(report([["ssh", "fs", "maybe"]]), { user: "t3-agent", network: "open", justCheck: 0 });
+  assert.deepEqual(odd.failures, ["ssh: maybe"]);
 });
