@@ -29,6 +29,7 @@ set -euo pipefail
 SELF="$(readlink -f "$0")"
 # Se placer hors du home de dev : t3-agent ne peut pas « stat » le dossier courant.
 cd /
+export SYSTEMD_PAGER=""   # pas de pager « less » au milieu du script
 
 AGENT_USER=t3-agent
 AGENT_HOME=/var/lib/t3-agent          # = StateDirectory de l'unité
@@ -274,7 +275,7 @@ systemctl show "$UNIT" -p User,NoNewPrivileges,ProtectHome,PrivateTmp,Inaccessib
 #    worktree de dev (sinon dev pourrait faire exécuter n'importe quoi en root).
 # -----------------------------------------------------------------------------
 say "5. Suivi automatique des mises à jour de T3"
-install -o root -g root -m 0755 "$SELF" "$SYNC_BIN"
+install -D -o root -g root -m 0755 "$SELF" "$SYNC_BIN"
 cat > "/etc/systemd/system/$SYNC_SERVICE" <<EOF
 # Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#64).
 [Unit]
