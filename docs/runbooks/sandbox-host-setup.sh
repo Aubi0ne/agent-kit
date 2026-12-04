@@ -26,6 +26,9 @@
 #   sudo bash docs/runbooks/sandbox-host-setup.sh --rollback-help
 # =============================================================================
 set -euo pipefail
+SELF="$(readlink -f "$0")"
+# Se placer hors du home de dev : t3-agent ne peut pas « stat » le dossier courant.
+cd /
 
 AGENT_USER=t3-agent
 AGENT_HOME=/var/lib/t3-agent          # = StateDirectory de l'unité
@@ -173,18 +176,29 @@ echo "T3 suivra automatiquement les mises à jour de dev (étape 5). node/openco
 # -----------------------------------------------------------------------------
 say "3. $SRV et clone d'agent-kit"
 install -d -o "$AGENT_USER" -g "$AGENT_USER" -m 0750 "$SRV" "$SRV/repos" "$SRV/probe"
-if [[ ! -d "$SRV/repos/agent-kit/.git" ]]; then
+CLONE="$SRV/repos/agent-kit"
+AS_AGENT_GIT=(runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" git -C "$CLONE")
+# Un clone resté en HEAD détaché vient d'une installation interrompue : il est jetable.
+if [[ -d "$CLONE/.git" ]] && ! "${AS_AGENT_GIT[@]}" symbolic-ref -q HEAD >/dev/null; then
+  warn "Clone incomplet d'une exécution précédente : recréé."
+  rm -rf "$CLONE"
+fi
+if [[ ! -d "$CLONE/.git" ]]; then
   stage=$(mktemp -d)
   chown "$DEV_USER:$DEV_USER" "$stage"
-  runuser -u "$DEV_USER" -- git clone -q --no-hardlinks "$SRC_REPO" "$stage/agent-kit"
-  mv "$stage/agent-kit" "$SRV/repos/agent-kit"
+  # En dev : clone local, puis récupération de origin/main de dev (la version GitHub
+  # la plus récente connue), pour ne pas dépendre de ce que dev a en checkout.
+  runuser -u "$DEV_USER" -- git -c advice.detachedHead=false clone -q --no-hardlinks "$SRC_REPO" "$stage/agent-kit"
+  runuser -u "$DEV_USER" -- git -C "$stage/agent-kit" fetch -q origin "+refs/remotes/origin/main:refs/remotes/origin/main"
+  runuser -u "$DEV_USER" -- git -C "$stage/agent-kit" checkout -q -B main origin/main
+  mv "$stage/agent-kit" "$CLONE"
   rmdir "$stage"
-  chown -R "$AGENT_USER:$AGENT_USER" "$SRV/repos/agent-kit"
-  runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" git -C "$SRV/repos/agent-kit" remote set-url origin "$REPO_URL"
+  chown -R "$AGENT_USER:$AGENT_USER" "$CLONE"
+  "${AS_AGENT_GIT[@]}" remote set-url origin "$REPO_URL"
 fi
 runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" git config --global user.name  "t3-agent"
 runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" git config --global user.email "t3-agent@localhost"
-echo "clone : $(runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" git -C "$SRV/repos/agent-kit" log -1 --oneline)"
+echo "clone : $("${AS_AGENT_GIT[@]}" log -1 --oneline --decorate)"
 
 # -----------------------------------------------------------------------------
 # 4. Unité système durcie
@@ -260,7 +274,7 @@ systemctl show "$UNIT" -p User,NoNewPrivileges,ProtectHome,PrivateTmp,Inaccessib
 #    worktree de dev (sinon dev pourrait faire exécuter n'importe quoi en root).
 # -----------------------------------------------------------------------------
 say "5. Suivi automatique des mises à jour de T3"
-install -o root -g root -m 0755 "$0" "$SYNC_BIN"
+install -o root -g root -m 0755 "$SELF" "$SYNC_BIN"
 cat > "/etc/systemd/system/$SYNC_SERVICE" <<EOF
 # Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#64).
 [Unit]
