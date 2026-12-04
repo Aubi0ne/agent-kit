@@ -2998,3 +2998,30 @@ test("script d'hôte du sandbox : syntaxe bash, retour arrière sans root, refus
     assert.throws(() => execFileSync("bash", [script], { stdio: "pipe" }), /À lancer en root/);
   }
 });
+
+test("tickets github : une PR mergée en blocker ne bloque plus (PR du grill)", async () => {
+  const states: Record<string, string> = { "52": "MERGED", "8": "CLOSED", "5": "OPEN" };
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 53, title: "prêt", url: "u53", body: "Bloqué par : #52, #8", labels: [] },
+          { number: 54, title: "bloqué", url: "u54", body: "Bloqué par : #52, #5", labels: [] },
+        ]),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ state: states[String(args[2])] ?? "OPEN" }) };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  assert.deepEqual(
+    (await port.listReady("/repo")).map((ticket) => [ticket.ref, [...ticket.blockedBy]]),
+    [["#53", []]],
+  );
+});
