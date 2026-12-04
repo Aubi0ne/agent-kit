@@ -11,5 +11,9 @@
   },
   "pr": {
     "gate": "human"
+  },
+  "dispatch": {
+    "every": "2 minutes",
+    "wip": 1
   }
 }
