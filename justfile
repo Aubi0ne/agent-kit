@@ -8,11 +8,54 @@ guard_script := "templates/project-base/scripts/agent-guard.sh"
 default:
     @just --list
 
-# Lie .t3/workflows/*.ts dans le dossier surveillé par T3 Code (rechargé à chaud) ; retire nos liens morts.
+# Lie .t3/workflows/*.ts dans le dossier surveillé par T3 Code (rechargé à chaud) ; retire nos liens
+# morts. Refuse un worktree de ticket ou un HEAD non mergé : le harnais de prod ne charge que du code
+# mergé (issue #107).
 sync-workflows:
     #!/usr/bin/env bash
     set -euo pipefail
-    src="{{ justfile_directory() }}/.t3/workflows" dest="{{ t3_workflows }}"
+    dir="{{ justfile_directory() }}" dest="{{ t3_workflows }}"
+    src="$dir/.t3/workflows"
+    resolve() { case "$1" in /*) realpath -m "$1" ;; *) realpath -m "$dir/$1" ;; esac; }
+    git_dir=$(git -C "$dir" rev-parse --git-dir 2>/dev/null) || {
+      echo "refus : $dir n'est pas un dépôt git ; lance depuis le checkout principal :" >&2
+      echo "        cd <checkout principal> && just sync-workflows" >&2
+      exit 1
+    }
+    common_dir=$(git -C "$dir" rev-parse --git-common-dir)
+    linked=0
+    [ "$(resolve "$git_dir")" = "$(resolve "$common_dir")" ] || linked=1
+    case "/$(realpath -m "$dir")/" in */.worktrees/*) linked=1 ;; esac
+    if [ "$linked" = 1 ]; then
+      main_wt=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}' || true)
+      echo "refus : $dir est un worktree lié (ou se trouve sous .worktrees/) ;" >&2
+      echo "        le harnais de prod ne charge que du code mergé, jamais un worktree de ticket." >&2
+      echo "        lance depuis le checkout principal : cd ${main_wt:-<checkout principal>} && just sync-workflows" >&2
+      exit 1
+    fi
+    if ! git -C "$dir" fetch --quiet origin; then
+      echo "refus : git fetch origin a échoué dans $dir ; impossible de prouver que HEAD est mergé." >&2
+      exit 1
+    fi
+    default_ref=$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+    if [ -z "$default_ref" ] && git -C "$dir" rev-parse -q --verify refs/remotes/origin/main >/dev/null; then default_ref=origin/main; fi
+    if [ -z "$default_ref" ]; then
+      echo "refus : branche par défaut d'origin introuvable dans $dir (ni origin/HEAD ni origin/main)." >&2
+      exit 1
+    fi
+    head=$(git -C "$dir" rev-parse HEAD) upstream=$(git -C "$dir" rev-parse "$default_ref")
+    if [ "$head" != "$upstream" ]; then
+      if [ "${SYNC_WORKFLOWS_ALLOW_UNMERGED:-}" = 1 ]; then
+        echo "attention : HEAD $(git -C "$dir" rev-parse --short HEAD) ≠ $default_ref $(git -C "$dir" rev-parse --short "$default_ref") ; SYNC_WORKFLOWS_ALLOW_UNMERGED=1, poursuite." >&2
+      else
+        ahead=$(git -C "$dir" rev-list --count "$default_ref..HEAD")
+        behind=$(git -C "$dir" rev-list --count "HEAD..$default_ref")
+        echo "refus : HEAD $(git -C "$dir" rev-parse --short HEAD) n'est pas $default_ref $(git -C "$dir" rev-parse --short "$default_ref") ($ahead en avance, $behind en retard)." >&2
+        echo "        merge sur $default_ref puis relance depuis le checkout principal : cd $dir && just sync-workflows" >&2
+        echo "        override explicite (humain) : SYNC_WORKFLOWS_ALLOW_UNMERGED=1" >&2
+        exit 1
+      fi
+    fi
     if [ "$(realpath -m "$dest")" = "$(realpath "$src")" ]; then echo "T3 lit déjà $src : rien à lier"; exit 0; fi
     mkdir -p "$dest"
     for f in "$src"/*.ts; do
@@ -85,6 +128,10 @@ check-stacks:
 check-core:
     node --test tests/core.test.ts
 
+# `just sync-workflows` ne lie que des workflows mergés depuis le checkout principal (issue #107).
+check-sync-workflows:
+    bash tests/sync-workflows.test.sh
+
 # harness/ + adapters : TypeScript effaçable uniquement (type stripping de Node), aucun import d'effect ;
 # définitions chargées avec les globals T3, options de workflow(...) contrôlées contre celles du moteur.
 check-workflows:
@@ -137,4 +184,4 @@ check-forges:
 check-kit:
     bash tests/home-template.test.sh
 
-check: check-templates check-core check-workflows check-skills check-docs check-kit check-recipes check-guardrails
+check: check-templates check-core check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails

@@ -47,7 +47,13 @@ setup:
     if [ -f "$home/global/AGENTS.md" ]; then
       GLOBAL_RULE_TARGETS="{{ global_rule_targets }}" "$kit/scripts/link-global-rules.sh" "$home/global/AGENTS.md"
     fi
-    just --justfile "$kit/justfile" --working-directory "$kit" sync-workflows
+    # Un home épingle une release taggée : HEAD ≠ origin/main quand main avance, mais le code est mergé.
+    # L'override reste conditionné au tag exact choisi par l'humain dans `kit_ref`.
+    if [ "$(git -C "$kit" describe --exact-match --tags HEAD 2>/dev/null || true)" = "$ref" ]; then
+      SYNC_WORKFLOWS_ALLOW_UNMERGED=1 just --justfile "$kit/justfile" --working-directory "$kit" sync-workflows
+    else
+      just --justfile "$kit/justfile" --working-directory "$kit" sync-workflows
+    fi
 
     mkdir -p "$(dirname "$svc")"
     tmp=$(mktemp)
