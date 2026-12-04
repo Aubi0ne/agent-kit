@@ -31,6 +31,18 @@ même une correction de logique) exige, **dans le même commit** :
 L'empreinte est un SHA-256 du fichier **sans ses lignes de commentaire** : un commentaire seul ne
 force pas de bump, tout changement de contrat si.
 
+## Source : le checkout principal mergé
+
+`just sync-workflows` lie `.t3/workflows/*.ts` dans le dossier surveillé par T3. Pour que le harnais
+de prod n'exécute que du code mergé, la recette refuse :
+
+- un worktree lié (`git rev-parse --git-dir` ≠ `git rev-parse --git-common-dir`) ou un chemin sous
+  `.worktrees/` : relancer depuis le checkout principal, jamais depuis le worktree d'un ticket ;
+- un `HEAD` différent de `origin/<branche par défaut>` après `git fetch` (l'écart est affiché).
+
+`SYNC_WORKFLOWS_ALLOW_UNMERGED=1` ne lève que le second refus, jamais celui d'un worktree de ticket.
+La preuve des trois cas est `tests/sync-workflows.test.sh`, exécutée par `just check`.
+
 ## Procédure
 
 ```bash

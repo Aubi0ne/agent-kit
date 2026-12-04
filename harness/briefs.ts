@@ -8,6 +8,7 @@ export const STANDARDS = join(KIT_ROOT, "standards/CODING_STANDARDS.md");
 const RULES = `Règles non négociables :
 - L'AGENTS.md du dépôt prime sur tout le reste.
 - Interdits, vérifiés mécaniquement par \`just guard\` : désactiver, isoler ou supprimer un test ; ajouter une suppression inline de lint/types ; modifier CI, justfile, scripts/agent-guard.sh ou une config lint/format/types/tests. Ne définis jamais ALLOW_GUARD_CHANGES.
+- Ne lance jamais \`just sync-workflows\` depuis un worktree de ticket : il ne lie que du code mergé, depuis le checkout principal (la recette refuse un worktree lié).
 - Interdit, audité à chaque review sur le diff des tests et cartes de feature existants : affaiblir une assertion ou une preuve (STD-034). Si le ticket change un comportement prouvé, cite son AC-n dans le message du commit.
 - Avant de rendre la main : \`just guard && just check\` verts, tout commité (Conventional Commits), arbre propre. Ne pousse pas, n'ouvre pas de PR.`;
 
