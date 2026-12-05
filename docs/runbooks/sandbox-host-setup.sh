@@ -272,11 +272,12 @@ WorkingDirectory=$SRV
 Environment=HOME=$AGENT_HOME
 Environment=T3CODE_HOME=$AGENT_HOME/.t3
 Environment=PATH=$OPT/bin:/usr/local/bin:/usr/bin:/bin
-# Sortie : uniquement le proxy (Bun/opencode et npm lisent HTTPS_PROXY ; Node avec NODE_USE_ENV_PROXY).
+# Sortie : uniquement le proxy (Bun/opencode, npm et uv lisent HTTPS_PROXY). Pas de NODE_USE_ENV_PROXY :
+# il fait lire ces variables à TOUT processus Node au démarrage, et casse ceux qui testent un proxy
+# invalide (constaté : tests/jira-recipe.test.mjs, run a90356eb).
 Environment=HTTPS_PROXY=http://127.0.0.1:$EGRESS_PORT
 Environment=HTTP_PROXY=http://127.0.0.1:$EGRESS_PORT
 Environment=NO_PROXY=127.0.0.1,localhost,::1
-Environment=NODE_USE_ENV_PROXY=1
 ExecStart=$OPT/bin/t3 serve --host 127.0.0.1 --port $PORT --no-browser $SRV
 Restart=on-failure
 RestartSec=5
