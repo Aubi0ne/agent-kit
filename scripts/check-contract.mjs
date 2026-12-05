@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { CAPABILITIES_FILE, validateProjectContract } from "../harness/capabilities.ts";
+import { POOL_CONCURRENCY } from "../harness/pool.ts";
 
 const USAGE = "usage : scripts/check-contract.mjs <chemin-du-depot> [--json]";
 
@@ -32,6 +33,13 @@ if (!rawTarget) failUsage();
 const target = resolve(rawTarget);
 try {
   const res = await validateProjectContract(target);
+  // Le pool `ticket-to-pr` est commun à tous les projets : un projet ne peut pas réclamer plus de
+  // places que le plafond du harnais (le dispatch ne les obtiendrait jamais et resterait bloqué).
+  const wip = res.capabilities?.dispatch?.wip;
+  if (wip !== undefined && wip > POOL_CONCURRENCY) {
+    res.errors.push(`harness.json : dispatch.wip ${wip} > POOL_CONCURRENCY ${POOL_CONCURRENCY} (plafond du pool, tous projets)`);
+    res.ok = false;
+  }
   if (json) {
     console.log(JSON.stringify(res, null, 2));
   } else {

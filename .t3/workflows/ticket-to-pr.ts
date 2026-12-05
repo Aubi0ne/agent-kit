@@ -13,7 +13,8 @@
  * Contrat du repo cible (posé par /init-project) : `just guard`, `just check`, skill `verify`,
  * repo enregistré comme projet T3 (`t3 project add <chemin>`).
  *
- * T3 v0.1.13 borne les runs simultanés (`concurrency: 2`, file FIFO) ; la clé de run
+ * T3 v0.1.13 borne les runs simultanés (`concurrency: POOL_CONCURRENCY`, une seule source avec
+ * le dispatch, file FIFO) ; la clé de run
  * (`<projet>/<ticket>`) reste la déduplication. Un run qui attend un humain garde sa place :
  * le plafond compte donc aussi les gates ouverts (passer à `within` pour relâcher avant `ask`).
  * Le WIP du dispatch, lui, libère la place d'un run au gate et compte les PR agent ouvertes.
@@ -21,12 +22,27 @@
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
 import { agentModel } from "./lib/models.ts";
+import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
 const MAX_GATE_FIXES = 3;
 const MAX_REVIEW_ROUNDS = 3;
+
+/**
+ * Un tour d'agent qui meurt sur une erreur transitoire est relancé une fois, dans le même run et la
+ * même place du pool : `agent.try` rend l'échec sans mettre le run en pause, un court backoff laisse
+ * passer l'incident, puis le chemin normal reprend (second échec = pause, comportement inchangé).
+ * Un `stop` métier ne passe jamais par ici.
+ */
+const agentRetry = (name: string, options: Parameters<typeof agent>[1]) =>
+  Effect.gen(function* () {
+    const first = yield* agent.try(`${name}/try`, options);
+    if (first.outcome === "done") return first;
+    yield* Effect.sleep("15 seconds");
+    return yield* agent(name, options);
+  });
 
 const Payload = Schema.Struct({
   repoPath: Schema.String, // nom de la table ## Projets, ou chemin
@@ -37,7 +53,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 4, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 5, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
 
@@ -57,7 +73,7 @@ export default workflow(
     };
 
     // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
-    const impl = yield* agent("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
+    const impl = yield* agentRetry("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
     const author = impl.thread;
 
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
@@ -91,7 +107,7 @@ export default workflow(
             return yield* stop(`gate ${label} : échec levable persistant malgré ALLOW_GUARD_CHANGES (${gate.soft.files.join(", ")})`);
           }
           if (attempt < MAX_GATE_FIXES) {
-            yield* agent(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
+            yield* agentRetry(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
             continue;
           }
           const answer = yield* ask(`gate-blocked/${label}/${attempt}`, {
@@ -112,7 +128,7 @@ export default workflow(
           const m = yield* step(`mutate/${label}/${attempt}`, { returns: Gate }, io(() => core.runMutate(r, wt, allow)));
           if (m.ok) return m.head;
           if (attempt < MAX_GATE_FIXES) {
-            yield* agent(`mutate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
+            yield* agentRetry(`mutate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
             yield* green(`mutate-fix/${label}/${attempt + 1}`);
             continue;
           }
@@ -133,7 +149,7 @@ export default workflow(
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
-        const v = yield* agent(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
+        const v = yield* agentRetry(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket)));
       });
     let verifyRetried = false; // une preuve corrigée suffit à redemander l'humain en pr.gate auto
@@ -142,7 +158,7 @@ export default workflow(
         let v = yield* proveOnce(`${label}/1`, head);
         if (v.passed) return v;
         verifyRetried = true;
-        yield* agent(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+        yield* agentRetry(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
         head = yield* green(`verify-fix/${label}`);
         v = yield* proveOnce(`${label}/2`, head);
         for (let n = 1; !v.passed; n++) {
@@ -170,7 +186,7 @@ export default workflow(
       if (round > 1) {
         const blockers = core.openBlockers(ledger);
         if (blockers.length === 0) break;
-        const fix = yield* agent(`review-fix/${round}`, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
+        const fix = yield* agentRetry(`review-fix/${round}`, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
         authorNote = String(fix.value);
         head = yield* green(`review-fix/${round}`);
       }
@@ -179,7 +195,7 @@ export default workflow(
       const audit =
         proofDiff === ""
           ? undefined
-          : yield* agent(`proof-audit/${round}`, {
+          : yield* agentRetry(`proof-audit/${round}`, {
               ...where,
               ...agentModel("review", r.name),
               title: `audit des preuves ${round} · ${r.ticketTitle}`,
@@ -187,7 +203,7 @@ export default workflow(
               returns: Review,
               timeout: "20 minutes",
             });
-      const review = yield* agent(`review/${round}`, {
+      const review = yield* agentRetry(`review/${round}`, {
         ...where,
         ...agentModel("review", r.name),
         title: `review ${round} · ${r.ticketTitle}`,

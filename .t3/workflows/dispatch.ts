@@ -10,6 +10,7 @@ import * as core from "../../harness/core.ts";
 import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
+import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
 
 const { workflow, step, every, title, tags, skip, Tick } = T3;
@@ -25,7 +26,7 @@ const Report = Schema.Array(ProjectReport);
 
 export default workflow(
   "dispatch",
-  { version: 2, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 3, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     yield* title(`Dispatch ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
@@ -37,6 +38,9 @@ export default workflow(
       },
       io(async () => {
         const home = core.agentHome();
+        // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place (gates
+        // compris) sont déduits une fois par tick, puis consommés projet après projet.
+        let poolFree = Math.max(0, POOL_CONCURRENCY - (await core.runsHoldingPool()));
         const out: Array<{
           project: string;
           started: Array<string>;
@@ -91,7 +95,9 @@ export default workflow(
               activeRuns: await core.activeDispatchRuns(name),
               openAgentPrs: await core.openAgentPrs(project.path, project.remote),
               running: [],
+              pool: { free: poolFree, size: POOL_CONCURRENCY },
             });
+            poolFree = plan.poolFree;
             const fetched = new Map<string, tickets.Ticket>();
             const execution = await dispatch.executeDispatch(plan, {
               claim: async (ticket) => {

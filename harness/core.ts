@@ -1097,6 +1097,34 @@ export const activeDispatchRuns = async (project: string): Promise<number> => {
   return active;
 };
 
+/** Un run `waiting` encore en file (`queue`) n'occupe pas de place dans le pool ; tout le reste oui. */
+const queuedRun = async (runId: string): Promise<boolean> => {
+  const shown = JSON.parse(
+    await sh("t3", ["workflow", "show", runId, "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
+  ) as { steps?: ReadonlyArray<Record<string, unknown>> };
+  return (shown.steps ?? []).some((step) => step.kind === "queue" && step.status === "running");
+};
+
+/**
+ * Runs `ticket-to-pr` qui tiennent une place du pool T3, tous projets confondus : `running`,
+ * `paused`, et `waiting` hors file (agent ou gate : T3 ne relâche pas la place avant la fin du run).
+ * Une seule source de capacité (`POOL_CONCURRENCY`) est comparée à ce compte par le dispatch.
+ */
+export const runsHoldingPool = async (): Promise<number> => {
+  let holding = 0;
+  for (const status of ["running", "paused", "waiting"] as const) {
+    const raw: Array<Record<string, unknown>> = JSON.parse(
+      await sh("t3", ["workflow", "list", "--json", "--status", status], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
+    );
+    for (const run of raw) {
+      if (run.workflow !== "ticket-to-pr") continue;
+      if (status === "waiting" && (await queuedRun(String(run.runId)))) continue;
+      holding++;
+    }
+  }
+  return holding;
+};
+
 /** Statuts d'un run fini : sa clé ne démarre plus rien (`t3 workflow start` rend le même run). */
 const ENDED_RUN = new Set(["completed", "stopped", "skipped", "cancelled"]);
 const MAX_TICKET_RUNS = 20;

@@ -11,6 +11,7 @@ import * as capabilities from "../harness/capabilities.ts";
 import * as ci from "../harness/ci.ts";
 import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
+import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
 import * as sandbox from "../harness/sandbox.ts";
@@ -1602,6 +1603,21 @@ test("CLI check-contract : valide un dépôt cohérent et échoue avec code ≠ 
   assert.equal(relJust.code, 0);
   assert.match(relJust.stdout, /ok   contract :/);
 
+  // Le WIP d'un projet ne peut pas dépasser le pool global (une seule capacité, tous projets).
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      dispatch: { every: "1 minute", wip: POOL_CONCURRENCY + 1 },
+    }),
+  );
+  const overWip = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-contract.mjs"), repo], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(overWip.code, 1);
+  assert.match(overWip.stderr, new RegExp(`dispatch\\.wip ${POOL_CONCURRENCY + 1} > POOL_CONCURRENCY ${POOL_CONCURRENCY}`));
+
   // Chemin cible inexistant
   const missingCli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-contract.mjs"), join(base, "absent")], {
     cwd: core.KIT_ROOT,
@@ -2045,6 +2061,76 @@ test("dispatch : runs actifs + PR agent au plafond = aucun départ", () => {
   assert.equal(plan.available, 0);
   assert.deepEqual(plan.actions, []);
   assert.match(plan.skipped[0]?.reason ?? "", /WIP atteint \(1 : 1 run\(s\) \+ 1 PR agent\)/);
+});
+
+test("dispatch : le pool global plafonne un tick à deux projets", () => {
+  const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
+  // Deux runs tiennent déjà une place du pool (tous projets).
+  let poolFree = POOL_CONCURRENCY - 2;
+  const first = dispatch.planDispatch(
+    { every: "1 minute", wip: 3 },
+    [ticket("#1"), ticket("#2")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], pool: { free: poolFree, size: POOL_CONCURRENCY } },
+  );
+  poolFree = first.poolFree;
+  const second = dispatch.planDispatch(
+    { every: "1 minute", wip: 1 },
+    [ticket("#3")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], pool: { free: poolFree, size: POOL_CONCURRENCY } },
+  );
+
+  assert.equal(first.actions.filter((action) => action.type === "start").length, 1, "une seule place libre");
+  assert.match(first.skipped[0]?.reason ?? "", /pool plein \(3 places tous projets : 3 occupée\(s\)\)/);
+  assert.deepEqual(second.actions, [], "le second projet du tick ne dépasse jamais le pool");
+  assert.match(second.skipped[0]?.reason ?? "", /pool plein/);
+  assert.equal(first.poolFree, 0);
+});
+
+test("dispatch : trois places libres, trois tickets, aucun départ en file", () => {
+  const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
+  const plan = dispatch.planDispatch(
+    { every: "1 minute", wip: 3 },
+    [ticket("#1"), ticket("#2"), ticket("#3")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], pool: { free: POOL_CONCURRENCY, size: POOL_CONCURRENCY } },
+  );
+  assert.equal(plan.actions.filter((action) => action.type === "start").length, 3);
+  assert.deepEqual(plan.skipped, []);
+  assert.equal(plan.poolFree, 0);
+
+  // Repli à 2 : seule la constante change, le plafond suit.
+  const two = dispatch.planDispatch(
+    { every: "1 minute", wip: 3 },
+    [ticket("#1"), ticket("#2"), ticket("#3")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], pool: { free: 2, size: 2 } },
+  );
+  assert.equal(two.actions.filter((action) => action.type === "start").length, 2);
+  assert.match(two.skipped[0]?.reason ?? "", /pool plein \(2 places tous projets : 2 occupée\(s\)\)/);
+});
+
+test("runsHoldingPool : running et paused comptent, waiting en file non, tous projets", async () => {
+  const bin = join(root, "pool-cli", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+case "$1 $2 $3 $4 $5" in
+  "workflow list --json --status running") echo '[{"runId":"r1","workflow":"ticket-to-pr","tags":["app"]}]' ;;
+  "workflow list --json --status paused") echo '[{"runId":"p1","workflow":"ticket-to-pr"},{"runId":"x","workflow":"dispatch"}]' ;;
+  "workflow list --json --status waiting") echo '[{"runId":"w1","workflow":"ticket-to-pr"},{"runId":"w2","workflow":"ticket-to-pr"},{"runId":"d","workflow":"dispatch"}]' ;;
+  "workflow show w1 --json ") echo '{"steps":[{"kind":"ask","status":"running"}]}' ;;
+  "workflow show w2 --json ") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.equal(await core.runsHoldingPool(), 3, "r1 + p1 + w1 (gate) ; w2 en file et le run dispatch exclus");
+  } finally {
+    process.env.PATH = oldPath;
+  }
 });
 
 test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket", async () => {

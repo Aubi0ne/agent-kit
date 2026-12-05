@@ -17,6 +17,16 @@ export interface DispatchState {
   readonly openAgentPrs: number;
   /** Réfs déjà réservées ou en cours : jamais relancées. */
   readonly running: ReadonlyArray<string>;
+  /** Budget du pool T3 partagé ; absent = pas de plafond global (appelants hors dispatch). */
+  readonly pool?: PoolBudget;
+}
+
+/** Places du pool `ticket-to-pr` (`harness/pool.ts`), communes à tous les projets. */
+export interface PoolBudget {
+  /** Places encore libres, tous projets confondus. */
+  readonly free: number;
+  /** Taille du pool, pour nommer le plafond dans les raisons de non-départ. */
+  readonly size: number;
 }
 
 export interface DispatchSkip {
@@ -33,6 +43,8 @@ export interface DispatchPlan {
   readonly skipped: ReadonlyArray<DispatchSkip>;
   /** Places libres après déduction des runs actifs et des PR `agent`. */
   readonly available: number;
+  /** Places du pool restantes après ce plan (à passer au projet suivant du même tick). */
+  readonly poolFree: number;
 }
 
 /** Plan déterministe : candidats dans l'ordre reçu, `claim` puis `start` par ticket retenu. */
@@ -49,9 +61,12 @@ export const planDispatch = (
         reason: "dispatch manuel (harness.json sans dispatch)",
       })),
       available: 0,
+      poolFree: state.pool?.free ?? Number.POSITIVE_INFINITY,
     };
   }
-  const available = Math.max(0, dispatch.wip - state.activeRuns - state.openAgentPrs);
+  const poolFree = state.pool === undefined ? Number.POSITIVE_INFINITY : Math.max(0, state.pool.free);
+  const wipFree = Math.max(0, dispatch.wip - state.activeRuns - state.openAgentPrs);
+  const available = Math.min(wipFree, poolFree);
   const actions: Array<DispatchAction> = [];
   const skipped: Array<DispatchSkip> = [];
   let used = 0;
@@ -65,16 +80,20 @@ export const planDispatch = (
       continue;
     }
     if (used >= available) {
+      const pool = state.pool;
       skipped.push({
         ref: ticket.ref,
-        reason: `WIP atteint (${dispatch.wip} : ${state.activeRuns} run(s) + ${state.openAgentPrs} PR agent)`,
+        reason:
+          used >= wipFree || pool === undefined
+            ? `WIP atteint (${dispatch.wip} : ${state.activeRuns} run(s) + ${state.openAgentPrs} PR agent)`
+            : `pool plein (${pool.size} places tous projets : ${pool.size - poolFree + used} occupée(s))`,
       });
       continue;
     }
     actions.push({ type: "claim", ticket }, { type: "start", ticket });
     used++;
   }
-  return { actions, skipped, available };
+  return { actions, skipped, available, poolFree: poolFree - used };
 };
 
 export interface DispatchHandlers {
