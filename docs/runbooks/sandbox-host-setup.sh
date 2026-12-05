@@ -370,6 +370,9 @@ JoinsNamespaceOf=$UNIT
 [Socket]
 ListenStream=127.0.0.1:$EGRESS_PORT
 PrivateNetwork=yes
+# Le premier membre démarré crée l'espace partagé (réseau ET /tmp) : sans PrivateTmp ici, la cage
+# hérite d'un /tmp absent, que ProtectSystem=strict rend en lecture seule (constaté : EROFS).
+PrivateTmp=yes
 EOF
 cat > "/etc/systemd/system/$RELAY.service" <<EOF
 $HEAD
