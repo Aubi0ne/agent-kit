@@ -40,6 +40,14 @@ _Avoid_: framework, orchestrator
 Le code qui branche le **Harness** sur un moteur de workflows durable précis (ex. T3 Code).
 _Avoid_: plugin, connector
 
+**Exécuteur**:
+Le programme externe que l'**Adapter** appelle pour faire tourner l'agent et le gate d'un run dans sa **Cage** (ADR 0019).
+_Avoid_: runner de workflow, moteur
+
+**Cage**:
+L'environnement isolé et jetable où tournent l'agent et tout le code d'un **Projet** pendant une phase d'un run ; l'hôte n'en reçoit que des données.
+_Avoid_: sandbox, frontière, environnement lié
+
 **Matrice de délégation**:
 La politique humaine de routage des modèles portée par `models.json` version 2 : catégories,
 principal, fallbacks ordonnés, pièges à quota et exploration gratuite. Seules les specs de rôle et

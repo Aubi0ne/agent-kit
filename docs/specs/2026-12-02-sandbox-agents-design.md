@@ -50,6 +50,7 @@ Un run sandboxé doit satisfaire ces invariants, observables par des sentinelles
 - **I4 — Réseau maîtrisé :** pas de LAN, pas de métadonnées cloud (`169.254.169.254`), et seules les destinations déclarées sont joignables (ou, à défaut, le réseau est explicitement déclaré non isolé).
 - **I5 — Toolchain intacte :** `just guard && just check` et `just verify` fonctionnent dans la frontière, avec les caches (`pnpm`, `uv`, `bun`, Playwright) et sans réinstaller les dépendances à chaque run.
 - **I6 — T3 reste le moteur :** T3 lance le CLI, journalise les étapes, reprend les threads et les `ask`. La sandbox ne remplace pas T3 et ne duplique pas son état.
+  *Révisé par ADR 0019 (proposé) : T3 reste le moteur ; la cage est fournie par l'exécuteur externe (Sandcastle) et ne duplique pas l'état de T3.*
 - **I7 — Prouvé, pas déclaré :** un canari échoue si une sentinelle est lisible ou inscriptible. Un `runtimeMode` n'est pas une preuve.
 
 ## Mesures sur la machine (2026-12-02)
