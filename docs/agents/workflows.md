@@ -69,6 +69,24 @@ ou redémarrer T3 depuis l'application. Sans redémarrage, le nouveau `name@vers
 enregistré. Le redémarrage coupe les sessions en cours ; un run reprend à sa dernière étape
 journalisée.
 
+## Levée du guard : trois chemins
+
+`ALLOW_GUARD_CHANGES=1` reste toujours une décision humaine. Trois entrées la portent :
+
+1. **Rétro** : `weekly-retro` calcule la levée (`core.needsGuardOverride`) quand une décision
+   appliquée touche `lint` ou `guard`, et la transmet au run.
+2. **Label d'issue** : `dispatch` lit les labels du ticket et démarre `ticket-to-pr` avec
+   `allowGuardChanges: true` quand le label vaut `tickets.labels.allowGuardChanges` de `harness.json`
+   (défaut `allow-guard-changes`). Sans ce label, la levée n'est jamais transmise.
+3. **Réponse à `gate-blocked`** : quand `just check` est vert et que le guard ne refuse que des
+   fichiers protégés (échec « soft »), `ticket-to-pr` saute `gate-fix` — aucun agent ne peut corriger
+   un fichier qu'on lui demande justement de modifier — et pose la question avec le choix
+   « Lever le guard ». La levée vaut pour la suite du run ; la PR la mentionne (`prGateReasons`,
+   `prBody`).
+
+Un échec des règles 1-2 du guard (test désactivé, config lint/types sans opt-out) n'est jamais
+levable : il reste à corriger par l'auteur.
+
 ## Portée
 
 - `.t3/workflows/*.ts` et `versions.json` sont protégés par `just guard` : un bump est un changement

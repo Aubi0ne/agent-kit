@@ -56,7 +56,15 @@ export const Resolved = Schema.Struct({
   prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
 });
 export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
-export const Gate = Schema.Struct({ ok: Schema.Boolean, stderr: Schema.String, head: Schema.String });
+export const Gate = Schema.Struct({
+  ok: Schema.Boolean,
+  stderr: Schema.String,
+  head: Schema.String,
+  // Échec du guard limité à des fichiers protégés : aucune correction d'agent ne peut le résoudre.
+  soft: Schema.optional(
+    Schema.Struct({ findings: Schema.Array(Schema.String), files: Schema.Array(Schema.String) }),
+  ),
+});
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
 export const Proof = Schema.Struct(proofFields);
 export const Checked = Schema.Struct({ ...proofFields, problems: Schema.Array(Schema.String), sha: Schema.String });

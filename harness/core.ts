@@ -600,7 +600,39 @@ export interface Gate {
   readonly ok: boolean;
   readonly stderr: string; // seul retour fait à l'agent auteur
   readonly head: string;
+  /** Échec du guard limité à des fichiers protégés : aucune correction d'agent ne peut le résoudre. */
+  readonly soft?: GuardSoft;
 }
+
+export interface GuardSoft {
+  readonly findings: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<string>;
+}
+
+/**
+ * Sonde le stderr de `just guard` : un échec dont TOUS les constats sont des fichiers protégés est
+ * levable (`ALLOW_GUARD_CHANGES=1`), donc une décision humaine ; tout autre constat (test désactivé,
+ * config lint, suppression inline, assertion retirée…) reste à corriger par l'auteur.
+ */
+export const softGuardFailure = (stderr: string): GuardSoft | undefined => {
+  const lines = stderr.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.startsWith("agent-guard: ÉCHEC"));
+  if (start < 0) return undefined;
+  const findings: Array<string> = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("agent-guard: corrige") || line.startsWith("error: recipe")) break;
+    if (line.trim() === "") continue;
+    findings.push(line.trimEnd());
+  }
+  if (findings.length === 0) return undefined;
+  const files: Array<string> = [];
+  for (const finding of findings) {
+    const match = /^fichier protégé (?:modifié|ajouté|supprimé|renommé) : (.+)$/.exec(finding);
+    if (match === null) return undefined;
+    files.push(match[1]);
+  }
+  return { findings, files };
+};
 
 /** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au guard. */
 export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
@@ -608,11 +640,24 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
   const errors: Array<string> = [];
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
   if (dirty !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
-  for (const recipe of ["guard", "check"]) {
-    const out = await exec("just", [recipe], { cwd: wt.path, env });
-    if (out.code !== 0) errors.push(`just ${recipe} → code ${out.code}\n${out.stderr}`);
+  let soft: GuardSoft | undefined;
+  const guard = await exec("just", ["guard"], { cwd: wt.path, env });
+  if (guard.code !== 0) {
+    errors.push(`just guard → code ${guard.code}\n${guard.stderr}`);
+    soft = softGuardFailure(guard.stderr);
   }
-  return { ok: errors.length === 0, stderr: tail(errors.join("\n\n")), head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }) };
+  const check = await exec("just", ["check"], { cwd: wt.path, env });
+  if (check.code !== 0) {
+    errors.push(`just check → code ${check.code}\n${check.stderr}`);
+    soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
+  }
+  if (dirty !== "") soft = undefined;
+  return {
+    ok: errors.length === 0,
+    stderr: tail(errors.join("\n\n")),
+    head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }),
+    ...(soft === undefined ? {} : { soft }),
+  };
 };
 
 /** Mutation testing incrémental (`just mutate`, optionnel) : absent ⇒ vert sans exécution. */
@@ -1060,10 +1105,18 @@ const MAX_TICKET_RUNS = 20;
  * Démarre un run ticket-to-pr et rend son `runId`. Clé idempotente `<projet>/<ref>` : deux ticks
  * concurrents ne lancent qu'un run. Un ticket remis en file après un run fini (annulé, échoué puis
  * relabellisé) prend la clé suivante `<projet>/<ref>~<n>`, sinon T3 rendrait l'ancien run sans rien
- * relancer.
+ * relancer. `allowGuardChanges` transmet la levée humaine portée par le label du ticket (dispatch).
  */
-export const startTicketRun = async (project: string, ref: string, home?: string): Promise<string> => {
+export const startTicketRun = async (
+  project: string,
+  ref: string,
+  home?: string,
+  allowGuardChanges = false,
+): Promise<string> => {
   const base = `${project}/${ref}`;
+  const input = allowGuardChanges
+    ? { repoPath: project, ticketPath: ref, allowGuardChanges: true }
+    : { repoPath: project, ticketPath: ref };
   for (let attempt = 1; attempt <= MAX_TICKET_RUNS; attempt++) {
     const key = attempt === 1 ? base : `${base}~${attempt}`;
     const out = await sh(
@@ -1076,7 +1129,7 @@ export const startTicketRun = async (project: string, ref: string, home?: string
         key,
         "--json",
         "--input",
-        JSON.stringify({ repoPath: project, ticketPath: ref }),
+        JSON.stringify(input),
       ],
       { cwd: agentHome(home), timeoutMs: 60_000 },
     );
