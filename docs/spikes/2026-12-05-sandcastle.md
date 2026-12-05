@@ -1,6 +1,6 @@
 # Spike — Sandcastle comme cage des runs autonomes
 
-**Statut :** spike terminé. Conclusion : **GO conditionnel pour un hybride** (T3 orchestre, Sandcastle
+**Statut :** spike terminé, complété par `2026-12-05-sandcastle-2.md`. Conclusion : **GO conditionnel pour un hybride** (T3 orchestre, Sandcastle
 exécute l'agent et le gate). Les décisions d'architecture restent à prendre (ADR à venir).
 **Date :** 2026-12-05
 **Machine :** VPS Linux 6.8, `aarch64`, Docker 29.10, 7,7 Go de RAM
@@ -63,7 +63,7 @@ d'installer sur l'hôte, et la possibilité d'y enchaîner implémentation → g
 | I5 : toolchain et caches | maisonnee : `just ci-setup`, `just check`, `just verify` | ✅ `bun install --frozen-lockfile` en 3 s via le proxy, qui n'a vu que `registry.npmjs.org` (64 demandes autorisées). `just verify` (build, 67 + 42 tests Playwright, captures) vert en 143 s, avec les navigateurs de l'hôte montés en lecture seule. |
 | Agent réel | OpenCode crée un fichier et commite, via le proxy | ✅ 11 s, un commit, signal de fin reçu. |
 | Reprise de session | `sandbox.run({ resumeSession })` sans relire le dépôt | ✅ L'agent cite le fichier et son contenu, puis commite une suite. La conversation continue entre étapes est conservée. |
-| Charge | Pic mémoire par run | agent-kit : environ 130 Mo par gate (2 gates en parallèle : environ 260 Mo). maisonnee : **environ 1,46 Go pendant `verify`**. |
+| Charge | Pic mémoire par run | agent-kit : **chiffre invalidé par le spike n° 2** (environ 0,8 Go par gate : 2 gates en parallèle ≈ 1,6 Go). maisonnee : **environ 1,46 Go pendant `verify`**. |
 
 ## Conclusions
 
