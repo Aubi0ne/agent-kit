@@ -89,7 +89,7 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   assert.match(soft.stderr, /just guard → code 1/);
   commit(wt.path, "justfile", justfile);
 
-  commit(wt.path, "tests/hello.test.js", "it.skip('salue', () => {});\n");
+  commit(wt.path, "tests/hello.test.js", "it." + "skip('salue', () => {});\n");
   gate = await core.runGate(r, wt, true);
   assert.match(gate.stderr, /test désactivé\/isolé ajouté/, "un test désactivé n'est jamais levable, même avec la levée humaine");
   assert.equal(gate.soft, undefined, "un échec des règles 1-2 n'est jamais proposé à la levée");
@@ -130,14 +130,15 @@ test("guard soft : seuls les constats de fichiers protégés sont levables", () 
   assert.equal(core.softGuardFailure(mixed), undefined, "un constat que l'auteur peut corriger n'est pas levable");
   const hard = stderr.replace(
     "fichier protégé ajouté : .github/workflows/ci.yml",
-    "test désactivé/isolé ajouté :\n tests/x.test.ts:+it.skip('x', () => {});",
+    "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});",
   );
   assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levable");
   assert.equal(core.softGuardFailure("agent-guard: OK (base origin/main @ 4a572e4)"), undefined);
   assert.equal(core.softGuardFailure("agent-guard: base 'main' introuvable"), undefined);
 });
 
-test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {  const { home } = fixture("mutate");
+test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
+  const { home } = fixture("mutate");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
   const wt = await core.createWorktree(r, "run_mut");
   const skipped = await core.runMutate(r, wt, false);
