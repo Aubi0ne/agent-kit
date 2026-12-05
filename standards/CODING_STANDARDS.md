@@ -38,7 +38,10 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 - **STD-010** ⛔ — Aucune erreur avalée : chaque `catch` traite, enrichit et relance, ou convertit
   en résultat typé. Logger puis continuer dans un état incohérent est un blocker.
 - **STD-011** ⛔ — Toute entrée externe (HTTP, CLI, fichier, env, file de messages, sortie de LLM)
-  est validée par un schéma au point d'entrée ; à l'intérieur, on fait confiance aux types.
+  est validée par un schéma au point d'entrée ; à l'intérieur, on fait confiance aux types. Tout
+  payload sérialisé ou polymorphe relu depuis le stockage (colonne JSON, cache, file) est validé
+  par un vrai schéma au moment du décodage : jamais par un `as` ni par un validateur opaque
+  (prédicat maison, `z.custom`), qui ne prouvent rien sur la forme réelle.
 - **STD-012** — Les erreurs attendues (métier) sont des valeurs typées ; les exceptions sont
   réservées à l'imprévu.
 - **STD-013** — Une erreur porte un code stable lisible par la machine (`not_found`) et un message
@@ -98,7 +101,10 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 
 ## Sécurité de base
 - **STD-040** ⛔ — Aucun secret dans le code, les tests, les logs ou les messages d'erreur ;
-  configuration par variables d'environnement, `.env.example` à jour.
+  configuration par variables d'environnement, `.env.example` à jour. Un secret ou un jeton à
+  usage unique n'est jamais stocké en clair dans un stockage intermédiaire ou éphémère (table de
+  challenges, payload sérialisé, cache, file) : on n'y stocke que son empreinte. Tout `userinfo`
+  d'URL (`https://user:token@…`) est masqué avant affichage.
 - **STD-041** ⛔ — Entrée non fiable ⇒ requêtes paramétrées, échappement à la sortie, jamais de
   commande shell construite par concaténation, chemins canonisés et confinés.
 - **STD-042** ⛔ — L'autorisation est vérifiée côté serveur à chaque accès à une ressource, pas
