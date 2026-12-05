@@ -1,6 +1,6 @@
 {
-  "ticket-to-pr": { "version": 3, "sha256": "01eb82123d412490" },
-  "dispatch": { "version": 1, "sha256": "69fa4f045d6ff033" },
+  "ticket-to-pr": { "version": 4, "sha256": "f29833e7e08e6fae" },
+  "dispatch": { "version": 2, "sha256": "c3ec416f58747784" },
   "weekly-retro": { "version": 2, "sha256": "3e3553c2437716c0" },
   "sandbox-probe": { "version": 3, "sha256": "9132d4057fcb018a" }
 }

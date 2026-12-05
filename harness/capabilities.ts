@@ -70,6 +70,8 @@ export interface TicketLabels {
   readonly inProgress: string;
   readonly prOpen: string;
   readonly failed: string;
+  /** Label humain qui lève le guard ; `dispatch` le transmet comme `allowGuardChanges`. */
+  readonly allowGuardChanges?: string;
 }
 
 /** Commandes de la recette ticket : chacune écrit un JSON dans `{out}` (protocole `recipe`). */
@@ -138,6 +140,7 @@ const DEFAULT_LABELS: TicketLabels = {
   inProgress: "agent:in-progress",
   prOpen: "agent:pr-open",
   failed: "agent:failed",
+  allowGuardChanges: "allow-guard-changes",
 };
 
 export const DEFAULT_CAPABILITIES: Capabilities = {
@@ -184,6 +187,7 @@ const parseLabels = (value: unknown, errors: Array<string>): TicketLabels => {
     inProgress: label("inProgress", DEFAULT_LABELS.inProgress),
     prOpen: label("prOpen", DEFAULT_LABELS.prOpen),
     failed: label("failed", DEFAULT_LABELS.failed),
+    allowGuardChanges: label("allowGuardChanges", DEFAULT_LABELS.allowGuardChanges ?? "allow-guard-changes"),
   };
 };
 

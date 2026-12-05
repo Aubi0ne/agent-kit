@@ -25,7 +25,7 @@ const Report = Schema.Array(ProjectReport);
 
 export default workflow(
   "dispatch",
-  { version: 1, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 2, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     yield* title(`Dispatch ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
@@ -101,7 +101,10 @@ export default workflow(
               },
               start: async (ticket) => {
                 try {
-                  await core.startTicketRun(name, ticket.ref, home);
+                  // Le label humain `allow-guard-changes` suit le ticket : sans lui, aucune levée.
+                  const label = caps.tickets.labels.allowGuardChanges ?? "allow-guard-changes";
+                  const lift = (ticket.labels ?? []).includes(label);
+                  await core.startTicketRun(name, ticket.ref, home, lift);
                 } catch (error) {
                   const full = fetched.get(ticket.ref);
                   if (full !== undefined) {

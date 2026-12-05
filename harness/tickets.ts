@@ -19,6 +19,8 @@ export interface TicketRef {
   readonly title: string;
   readonly url?: string;
   readonly blockedBy: ReadonlyArray<string>;
+  /** Labels du ticket (GitHub) : `dispatch` en lit la levée du guard (`allow-guard-changes`). */
+  readonly labels?: ReadonlyArray<string>;
 }
 
 export interface Ticket extends TicketRef {
@@ -243,7 +245,7 @@ export const githubTicketPort = (
         .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
       return (await Promise.all(candidates))
         .filter((issue) => issue.blockedBy.length === 0)
-        .map(({ ref, title, url, blockedBy }) => ({ ref, title, url, blockedBy }));
+        .map(({ ref, title, url, blockedBy, labels }) => ({ ref, title, url, blockedBy, labels }));
     },
     async fetch(repo, ref) {
       const issue = await view(repo, ref, "number,title,body,url,state");

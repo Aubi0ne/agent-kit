@@ -77,11 +77,22 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   let gate = await core.runGate(r, wt, false);
   assert.equal(gate.ok, false);
   assert.match(gate.stderr, /just check → code 1[\s\S]*FIXED manquant/);
+  assert.equal(gate.soft, undefined, "check rouge : rien à lever tant qu'il échoue");
 
-  commit(wt.path, "tests/hello.test.js", "it.skip('salue', () => {});\n");
+  // Échec du guard limité à un fichier protégé (check vert) : « soft », seule une levée humaine résout.
+  const justfile = readFileSync(join(wt.path, "justfile"), "utf8");
   commit(wt.path, "FIXED", "1\n");
+  commit(wt.path, "justfile", `${justfile}# touche un fichier protégé\n`);
+  const soft = await core.runGate(r, wt, false);
+  assert.equal(soft.ok, false);
+  assert.deepEqual(soft.soft?.files, ["justfile"], "les fichiers protégés sont levables, pas les autres constats");
+  assert.match(soft.stderr, /just guard → code 1/);
+  commit(wt.path, "justfile", justfile);
+
+  commit(wt.path, "tests/hello.test.js", "it." + "skip('salue', () => {});\n");
   gate = await core.runGate(r, wt, true);
   assert.match(gate.stderr, /test désactivé\/isolé ajouté/, "un test désactivé n'est jamais levable, même avec la levée humaine");
+  assert.equal(gate.soft, undefined, "un échec des règles 1-2 n'est jamais proposé à la levée");
 
   commit(wt.path, "tests/hello.test.js", "it('salue', () => {});\n");
   gate = await core.runGate(r, wt, false);
@@ -102,6 +113,28 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
   const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
+});
+
+test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
+  const stderr = [
+    "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
+    "fichier protégé modifié : justfile",
+    "fichier protégé ajouté : .github/workflows/ci.yml",
+    "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine.",
+  ].join("\n");
+  assert.deepEqual(core.softGuardFailure(stderr), {
+    findings: ["fichier protégé modifié : justfile", "fichier protégé ajouté : .github/workflows/ci.yml"],
+    files: ["justfile", ".github/workflows/ci.yml"],
+  });
+  const mixed = stderr.replace("fichier protégé ajouté", "assertions nettes retirées");
+  assert.equal(core.softGuardFailure(mixed), undefined, "un constat que l'auteur peut corriger n'est pas levable");
+  const hard = stderr.replace(
+    "fichier protégé ajouté : .github/workflows/ci.yml",
+    "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});",
+  );
+  assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levable");
+  assert.equal(core.softGuardFailure("agent-guard: OK (base origin/main @ 4a572e4)"), undefined);
+  assert.equal(core.softGuardFailure("agent-guard: base 'main' introuvable"), undefined);
 });
 
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
@@ -1246,6 +1279,7 @@ test("capacités : recettes complètes, labels fusionnés et dispatch validé", 
     inProgress: "wip",
     prOpen: "agent:pr-open",
     failed: "agent:failed",
+    allowGuardChanges: "allow-guard-changes",
   });
   assert.equal(read.capabilities?.tickets.kind, "recipe");
   if (read.capabilities?.tickets.kind === "recipe") {
@@ -1708,6 +1742,13 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
             body: "**Blocked by:** None",
             labels: [{ name: "agent:in-progress" }],
           },
+          {
+            number: 12,
+            title: "douze",
+            url: "u12",
+            body: "**Blocked by:** None",
+            labels: [{ name: "allow-guard-changes" }],
+          },
         ]),
       };
     }
@@ -1726,12 +1767,19 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
   const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
   const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
 
+  const ready = await port.listReady("/repo");
   assert.deepEqual(
-    (await port.listReady("/repo")).map((ticket) => [ticket.ref, ticket.blockedBy.length]),
+    ready.map((ticket) => [ticket.ref, ticket.blockedBy.length]),
     [
       ["#1", 0],
       ["#10", 0],
+      ["#12", 0],
     ],
+  );
+  assert.deepEqual(
+    ready.find((ticket) => ticket.ref === "#12")?.labels,
+    ["allow-guard-changes"],
+    "les labels suivent le ticket : le dispatch y lit la levée du guard",
   );
   assert.deepEqual(calls[0], [
     "gh",
@@ -2116,6 +2164,12 @@ esac
     );
     assert.match(calls, /--key app\/#6~2 --json/);
     assert.match(calls, /--key app\/#6~3 --json/);
+    // La levée humaine portée par le label suit le ticket jusqu'à l'entrée du run.
+    assert.equal(await core.startTicketRun("app", "#7", home, true), "fresh");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow start ticket-to-pr --key app\/#7 --json --input \{"repoPath":"app","ticketPath":"#7","allowGuardChanges":true\}/,
+    );
   } finally {
     process.env.PATH = oldPath;
   }

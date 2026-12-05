@@ -37,9 +37,9 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 3, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 4, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
-    const allow = input.allowGuardChanges === true;
+    let allow = input.allowGuardChanges === true;
 
     // 0. Contrat du projet + worktree isolé.
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch)));
@@ -60,12 +60,36 @@ export default workflow(
     const impl = yield* agent("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
     const author = impl.thread;
 
-    // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain.
+    // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
+    //    des fichiers protégés ne se corrige pas : la levée humaine est proposée tout de suite.
     const green = (label: string) =>
       Effect.gen(function* () {
         for (let attempt = 0; ; attempt++) {
           const gate = yield* step(`gate/${label}/${attempt}`, { returns: Gate }, io(() => core.runGate(r, wt, allow)));
           if (gate.ok) return gate.head;
+          if (gate.soft !== undefined && !allow) {
+            const files = gate.soft.files.join(", ") || "fichiers protégés";
+            const answer = yield* ask(`gate-blocked/${label}/guard`, {
+              kind: "blocked",
+              title: `${r.name} : levée du guard manquante (${files})`,
+              data: { worktree: wt.path, branch: wt.branch, stderr: gate.stderr, guard: gate.soft },
+              choices: [
+                {
+                  value: "Lever le guard",
+                  description: "Décision humaine : relancer la gate avec ALLOW_GUARD_CHANGES=1 pour la suite du run",
+                },
+                { value: "Abandonner", requireReason: true },
+              ],
+            });
+            if (Option.isNone(answer) || answer.value.choice !== "Lever le guard") {
+              return yield* stop(`gate ${label} : levée du guard refusée (${files})`);
+            }
+            allow = true;
+            continue;
+          }
+          if (gate.soft !== undefined) {
+            return yield* stop(`gate ${label} : échec levable persistant malgré ALLOW_GUARD_CHANGES (${gate.soft.files.join(", ")})`);
+          }
           if (attempt < MAX_GATE_FIXES) {
             yield* agent(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
             continue;
