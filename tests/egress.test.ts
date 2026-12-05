@@ -83,6 +83,9 @@ test("politique versionnée du kit : valide, et chaque hôte est un nom DNS", ()
   const policy = egress.parsePolicy(readFileSync(join(import.meta.dirname, "../harness/egress-policy.json"), "utf8"));
   assert.ok(policy.allow.includes("opencode.ai"));
   assert.ok(!policy.allow.some((h) => h.includes("github")), "GitHub hors liste : l'hôte récupère le travail par fetch (#65)");
+  // Observation close (#66) : la liste versionnée bloque. Repasser en observe est un choix humain explicite.
+  assert.equal(policy.mode, "enforce", "politique versionnée en observe : la sortie n'est plus bloquée");
+  assert.ok(!policy.allow.some((h) => h.includes("axiom")), "télémétrie hors liste : rien ne sort vers Axiom");
 });
 
 test("décision : CONNECT 443 seulement, nom requis, liste exacte ou suffixe", () => {
