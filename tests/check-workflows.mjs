@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 process.removeAllListeners("warning"); // stripTypeScriptTypes est encore « experimental »
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { POOL_CONCURRENCY } = await import(pathToFileURL(join(root, "harness/pool.ts")).href);
 const dirs = ["harness", ".t3/workflows", ".t3/workflows/lib", "tests"].map((d) => join(root, d));
 const files = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".ts")).map((f) => join(d, f)));
 // Effect v4 (global T3) ne garde que la première valeur de `Schema.Literal(a, b, …)` : utiliser
@@ -54,6 +55,12 @@ const definitionProblems = (definition) => {
   const unknown = Object.keys(definition.options).filter((key) => !WORKFLOW_OPTIONS.includes(key));
   return unknown.length === 0 ? [] : [`workflow("${definition.name}") : option(s) refusée(s) par T3 v0.1.13 : ${unknown.join(", ")}`];
 };
+// Une seule source de capacité : le workflow et le dispatch lisent `POOL_CONCURRENCY`
+// (`harness/pool.ts`). Un littéral divergent ici laisserait le dispatch dépasser le pool.
+const poolProblems = (definition, pool) =>
+  definition.name === "ticket-to-pr" && definition.options.concurrency !== pool
+    ? [`ticket-to-pr : concurrency ${String(definition.options.concurrency)} ≠ POOL_CONCURRENCY ${pool} (une seule source)`]
+    : [];
 const stub = () => ({});
 globalThis.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub };
 globalThis.Effect = { fn: (f) => f, gen: (f) => f, sync: (f) => f, suspend: (f) => f, tryPromise: (o) => o };
@@ -112,6 +119,15 @@ if (acceptedError !== undefined || accepted.length !== 1 || definitionProblems(a
   failed++;
   console.error(`FAIL canary : concurrency est refusée${acceptedError === undefined ? "" : ` (${acceptedError.message.split("\n")[0]})`}`);
 } else console.log("ok   canary : concurrency est acceptée");
+
+// 4. Une seule source de capacité : un `concurrency` divergent de POOL_CONCURRENCY est refusé.
+const poolCanaryOk = poolProblems({ name: "ticket-to-pr", options: { concurrency: POOL_CONCURRENCY } }, POOL_CONCURRENCY).length === 0;
+const poolCanaryRefused = poolProblems({ name: "ticket-to-pr", options: { concurrency: POOL_CONCURRENCY + 1 } }, POOL_CONCURRENCY).length === 1;
+if (poolCanaryOk && poolCanaryRefused) console.log("ok   canary pool : concurrency alignée sur POOL_CONCURRENCY");
+else {
+  failed++;
+  console.error(`FAIL canary pool : divergence de concurrency non détectée (alignée=${poolCanaryOk}, divergente=${poolCanaryRefused})`);
+}
 
 // 3. `Schema.Literal` multi-valeurs est un piège Effect v4 : le contrôle statique doit le voir.
 if (!multipleLiterals('const x = Schema.Literal("a", "b");') || multipleLiterals('const x = Schema.Literals(["a", "b"]);')) {
@@ -189,6 +205,7 @@ for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {
   if (definitions.length !== 1) problems.push(`${definitions.length} workflow(s) exporté(s), attendu 1`);
   for (const definition of definitions) {
     problems.push(...definitionProblems(definition));
+    problems.push(...poolProblems(definition, POOL_CONCURRENCY));
     problems.push(...versionProblems(definition.name, definition.options.version, contractHash(source), versions[definition.name]));
   }
   if (problems.length === 0) console.log(`ok   ${name} (${definitions.map((d) => d.name).join(", ")})`);
