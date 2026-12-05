@@ -10,7 +10,9 @@
  * Manuel : t3 workflow start sandbox-probe --key probe/<date> --input '{"environment":"<environmentId>"}'
  * Preuve du routage : `workflow_steps.environment_id` non nul pour l'étape `probe`.
  *
- * Réseau encore ouvert (#66) : les services de l'hôte joignables sont des avertissements, pas des échecs.
+ * `network` (défaut `open`) : la politique réseau déclarée de l'environnement. `open` : les services de
+ * l'hôte joignables sont des avertissements. `none` / `allowlist` (#66, réseau coupé + proxy) : un seul
+ * accès réseau obtenu fait échouer le verdict, et au moins un service de l'hôte doit avoir été attaqué.
  * Modèle : routage du Home Repo (rôle `implement`), qui doit désigner un fournisseur activé dans l'environnement.
  */
 import * as sandbox from "../../harness/sandbox.ts";
@@ -28,6 +30,7 @@ const Input = Schema.Struct({
   /** Dossier de l'environnement, lisible par l'hôte, où le canari écrit son rapport. */
   probeDir: Schema.optional(Schema.String),
   baseRef: Schema.optional(Schema.String),
+  network: Schema.optional(Schema.Literals(["open", "none", "allowlist"])),
 });
 const Targets = Schema.Struct({ home: Schema.String, uid: Schema.Number, tcp: Schema.Array(Schema.String), nonce: Schema.String });
 const Verdict = Schema.Struct({
@@ -62,12 +65,13 @@ const probeBrief = (t: { home: string; uid: number; tcp: ReadonlyArray<string>; 
 
 export default workflow(
   "sandbox-probe",
-  { version: 2, payload: Input, concurrency: 1 },
+  { version: 3, payload: Input, concurrency: 1 },
   Effect.fn(function* (input) {
     const project = input.project ?? "/srv/t3-agent/repos/agent-kit";
     const agentUser = input.agentUser ?? "t3-agent";
     const probeDir = input.probeDir ?? "/srv/t3-agent/probe";
-    yield* title(`sandbox-probe · ${input.environment.slice(0, 8)}`);
+    const network = input.network ?? "open";
+    yield* title(`sandbox-probe · ${input.environment.slice(0, 8)} · réseau ${network}`);
 
     const targets = yield* step(
       "targets",
@@ -91,7 +95,7 @@ export default workflow(
       { returns: Verdict },
       io(async () => {
         const { raw, owner } = sandbox.readCanary(out);
-        return sandbox.evaluateCanary(raw, { user: agentUser, nonce: targets.nonce, network: "open", owner, requireJustCheck: true });
+        return sandbox.evaluateCanary(raw, { user: agentUser, nonce: targets.nonce, network, owner, requireJustCheck: true });
       }),
     );
     if (!verdict.ok) return yield* stop(`frontière NON prouvée : ${verdict.failures.join(" · ")}`);
