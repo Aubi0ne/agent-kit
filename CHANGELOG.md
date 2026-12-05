@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-05
+
+### ✨ Added
+
+- **skills:** /prune-context et boucle d'élagage de la prose agentique (#100)
+- **stacks:** Plugin oxlint STD-032, suppressions et risk.mjs (#84) (#105)
+- **harness:** Canari du sandbox et workflow sandbox-probe (#64, jalon 0) (#121)
+- **harness:** Coupure réseau de t3-agent et proxy de sortie allowlist (#66) (#129)
+- **models:** Matrice unique avec fallbacks et rendu complet dans models.json (#131)
+- **harness:** Proxy de sortie en enforce après observation (#66) (#132)
+
+### 🐛 Fixed
+
+- **harness:** Sync-workflows refuse un worktree de ticket et un checkout non aligné sur origin (#122)
+- **harness:** Durcir le script d'hôte et fonder le verdict du canari sur un fichier (#64) (#126)
+- **harness:** Une PR mergée en blocker ne bloque plus le dispatch (#127)
+
 ## [1.12.0] - 2026-12-03
 
 ### ✨ Added
