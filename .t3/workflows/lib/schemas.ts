@@ -17,6 +17,11 @@ const proofFields = {
   passed: Schema.Boolean,
   proofSummary: Schema.String,
   artifacts: Schema.Array(Schema.String),
+  // Optionnels : `harness/core.ts` les déduit quand le vérificateur ne les fournit pas.
+  proofLevel: Schema.optional(Schema.Literals([1, 2, 3, 4, 5])),
+  before: Schema.optional(Schema.String),
+  after: Schema.optional(Schema.String),
+  unproven: Schema.optional(Schema.String),
 };
 
 export const Finding = Schema.Struct(findingFields);

@@ -37,7 +37,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 2, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 3, payload: Payload, concurrency: 2, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     const allow = input.allowGuardChanges === true;
 
@@ -227,7 +227,7 @@ export default workflow(
       if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
     }
 
-    const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
+    const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, risk, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
     const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);

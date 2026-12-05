@@ -641,10 +641,21 @@ export const restoreIfTouched = async (wt: Worktree, expected: string): Promise<
   return [`worktree modifié (HEAD ${head.slice(0, 8)}, ${dirty.split("\n").filter(Boolean).length} fichier(s)) : restauré à ${expected.slice(0, 8)}`];
 };
 
+/** Niveau de preuve 1→5, du plus faible (rien d'exécuté) au plus fort (scénario + cas limite sur le commit livré). */
+export type ProofLevel = 1 | 2 | 3 | 4 | 5;
+
 export interface Proof {
   readonly passed: boolean;
   readonly proofSummary: string;
   readonly artifacts: ReadonlyArray<string>;
+  /** Niveau observé ; absent ou invalide ⇒ `prBody` le déduit de `passed`, des constats et des artefacts. */
+  readonly proofLevel?: ProofLevel;
+  /** État observé avant le changement ; absent ⇒ ligne omise du corps de PR. */
+  readonly before?: string;
+  /** État observé après le changement ; défaut : `proofSummary`. */
+  readonly after?: string;
+  /** Ce qui n'a pas été prouvé ; à défaut, extrait de `proofSummary` (« Non prouvé : … ») ou déduit. */
+  readonly unproven?: string;
 }
 export interface Checked extends Proof {
   readonly problems: ReadonlyArray<string>; // constats mécaniques qui invalident la preuve
@@ -777,10 +788,63 @@ export const resolvedBlockers = (ledger: ReadonlyArray<Tracked>): ReadonlyArray<
 export const openBlockers = (ledger: ReadonlyArray<Tracked>): ReadonlyArray<Tracked> =>
   ledger.filter((f) => f.status === "open" && f.severity === "blocker");
 
+/** Barème 1→5 affiché dans le corps de PR, aligné sur les modèles PR/MR. */
+const PROOF_LEVELS: Readonly<Record<ProofLevel, string>> = {
+  1: "aucune preuve exécutée",
+  2: "déclarative (`just check` seul, aucun artefact)",
+  3: "artefact ciblé",
+  4: "scénario AC-n observé",
+  5: "scénario + cas limite/erreur sur le commit livré",
+};
+
+/** Porte du changement : seul un rayon low se referme sans humain en `pr.gate: auto`. */
+const RISK_DOORS: Readonly<Record<BlastRisk, string>> = {
+  low: "porte réversible (UI, docs ou tests ajoutés)",
+  medium: "porte réversible sous réserve de relecture (API, outillage ou contrat)",
+  high: "porte à sens unique (données, déploiement, dépendances, CI, gate ou auth)",
+  unknown: "porte inconnue (scripts/risk.mjs absent ou base invalide) : humain",
+};
+
+const explicitProofLevel = (level: ProofLevel | undefined): ProofLevel | undefined =>
+  level === 1 || level === 2 || level === 3 || level === 4 || level === 5 ? level : undefined;
+
+/** Fermé par défaut : échec ou constat = 1 ; sans artefact = 2 ; plan.md (scénario) = 4 ; sinon 3. */
+const deduceProofLevel = (p: Checked): ProofLevel => {
+  const explicit = explicitProofLevel(p.proofLevel);
+  if (explicit !== undefined) return explicit;
+  if (!p.passed || p.problems.length > 0) return 1;
+  if (p.artifacts.length === 0) return 2;
+  return p.artifacts.some((a) => basename(a) === VERIFY_PLAN) ? 4 : 3;
+};
+
+const deducedUnproven = (p: Checked, level: ProofLevel): string =>
+  p.problems.length > 0
+    ? p.problems.join(" ; ")
+    : level < 4
+      ? "scénario de bout en bout non observé (niveau de preuve < 4)"
+      : "";
+
+/** `Après` (sans la ligne « Non prouvé ») et `Non prouvé` : explicite, sinon extrait, sinon déduit. */
+const proofText = (p: Checked, level: ProofLevel): { after: string; unproven: string } => {
+  const explicit = p.unproven?.trim();
+  const kept: Array<string> = [];
+  const extracted: Array<string> = [];
+  for (const line of p.proofSummary.split(/\r?\n/)) {
+    const match = /^\s*Non prouvé\s*:\s*(.*)$/i.exec(line);
+    if (match === null) kept.push(line);
+    else if (match[1]?.trim() !== "") extracted.push(match[1].trim());
+  }
+  const after = p.after?.trim() || kept.join("\n").trim();
+  const unproven = explicit !== undefined && explicit !== "" ? explicit : extracted.join(" ; ") || deducedUnproven(p, level);
+  return { after, unproven };
+};
+
 export interface PrBodyInput {
   readonly summary: string;
   readonly ticket: string;
   readonly ticketUrl?: string;
+  /** Rayon d'impact (`just risk`) du commit livré : porte à sens unique ou réversible. */
+  readonly risk: BlastRisk;
   readonly proof: Checked;
   readonly rounds: number;
   readonly ledger: ReadonlyArray<Tracked>;
@@ -800,14 +864,31 @@ export const prBody = (p: PrBodyInput): string => {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const ticketLine = p.ticketUrl === undefined ? `Ticket : \`${p.ticket}\`` : `Ticket : ${p.ticketUrl}`;
+  const ticketTarget = p.ticketUrl ?? `\`${p.ticket}\``;
   const closes = /^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : "";
+  const risk = p.risk ?? "unknown";
+  const level = deduceProofLevel(p.proof);
+  const deduced = explicitProofLevel(p.proof.proofLevel) === undefined ? " (déduit)" : "";
+  const { after, unproven } = proofText(p.proof, level);
+  const before = p.proof.before?.trim();
+  const proofLines = [
+    `**Niveau de preuve : ${level}/5** — ${PROOF_LEVELS[level]}${deduced} · commit \`${p.proof.sha.slice(0, 8)}\``,
+    before === undefined || before === "" ? "" : `**Avant :** ${before}`,
+    after === "" ? "" : `**Après :** ${after}`,
+    unproven === "" ? "" : `**Non prouvé :** ${unproven}`,
+  ].filter(Boolean);
+  const artifacts =
+    p.proof.artifacts.length === 0
+      ? ""
+      : `<details><summary>Artefacts (machine du run, ${p.proof.artifacts.length})</summary>\n\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}\n</details>`;
   return [
-    `## Résumé\n${p.summary}\n\n${ticketLine}${closes}`,
-    `## Preuve /verify (${p.proof.sha.slice(0, 8)})\n${p.proof.proofSummary}\n\nArtefacts (machine du run) :\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}`,
-    review,
+    `## Ticket\n${ticketTarget}${closes}`,
+    `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
+    p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
+    `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
+    p.rounds > 0 || p.ledger.length > 0 ? review : "",
     p.allowGuardChanges ? "> ⚠ Levée du guard approuvée par un humain dans le workflow : poser le label `allow-guard-changes` pour la CI." : "",
-    `${p.runRef} · ticket-to-pr`,
+    `## Assistance IA\n${p.runRef} · \`ticket-to-pr\``,
   ]
     .filter(Boolean)
     .join("\n\n");

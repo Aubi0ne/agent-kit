@@ -20,6 +20,19 @@ expect() { # expect <0|1> <libellé> <commande…> : code de sortie attendu (0 =
 git() { command git -c user.email=t@t -c user.name=t "$@"; }
 merge_to_main() { git checkout -q main && git merge -q --no-edit work && git checkout -q work; }
 
+# ── modèles de PR / MR : alignés, compacts, risque + preuve 1→5 + non prouvé ──
+models="$tpl/.github/pull_request_template.md $(dirname "$tpl")/forges/gitlab/.gitlab/merge_request_templates/Default.md"
+for model in $models; do
+  label=${model#"$(dirname "$tpl")/"}
+  [ "$(wc -l < "$model")" -lt 40 ] && ok "modèle $label : $(wc -l < "$model") lignes (< 40)" || ko "modèle $label : 40 lignes ou plus"
+  for section in Ticket Risque Changement Preuves "Assistance IA"; do
+    grep -qx "## $section" "$model" && ok "modèle $label : section $section" || ko "modèle $label : section $section absente"
+  done
+  for needle in "just risk" "porte" "Avant" "Après" "Non prouvé" "Niveau de preuve"; do
+    grep -qi -- "$needle" "$model" && ok "modèle $label : $needle" || ko "modèle $label : $needle absent"
+  done
+done
+
 p="$work/app"
 cp -a "$tpl/." "$p" && cd "$p"
 # Stack minimale : lint = pas de « FIXME » dans src/ (ou CHANGED_FILES), fix = espaces de fin retirés.
