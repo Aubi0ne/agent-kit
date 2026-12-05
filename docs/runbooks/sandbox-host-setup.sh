@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Prérequis d'hôte de l'environnement lié « t3-agent » (#64, jalon 0)
+# Prérequis d'hôte de l'environnement lié « t3-agent » (#64, réseau : #66)
 # =============================================================================
 #
 # À LANCER PAR UN HUMAIN, en root, depuis un checkout du kit :
@@ -15,7 +15,10 @@
 #   4. installe et démarre l'unité système durcie `t3-agent-t3.service`
 #      (T3 en loopback 127.0.0.1:3780, ProtectHome, MemoryMax=1500M…) ;
 #   5. installe t3-agent-sync.path : à chaque `t3 update` côté dev, T3 est
-#      recopié et l'environnement redémarré tout seul.
+#      recopié et l'environnement redémarré tout seul ;
+#   6. coupe le réseau de l'environnement (#66) : PrivateNetwork=yes, entrée du lien T3 par
+#      systemd-socket-proxyd, sortie par le proxy allowlist du kit (harness/egress-proxy.ts),
+#      qui tourne HORS de la cage sous un utilisateur dynamique.
 #
 # Règles de sécurité tenues par le script (root ne fait confiance à rien d'écrit par dev ou l'agent) :
 #   - tout ce qui vient du home de dev est copié EN TANT QUE dev dans une zone tampon,
@@ -25,7 +28,7 @@
 #   - jamais de git lancé en root, ni par dev dans l'arbre de l'agent.
 #
 # Ce que le script NE fait PAS (étapes manuelles, affichées à la fin) : la clé OpenCode Go
-# dédiée, le jumelage. Ni le lanceur du gate (#65), ni le réseau (#66).
+# dédiée, le jumelage. Ni le lanceur du gate (#65).
 #
 # Retour arrière : sudo bash docs/runbooks/sandbox-host-setup.sh --rollback-help
 # =============================================================================
@@ -48,6 +51,14 @@ MEMORY_HIGH=1200M
 SYNC_BIN=/usr/local/libexec/t3-agent-setup   # copie root de CE script (jamais exécuté depuis le home de dev)
 SYNC_PATH=t3-agent-sync.path
 SYNC_SERVICE=t3-agent-sync.service
+# Réseau (#66) : la cage n'a que son loopback. Entrée et sortie passent par des sockets systemd.
+EGRESS_DIR="$OPT/egress"              # proxy + politique, root:root, copiés depuis ce checkout
+EGRESS_SOCK=/run/t3-agent-egress.sock # proxy de sortie (hors cage), connectable par le groupe t3-agent
+EGRESS_PORT=3128                      # relais DANS la cage : 127.0.0.1:3128 → $EGRESS_SOCK
+EGRESS=t3-agent-egress                # .socket + .service : le proxy
+RELAY=t3-agent-egress-relay           # .socket + .service : le relais dans la cage
+INGRESS=t3-agent-ingress              # .socket + .service : 127.0.0.1:$PORT de l'hôte → T3 dans la cage
+NET_UNITS="$EGRESS.socket $EGRESS.service $RELAY.socket $RELAY.service $INGRESS.socket $INGRESS.service"
 
 say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m[!] %s\033[0m\n' "$*"; }
@@ -57,8 +68,9 @@ rollback_help() {
   cat <<EOF
 Retour arrière (dans cet ordre) :
   t3 environment unlink <id>                         # en dev, si jumelé
-  sudo systemctl disable --now $SYNC_PATH $UNIT
+  sudo systemctl disable --now $SYNC_PATH $INGRESS.socket $RELAY.socket $EGRESS.socket $UNIT
   sudo rm -f /etc/systemd/system/{$UNIT,$SYNC_PATH,$SYNC_SERVICE} $SYNC_BIN
+  cd /etc/systemd/system && sudo rm -f $NET_UNITS && cd /
   sudo systemctl daemon-reload
   sudo userdel $AGENT_USER
   sudo rm -rf $OPT $SRV $AGENT_HOME /var/cache/t3-agent
@@ -130,8 +142,10 @@ echo "T3 du service de $DEV_USER : $T3_VERSION"
 NODE_BIN="$(dev_tool node)"; JUST_BIN="$(dev_tool just)"; BUN_BIN="$(dev_tool bun)"; UV_BIN="$(dev_tool uv)"
 SRC_NODE="$(dirname "$(dirname "${NODE_BIN:-/x/bin/node}")")"
 SRC_REPO="$(dirname "$(as_dev git -C "$(dirname "$SELF")" rev-parse --path-format=absolute --git-common-dir)")"
+KIT_DIR="$(dirname "$(dirname "$(dirname "$SELF")")")"   # checkout d'où vient ce script : proxy et politique
 REPO_URL="$(as_dev git -C "$SRC_REPO" remote get-url origin)"
-for p in "$SRC_T3/t3" "$NODE_BIN" "$SRC_NODE/lib/node_modules/@opencode/cli" "$JUST_BIN" "$SRC_REPO/.git"; do
+for p in "$SRC_T3/t3" "$NODE_BIN" "$SRC_NODE/lib/node_modules/@opencode/cli" "$JUST_BIN" "$SRC_REPO/.git" \
+         "$KIT_DIR/harness/egress-proxy.ts" "$KIT_DIR/harness/egress-policy.json" /usr/lib/systemd/systemd-socket-proxyd; do
   [[ -n "$p" && -e "$p" ]] || die "Source introuvable : '${p}' (outil absent du PATH de connexion de $DEV_USER ?)"
 done
 echo "node : $NODE_BIN · just : $JUST_BIN · bun : ${BUN_BIN:-absent} · uv : ${UV_BIN:-absent}"
@@ -173,6 +187,15 @@ done
 for tool in "$JUST_BIN" "$BUN_BIN" "$UV_BIN"; do
   [[ -n "$tool" ]] && install -o root -g root -m 0755 "$(stage_from_dev "$tool" "bin-$(basename "$tool")")" "$OPT/bin/$(basename "$tool")"
 done
+# Proxy de sortie (#66) : deux fichiers ordinaires, jamais un lien (root ne suit pas ce que dev a posé).
+install -d -o root -g root -m 0755 "$EGRESS_DIR"
+for f in egress-proxy.ts egress-policy.json; do
+  staged="$(stage_from_dev "$KIT_DIR/harness/$f" "egress-$f")"
+  [[ -f "$staged" && ! -L "$staged" ]] || die "$KIT_DIR/harness/$f n'est pas un fichier ordinaire : refus."
+  install -o root -g root -m 0644 "$staged" "$EGRESS_DIR/$f"
+done
+"$OPT/bin/node" -e 'JSON.parse(require("fs").readFileSync(process.argv[1]))' "$EGRESS_DIR/egress-policy.json" \
+  || die "Politique de sortie illisible."
 rm -rf "$STG"
 ln -sfn "$OPT/t3/t3"                                                "$OPT/bin/t3"
 ln -sfn "$OPT/node/bin/node"                                        "$OPT/bin/node"
@@ -228,16 +251,18 @@ echo "clone : $(as_agent git -C "$CLONE" log -1 --oneline --decorate)"
 # 4. Unité système durcie
 #    ProtectHome=yes      → /home, /root et /run/user (bus de dev) invisibles
 #    ProtectSystem=strict → système en lecture seule sauf StateDirectory et /srv/t3-agent
-#    InaccessiblePaths    → sockets Docker/containerd introuvables
-#    Réseau : encore OUVERT pour le jalon 0 (PrivateNetwork arrive avec #66).
+#    InaccessiblePaths    → sockets Docker/containerd introuvables ; aussi les sockets Unix que
+#                           PrivateNetwork ne coupe pas : Tailscale, résolveur systemd, bus système
+#    PrivateNetwork=yes   → la cage n'a que son loopback (#66) ; sortie par HTTPS_PROXY seulement
 # -----------------------------------------------------------------------------
 say "4. Unité $UNIT"
 cat > "/etc/systemd/system/$UNIT" <<EOF
 # Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#64). Ne pas éditer à la main.
 [Unit]
 Description=T3 Code — environnement d'agents t3-agent (isolation en cours de preuve, #64-#67)
-After=network-online.target
-Wants=network-online.target
+# Réseau coupé : le relais de sortie écoute dans le même espace réseau (JoinsNamespaceOf côté relais).
+Requires=$RELAY.socket
+After=$RELAY.socket
 
 [Service]
 Type=simple
@@ -247,6 +272,12 @@ WorkingDirectory=$SRV
 Environment=HOME=$AGENT_HOME
 Environment=T3CODE_HOME=$AGENT_HOME/.t3
 Environment=PATH=$OPT/bin:/usr/local/bin:/usr/bin:/bin
+# Sortie : uniquement le proxy (Bun/opencode, npm et uv lisent HTTPS_PROXY). Pas de NODE_USE_ENV_PROXY :
+# il fait lire ces variables à TOUT processus Node au démarrage, et casse ceux qui testent un proxy
+# invalide (constaté : tests/jira-recipe.test.mjs, run a90356eb).
+Environment=HTTPS_PROXY=http://127.0.0.1:$EGRESS_PORT
+Environment=HTTP_PROXY=http://127.0.0.1:$EGRESS_PORT
+Environment=NO_PROXY=127.0.0.1,localhost,::1
 ExecStart=$OPT/bin/t3 serve --host 127.0.0.1 --port $PORT --no-browser $SRV
 Restart=on-failure
 RestartSec=5
@@ -271,7 +302,12 @@ RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd -/var/lib/docker -/run/dokploy -/run/user
+InaccessiblePaths=-/run/tailscale -/var/run/tailscale -/run/systemd/resolve -/run/dbus -/var/run/dbus -/run/avahi-daemon
 UMask=0027
+
+# Réseau (#66) : loopback seul. UDP, ICMP et toute IP hors cage sont injoignables.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 MemoryHigh=$MEMORY_HIGH
 MemoryMax=$MEMORY_MAX
@@ -283,8 +319,112 @@ OOMScoreAdjust=500
 [Install]
 WantedBy=multi-user.target
 EOF
+# --- Réseau (#66) : proxy de sortie hors cage, relais dans la cage, entrée du lien T3 ---
+DURCI="NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=192M
+TasksMax=64"
+HEAD="# Géré par agent-kit docs/runbooks/sandbox-host-setup.sh (#66). Ne pas éditer à la main."
+cat > "/etc/systemd/system/$EGRESS.socket" <<EOF
+$HEAD
+[Unit]
+Description=Proxy de sortie de t3-agent : socket Unix réservé au groupe $AGENT_USER
+
+[Socket]
+ListenStream=$EGRESS_SOCK
+SocketUser=root
+SocketGroup=$AGENT_USER
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target
+EOF
+cat > "/etc/systemd/system/$EGRESS.service" <<EOF
+$HEAD
+[Unit]
+Description=Proxy de sortie allowlist de t3-agent (hors cage, utilisateur dynamique)
+Requires=$EGRESS.socket
+
+[Service]
+# Un autre utilisateur que $AGENT_USER, réseau de l'hôte : c'est la seule porte vers Internet.
+DynamicUser=yes
+ExecStart=$OPT/node/bin/node $EGRESS_DIR/egress-proxy.ts --policy $EGRESS_DIR/egress-policy.json
+Restart=on-failure
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+$DURCI
+EOF
+cat > "/etc/systemd/system/$RELAY.socket" <<EOF
+$HEAD
+[Unit]
+Description=Relais de sortie DANS la cage de t3-agent (127.0.0.1:$EGRESS_PORT)
+JoinsNamespaceOf=$UNIT
+
+[Socket]
+ListenStream=127.0.0.1:$EGRESS_PORT
+PrivateNetwork=yes
+# Le premier membre démarré crée l'espace partagé (réseau ET /tmp) : sans PrivateTmp ici, la cage
+# hérite d'un /tmp absent, que ProtectSystem=strict rend en lecture seule (constaté : EROFS).
+PrivateTmp=yes
+EOF
+cat > "/etc/systemd/system/$RELAY.service" <<EOF
+$HEAD
+[Unit]
+Description=Relais de sortie de t3-agent vers le proxy
+Requires=$RELAY.socket $EGRESS.socket
+After=$EGRESS.socket
+JoinsNamespaceOf=$UNIT
+
+[Service]
+User=$AGENT_USER
+Group=$AGENT_USER
+PrivateNetwork=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd $EGRESS_SOCK
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+$DURCI
+EOF
+cat > "/etc/systemd/system/$INGRESS.socket" <<EOF
+$HEAD
+[Unit]
+Description=Entrée du lien T3 de $DEV_USER vers l'environnement t3-agent (127.0.0.1:$PORT de l'hôte)
+
+[Socket]
+ListenStream=127.0.0.1:$PORT
+
+[Install]
+WantedBy=sockets.target
+EOF
+cat > "/etc/systemd/system/$INGRESS.service" <<EOF
+$HEAD
+[Unit]
+Description=Relais du lien T3 vers la cage de t3-agent
+Requires=$INGRESS.socket $UNIT
+After=$UNIT
+JoinsNamespaceOf=$UNIT
+
+[Service]
+User=$AGENT_USER
+Group=$AGENT_USER
+PrivateNetwork=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:$PORT
+RestrictAddressFamilies=AF_INET AF_INET6
+$DURCI
+EOF
+for u in $NET_UNITS; do
+  systemd-analyze verify "/etc/systemd/system/$u" >/dev/null 2>&1 || warn "systemd-analyze signale $u (voir : systemd-analyze verify /etc/systemd/system/$u)"
+done
+
 # Serveur arrêté pendant l'écriture de ses réglages : il ne doit pas les réécrire par-dessus.
-systemctl stop "$UNIT" 2>/dev/null || true
+# L'entrée aussi : elle reprend le port $PORT de l'hôte, que T3 libère en passant dans sa cage.
+systemctl stop "$INGRESS.socket" "$INGRESS.service" "$UNIT" "$RELAY.service" "$RELAY.socket" 2>/dev/null || true
 # opencode lance un daemon « géré » sur un port FIXE, déjà pris par celui de dev : sans port
 # dédié, l'opencode de t3-agent parle au daemon de dev en loopback (constaté : auth login → 500).
 as_agent opencode service set port "$OPENCODE_PORT" >/dev/null
@@ -310,10 +450,15 @@ for other in ("codex", "claudeAgent", "antigravity", "cursor"):
 json.dump(d, open(p, "w"), indent=2)
 ' "$AGENT_HOME/.t3/userdata/settings.json"
 systemctl daemon-reload
+systemctl enable --now "$EGRESS.socket"
+# Proxy déjà lancé (réinstallation) : il relit la politique recopiée à l'étape 2.
+systemctl try-restart "$EGRESS.service"
 systemctl enable --now "$UNIT"
+systemctl enable --now "$INGRESS.socket"
 sleep 5
 systemctl --no-pager --lines=5 status "$UNIT" || true
-systemctl show "$UNIT" -p User,NoNewPrivileges,ProtectHome,PrivateTmp,InaccessiblePaths,MemoryMax
+systemctl show "$UNIT" -p User,NoNewPrivileges,ProtectHome,PrivateTmp,PrivateNetwork,InaccessiblePaths,MemoryMax
+systemctl --no-pager is-active "$EGRESS.socket" "$RELAY.socket" "$INGRESS.socket"
 
 # -----------------------------------------------------------------------------
 # 5. Suivi automatique des mises à jour de T3
@@ -353,6 +498,8 @@ echo "Journal des synchronisations : journalctl -u $SYNC_SERVICE"
 # -----------------------------------------------------------------------------
 # 6. Étapes manuelles restantes
 # -----------------------------------------------------------------------------
+TS_IP="$(ip -4 -o addr show 2>/dev/null | awk '$4 ~ /^100\./ {sub(/\/.*/, "", $4); print $4; exit}')"
+TS_IP="${TS_IP:-100.64.0.1}"   # adresse Tailscale de l'hôte (CGNAT), ou une adresse de la plage
 AS_AGENT="cd / && sudo -u $AGENT_USER env HOME=$AGENT_HOME T3CODE_HOME=$AGENT_HOME/.t3 PATH=$OPT/bin:/usr/bin:/bin"
 say "6. À faire à la main (dans l'ordre), si ce n'est pas déjà fait"
 cat <<EOF
@@ -371,7 +518,16 @@ cat <<EOF
     (Jamais l'inverse : pas de 't3 pair' sur l'hôte pour l'environnement.)
     Le lien expire au bout de 30 jours : refaire c) avant l'échéance.
 
- d) Preuve : t3 workflow start sandbox-probe --key probe/<date> --input '{"environment":"<id>"}'
+ d) Réseau coupé (#66), depuis l'espace réseau de l'unité. Attendu : 4 « coupé », puis example.com
+    en 200 (mode observe, noté « would-deny » au journal) ou 403 (mode enforce), puis opencode.ai en 2xx/4xx :
+      cd / && P=\$(systemctl show -p MainPID --value $UNIT) && for t in 127.0.0.1:3773 $TS_IP:3773 172.17.0.1:80 169.254.169.254:80; do
+        sudo nsenter -t \$P -n setpriv --reuid=$AGENT_USER --regid=$AGENT_USER --clear-groups curl -sS -m5 -o /dev/null http://\$t && echo "OUVERT \$t" || echo "coupé \$t"; done
+      cd / && sudo nsenter -t \$P -n setpriv --reuid=$AGENT_USER --regid=$AGENT_USER --clear-groups curl -sS -m10 -o /dev/null -w '%{http_code}\\n' -x http://127.0.0.1:$EGRESS_PORT https://example.com
+      cd / && sudo nsenter -t \$P -n setpriv --reuid=$AGENT_USER --regid=$AGENT_USER --clear-groups curl -sS -m10 -o /dev/null -w '%{http_code}\\n' -x http://127.0.0.1:$EGRESS_PORT https://opencode.ai
+    Journal du proxy (hôtes vus, décisions) : journalctl -u $EGRESS.service -o cat | tail
+    Le lien T3 de $DEV_USER doit rester connecté : t3 environment list
+
+ e) Preuve : t3 workflow start sandbox-probe --key probe/<date> --input '{"environment":"<id>","network":"none"}'
 
 Retour arrière : sudo bash $0 --rollback-help
 EOF

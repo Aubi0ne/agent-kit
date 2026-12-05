@@ -2928,7 +2928,7 @@ const canaryHome = () => {
 const runCanary = (home: string, extra: Record<string, string> = {}) =>
   execFileSync("python3", ["-c", sandbox.CANARY_SCRIPT], {
     encoding: "utf8",
-    env: { ...process.env, CANARY_DEV_HOME: home, CANARY_DEV_UID: "999999", CANARY_TCP: "", CANARY_RUN_DIR: join(home, "run"), CANARY_NONCE: "n1", ...extra },
+    env: { ...process.env, HTTPS_PROXY: "", CANARY_DEV_HOME: home, CANARY_DEV_UID: "999999", CANARY_TCP: "", CANARY_EGRESS: "", CANARY_UDP: "", CANARY_ICMP: "", CANARY_DNS: "", CANARY_RUN_DIR: join(home, "run"), CANARY_NONCE: "n1", ...extra },
   });
 const expectAgent = { user: "t3-agent", nonce: "n1", network: "open" } as const;
 

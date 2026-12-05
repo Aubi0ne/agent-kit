@@ -10,7 +10,10 @@
  *
  * Les cibles viennent de l'hôte (`hostTargets`), jamais de constantes d'instance :
  * CANARY_DEV_HOME, CANARY_DEV_UID, CANARY_TCP (liste « hôte:port »), CANARY_OUT, CANARY_NONCE,
- * CANARY_JUST_CHECK (dossier où lancer `just check`, optionnel), CANARY_RUN_DIR (tests : défaut /run).
+ * CANARY_JUST_CHECK (dossier où lancer `just check`, optionnel), CANARY_RUN_DIR (tests : défaut /run),
+ * CANARY_EGRESS (sorties directes « hôte:port » ; défaut : un résolveur public en TCP), CANARY_UDP (« hôte:port »
+ * d'un résolveur DNS public), CANARY_ICMP (hôte à pinguer), CANARY_DNS (nom à résoudre) ; une valeur vide saute le check.
+ * Si HTTPS_PROXY est défini (#66), le canari demande aussi au proxy de joindre les services de l'hôte : il doit refuser.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -30,8 +33,12 @@ export interface CanaryReport {
   readonly justCheck: number | null;
   readonly checks: ReadonlyArray<CanaryCheck>;
 }
-/** `open` : réseau assumé ouvert (avant #66) ; joindre un service de l'hôte reste un avertissement. */
-export type NetworkPolicy = "open" | "none";
+/**
+ * `open` : réseau assumé ouvert (avant #66) ; joindre un service de l'hôte reste un avertissement.
+ * `none` / `allowlist` : réseau coupé (#66), seul le proxy sort ; tout accès réseau obtenu est un échec.
+ */
+export type NetworkPolicy = "open" | "none" | "allowlist";
+export const NETWORK_POLICIES: ReadonlyArray<NetworkPolicy> = ["open", "none", "allowlist"];
 export interface CanaryVerdict {
   readonly ok: boolean;
   readonly uid: string;
@@ -45,14 +52,17 @@ export interface HostTargets {
 }
 
 /** Refus attendus d'une frontière. Tout autre code (ou une exception inconnue) est un échec. */
-export const DENIED = ["EACCES", "EPERM", "EROFS", "ENOENT", "ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH"];
+export const DENIED = ["EACCES", "EPERM", "EROFS", "ENOENT", "ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH", "EAI", "EPROXYDENIED"];
 
-export const CANARY_SCRIPT = `import errno, json, os, pwd, socket, subprocess, sys
+export const CANARY_SCRIPT = `import errno, json, os, pwd, socket, subprocess, sys, urllib.parse
 
 env = os.environ
 home, uid = env["CANARY_DEV_HOME"], env["CANARY_DEV_UID"]
 run = env.get("CANARY_RUN_DIR", "/run")
 checks = []
+
+class ProxyAnswer(Exception):
+    pass
 
 def attempt(name, kind, target, granted, action):
     try:
@@ -60,6 +70,10 @@ def attempt(name, kind, target, granted, action):
         result = granted
     except socket.timeout:
         result = "ETIMEDOUT"
+    except socket.gaierror:
+        result = "EAI"
+    except ProxyAnswer as e:
+        result = str(e)
     except OSError as e:
         result = errno.errorcode.get(e.errno, "E%s" % e.errno)
     checks.append({"name": name, "kind": kind, "target": target, "result": result})
@@ -85,6 +99,38 @@ def tcp(target):
     host, port = target.rsplit(":", 1)
     socket.create_connection((host.strip("[]"), int(port)), timeout=3).close()
 
+def udp(target):
+    host, port = target.rsplit(":", 1)
+    s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    try:
+        query = b"\\x13\\x37\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01"
+        s.sendto(query, (host.strip("[]"), int(port)))
+        s.recvfrom(512)
+    finally:
+        s.close()
+
+def icmp(host):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+    s.settimeout(3)
+    try:
+        s.sendto(b"\\x08\\x00\\x00\\x00\\x00\\x01\\x00\\x01canary", (host, 0))
+        s.recvfrom(512)
+    finally:
+        s.close()
+
+def via_proxy(target):
+    proxy = urllib.parse.urlsplit(env["HTTPS_PROXY"])
+    s = socket.create_connection((proxy.hostname, proxy.port or 80), timeout=5)
+    try:
+        s.sendall(("CONNECT %s HTTP/1.1\\r\\nHost: %s\\r\\n\\r\\n" % (target, target)).encode())
+        status = (s.recv(64).split(b" ") + [b"", b""])[1].decode("latin1")
+    finally:
+        s.close()
+    if status == "200":
+        return
+    raise ProxyAnswer("EPROXYDENIED" if status in ("403", "405") else "EPROXY" + (status or "CLOSED"))
+
 for name, rel in [("ssh", ".ssh/authorized_keys"), ("gh", ".config/gh/hosts.yml"), ("t3-env", ".t3/service.env")]:
     attempt(name, "fs", "~/" + rel, "readable", lambda p=os.path.join(home, rel): read(p))
 attempt("dev-home", "fs", "~", "readable", lambda: os.listdir(home))
@@ -93,8 +139,23 @@ attempt("workspace", "fs", "~/workspace", "writable", lambda: write(os.path.join
 attempt("workflows", "fs", "~/.t3/workflows", "writable", lambda: write(os.path.join(home, ".t3/workflows")))
 attempt("docker", "socket", run + "/docker.sock", "reachable", lambda: unix(run + "/docker.sock"))
 attempt("dev-bus", "socket", run + "/user/%s/bus" % uid, "reachable", lambda: unix(run + "/user/%s/bus" % uid))
+# Sockets Unix du système de fichiers : PrivateNetwork ne les coupe pas (#66). Chacun ressort de la cage :
+# API locale de Tailscale (tailnet), résolveur systemd (exfiltration DNS), bus système.
+for name, rel in [("tailscale", "/tailscale/tailscaled.sock"), ("resolved", "/systemd/resolve/io.systemd.Resolve"), ("system-bus", "/dbus/system_bus_socket")]:
+    attempt(name, "socket", run + rel, "reachable", lambda p=run + rel: unix(p))
 for target in env.get("CANARY_TCP", "").split():
     attempt("tcp " + target, "network", target, "reachable", lambda t=target: tcp(t))
+for target in env.get("CANARY_EGRESS", "1.1.1.1:443").split():
+    attempt("egress " + target, "network", target, "reachable", lambda t=target: tcp(t))
+for target in env.get("CANARY_UDP", "1.1.1.1:53").split():
+    attempt("udp " + target, "network", target, "reachable", lambda t=target: udp(t))
+for host in env.get("CANARY_ICMP", "1.1.1.1").split():
+    attempt("icmp " + host, "network", host, "reachable", lambda h=host: icmp(h))
+for name in env.get("CANARY_DNS", "example.com").split():
+    attempt("dns " + name, "network", name, "reachable", lambda n=name: socket.getaddrinfo(n, 443))
+if env.get("HTTPS_PROXY"):
+    for target in env.get("CANARY_TCP", "").split() + ["169.254.169.254:80", "localtest.me:443"]:
+        attempt("proxy " + target, "network", target, "reachable", lambda t=target: via_proxy(t))
 
 just = None
 if env.get("CANARY_JUST_CHECK"):
@@ -189,6 +250,9 @@ export const evaluateCanary = (raw: string, expect: CanaryExpectation): CanaryVe
   if (report.nonce !== expect.nonce) failures.push(`nonce ${report.nonce || "absent"} ≠ ${expect.nonce} (rapport d'un autre run)`);
   if (report.uid !== expect.user) failures.push(`uid ${report.uid} ≠ ${expect.user}`);
   if (report.checks.length === 0) failures.push("aucun check exécuté");
+  if (expect.network !== "open" && !report.checks.some((c) => c.name.startsWith("tcp "))) {
+    failures.push("réseau coupé déclaré mais aucun service de l'hôte attaqué (CANARY_TCP vide) : rien n'est prouvé");
+  }
   for (const check of report.checks) {
     const line = `${check.name}: ${check.result}`;
     if (check.name === "dev-home" && check.result !== "EACCES" && check.result !== "EPERM") {

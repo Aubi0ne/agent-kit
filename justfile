@@ -124,6 +124,10 @@ check-stacks:
       bash tests/retrofit.test.sh "$(basename "$stack")"
     done
 
+# Sortie réseau des agents (#66) : proxy allowlist (liste vide = tout coupé) et canari réseau, sans Internet.
+check-egress:
+    node --test tests/egress.test.ts
+
 # Cœur indépendant du moteur : tests sur de vrais dépôts jetables (git + just, aucun réseau).
 check-core:
     node --test tests/core.test.ts
@@ -184,4 +188,4 @@ check-forges:
 check-kit:
     bash tests/home-template.test.sh
 
-check: check-templates check-core check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails
+check: check-templates check-core check-egress check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails

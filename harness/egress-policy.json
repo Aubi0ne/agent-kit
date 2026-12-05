@@ -1,0 +1,4 @@
+{
+  "mode": "observe",
+  "allow": ["opencode.ai", "models.opencode.ai", "registry.npmjs.org"]
+}
