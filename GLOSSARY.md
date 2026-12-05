@@ -41,12 +41,12 @@ Le code qui branche le **Harness** sur un moteur de workflows durable précis (e
 _Avoid_: plugin, connector
 
 **Exécuteur**:
-Le programme externe que l'**Adapter** appelle pour faire tourner l'agent et le gate d'un run dans sa **Cage** (ADR 0019).
+Le programme externe que l'**Adapter** appelle pour faire tourner l'agent et le code d'un **Projet** dans sa **Cage** (ADR 0019).
 _Avoid_: runner de workflow, moteur
 
 **Cage**:
 L'environnement isolé et jetable où tournent l'agent et tout le code d'un **Projet** pendant une phase d'un run ; l'hôte n'en reçoit que des données.
-_Avoid_: sandbox, frontière, environnement lié
+_Avoid_: environnement lié, conteneur (la clé technique `sandbox` de `harness.json` reste)
 
 **Matrice de délégation**:
 La politique humaine de routage des modèles portée par `models.json` version 2 : catégories,
@@ -61,7 +61,8 @@ le principal quand celui-ci atteint son quota (#130).
 Une vérification mécanique qui refuse un changement, prouvée par son **Canary**.
 
 **Canary**:
-Un défaut volontaire qu'un **Garde-fou** doit rejeter ; s'il passe, le garde-fou est cassé.
+Un défaut ou une tentative de violation volontaire qu'un **Garde-fou** ou une **Cage** doit rejeter ; s'il passe, la protection est cassée.
+_Avoid_: canari (dans les textes ; le code peut garder le nom existant)
 
 **Levée humaine**:
 La décision d'un humain d'accepter un changement qu'un **Garde-fou** levable refuse (`ALLOW_GUARD_CHANGES=1`).
@@ -84,4 +85,5 @@ Un ticket dont chaque critère `AC-n` est observable et dont la **Preuve** atten
 
 - Un **Home Repo** consomme le **Kit** sur un tag figé et liste des **Projets** ; chacun reçoit un **Socle**.
 - Un **Adapter** n'apporte que la durabilité ; le **Harness** décide.
+- Un **Adapter** délègue l'exécution isolée à un **Exécuteur**, qui ouvre une **Cage** jetable par phase active.
 - Un **Finding** de sévérité blocker est un **Blocker**.
