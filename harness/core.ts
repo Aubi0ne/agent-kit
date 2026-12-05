@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, SANDBOX_PREREQUISITES, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
-import { MODELS_FILE, readModelsConfig, resolveModel, type ModelSpec, type WorkflowRole } from "./models.ts";
+import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -333,12 +333,20 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
   return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
 };
 
-/** Résout le modèle configuré dans `$AGENT_HOME/models.json` pour un rôle de workflow (et un projet optionnel). */
-export const resolveWorkflowModel = (role: WorkflowRole, project?: string, home?: string): ModelSpec | undefined => {
+/** Résout le modèle principal et ses fallbacks depuis `$AGENT_HOME/models.json` (rôle et projet optionnels). */
+export const resolveWorkflowModels = (
+  role: WorkflowRole,
+  project?: string,
+  home?: string,
+): ResolvedModels => {
   const check = readModelsConfig(agentHome(home));
   if (!check.ok) throw new Error(check.errors.join("\n"));
-  return resolveModel(check.config, role, project);
+  return resolveModels(check.config, role, project);
 };
+
+/** Résout le modèle principal configuré dans `$AGENT_HOME/models.json` pour un rôle de workflow (et un projet optionnel). */
+export const resolveWorkflowModel = (role: WorkflowRole, project?: string, home?: string): ModelSpec | undefined =>
+  resolveWorkflowModels(role, project, home).primary;
 
 /** Un nom de la table, ou un chemin (absolu ou relatif au Home Repo). */
 export const resolveProject = (nameOrPath: string, home?: string, fileName?: string): Project => {

@@ -80,6 +80,16 @@ update-skills ref="latest":
 check-home path="":
     node scripts/check-home.mjs {{ path }}
 
+# Rend la matrice de délégation et de modèles de <home>/global/AGENTS.md depuis models.json.
+[no-cd]
+models home=".":
+    node "{{ justfile_directory() }}/scripts/render-models.mjs" "{{ home }}"
+
+# Vérifie que la matrice rendue dans <home>/global/AGENTS.md est à jour (mode --check, sans écrire).
+[no-cd]
+check-models home=".":
+    node "{{ justfile_directory() }}/scripts/render-models.mjs" "{{ home }}" --check
+
 # Valide le contrat harness.json d'un dépôt cible (schéma + cohérence avec le dépôt).
 [no-cd]
 [positional-arguments]
@@ -100,7 +110,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-contract.mjs scripts/project-status.mjs; do
+    for f in scripts/check-home.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
