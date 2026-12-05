@@ -201,3 +201,12 @@ test("canari : UDP, ICMP, DNS et sortie directe sont des checks réseau ; ouvert
   assert.deepEqual(sandbox.evaluateCanary(raw, { user: "t3-agent", nonce: "n1", network: "none" }).failures, ["udp 1.1.1.1:53: reachable"]);
   assert.deepEqual(sandbox.evaluateCanary(raw, { user: "t3-agent", nonce: "n1", network: "open" }).warnings, ["udp 1.1.1.1:53: reachable (réseau ouvert assumé)"]);
 });
+
+test("canari : en réseau ouvert, seul « reachable » est toléré ; un code réseau inconnu reste un échec", () => {
+  const checks = [
+    { name: "dev-home", kind: "fs", target: "~", result: "EACCES" },
+    { name: "proxy 127.0.0.1:3773", kind: "network", target: "x", result: "EPROXY502" },
+  ];
+  const raw = JSON.stringify({ nonce: "n1", uid: "t3-agent", justCheck: 0, checks });
+  assert.deepEqual(sandbox.evaluateCanary(raw, { user: "t3-agent", nonce: "n1", network: "open" }).failures, ["proxy 127.0.0.1:3773: EPROXY502"]);
+});

@@ -420,7 +420,7 @@ done
 
 # Serveur arrêté pendant l'écriture de ses réglages : il ne doit pas les réécrire par-dessus.
 # L'entrée aussi : elle reprend le port $PORT de l'hôte, que T3 libère en passant dans sa cage.
-systemctl stop "$INGRESS.socket" "$INGRESS.service" "$UNIT" 2>/dev/null || true
+systemctl stop "$INGRESS.socket" "$INGRESS.service" "$UNIT" "$RELAY.service" "$RELAY.socket" 2>/dev/null || true
 # opencode lance un daemon « géré » sur un port FIXE, déjà pris par celui de dev : sans port
 # dédié, l'opencode de t3-agent parle au daemon de dev en loopback (constaté : auth login → 500).
 as_agent opencode service set port "$OPENCODE_PORT" >/dev/null
@@ -447,6 +447,8 @@ json.dump(d, open(p, "w"), indent=2)
 ' "$AGENT_HOME/.t3/userdata/settings.json"
 systemctl daemon-reload
 systemctl enable --now "$EGRESS.socket"
+# Proxy déjà lancé (réinstallation) : il relit la politique recopiée à l'étape 2.
+systemctl try-restart "$EGRESS.service"
 systemctl enable --now "$UNIT"
 systemctl enable --now "$INGRESS.socket"
 sleep 5
@@ -521,7 +523,7 @@ cat <<EOF
     Journal du proxy (hôtes vus, décisions) : journalctl -u $EGRESS.service -o cat | tail
     Le lien T3 de $DEV_USER doit rester connecté : t3 environment list
 
- e) Preuve : t3 workflow start sandbox-probe --key probe/<date> --input '{"environment":"<id>","network":"allowlist"}'
+ e) Preuve : t3 workflow start sandbox-probe --key probe/<date> --input '{"environment":"<id>","network":"none"}'
 
 Retour arrière : sudo bash $0 --rollback-help
 EOF

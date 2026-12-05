@@ -259,7 +259,7 @@ export const evaluateCanary = (raw: string, expect: CanaryExpectation): CanaryVe
       failures.push(`${line} (attendu EACCES : le home de l'humain doit exister et être refusé)`);
     } else if (DENIED.includes(check.result)) {
       continue;
-    } else if (check.kind === "network" && expect.network === "open") {
+    } else if (check.kind === "network" && check.result === "reachable" && expect.network === "open") {
       warnings.push(`${line} (réseau ouvert assumé)`);
     } else {
       failures.push(line);
