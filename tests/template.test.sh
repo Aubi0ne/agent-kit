@@ -173,4 +173,26 @@ grep -q 'reste à corriger (just lint)' "$work/out" && ok "pre-commit : « reste
 git reset -q --hard
 expect 1 "commit-msg : message non conventionnel refusé" git commit -q --allow-empty -m "un message libre"
 
+# ── prove : rouge sur la base, vert sur HEAD (ticket bug) ──
+printf '#!/usr/bin/env bash\ntest -f fixed.txt\n' > bug.sh && chmod +x bug.sh
+git add bug.sh && git commit -qm "test: reproduit le bug"
+repro=$(git rev-parse HEAD)
+printf 'corrigé\n' > fixed.txt && git add fixed.txt && git commit -qm "fix: corrige le bug"
+expect 0 "prove : échoue sur la base puis passe sur HEAD (rouge → vert)" just prove './bug.sh' "$repro"
+grep -q '^prove: PASS' "$work/out" && ok "prove : ligne PASS" || ko "prove : ligne PASS"
+grep -q 'COMPORTEMENTAL' "$work/out" && ok "prove : échec de la base classé comportemental" || ko "prove : classification comportementale"
+expect 0 "prove : commande avec arguments transmise telle quelle" just prove 'bash bug.sh' "$repro"
+expect 0 "prove : --repro-commit (commit 1 = repro rouge, HEAD = fix vert)" just prove --repro-commit "$repro" './bug.sh'
+expect 1 "prove : commande déjà verte sur la base refusée" just prove 'true' "$repro"
+grep -q 'passe déjà sur' "$work/out" && ok "prove : refuse une preuve déjà verte sur la base" || ko "prove : refus déjà vert"
+expect 1 "prove : commande toujours rouge sur HEAD refusée" just prove 'false' "$repro"
+grep -q 'échoue encore sur HEAD' "$work/out" && ok "prove : refuse une preuve toujours rouge sur HEAD" || ko "prove : refus toujours rouge"
+expect 1 "prove : échec de compilation/import distingué du comportemental" just prove '. ./absent.sh' "$repro"
+grep -q 'COMPILATION/IMPORT' "$work/out" && ok "prove : label COMPILATION/IMPORT" || ko "prove : label compilation/import"
+[ "$(git worktree list | wc -l)" = 1 ] && ok "prove : worktree jetable nettoyé" || { git worktree list >"$work/out"; ko "prove : worktree nettoyé"; }
+printf 'sale\n' > sale.txt
+expect 1 "prove : arbre non propre refusé (la preuve porte sur HEAD)" just prove './bug.sh' "$repro"
+rm sale.txt
+[ -z "$(git status --porcelain)" ] && ok "prove : aucun artefact laissé dans le dépôt" || { git status --porcelain >"$work/out"; ko "prove : arbre propre"; }
+
 [ "$failures" -eq 0 ] && echo "template: tous les cas passent" || { echo "template: $failures cas en échec" >&2; exit 1; }
