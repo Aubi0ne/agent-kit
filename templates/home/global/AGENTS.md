@@ -16,3 +16,7 @@ Valeurs propres à ce contexte, à poser dans l'environnement des postes et des 
 - Proxy : `HTTPS_PROXY`, `NO_PROXY` : [à compléter]
 - CA interne : `NODE_EXTRA_CA_CERTS` et `SSL_CERT_FILE` sur les postes, `EXTRA_CA_CERTS` (variable CI de
   type fichier) sur GitLab : [à compléter]
+
+<!-- Matrice de délégation et de modèles : générée depuis models.json par `just models` ; ne pas éditer à la main. -->
+<!-- models:start -->
+<!-- models:end -->
