@@ -9,6 +9,14 @@ global_rule_targets := env("GLOBAL_RULE_TARGETS", home_directory() / ".claude/CL
 default:
     @just --list
 
+# Génère la matrice de délégation et de modèles dans global/AGENTS.md depuis models.json.
+models:
+    @just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" models "{{ justfile_directory() }}"
+
+# Vérifie que la matrice de global/AGENTS.md est à jour (sans écrire).
+check-models:
+    @just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" check-models "{{ justfile_directory() }}"
+
 # Valide ce home contre le contrat du kit.
 check:
     just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" check-home "{{ justfile_directory() }}"

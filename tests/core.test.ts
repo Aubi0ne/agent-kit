@@ -1,6 +1,6 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +14,7 @@ import * as dispatch from "../harness/dispatch.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
 import * as sandbox from "../harness/sandbox.ts";
-import { agentModel, toT3Model } from "../.t3/workflows/lib/models.ts";
+import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -2715,86 +2715,283 @@ test("CLI project-status : codes de sortie, --fast, --json, prochaine action et 
   assert.equal(parsedComplete.steps.find((s) => s.id === "prouve")?.status, "na");
 });
 
-test("models.json : validation de schéma et messages d'erreur", () => {
+test("models.json v2 : fallbacks et matrice de délégation valides", () => {
   const ok = models.parseModelsConfig({
-    version: 1,
-    default: { provider: "provider-exec", model: "model-fast" },
+    version: 2,
+    default: {
+      provider: "provider-exec",
+      model: "model-fast",
+      fallback: [{ provider: "provider-exec", model: "model-backup" }],
+    },
     roles: {
       review: {
         provider: "provider-review",
         model: "model-review",
         options: { variant: "high", fast: false },
+        fallback: [
+          { provider: "provider-review", model: "model-review-fallback" },
+          { provider: "provider-review", model: "model-review-fallback-2", options: { variant: "low" } },
+        ],
       },
     },
     projects: {
       app: {
-        default: { provider: "provider-exec", model: "model-pro" },
-        roles: { verify: { provider: "provider-verify", model: "model-verify" } },
+        default: {
+          provider: "provider-exec",
+          model: "model-pro",
+          fallback: [{ provider: "provider-exec", model: "model-pro-fallback" }],
+        },
+        roles: {
+          verify: {
+            provider: "provider-verify",
+            model: "model-verify",
+            fallback: [{ provider: "provider-verify", model: "model-verify-fallback" }],
+          },
+        },
       },
     },
+    delegation: {
+      title: "Matrice de délégation & modèles (T3 Code)",
+      intro: "Préserver les petits quotas.",
+      categories: [
+        {
+          id: "architecture",
+          label: "Architecture, Plan & Review critique",
+          primary: [
+            {
+              provider: "antigravity",
+              model: "gemini-pro-plan-neon",
+              label: "Planificateur (Neon)",
+              options: { effort: "high" },
+            },
+          ],
+          fallback: [
+            {
+              provider: "claudeAgent",
+              model: "claude-opus-5-5",
+              label: "Claude Opus 5.5",
+              options: { effort: "medium" },
+            },
+          ],
+          notes: ["Ne jamais utiliser `gemini-4-neon` seul."],
+        },
+      ],
+      avoid: [{ provider: "opencode", model: "opencode-go/kimi-k3", reason: "préférer kimi-k3.1-pro" }],
+      free: [{ provider: "opencode", model: "opencode/deepseek-v4.1-flash-free", note: "vérifié le 2026-12-02" }],
+    },
   });
-  assert.equal(ok.ok, true);
+  assert.equal(ok.ok, true, ok.errors.join("\n"));
+  assert.equal(ok.config?.version, 2);
+  assert.equal(ok.config?.default?.fallback?.[0]?.model, "model-backup");
   assert.equal(ok.config?.roles?.review?.options?.variant, "high");
   assert.equal(ok.config?.roles?.review?.options?.fast, false);
+  assert.equal(ok.config?.roles?.review?.fallback?.length, 2);
+  assert.equal(ok.config?.roles?.review?.fallback?.[1]?.options?.variant, "low");
+  assert.equal(ok.config?.projects?.app?.default?.fallback?.[0]?.model, "model-pro-fallback");
+  assert.equal(ok.config?.projects?.app?.roles?.verify?.fallback?.[0]?.model, "model-verify-fallback");
+  assert.equal(ok.config?.delegation?.title, "Matrice de délégation & modèles (T3 Code)");
+  assert.equal(ok.config?.delegation?.categories[0]?.label, "Architecture, Plan & Review critique");
+  assert.equal(ok.config?.delegation?.categories[0]?.primary[0]?.label, "Planificateur (Neon)");
+  assert.equal(ok.config?.delegation?.categories[0]?.fallback?.[0]?.model, "claude-opus-5-5");
+  assert.equal(ok.config?.delegation?.avoid?.[0]?.reason, "préférer kimi-k3.1-pro");
+  assert.equal(ok.config?.delegation?.free?.[0]?.note, "vérifié le 2026-12-02");
+});
+
+test("models.json : v1 encore lu, champs v2 refusés en v1, versions inconnues", () => {
+  const v1 = models.parseModelsConfig({
+    version: 1,
+    default: { provider: "provider-exec", model: "model-fast" },
+    roles: { review: { provider: "provider-review", model: "model-review" } },
+    projects: { app: { default: { provider: "provider-exec", model: "model-pro" } } },
+  });
+  assert.equal(v1.ok, true, v1.errors.join("\n"));
+  assert.equal(v1.config?.version, 1);
+  assert.equal(v1.config?.default?.model, "model-fast");
+  assert.equal(v1.config?.roles?.review?.model, "model-review");
+
+  const v1Fallback = models.parseModelsConfig({
+    version: 1,
+    default: { provider: "provider-exec", model: "model-fast", fallback: [{ provider: "p", model: "m" }] },
+  });
+  assert.equal(v1Fallback.ok, false);
+  assert.match(v1Fallback.errors[0] ?? "", /"default\.fallback" réservé à la version 2/);
+
+  const v1Delegation = models.parseModelsConfig({
+    version: 1,
+    delegation: { categories: [] },
+  });
+  assert.equal(v1Delegation.ok, false);
+  assert.match(v1Delegation.errors.join("\n"), /"delegation" réservé à la version 2/);
 
   assert.equal(models.parseModelsConfig([]).ok, false);
   assert.match(models.parseModelsConfig({}).errors[0] ?? "", /"version" obligatoire/);
-  assert.match(models.parseModelsConfig({ version: 2 }).errors[0] ?? "", /version 2 inconnue/);
-  assert.match(models.parseModelsConfig({ version: 1, extra: true }).errors[0] ?? "", /clé racine "extra" inconnue/);
   assert.match(
-    models.parseModelsConfig({ version: 1, roles: { inconnu: { provider: "p", model: "m" } } }).errors[0] ?? "",
+    models.parseModelsConfig({ version: 3 }).errors[0] ?? "",
+    /version 3 inconnue.*versions lues : 1, 2.*courante : 2/,
+  );
+  assert.match(models.parseModelsConfig({ version: 2, extra: true }).errors[0] ?? "", /clé racine "extra" inconnue/);
+});
+
+test("models.json : validation stricte des fallbacks et de la délégation", () => {
+  const errors = (raw: unknown): string => models.parseModelsConfig(raw).errors.join("\n");
+  assert.match(
+    errors({ version: 2, default: { provider: "p", model: "m", fallback: "x" } }),
+    /default\.fallback.*liste de modèles/,
+  );
+  assert.match(
+    errors({ version: 2, default: { provider: "p", model: "m", fallback: [{ provider: "p" }] } }),
+    /default\.fallback\[0\]\.model/,
+  );
+  assert.match(
+    errors({
+      version: 2,
+      default: { provider: "p", model: "m", fallback: [{ provider: "p", model: "m", fallback: [] }] },
+    }),
+    /default\.fallback\[0\]\.fallback.*inconnu/,
+  );
+  assert.match(
+    errors({ version: 2, roles: { inconnu: { provider: "p", model: "m" } } }),
     /rôle inconnu/,
   );
+  assert.match(errors({ version: 2, default: { provider: "", model: "m" } }), /default\.provider/);
+  assert.match(errors({ version: 2, default: { provider: "p", model: " ", fallback: [] } }), /default\.model/);
   assert.match(
-    models.parseModelsConfig({ version: 1, default: { provider: "", model: "m" } }).errors[0] ?? "",
-    /default\.provider/,
-  );
-  assert.match(
-    models.parseModelsConfig({ version: 1, default: { provider: "p", model: " " } }).errors[0] ?? "",
-    /default\.model/,
-  );
-  assert.match(
-    models.parseModelsConfig({ version: 1, default: { provider: "p", model: "m", options: { bad: 42 } } }).errors[0] ?? "",
+    errors({ version: 2, default: { provider: "p", model: "m", options: { bad: 42 } } }),
     /default\.options\.bad/,
   );
+  assert.match(errors({ version: 2, projects: { app: { extra: 1 } } }), /projects\.app\.extra/);
   assert.match(
-    models.parseModelsConfig({ version: 1, default: { provider: "p", model: "m", options: { bad: "" } } }).errors[0] ?? "",
-    /default\.options\.bad/,
+    errors({ version: 2, delegation: { categories: [{ id: "arch", label: "Arch", primary: [] }] } }),
+    /delegation\.categories\[0\]\.primary.*liste non vide/,
   );
   assert.match(
-    models.parseModelsConfig({ version: 1, projects: { app: { extra: 1 } } }).errors[0] ?? "",
-    /projects\.app\.extra/,
+    errors({
+      version: 2,
+      delegation: {
+        categories: [{ id: "arch", label: "Arch", primary: [{ provider: "p", model: "m", extra: true }] }],
+      },
+    }),
+    /delegation\.categories\[0\]\.primary\[0\]\.extra.*inconnu/,
+  );
+  assert.match(
+    errors({
+      version: 2,
+      delegation: {
+        categories: [{ id: "arch", label: "Arch", primary: [{ provider: "p", model: "m" }], extra: 1 }],
+      },
+    }),
+    /delegation\.categories\[0\]\.extra.*inconnu/,
+  );
+  assert.match(
+    errors({
+      version: 2,
+      delegation: {
+        categories: [
+          { id: "arch", label: "Arch", primary: [{ provider: "p", model: "m" }] },
+          { id: "arch", label: "Arch 2", primary: [{ provider: "p", model: "m" }] },
+        ],
+      },
+    }),
+    /delegation\.categories\[1\]\.id.*doublon/,
+  );
+  assert.match(
+    errors({
+      version: 2,
+      delegation: {
+        categories: [{ id: "arch", label: "Arch", primary: [{ provider: "p", model: "m" }] }],
+        avoid: [{ provider: "p", model: "m" }],
+      },
+    }),
+    /delegation\.avoid\[0\]\.reason/,
+  );
+  assert.match(
+    errors({
+      version: 2,
+      delegation: {
+        categories: [{ id: "arch", label: "Arch", primary: [{ provider: "p", model: "m" }] }],
+        free: [{ provider: "p", model: "m", label: "" }],
+      },
+    }),
+    /delegation\.free\[0\]\.label/,
   );
 });
 
-test("routage des modèles : priorité à 5 niveaux, repli absent et adaptation T3", () => {
+test("routage des modèles : priorité à 5 niveaux et fallback du niveau gagnant", () => {
   const cfg = models.parseModelsConfig({
-    version: 1,
-    default: { provider: "p-global", model: "m-global" },
+    version: 2,
+    default: {
+      provider: "p-global",
+      model: "m-global",
+      fallback: [{ provider: "p-global", model: "m-global-fallback" }],
+    },
     roles: {
-      review: { provider: "p-review", model: "m-review", options: { effort: "medium" } },
+      review: {
+        provider: "p-review",
+        model: "m-review",
+        options: { effort: "medium" },
+        fallback: [{ provider: "p-review", model: "m-review-fallback" }],
+      },
       analyse: { provider: "p-analyse", model: "m-analyse" },
     },
     projects: {
       app: {
-        default: { provider: "p-app", model: "m-app" },
-        roles: { verify: { provider: "p-app-verify", model: "m-app-verify" } },
+        default: {
+          provider: "p-app",
+          model: "m-app",
+          fallback: [{ provider: "p-app", model: "m-app-fallback" }],
+        },
+        roles: {
+          verify: {
+            provider: "p-app-verify",
+            model: "m-app-verify",
+            fallback: [{ provider: "p-app-verify", model: "m-app-verify-fallback" }],
+          },
+          implement: { provider: "p-app-implement", model: "m-app-implement" },
+        },
       },
     },
   }).config;
   assert.ok(cfg);
 
   assert.deepEqual(models.resolveModel(cfg, "verify", "app"), { provider: "p-app-verify", model: "m-app-verify" });
-  assert.deepEqual(models.resolveModel(cfg, "implement", "app"), { provider: "p-app", model: "m-app" });
+  assert.deepEqual(models.resolveModels(cfg, "verify", "app").fallback, [
+    { provider: "p-app-verify", model: "m-app-verify-fallback" },
+  ]);
+  assert.deepEqual(models.resolveModel(cfg, "implement", "app"), {
+    provider: "p-app-implement",
+    model: "m-app-implement",
+  });
+  assert.deepEqual(
+    models.resolveModels(cfg, "implement", "app").fallback,
+    [],
+    "une surcharge projet sans fallback n'hérite pas du fallback global",
+  );
+  assert.deepEqual(models.resolveModel(cfg, "review", "app"), { provider: "p-app", model: "m-app" });
+  assert.deepEqual(models.resolveModels(cfg, "review", "app").fallback, [
+    { provider: "p-app", model: "m-app-fallback" },
+  ]);
   assert.deepEqual(models.resolveModel(cfg, "review", "futur"), {
     provider: "p-review",
     model: "m-review",
     options: { effort: "medium" },
   });
+  assert.deepEqual(models.resolveModels(cfg, "review", "futur").fallback, [
+    { provider: "p-review", model: "m-review-fallback" },
+  ]);
+  assert.deepEqual(models.resolveModel(cfg, "analyse", "futur"), { provider: "p-analyse", model: "m-analyse" });
+  assert.deepEqual(
+    models.resolveModels(cfg, "analyse", "futur").fallback,
+    [],
+    "un rôle global sans fallback ne remonte pas au default",
+  );
   assert.deepEqual(models.resolveModel(cfg, "implement", "futur"), { provider: "p-global", model: "m-global" });
+  assert.deepEqual(models.resolveModels(cfg, "implement", "futur").fallback, [
+    { provider: "p-global", model: "m-global-fallback" },
+  ]);
+  assert.deepEqual(models.resolveModels(undefined, "implement", "futur"), { fallback: [] });
   assert.equal(models.resolveModel(undefined, "implement", "futur"), undefined);
   assert.equal(
-    models.resolveModel(models.parseModelsConfig({ version: 1 }).config, "implement", "futur"),
+    models.resolveModel(models.parseModelsConfig({ version: 2 }).config, "implement", "futur"),
     undefined,
   );
 
@@ -2811,22 +3008,216 @@ test("routage des modèles : priorité à 5 niveaux, repli absent et adaptation 
       { id: "fast", value: true },
     ],
   });
+  assert.deepEqual(
+    toT3Models([
+      { provider: "p-a", model: "m-a" },
+      { provider: "p-b", model: "m-b", options: { effort: "low" } },
+    ]),
+    [
+      { instanceId: "p-a", model: "m-a" },
+      { instanceId: "p-b", model: "m-b", options: [{ id: "effort", value: "low" }] },
+    ],
+  );
+});
 
-  const home = join(root, "models-routing-home");
+test("adaptation T3 : fallbacks résolus, agentModel inchangé", () => {
+  const home = join(root, "models-fallback-home");
   mkdirSync(home, { recursive: true });
-  assert.equal(core.resolveWorkflowModel("implement", "app", home), undefined);
-  assert.deepEqual(agentModel("implement", "app", home), {});
+  assert.equal(core.resolveWorkflowModel("implement", "futur", home), undefined);
+  assert.deepEqual(agentModel("implement", "futur", home), {});
+  assert.deepEqual(agentFallbackModels("implement", "futur", home), []);
 
-  writeFileSync(join(home, "models.json"), JSON.stringify(cfg));
-  assert.deepEqual(agentModel("review", "app", home), {
-    model: { instanceId: "p-app", model: "m-app" },
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      default: {
+        provider: "p-global",
+        model: "m-global",
+        fallback: [{ provider: "p-global", model: "m-global-fallback" }],
+      },
+      roles: {
+        review: {
+          provider: "p-review",
+          model: "m-review",
+          options: { effort: "medium" },
+          fallback: [{ provider: "p-review", model: "m-review-fallback", options: { effort: "low" } }],
+        },
+      },
+    }),
+  );
+
+  assert.deepEqual(core.resolveWorkflowModels("review", "futur", home), {
+    primary: { provider: "p-review", model: "m-review", options: { effort: "medium" } },
+    fallback: [{ provider: "p-review", model: "m-review-fallback", options: { effort: "low" } }],
+  });
+  assert.deepEqual(core.resolveWorkflowModel("review", "futur", home), {
+    provider: "p-review",
+    model: "m-review",
+    options: { effort: "medium" },
   });
   assert.deepEqual(agentModel("review", "futur", home), {
     model: { instanceId: "p-review", model: "m-review", options: [{ id: "effort", value: "medium" }] },
   });
+  assert.deepEqual(agentModels("review", "futur", home), {
+    model: { instanceId: "p-review", model: "m-review", options: [{ id: "effort", value: "medium" }] },
+    fallback: [{ instanceId: "p-review", model: "m-review-fallback", options: [{ id: "effort", value: "low" }] }],
+  });
+  assert.deepEqual(agentFallbackModels("review", "futur", home), [
+    { instanceId: "p-review", model: "m-review-fallback", options: [{ id: "effort", value: "low" }] },
+  ]);
+  assert.deepEqual(agentModels("implement", "futur", home), {
+    model: { instanceId: "p-global", model: "m-global" },
+    fallback: [{ instanceId: "p-global", model: "m-global-fallback" }],
+  });
 
   writeFileSync(join(home, "models.json"), "{ invalid");
   assert.throws(() => core.resolveWorkflowModel("implement", "app", home), /models\.json illisible/);
+  assert.throws(() => core.resolveWorkflowModels("implement", "app", home), /models\.json illisible/);
+});
+
+test("rendu de la matrice : catégories, pièges, table des rôles et surcharges projet", () => {
+  const cfg = models.parseModelsConfig({
+    version: 2,
+    default: {
+      provider: "opencode",
+      model: "opencode-go/deepseek-v4.1-flash",
+      options: { variant: "max" },
+      fallback: [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }],
+    },
+    roles: {
+      verify: { provider: "opencode", model: "opencode-go/muse-spark-1.3-contributor", options: { variant: "xhigh" } },
+      review: {
+        provider: "claudeAgent",
+        model: "claude-opus-5-5",
+        options: { effort: "medium" },
+        fallback: [{ provider: "antigravity", model: "gemini-pro-plan-neon", options: { effort: "high" } }],
+      },
+    },
+    projects: {
+      app: {
+        default: {
+          provider: "p-app",
+          model: "m-app",
+          fallback: [{ provider: "p-app", model: "m-app-fallback" }],
+        },
+        roles: { verify: { provider: "p-app-verify", model: "m-app-verify" } },
+      },
+    },
+    delegation: {
+      title: "Matrice de délégation & modèles (T3 Code)",
+      intro: "Préserver les petits quotas.",
+      categories: [
+        {
+          id: "architecture",
+          label: "Architecture, Plan & Review critique",
+          primary: [
+            {
+              provider: "antigravity",
+              model: "gemini-pro-plan-neon",
+              label: "Planificateur (Neon)",
+              options: { effort: "high" },
+              note: "cible",
+            },
+          ],
+          fallback: [
+            {
+              provider: "claudeAgent",
+              model: "claude-opus-5-5",
+              label: "Claude Opus 5.5",
+              options: { effort: "medium" },
+              note: "relecture finale",
+            },
+          ],
+          notes: ["Ne jamais utiliser `gemini-4-neon` seul."],
+        },
+      ],
+      avoid: [{ provider: "opencode", model: "opencode-go/kimi-k3", reason: "préférer kimi-k3.1-pro" }],
+      free: [{ provider: "opencode", model: "opencode/deepseek-v4.1-flash-free", note: "vérifié le 2026-12-02" }],
+    },
+  }).config;
+  assert.ok(cfg);
+  const md = models.renderModelsMarkdown(cfg);
+  assert.match(md, /^# Matrice de délégation & modèles \(T3 Code\)$/m);
+  assert.match(md, /Préserver les petits quotas\./);
+  assert.match(md, /- \*\*1\. Architecture, Plan & Review critique\*\* :/);
+  assert.match(
+    md,
+    /  - Principal : \*\*Planificateur \(Neon\)\*\* \(`antigravity` \/ `gemini-pro-plan-neon`, `effort: high`\) — cible\./,
+  );
+  assert.match(
+    md,
+    /  - Fallback : \*\*Claude Opus 5\.5\*\* \(`claudeAgent` \/ `claude-opus-5-5`, `effort: medium`\) — relecture finale\./,
+  );
+  assert.match(md, /  - Ne jamais utiliser `gemini-4-neon` seul\./);
+  assert.match(md, /- \*\*Pièges à quota à éviter\*\* : `opencode-go\/kimi-k3` \(préférer kimi-k3\.1-pro\)\./);
+  assert.match(
+    md,
+    /- \*\*Exploration & secours \(0 % quota\)\*\* : `opencode\/deepseek-v4\.1-flash-free` \(vérifié le 2026-12-02\)\./,
+  );
+  assert.match(md, /\| Rôle \| Provider \| Modèle \| Options \| Fallback \|/);
+  assert.match(
+    md,
+    /\| implement \| `opencode` \| `opencode-go\/deepseek-v4\.1-flash` \| `variant: max` \| `opencode` \/ `opencode-go\/mimo-v2\.6-flash` \|/,
+  );
+  assert.match(
+    md,
+    /\| verify \| `opencode` \| `opencode-go\/muse-spark-1\.3-contributor` \| `variant: xhigh` \| — \|/,
+  );
+  assert.match(
+    md,
+    /\| review \| `claudeAgent` \| `claude-opus-5-5` \| `effort: medium` \| `antigravity` \/ `gemini-pro-plan-neon` \(`effort: high`\) \|/,
+  );
+  assert.match(md, /### Surcharges par projet/);
+  assert.match(md, /\| app \| `default` \| `p-app` \| `m-app` \| — \| `p-app` \/ `m-app-fallback` \|/);
+  assert.match(md, /\| app \| `roles\.verify` \| `p-app-verify` \| `m-app-verify` \| — \| — \|/);
+  assert.match(md, /Un fallback absent signifie « aucun secours »/);
+});
+
+test("rendu sans models.json : matrice vide explicite", () => {
+  const md = models.renderModelsMarkdown(undefined);
+  assert.match(md, /^# Matrice de délégation & modèles$/m);
+  assert.match(md, /\| implement \| — \| — \| — \| — \|/);
+  assert.match(md, /### Surcharges par projet\n\nAucune\./);
+});
+
+test("script de rendu : --check refuse une dérive, l'écriture aligne, marqueurs requis", () => {
+  const home = join(root, "models-render-home");
+  mkdirSync(join(home, "global"), { recursive: true });
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({ version: 2, default: { provider: "p", model: "m" } }),
+  );
+  const target = join(home, "global/AGENTS.md");
+  writeFileSync(target, "# Règles\n\n<!-- models:start -->\nancien\n<!-- models:end -->\n");
+  const script = join(core.KIT_ROOT, "scripts/render-models.mjs");
+  const run = (...args: Array<string>) => spawnSync(process.execPath, [script, home, ...args], { encoding: "utf8" });
+
+  const drift = run("--check");
+  assert.equal(drift.status, 1);
+  assert.match(drift.stderr, /désynchronisé/);
+
+  const stdout = run("--stdout");
+  assert.equal(stdout.status, 0, stdout.stderr);
+  assert.match(stdout.stdout, /^# Matrice de délégation & modèles/m);
+
+  const write = run();
+  assert.equal(write.status, 0, write.stderr);
+  assert.match(readFileSync(target, "utf8"), /<!-- models:start -->\n# Matrice de délégation & modèles/);
+
+  const aligned = run("--check");
+  assert.equal(aligned.status, 0, aligned.stderr);
+  assert.match(aligned.stdout, /matrice à jour/);
+
+  writeFileSync(target, "# Règles sans marqueurs\n");
+  const missing = run("--check");
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /marqueurs/);
+
+  rmSync(join(home, "models.json"));
+  const absent = run();
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, /models\.json absent/);
 });
 
 test("validateHome et resolveTicket valident models.json et les noms de projets", async () => {
@@ -2836,9 +3227,33 @@ test("validateHome et resolveTicket valident models.json et les noms de projets"
   writeFileSync(
     join(home, "models.json"),
     JSON.stringify({
-      version: 1,
-      default: { provider: "provider-exec", model: "model-fast" },
-      projects: { app: { roles: { implement: { provider: "provider-exec", model: "model-pro" } } } },
+      version: 2,
+      default: {
+        provider: "provider-exec",
+        model: "model-fast",
+        fallback: [{ provider: "provider-exec", model: "model-backup" }],
+      },
+      projects: {
+        app: {
+          roles: {
+            implement: {
+              provider: "provider-exec",
+              model: "model-pro",
+              fallback: [{ provider: "provider-exec", model: "model-pro-backup" }],
+            },
+          },
+        },
+      },
+      delegation: {
+        categories: [
+          {
+            id: "architecture",
+            label: "Architecture",
+            primary: [{ provider: "provider-plan", model: "model-plan" }],
+            fallback: [{ provider: "provider-plan", model: "model-plan-backup" }],
+          },
+        ],
+      },
     }),
   );
   assert.equal(core.validateHome(home).ok, true);

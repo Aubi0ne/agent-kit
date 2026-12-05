@@ -40,6 +40,15 @@ _Avoid_: framework, orchestrator
 Le code qui branche le **Harness** sur un moteur de workflows durable précis (ex. T3 Code).
 _Avoid_: plugin, connector
 
+**Matrice de délégation**:
+La politique humaine de routage des modèles portée par `models.json` version 2 : catégories,
+principal, fallbacks ordonnés, pièges à quota et exploration gratuite. Seules les specs de rôle et
+leurs fallbacks sont lues par les workflows.
+
+**Fallback**:
+La liste ordonnée de modèles de secours d'une spec de rôle ; le premier modèle disponible remplace
+le principal quand celui-ci atteint son quota (#130).
+
 **Garde-fou**:
 Une vérification mécanique qui refuse un changement, prouvée par son **Canary**.
 

@@ -14,8 +14,12 @@ Point d'entrée des sessions agentiques et table des dépôts de ce contexte.
 Les règles transverses qui doivent aussi s'appliquer aux agents autonomes dans les worktrees projet
 (modèles autorisés, données interdites, conventions) vivent dans `global/AGENTS.md` — lié vers
 `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, etc. par `just setup`.
-Optionnel : `models.json` à la racine du home route les modèles des workflows par rôle (`implement`,
-`verify`, `review`, `analyse`) pour tous les projets, présents et futurs (validé par `just check`).
+Optionnel : `models.json` à la racine du home est l'unique source de la matrice de délégation et du
+routage des workflows (`implement`, `verify`, `review`, `analyse`) : fallbacks ordonnés, catégories
+humaines, pièges à quota, exploration gratuite et surcharges par projet. La section générée de
+`global/AGENTS.md` (marqueurs `<!-- models:start -->` / `<!-- models:end -->`) se régénère avec
+`just models` et se vérifie avec `just check-models`. Schéma et exemple : `docs/agents/models.md`
+du kit.
 
 ## Garde-fous et preuves
 Un projet ne se valide pas en relisant le diff : il se valide par ce que la machine vérifie.
