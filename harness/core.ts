@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, SANDBOX_PREREQUISITES, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
+import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -118,6 +119,8 @@ export interface HomeCheck {
   readonly file: string;
   readonly schemaVersion: number | null;
   readonly projects: ReadonlyArray<Project>;
+  /** Plafond machine déclaré par `machine.json`, ou absent. */
+  readonly machine?: MachineConfig;
   readonly errors: ReadonlyArray<string>;
   readonly warnings: ReadonlyArray<string>;
 }
@@ -330,7 +333,19 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
     }
   }
 
-  return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
+  const machine = readMachineConfig(dir);
+  if (!machine.ok) errors.push(...machine.errors);
+
+  return {
+    ok: errors.length === 0,
+    home: dir,
+    file,
+    schemaVersion,
+    projects,
+    ...(machine.ok && machine.config !== undefined ? { machine: machine.config } : {}),
+    errors,
+    warnings,
+  };
 };
 
 /** Résout le modèle principal et ses fallbacks depuis `$AGENT_HOME/models.json` (rôle et projet optionnels). */
@@ -1105,25 +1120,43 @@ const queuedRun = async (runId: string): Promise<boolean> => {
   return (shown.steps ?? []).some((step) => step.kind === "queue" && step.status === "running");
 };
 
+export interface HoldingSlots {
+  /** Places du pool T3 tenues (`ticket-to-pr`, `waiting` en file exclu). */
+  readonly pool: number;
+  /** Runs comptés sous le plafond machine, tous projets confondus. */
+  readonly machine: number;
+}
+
 /**
- * Runs `ticket-to-pr` qui tiennent une place du pool T3, tous projets confondus : `running`,
- * `paused`, et `waiting` hors file (agent ou gate : T3 ne relâche pas la place avant la fin du run).
- * Une seule source de capacité (`POOL_CONCURRENCY`) est comparée à ce compte par le dispatch.
+ * Runs `ticket-to-pr` qui tiennent une place, tous projets confondus. `pool` suit T3 : `running`,
+ * `paused`, et `waiting` hors file (un gate humain garde sa place jusqu'à la fin du run). `machine`
+ * suit le plafond du Home : la file et un run qui attend un humain ne comptent pas (mêmes règles
+ * que le WIP du dispatch). Une seule lecture sert les deux budgets du tick.
  */
-export const runsHoldingPool = async (): Promise<number> => {
-  let holding = 0;
+export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
+  let pool = 0;
+  let machine = 0;
   for (const status of ["running", "paused", "waiting"] as const) {
     const raw: Array<Record<string, unknown>> = JSON.parse(
       await sh("t3", ["workflow", "list", "--json", "--status", status], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
     );
     for (const run of raw) {
       if (run.workflow !== "ticket-to-pr") continue;
-      if (status === "waiting" && (await queuedRun(String(run.runId)))) continue;
-      holding++;
+      const waiting = status === "waiting";
+      if (waiting && (await queuedRun(String(run.runId)))) continue;
+      pool++;
+      if (waiting && (await waitsOnHuman(String(run.runId)))) continue;
+      machine++;
     }
   }
-  return holding;
+  return { pool, machine };
 };
+
+/** Places du pool tenues, tous projets confondus (`POOL_CONCURRENCY` est comparé à ce compte). */
+export const runsHoldingPool = async (): Promise<number> => (await runsHoldingSlots()).pool;
+
+/** Runs qui comptent sous le plafond machine (`machine.json` du Home), tous projets confondus. */
+export const runsHoldingMachine = async (): Promise<number> => (await runsHoldingSlots()).machine;
 
 /** Statuts d'un run fini : sa clé ne démarre plus rien (`t3 workflow start` rend le même run). */
 const ENDED_RUN = new Set(["completed", "stopped", "skipped", "cancelled"]);

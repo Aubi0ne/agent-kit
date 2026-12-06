@@ -1,9 +1,11 @@
 /**
  * Dispatcher pur : choisit les tickets prêts à démarrer et impose l'ordre `claim` puis `start`.
  *
- * Le WIP vient du dépôt (`harness.json`), diminué des runs actifs et des PR `agent` ouvertes.
- * Un run qui attend un humain ne compte pas : l'adapter le retire des runs actifs avant d'appeler.
- * `dispatch` absent = démarrage manuel uniquement.
+ * Le WIP vient du dépôt (`harness.json`), diminué des runs actifs et des PR `agent` ouvertes. Le
+ * plafond machine (`machine.json` du Home) borne en plus tous les Projets confondus : le dispatch
+ * démarre au plus `min(wip du Projet, place restante sous le plafond machine)`. Un run qui attend
+ * un humain ne compte ni dans l'un ni dans l'autre : l'adapter le retire des runs actifs avant
+ * d'appeler. `dispatch` absent = démarrage manuel uniquement.
  *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
@@ -19,6 +21,8 @@ export interface DispatchState {
   readonly running: ReadonlyArray<string>;
   /** Budget du pool T3 partagé ; absent = pas de plafond global (appelants hors dispatch). */
   readonly pool?: PoolBudget;
+  /** Budget du plafond machine (`machine.json` du Home) ; absent = aucun plafond. */
+  readonly machine?: MachineBudget;
 }
 
 /** Places du pool `ticket-to-pr` (`harness/pool.ts`), communes à tous les projets. */
@@ -27,6 +31,14 @@ export interface PoolBudget {
   readonly free: number;
   /** Taille du pool, pour nommer le plafond dans les raisons de non-départ. */
   readonly size: number;
+}
+
+/** Places du plafond machine, communes à tous les Projets du Home. */
+export interface MachineBudget {
+  /** Places encore libres sous le plafond, tous projets confondus. */
+  readonly free: number;
+  /** Plafond déclaré (`maxRuns`), pour nommer le plafond dans les raisons de non-départ. */
+  readonly limit: number;
 }
 
 export interface DispatchSkip {
@@ -45,6 +57,8 @@ export interface DispatchPlan {
   readonly available: number;
   /** Places du pool restantes après ce plan (à passer au projet suivant du même tick). */
   readonly poolFree: number;
+  /** Places du plafond machine restantes après ce plan (à passer au projet suivant du même tick). */
+  readonly machineFree: number;
 }
 
 /** Plan déterministe : candidats dans l'ordre reçu, `claim` puis `start` par ticket retenu. */
@@ -62,11 +76,14 @@ export const planDispatch = (
       })),
       available: 0,
       poolFree: state.pool?.free ?? Number.POSITIVE_INFINITY,
+      machineFree: state.machine?.free ?? Number.POSITIVE_INFINITY,
     };
   }
   const poolFree = state.pool === undefined ? Number.POSITIVE_INFINITY : Math.max(0, state.pool.free);
+  const machineFree =
+    state.machine === undefined ? Number.POSITIVE_INFINITY : Math.max(0, state.machine.free);
   const wipFree = Math.max(0, dispatch.wip - state.activeRuns - state.openAgentPrs);
-  const available = Math.min(wipFree, poolFree);
+  const available = Math.min(wipFree, poolFree, machineFree);
   const actions: Array<DispatchAction> = [];
   const skipped: Array<DispatchSkip> = [];
   let used = 0;
@@ -80,20 +97,25 @@ export const planDispatch = (
       continue;
     }
     if (used >= available) {
+      const machine = state.machine;
       const pool = state.pool;
       skipped.push({
         ref: ticket.ref,
         reason:
-          used >= wipFree || pool === undefined
+          used >= wipFree
             ? `WIP atteint (${dispatch.wip} : ${state.activeRuns} run(s) + ${state.openAgentPrs} PR agent)`
-            : `pool plein (${pool.size} places tous projets : ${pool.size - poolFree + used} occupée(s))`,
+            : machine !== undefined && used >= machineFree
+              ? `plafond machine atteint (maxRuns ${machine.limit} : ${machine.limit - machineFree + used} run(s) tous projets)`
+              : pool !== undefined
+                ? `pool plein (${pool.size} places tous projets : ${pool.size - poolFree + used} occupée(s))`
+                : `WIP atteint (${dispatch.wip} : ${state.activeRuns} run(s) + ${state.openAgentPrs} PR agent)`,
       });
       continue;
     }
     actions.push({ type: "claim", ticket }, { type: "start", ticket });
     used++;
   }
-  return { actions, skipped, available, poolFree: poolFree - used };
+  return { actions, skipped, available, poolFree: poolFree - used, machineFree: machineFree - used };
 };
 
 export interface DispatchHandlers {

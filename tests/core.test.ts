@@ -14,6 +14,7 @@ import * as dispatch from "../harness/dispatch.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
+import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 
@@ -114,6 +115,11 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
   const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
+
+  writeFileSync(join(dir, "empty.log"), "");
+  const empty = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [join(dir, "empty.log")] }, gate.head);
+  assert.equal(empty.passed, false, "un artefact vide n'est pas une preuve");
+  assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
 test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
@@ -587,6 +593,8 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
   assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
   assert.match(brief.verify(r, "/tmp/v"), /Non prouvé/);
+  assert.match(brief.verify(r, "/tmp/v"), /artefact vide n'est pas une preuve/);
+  assert.match(brief.verify(r, "/tmp/v"), /2>&1/);
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
@@ -1169,6 +1177,66 @@ test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harn
   assert.equal(validRes.ok, true);
   assert.deepEqual(validRes.errors, []);
   assert.deepEqual(validRes.warnings, []);
+});
+
+test("machine : plafond du Home validé par check-home, absent = aucun plafond, refusé sinon", async () => {
+  const base = join(root, "machine-home");
+  const makeHome = (slug: string): string => {
+    const dir = join(base, slug);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    return dir;
+  };
+
+  const absent = makeHome("absent");
+  assert.equal(core.validateHome(absent).ok, true);
+  assert.equal(core.validateHome(absent).machine, undefined);
+  assert.deepEqual(machine.readMachineConfig(absent), { ok: true, source: "absent", errors: [] });
+
+  const valid = makeHome("valid");
+  writeFileSync(join(valid, "machine.json"), JSON.stringify({ version: 1, maxRuns: 2 }));
+  const validRes = core.validateHome(valid);
+  assert.equal(validRes.ok, true);
+  assert.equal(validRes.machine?.maxRuns, 2);
+  assert.deepEqual(machine.readMachineConfig(valid).config, { version: 1, maxRuns: 2 });
+
+  for (const [label, maxRuns] of [
+    ["zéro", 0],
+    ["négatif", -1],
+    ["non entier", 1.5],
+    ["chaîne", "2"],
+  ] as const) {
+    const dir = makeHome(`bad-${label.replace(/[^a-z0-9]+/gi, "-")}`);
+    writeFileSync(join(dir, "machine.json"), JSON.stringify({ version: 1, maxRuns }));
+    const res = core.validateHome(dir);
+    assert.equal(res.ok, false, label);
+    assert.match(res.errors.join("\n"), /machine\.json : maxRuns doit être un entier ≥ 1/, label);
+    assert.match(res.errors.join("\n"), /corriger .*machine\.json/, label);
+  }
+
+  const malformed = makeHome("malformed");
+  writeFileSync(join(malformed, "machine.json"), "{ cassé");
+  const malformedRes = core.validateHome(malformed);
+  assert.equal(malformedRes.ok, false);
+  assert.match(malformedRes.errors.join("\n"), /machine\.json : JSON invalide/);
+
+  const future = makeHome("future");
+  writeFileSync(join(future, "machine.json"), JSON.stringify({ version: 99, maxRuns: 2 }));
+  assert.match(core.validateHome(future).errors.join("\n"), /machine\.json : version 99 inconnue/);
+
+  const unknownKey = makeHome("unknown-key");
+  writeFileSync(join(unknownKey, "machine.json"), JSON.stringify({ version: 1, maxrun: 2 }));
+  assert.match(core.validateHome(unknownKey).errors.join("\n"), /machine\.json : clé inconnue « maxrun »/);
+
+  const cli = makeHome("cli");
+  writeFileSync(join(cli, "machine.json"), JSON.stringify({ version: 1, maxRuns: 0 }));
+  const out = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), cli], { cwd: core.KIT_ROOT });
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /FAIL home : machine\.json : maxRuns doit être un entier ≥ 1/);
 });
 
 test("capacités : fichier absent → défauts, partiel → fusion, kind ou version inconnus → erreur actionnable", () => {
@@ -2063,6 +2131,67 @@ test("dispatch : runs actifs + PR agent au plafond = aucun départ", () => {
   assert.match(plan.skipped[0]?.reason ?? "", /WIP atteint \(1 : 1 run\(s\) \+ 1 PR agent\)/);
 });
 
+test("dispatch : plafond machine partagé par trois projets, un seul démarrage et les autres différés", () => {
+  const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
+  const starts = (plan: dispatch.DispatchPlan) =>
+    plan.actions.filter((action) => action.type === "start").length;
+
+  // Trois Projets du Home, chacun avec wip 3 ; le plafond machine vaut 1 et aucun run ne tourne.
+  let machineFree = 1;
+  const plans: Array<dispatch.DispatchPlan> = [];
+  for (const ref of ["#1", "#2", "#3"]) {
+    const plan = dispatch.planDispatch(
+      { every: "1 minute", wip: 3 },
+      [ticket(ref)],
+      { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: machineFree, limit: 1 } },
+    );
+    plans.push(plan);
+    machineFree = plan.machineFree;
+  }
+
+  assert.equal(starts(plans[0]!), 1, "le premier Projet démarre");
+  assert.equal(plans[0]!.machineFree, 0);
+  for (const plan of plans.slice(1)) {
+    assert.deepEqual(plan.actions, [], "les Projets suivants sont différés");
+    assert.match(
+      plan.skipped[0]?.reason ?? "",
+      /plafond machine atteint \(maxRuns 1 : 1 run\(s\) tous projets\)/,
+    );
+  }
+
+  // min(wip, place machine) : le WIP du Projet reste le plafond le plus bas.
+  const wipFirst = dispatch.planDispatch(
+    { every: "1 minute", wip: 1 },
+    [ticket("a"), ticket("b")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: 5, limit: 5 } },
+  );
+  assert.equal(starts(wipFirst), 1);
+  assert.match(wipFirst.skipped[0]?.reason ?? "", /WIP atteint/);
+  assert.equal(wipFirst.machineFree, 4);
+
+  // min(wip, place machine) : le plafond machine prime quand il est plus bas que le WIP.
+  const machineFirst = dispatch.planDispatch(
+    { every: "1 minute", wip: 5 },
+    [ticket("a"), ticket("b"), ticket("c")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: 2, limit: 2 } },
+  );
+  assert.equal(starts(machineFirst), 2);
+  assert.equal(machineFirst.machineFree, 0);
+  assert.match(
+    machineFirst.skipped[0]?.reason ?? "",
+    /plafond machine atteint \(maxRuns 2 : 2 run\(s\) tous projets\)/,
+  );
+
+  // Absence de plafond : comportement d'avant, aucune place machine consommée.
+  const noMachine = dispatch.planDispatch(
+    { every: "1 minute", wip: 2 },
+    [ticket("a"), ticket("b")],
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+  assert.equal(starts(noMachine), 2);
+  assert.equal(noMachine.machineFree, Number.POSITIVE_INFINITY);
+});
+
 test("dispatch : le pool global plafonne un tick à deux projets", () => {
   const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
   // Deux runs tiennent déjà une place du pool (tous projets).
@@ -2128,6 +2257,37 @@ esac
   process.env.PATH = `${bin}:${oldPath}`;
   try {
     assert.equal(await core.runsHoldingPool(), 3, "r1 + p1 + w1 (gate) ; w2 en file et le run dispatch exclus");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("runsHoldingSlots : la file et l'attente humaine ne comptent pas sous le plafond machine", async () => {
+  const bin = join(root, "machine-cli", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+case "$1 $2 $3 $4 $5" in
+  "workflow list --json --status running") echo '[{"runId":"r1","workflow":"ticket-to-pr"},{"runId":"r2","workflow":"ticket-to-pr"}]' ;;
+  "workflow list --json --status paused") echo '[{"runId":"p1","workflow":"ticket-to-pr"}]' ;;
+  "workflow list --json --status waiting") echo '[{"runId":"wa","workflow":"ticket-to-pr"},{"runId":"wg","workflow":"ticket-to-pr"},{"runId":"wq","workflow":"ticket-to-pr"},{"runId":"d","workflow":"dispatch"}]' ;;
+  "workflow show wa --json ") echo '{"steps":[{"kind":"agent","status":"running"}]}' ;;
+  "workflow show wg --json ") echo '{"steps":[{"kind":"ask","status":"running"}]}' ;;
+  "workflow show wq --json ") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await core.runsHoldingSlots(),
+      { pool: 5, machine: 4 },
+      "pool : r1 + r2 + p1 + wa + wg ; machine : sans le gate humain ni la file",
+    );
   } finally {
     process.env.PATH = oldPath;
   }

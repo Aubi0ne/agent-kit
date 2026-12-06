@@ -21,6 +21,14 @@ humaines, pièges à quota, exploration gratuite et surcharges par projet. La se
 `just models` et se vérifie avec `just check-models`. Schéma et exemple : `docs/agents/models.md`
 du kit.
 
+## Machine
+Plafond de runs simultanés de l'hôte, tous les Projets du Home confondus : `machine.json`
+(optionnel) à la racine du home, `{ "version": 1, "maxRuns": 3 }`. Absent ou `maxRuns` omis =
+aucun plafond (comportement historique). Un Projet peut demander moins (`dispatch.wip` de son
+`harness.json`), jamais plus. `just check` refuse un `maxRuns` non entier ou inférieur à 1. Le
+dispatch compte, comme le WIP, les runs actifs de tous les Projets et ignore ceux qui attendent un
+humain ; quand la place manque, le ticket est différé avec la raison `plafond machine atteint`.
+
 ## Garde-fous et preuves
 Un projet ne se valide pas en relisant le diff : il se valide par ce que la machine vérifie.
 
