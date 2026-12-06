@@ -32,6 +32,12 @@ check:
 check-changed:
     @./scripts/check.sh --changed lint typecheck unit ?features
 
+# Prouve un correctif de bug : <cmd> échoue sur <base> (défaut $AGENT_GUARD_BASE, sinon main) puis
+# passe sur HEAD. Pattern commit 1 = repro rouge, commit 2 = fix vert : just prove --repro-commit <sha> "<cmd>".
+[positional-arguments]
+prove *args:
+    @./scripts/prove.sh "$@"
+
 # Cartes de feature : chaque capacité visible a ses preuves exécutables (docs/features/).
 features:
     @node scripts/check-feature-map.mjs

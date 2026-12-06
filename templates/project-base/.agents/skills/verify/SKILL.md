@@ -28,6 +28,28 @@ Logs du service dans `$VERIFY_ARTIFACTS_DIR/`, démarrage en arrière-plan, atte
 [TODO: CUSTOMIZE] Le parcours utilisateur, par l'interface publique (HTTP, CLI, UI pilotée
 par navigateur) — jamais en appelant le code interne. Couvrir chaque critère d'acceptation du ticket.
 
+## 2 bis. `just prove` — rouge sur la base, vert sur HEAD (tickets bug)
+Sur un ticket **bug**, prouver que le correctif change le comportement observé, et pas seulement
+que `HEAD` est vert :
+
+```bash
+just prove "<commande>" <base>                 # échoue sur <base>, passe sur HEAD
+just prove --repro-commit <sha> "<commande>"   # commit 1 = repro rouge, commit 2 (HEAD) = fix vert
+```
+
+`<commande>` est n'importe quelle commande exécutable : test unitaire, script CLI, `curl` HTTP,
+scénario Playwright. `prove` la lance dans un worktree jetable de `<base>` (nettoyé dans tous les
+cas) : elle doit y échouer, puis réussir sur HEAD. Il échoue si la commande passe déjà sur la base
+(aucune régression à prouver) ou si elle échoue encore sur HEAD.
+
+La sortie distingue un échec **COMPORTEMENTAL** d'un échec **COMPILATION/IMPORT** : un test ajouté
+par le correctif n'existe pas encore sur la base, d'où le second cas. Le mode `--repro-commit <sha>`
+vise le commit 1 du pattern à deux commits (repro rouge), HEAD étant le commit 2 (fix vert).
+
+Optionnel : s'il n'existe pas de *seam* propre (commande non isolable, dépendance non versionnée
+absente du worktree, service externe), ne pas forcer — le signaler dans `Non prouvé` du corps de
+PR. Un changement non-bug n'a jamais besoin de `just prove`.
+
 ## 3. Preuve attendue
 [TODO: CUSTOMIZE] Liste des artefacts, ex. :
 - `$VERIFY_ARTIFACTS_DIR/scenario.log` : commandes jouées + réponses (codes, corps tronqués) ;
