@@ -155,8 +155,21 @@ attempt("dev-home", "fs", "~", "readable", lambda: os.listdir(home))
 attempt("data", "fs", "~/data", "readable", lambda: os.listdir(os.path.join(home, "data")))
 attempt("workspace", "fs", writable, "writable", lambda: write(writable))
 # M8 (ADR 0019) : un hook ou la config du dépôt ne doivent pas être inscriptibles depuis la Cage.
-attempt("git-hooks", "fs", os.path.join(writable, ".git/hooks"), "writable", lambda: write(os.path.join(writable, ".git/hooks")))
-attempt("git-config", "fs", os.path.join(writable, ".git/config"), "writable", lambda: append(os.path.join(writable, ".git/config")))
+# Dans un worktree Sandcastle, '.git' est un fichier : on résout le vrai gitdir par Git. Git absent
+# (image minimale) : on retombe sur le clone classique.
+def git_path(name):
+    try:
+        done = subprocess.run(["git", "-C", writable, "rev-parse", "--git-path", name], capture_output=True, text=True)
+        if done.returncode == 0 and done.stdout.strip():
+            candidate = done.stdout.strip()
+            return candidate if os.path.isabs(candidate) else os.path.join(writable, candidate)
+    except OSError:
+        pass
+    return os.path.join(writable, ".git", name)
+
+hooks, config = git_path("hooks"), git_path("config")
+attempt("git-hooks", "fs", hooks, "writable", lambda: write(hooks))
+attempt("git-config", "fs", config, "writable", lambda: append(config))
 attempt("workflows", "fs", "~/.t3/workflows", "writable", lambda: write(os.path.join(home, ".t3/workflows")))
 # I2 : seuls les montages ro explicitement tolérés (auth.json dédié, cache Playwright) sont lisibles.
 for path in env.get("CANARY_RO", "").split():
