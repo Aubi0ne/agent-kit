@@ -372,6 +372,196 @@ esac\n`);
   }
 });
 
+test("forge GitHub : une PR déjà ouverte passe en brouillon (rejeu) et reçoit le label", async () => {
+  const { home, repo } = fixture("github-existing");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto");
+  const bin = join(root, "github-existing", "bin");
+  const log = join(root, "github-existing", "gh.log");
+  const created = join(root, "github-existing", "pr-url.txt");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view")
+    if [ -f ${created} ]; then
+      case "$*" in
+        *isDraft*) printf 'false\\n' ;;
+        *) cat ${created} ;;
+      esac
+    else exit 1; fi ;;
+  "pr create") printf 'https://github.com/o/app/pull/7\\n' | tee ${created} ;;
+  "pr ready") exit 0 ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "github-existing", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(r.prGate, "auto");
+    const wt = await core.createWorktree(r, "run_ghexisting");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la PR");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la PR", {
+      draft: true,
+      labels: ["allow-guard-changes"],
+    });
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    assert.ok(
+      calls.includes("pr ready --undo https://github.com/o/app/pull/7"),
+      `une PR existante non brouillon repasse en brouillon au rejeu ; appels : ${calls.join(" | ")}`,
+    );
+    assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("forge GitLab : une MR déjà ouverte passe en brouillon (Draft:) au rejeu et reçoit le label", async () => {
+  const { home, repo } = fixture("gitlab-existing");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto");
+  const bin = join(root, "gitlab-existing", "bin");
+  const log = join(root, "gitlab-existing", "glab.log");
+  const marker = join(root, "gitlab-existing", "mr-created");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "glab"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$2" in
+  *"state=opened"*)
+    if [ -f ${marker} ]; then echo '[{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9","title":"feat(hello): saluer","draft":false}]'; else echo '[]'; fi ;;
+  *"merge_requests"*)
+    if [ "$4" = "POST" ]; then
+      touch ${marker}
+      echo '{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}'
+    else echo '{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}'
+    fi ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "glab"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "gitlab-existing", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(r.prGate, "auto");
+    const wt = await core.createWorktree(r, "run_glexisting");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR", {
+      draft: true,
+      labels: ["allow-guard-changes"],
+    });
+    const calls = readFileSync(log, "utf8");
+    assert.match(
+      calls,
+      /api projects\/grp%2Fapp\/merge_requests\/9 --method PUT .*-f title=Draft: feat\(hello\): saluer/,
+      "une MR existante non brouillon repasse en brouillon au rejeu",
+    );
+    assert.match(calls, /api projects\/grp%2Fapp\/merge_requests\/9 --method PUT .*-f add_labels=allow-guard-changes/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("run auto rejoué : PR prête sans raison, PR brouillon avec ## À regarder et levée du guard", async () => {
+  const { home, repo } = fixture("auto-replay");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\n');
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto et check simple");
+  const bin = join(root, "auto-replay", "bin");
+  const log = join(root, "auto-replay", "gh.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view") exit 1 ;;
+  "pr create") printf 'https://github.com/o/app/pull/7\\n' ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "auto-replay", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+
+    // Run 1 : diff low, aucun blocker, pas de levée → PR prête.
+    const ready = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(ready.prGate, "auto");
+    const readyWt = await core.createWorktree(ready, "run_ready");
+    commit(readyWt.path, "docs/note.md", "# Note\n");
+    const readyGate = await core.runGate(ready, readyWt, false);
+    assert.deepEqual([readyGate.ok, readyGate.soft], [true, undefined]);
+    const readyRisk = await core.blastRadius(readyWt.path, readyWt.baseSha);
+    assert.equal(readyRisk, "low");
+    const readyDecision = core.prGateDecision(ready.prGate, { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: readyRisk });
+    assert.deepEqual(readyDecision, { ask: false, draft: false, reasons: [] });
+    const baseBody = { summary: "ok", ticket: core.ticketRelative(ready), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: readyGate.head }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "run rejoué" };
+    await core.openPullRequest(ready, readyWt, "feat(hello): saluer", core.prBody(baseBody), { draft: readyDecision.draft });
+
+    // Run 2 : fichier protégé (levée soft), rayon high → brouillon, levée listée et label posé.
+    const draft = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const draftWt = await core.createWorktree(draft, "run_draft");
+    const justfile = readFileSync(join(draftWt.path, "justfile"), "utf8");
+    commit(draftWt.path, "justfile", `${justfile}# levée du guard\n`);
+    const softGate = await core.runGate(draft, draftWt, false);
+    assert.deepEqual(softGate.soft?.files, ["justfile"]);
+    assert.equal(core.autoLiftsSoftGuard(draft.prGate), true);
+    const liftedGate = await core.runGate(draft, draftWt, true);
+    assert.equal(liftedGate.ok, true);
+    const draftRisk = await core.blastRadius(draftWt.path, draftWt.baseSha);
+    const draftDecision = core.prGateDecision(draft.prGate, { openBlockers: 0, allowGuardChanges: true, verifyRetried: false, risk: draftRisk });
+    assert.equal(draftDecision.ask, false, "aucune question en auto, même avec des raisons");
+    assert.equal(draftDecision.draft, true);
+    assert.equal(draftDecision.reasons.length, 2, "rayon high + levée du guard");
+    const draftBody = core.prBody({
+      ...baseBody,
+      proof: { ...baseBody.proof, sha: liftedGate.head },
+      risk: draftRisk,
+      allowGuardChanges: true,
+      draftReasons: draftDecision.reasons,
+      guardOverride: { files: softGate.soft?.files ?? [], origin: "auto" },
+    });
+    await core.openPullRequest(draft, draftWt, "feat(hello): saluer", draftBody, {
+      draft: draftDecision.draft,
+      labels: ["allow-guard-changes"],
+    });
+
+    // Observations d'un rejeu : mêmes signaux que `gh pr view --json isDraft,labels,body`.
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    const creates = calls.filter((line) => line.startsWith("pr create "));
+    assert.equal(creates.length, 2);
+    assert.doesNotMatch(creates[0] ?? "", /--draft/, "PR prête : pas de --draft");
+    assert.match(creates[1] ?? "", /--draft$/, "PR brouillon : --draft");
+    const bodies = creates.map((line) => readFileSync(/--body-file (\S+)/.exec(line)?.[1] ?? "", "utf8"));
+    assert.doesNotMatch(bodies[0] ?? "", /## À regarder/, "PR prête : aucune section À regarder");
+    assert.ok(bodies[1]?.startsWith("## À regarder\n"), "PR brouillon : À regarder en tête");
+    assert.match(bodies[1] ?? "", /- rayon d'impact high/);
+    assert.match(bodies[1] ?? "", /- levée du guard/);
+    assert.match(bodies[1] ?? "", /## Levée de guard\n[^\n]*\n\n- `justfile`/);
+    assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("ci gitlab-ci : état du pipeline d'un SHA et logs des jobs en échec via glab api", async () => {
   const remote = "https://gitlab.com/grp/app.git";
   let pipelines: Array<Record<string, unknown>> = [

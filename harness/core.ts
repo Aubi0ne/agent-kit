@@ -1060,6 +1060,14 @@ export interface PullRequestOptions {
 
 const draftMrTitle = (title: string): string => (/^draft:\s*/i.test(title) ? title : `Draft: ${title}`);
 
+/** Une PR existante repasse en brouillon (rejeu) ; déjà brouillon, ne fait rien. */
+const ensureDraftGithubPullRequest = async (url: string, cwd: string): Promise<void> => {
+  const view = await exec("gh", ["pr", "view", url, "--json", "isDraft", "--jq", ".isDraft"], { cwd, timeoutMs: 60_000 });
+  if (view.code !== 0) throw new Error(`gh pr view ${url} --json isDraft → ${view.code}\n${tail(view.stderr, 2_000)}`);
+  if (view.stdout.trim() === "true") return;
+  await sh("gh", ["pr", "ready", "--undo", url], { cwd, timeoutMs: 60_000 });
+};
+
 /** Pose les labels sur la PR/MR créée ou retrouvée ; sans label, ne fait rien. */
 const addPullRequestLabels = async (
   forge: Forge,
@@ -1077,7 +1085,8 @@ const addPullRequestLabels = async (
   await sh("gh", ["pr", "edit", target.url, ...labels.flatMap((label) => ["--add-label", label])], { cwd, timeoutMs: 60_000 });
 };
 
-/** Push + PR (GitHub) ou MR (GitLab), idempotent : une PR/MR ouverte pour la branche est réutilisée. Rend l'URL. */
+/** Push + PR (GitHub) ou MR (GitLab), idempotent : une PR/MR ouverte pour la branche est réutilisée
+ *  (et repasse en brouillon si demandé). Rend l'URL. */
 export const openPullRequest = async (
   r: Resolved,
   wt: Worktree,
@@ -1091,7 +1100,12 @@ export const openPullRequest = async (
   if (forge.kind === "gitlab") {
     const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
     if (open.length > 0) {
-      await addPullRequestLabels(forge, wt.path, { iid: open[0].iid }, labels);
+      const fields: Record<string, string> = {};
+      if (options.draft === true && open[0].draft !== true) fields.title = draftMrTitle(title);
+      if (labels.length > 0) fields.add_labels = labels.join(",");
+      if (Object.keys(fields).length > 0) {
+        await glabApi(forge.host, `${project(forge.path)}/merge_requests/${String(open[0].iid)}`, fields, "PUT");
+      }
       return String(open[0].web_url);
     }
     const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(title) : title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
@@ -1101,6 +1115,7 @@ export const openPullRequest = async (
   const existing = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
   if (existing.code === 0 && existing.stdout.trim() !== "") {
     const url = existing.stdout.trim();
+    if (options.draft === true) await ensureDraftGithubPullRequest(url, wt.path);
     await addPullRequestLabels(forge, wt.path, { url }, labels);
     return url;
   }

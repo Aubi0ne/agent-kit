@@ -80,7 +80,8 @@ prête** ; toute autre raison ouvre une PR en brouillon, et le merge reste humai
 
 Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers protégés et origine) et le
 harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
-`--draft`, GitLab avec le préfixe `Draft:`.
+`--draft`, GitLab avec le préfixe `Draft:` ; une PR/MR déjà ouverte est réutilisée et repasse en
+brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
 
 ## Levée du guard : quatre chemins
 
