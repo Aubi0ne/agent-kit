@@ -14,16 +14,19 @@ ko() { printf 'FAIL profils : %s\n' "$1"; sed 's/^/     /' "$work/out" | tail -n
 # ── Composition réelle : ts-web étend ts ──
 "$repo/scripts/compose.sh" ts-web "$work/web" >"$work/out" 2>&1
 if [ -f "$work/web/index.html" ] && [ -d "$work/web/canaries/boundary" ] && [ -d "$work/web/canaries/a11y" ] \
-  && grep -q jsx-a11y "$work/web/.oxlintrc.json" && [ ! -e "$work/web/.extends" ] && [ ! -e "$work/web/.example-files" ]; then
-  ok "ts-web : sa couche prime, celle de ts complète, ni .extends ni .example-files posés"
+  && grep -q jsx-a11y "$work/web/.oxlintrc.json" && [ ! -e "$work/web/.extends" ] && [ ! -e "$work/web/.example-files" ] \
+  && [ -f "$work/web/docs/agents/ui-rules.md" ] && grep -q 'docs/agents/ui-rules.md' "$work/web/AGENTS.md" \
+  && ! grep -q '>>> ui-rules' "$work/web/AGENTS.md"; then
+  ok "ts-web : sa couche prime, celle de ts complète, règles UI pointées, ni .extends ni .example-files posés"
 else ko "composition ts-web"; fi
 
 "$repo/scripts/compose.sh" --retrofit ts-web "$work/legacy" >"$work/out" 2>&1
 if [ ! -e "$work/legacy/src" ] && [ ! -e "$work/legacy/index.html" ] && [ ! -e "$work/legacy/e2e" ] \
   && [ ! -e "$work/legacy/canaries/a11y" ] && [ ! -e "$work/legacy/canaries/boundary" ] \
   && ! ls "$work/legacy/docs/adr/0003-"* >/dev/null 2>&1 && [ -f "$work/legacy/docs/adr/0002-livraison-continue.md" ] \
+  && [ -f "$work/legacy/docs/agents/ui-rules.md" ] && grep -q 'docs/agents/ui-rules.md' "$work/legacy/AGENTS.md" \
   && [ -f "$work/legacy/stack.just" ]; then
-  ok "ts-web --retrofit : exemples de toute la chaîne retirés, ADR du socle et recettes posées"
+  ok "ts-web --retrofit : exemples de toute la chaîne retirés, règles UI posées, ADR du socle et recettes posées"
 else ko "retrofit ts-web"; fi
 
 # ── Cas limites, sur une copie du kit avec des profils factices ──
@@ -43,8 +46,9 @@ if refused orphan orphan 'profil inconnu : absent'; then ok "parent inconnu refu
 if refused ../forges/gitlab dots 'profil inconnu'; then ok "nom de profil hors templates/stacks/ refusé"; else ko "chemin"; fi
 if refused two two "n'étend qu'un profil"; then ok ".extends à plusieurs parents refusé"; else ko ".extends multiple"; fi
 
-if "$kit/scripts/compose.sh" --retrofit bare "$work/bare" >"$work/out" 2>&1 && [ -f "$work/bare/stack.just" ] && [ ! -e "$work/bare/src" ]; then
-  ok "profil sans fichier propre ni .example-files : commentaire de .extends ignoré, chaîne posée"
+if "$kit/scripts/compose.sh" --retrofit bare "$work/bare" >"$work/out" 2>&1 && [ -f "$work/bare/stack.just" ] && [ ! -e "$work/bare/src" ] \
+  && [ ! -e "$work/bare/docs/agents/ui-rules.md" ] && ! grep -q 'docs/agents/ui-rules.md' "$work/bare/AGENTS.md"; then
+  ok "profil sans fichier propre ni .example-files : commentaire de .extends ignoré, chaîne posée, pas de règle UI"
 else ko "profil vide"; fi
 
 # ── Alignement d'un enfant sur son parent, pour ce qu'il recopie en entier ──

@@ -543,3 +543,40 @@ test("--json expose le risque pour le harness", () => {
   assert.equal(parsed.risk, "low");
   assert.equal(parsed.autoMerge, true);
 });
+
+// ── Règles UI/UX du profil ts-web : format citable, sévérité et budget du témoin ─────────────
+const uiRules = readFileSync(
+  resolve(import.meta.dirname, "../templates/stacks/ts-web/docs/agents/ui-rules.md"),
+  "utf8",
+);
+const uiSections = uiRules.split(/^### /m).slice(1);
+
+test("ui-rules : 20 règles UI-01…UI-20, chacune avec autorité, preuve, pièges et sources", () => {
+  assert.equal(uiSections.length, 20, "le fichier doit garder exactement 20 règles");
+  assert.deepEqual(
+    uiSections.map((section) => /^UI-(\d{2})/.exec(section)?.[1]),
+    Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, "0")),
+  );
+  for (const section of uiSections) {
+    for (const field of ["**Autorité**", "**Preuve**", "**Sévérité max**", "**Règle**", "**Pièges**", "**Sources**"]) {
+      assert.ok(section.includes(field), `${section.slice(0, 12)} : ${field} absent`);
+    }
+  }
+});
+
+test("ui-rules : preuve jugement ou autorité consensus jamais blocker", () => {
+  for (const section of uiSections) {
+    if (section.includes("**Autorité** : consensus") || section.includes("jugement")) {
+      assert.match(section, /Sévérité max\*\* : `warning`/, `${section.slice(0, 12)} : severity`);
+    }
+  }
+});
+
+test("ui-reference témoin : budget de 120 lignes écrit en tête", () => {
+  const witness = readFileSync(
+    resolve(import.meta.dirname, "../templates/stacks/ts-web/docs/agents/ui-references/ab-witness.md"),
+    "utf8",
+  );
+  assert.match(witness, /^# .*budget 120 lignes/m);
+  assert.ok(witness.trimEnd().split("\n").length <= 120, "le témoin dépasse son budget de 120 lignes");
+});

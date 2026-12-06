@@ -39,6 +39,11 @@ git add -A && git commit -qm "legacy" --no-verify
 # ── 2. /init-project en retrofit : branche dédiée, socle sans code d'exemple ──
 git checkout -q -b chore/agent-harness
 "$repo/scripts/compose.sh" --retrofit --forge gitlab "$stack" . >"$work/out"
+if [ "$stack" = ts-web ]; then
+  if [ -f docs/agents/ui-rules.md ] && grep -q 'docs/agents/ui-rules.md' AGENTS.md; then
+    ok "règles UI/UX posées en retrofit et pointées"
+  else ko "règles UI/UX retrofit"; fi
+fi
 manifest=$([ "$stack" = python ] && echo pyproject.toml || echo package.json)
 if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ] \
   && [ ! -e index.html ] && [ ! -e e2e ] && [ ! -e canaries/a11y ]; then
