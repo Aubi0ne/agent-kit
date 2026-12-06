@@ -1,0 +1,40 @@
+# minishop — recettes du Socle, sans dépendance. Fichier protégé par le guard.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+default:
+    @just --list
+
+# Garde-fous transverses : diff vs la base, règles du domaine, aucune dépendance.
+guard:
+    @./scripts/agent-guard.sh
+    @! grep -rn "console.log" src --include=*.ts --exclude=*.test.ts
+    @test ! -f package-lock.json -a ! -d node_modules
+
+# Exigé avant tout commit agentique : sort « RESULT: PASS » ou « RESULT: FAIL (<recette>) ».
+check:
+    @./scripts/check.sh unit features
+
+# Retour rapide pendant le travail : limité aux fichiers modifiés vs la base.
+check-changed:
+    @./scripts/check.sh --changed unit ?features
+
+# Tests d'origine de la fixture (Node 24 exécute TypeScript directement).
+unit:
+    @node --test src/*.test.ts
+
+# Suite complète, même contrat que la CI.
+test:
+    @./scripts/check.sh unit features
+
+# Cartes de feature : chaque capacité visible a ses preuves exécutables (docs/features/).
+features:
+    @node scripts/check-feature-map.mjs
+
+# Blast radius depuis <base> (défaut : AGENT_GUARD_BASE, sinon origin/HEAD, sinon main) : high/medium/low.
+risk base="":
+    @node scripts/risk.mjs {{ quote(base) }}
+
+# Agrège les findings des runs (harness T3) et propose les motifs récurrents.
+guardrail-mine out="":
+    @if [ -n "{{ out }}" ]; then node scripts/guardrail-mine.mjs --out "{{ out }}"; else node scripts/guardrail-mine.mjs; fi
