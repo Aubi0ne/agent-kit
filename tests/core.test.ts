@@ -115,6 +115,11 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
   const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
+
+  writeFileSync(join(dir, "empty.log"), "");
+  const empty = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [join(dir, "empty.log")] }, gate.head);
+  assert.equal(empty.passed, false, "un artefact vide n'est pas une preuve");
+  assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
 test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
@@ -588,6 +593,8 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
   assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
   assert.match(brief.verify(r, "/tmp/v"), /Non prouvé/);
+  assert.match(brief.verify(r, "/tmp/v"), /artefact vide n'est pas une preuve/);
+  assert.match(brief.verify(r, "/tmp/v"), /2>&1/);
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
