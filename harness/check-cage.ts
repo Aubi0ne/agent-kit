@@ -19,9 +19,10 @@ const IMAGE = "python:3.13-slim";
 const PROBE_AUTH = "/probe/auth.json";
 const PROBE_CACHE = "/probe/ms-playwright";
 
+class CheckCageError extends Error {}
+
 const fail = (message: string): never => {
-  console.error(`check-cage: ${message}`);
-  process.exit(1);
+  throw new CheckCageError(message);
 };
 
 const sh = (command: string, args: ReadonlyArray<string>, what: string): string => {
@@ -179,4 +180,9 @@ const main = async (): Promise<void> => {
   }
 };
 
-await main();
+try {
+  await main();
+} catch (error) {
+  console.error(`check-cage: ${(error as Error).message}`);
+  process.exit(1);
+}
