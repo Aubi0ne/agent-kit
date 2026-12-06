@@ -71,21 +71,42 @@ journalisée.
 
 ## Levée du guard : trois chemins
 
-`ALLOW_GUARD_CHANGES=1` reste toujours une décision humaine. Trois entrées la portent :
+`ALLOW_GUARD_CHANGES=1` reste toujours une décision humaine. Trois entrées la portent, selon le
+moment où la décision tombe :
 
 1. **Rétro** : `weekly-retro` calcule la levée (`core.needsGuardOverride`) quand une décision
-   appliquée touche `lint` ou `guard`, et la transmet au run.
+   appliquée touche `lint` ou `guard`, et la transmet au run (`allowGuardChanges: true`). La
+   validation humaine est le choix « Tout appliquer » / « Sélection » de la rétro.
 2. **Label d'issue** : `dispatch` lit les labels du ticket et démarre `ticket-to-pr` avec
    `allowGuardChanges: true` quand le label vaut `tickets.labels.allowGuardChanges` de `harness.json`
    (défaut `allow-guard-changes`). Sans ce label, la levée n'est jamais transmise.
+
+   ```bash
+   gh issue edit <N> --add-label allow-guard-changes   # avant le démarrage du run
+   ```
+
+   Le label est lu au moment du dispatch. L'ajouter après le démarrage ne change pas le run en
+   cours (`agent:in-progress` est déjà posé) : c'est le chemin 3 qui s'applique alors.
 3. **Réponse à `gate-blocked`** : quand `just check` est vert et que le guard ne refuse que des
    fichiers protégés (échec « soft »), `ticket-to-pr` saute `gate-fix` — aucun agent ne peut corriger
-   un fichier qu'on lui demande justement de modifier — et pose la question avec le choix
-   « Lever le guard ». La levée vaut pour la suite du run ; la PR la mentionne (`prGateReasons`,
-   `prBody`).
+   un fichier qu'on lui demande justement de modifier — et pose directement la question
+   « `<projet> : levée du guard manquante (<fichiers>)` » avec le choix « Lever le guard ». La levée
+   vaut pour la suite du run : les gates suivants (corrections de review, re-verify, `just mutate`)
+   tournent avec `ALLOW_GUARD_CHANGES=1`, et la PR la mentionne (`prGateReasons`, `prBody`). Aucun
+   choix « Re-tester » n'est proposé : relancer la même gate sans la variable ne peut pas aboutir.
+   Refuser la levée arrête le run (`gate <étape> : levée du guard refusée`).
 
 Un échec des règles 1-2 du guard (test désactivé, config lint/types sans opt-out) n'est jamais
-levable : il reste à corriger par l'auteur.
+levable : il reste à corriger par l'auteur. De même, un `just check` rouge ou un arbre non propre
+n'est jamais « soft » : `runGate` efface cette classification tant que ces constats existent.
+
+### Preuves mécaniques des trois chemins
+
+| Chemin | Test de `tests/core.test.ts` |
+| :--- | :--- |
+| Rétro | `core.needsGuardOverride` — « rétro : faits de la forge + findings de la semaine… » |
+| Label d'issue | `startTicketRun(..., true)` transmet `allowGuardChanges`, `listReady` conserve les labels — « dispatch : comptage des PR agent et runs T3, démarrage idempotent » et « tickets github : commandes construites… » |
+| `gate-blocked` soft | `runGate` rend `soft` sur un vrai dépôt ; `prGateReasons` et `prBody` portent la mention — « worktree + gate + restauration + preuve… », « guard soft : … », « gate PR : … », « prBody : … » |
 
 ## Portée
 
