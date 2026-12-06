@@ -3716,6 +3716,12 @@ test("script d'hôte du sandbox : syntaxe bash, retour arrière sans root, refus
   if (process.getuid?.() !== 0) {
     assert.throws(() => execFileSync("bash", [script], { stdio: "pipe" }), /À lancer en root/);
   }
+  // AC-5 : la politique d'egress est une donnée d'instance, plus un fichier du kit.
+  const source = readFileSync(script, "utf8");
+  assert.match(source, /EGRESS_POLICY/, "la politique doit venir du Home");
+  assert.match(source, /stage_from_dev "\$EGRESS_POLICY"/, "la politique du Home doit être copiée comme les autres entrées de dev");
+  assert.match(source, /templates\/home\/egress-policy\.example\.json/, "l'exemple du Home est le point de départ documenté");
+  assert.doesNotMatch(source, /harness\/egress-policy\.json/, "le kit ne porte plus de politique d'egress");
 });
 
 test("tickets github : une PR mergée en blocker ne bloque plus (PR du grill)", async () => {

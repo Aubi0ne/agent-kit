@@ -4,8 +4,10 @@
 # =============================================================================
 #
 # À LANCER PAR UN HUMAIN, en root, depuis un checkout du kit :
-#   sudo bash docs/runbooks/sandbox-host-setup.sh
+#   sudo EGRESS_POLICY=<Home>/egress-policy.json bash docs/runbooks/sandbox-host-setup.sh
 # L'utilisateur humain (dont le T3 orchestre) est $SUDO_USER, ou DEV_USER=<nom>.
+# La politique d'egress est une donnée d'instance (ADR 0019), pas du kit : copier
+# templates/home/egress-policy.example.json dans le Home, puis passer son chemin absolu.
 #
 # Ce que fait le script (idempotent : on peut le relancer) :
 #   1. crée l'utilisateur système `t3-agent` (aucun groupe docker/sudo/dev) ;
@@ -52,7 +54,8 @@ SYNC_BIN=/usr/local/libexec/t3-agent-setup   # copie root de CE script (jamais e
 SYNC_PATH=t3-agent-sync.path
 SYNC_SERVICE=t3-agent-sync.service
 # Réseau (#66) : la cage n'a que son loopback. Entrée et sortie passent par des sockets systemd.
-EGRESS_DIR="$OPT/egress"              # proxy + politique, root:root, copiés depuis ce checkout
+EGRESS_DIR="$OPT/egress"              # proxy copié du kit, politique copiée du Home
+EGRESS_POLICY="${EGRESS_POLICY:-}"    # donnée d'instance : fichier du Home, jamais celui du kit
 EGRESS_SOCK=/run/t3-agent-egress.sock # proxy de sortie (hors cage), connectable par le groupe t3-agent
 EGRESS_PORT=3128                      # relais DANS la cage : 127.0.0.1:3128 → $EGRESS_SOCK
 EGRESS=t3-agent-egress                # .socket + .service : le proxy
@@ -142,10 +145,13 @@ echo "T3 du service de $DEV_USER : $T3_VERSION"
 NODE_BIN="$(dev_tool node)"; JUST_BIN="$(dev_tool just)"; BUN_BIN="$(dev_tool bun)"; UV_BIN="$(dev_tool uv)"
 SRC_NODE="$(dirname "$(dirname "${NODE_BIN:-/x/bin/node}")")"
 SRC_REPO="$(dirname "$(as_dev git -C "$(dirname "$SELF")" rev-parse --path-format=absolute --git-common-dir)")"
-KIT_DIR="$(dirname "$(dirname "$(dirname "$SELF")")")"   # checkout d'où vient ce script : proxy et politique
+KIT_DIR="$(dirname "$(dirname "$(dirname "$SELF")")")"   # checkout d'où vient ce script : proxy seulement
+[[ -n "$EGRESS_POLICY" ]] || die "Politique d'egress absente : EGRESS_POLICY=<Home>/egress-policy.json (copiée de templates/home/egress-policy.example.json)."
+[[ "$EGRESS_POLICY" = /* && -f "$EGRESS_POLICY" ]] || die "EGRESS_POLICY doit être un fichier absolu : '$EGRESS_POLICY'."
+as_dev test -r "$EGRESS_POLICY" || die "Politique d'egress illisible par $DEV_USER : $EGRESS_POLICY"
 REPO_URL="$(as_dev git -C "$SRC_REPO" remote get-url origin)"
 for p in "$SRC_T3/t3" "$NODE_BIN" "$SRC_NODE/lib/node_modules/@opencode/cli" "$JUST_BIN" "$SRC_REPO/.git" \
-         "$KIT_DIR/harness/egress-proxy.ts" "$KIT_DIR/harness/egress-policy.json" /usr/lib/systemd/systemd-socket-proxyd; do
+         "$KIT_DIR/harness/egress-proxy.ts" /usr/lib/systemd/systemd-socket-proxyd; do
   [[ -n "$p" && -e "$p" ]] || die "Source introuvable : '${p}' (outil absent du PATH de connexion de $DEV_USER ?)"
 done
 echo "node : $NODE_BIN · just : $JUST_BIN · bun : ${BUN_BIN:-absent} · uv : ${UV_BIN:-absent}"
@@ -187,13 +193,16 @@ done
 for tool in "$JUST_BIN" "$BUN_BIN" "$UV_BIN"; do
   [[ -n "$tool" ]] && install -o root -g root -m 0755 "$(stage_from_dev "$tool" "bin-$(basename "$tool")")" "$OPT/bin/$(basename "$tool")"
 done
-# Proxy de sortie (#66) : deux fichiers ordinaires, jamais un lien (root ne suit pas ce que dev a posé).
+# Proxy de sortie (#66) : le code vient du kit, deux fichiers ordinaires, jamais un lien
+# (root ne suit pas ce que dev a posé).
 install -d -o root -g root -m 0755 "$EGRESS_DIR"
-for f in egress-proxy.ts egress-policy.json; do
-  staged="$(stage_from_dev "$KIT_DIR/harness/$f" "egress-$f")"
-  [[ -f "$staged" && ! -L "$staged" ]] || die "$KIT_DIR/harness/$f n'est pas un fichier ordinaire : refus."
-  install -o root -g root -m 0644 "$staged" "$EGRESS_DIR/$f"
-done
+staged="$(stage_from_dev "$KIT_DIR/harness/egress-proxy.ts" "egress-proxy.ts")"
+[[ -f "$staged" && ! -L "$staged" ]] || die "$KIT_DIR/harness/egress-proxy.ts n'est pas un fichier ordinaire : refus."
+install -o root -g root -m 0644 "$staged" "$EGRESS_DIR/egress-proxy.ts"
+# Politique d'egress : donnée d'instance (ADR 0019), copiée depuis le Home.
+staged="$(stage_from_dev "$EGRESS_POLICY" "egress-policy.json")"
+[[ -f "$staged" && ! -L "$staged" ]] || die "$EGRESS_POLICY n'est pas un fichier ordinaire : refus."
+install -o root -g root -m 0644 "$staged" "$EGRESS_DIR/egress-policy.json"
 "$OPT/bin/node" -e 'JSON.parse(require("fs").readFileSync(process.argv[1]))' "$EGRESS_DIR/egress-policy.json" \
   || die "Politique de sortie illisible."
 rm -rf "$STG"
