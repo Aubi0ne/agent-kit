@@ -551,11 +551,11 @@ const uiRules = readFileSync(
 );
 const uiSections = uiRules.split(/^### /m).slice(1);
 
-test("ui-rules : 20 règles UI-01…UI-20, chacune avec autorité, preuve, pièges et sources", () => {
-  assert.equal(uiSections.length, 20, "le fichier doit garder exactement 20 règles");
+test("ui-rules : 13 règles UI-01…UI-13, chacune avec autorité, preuve, pièges et sources", () => {
+  assert.equal(uiSections.length, 13, "le fichier doit garder exactement 13 règles");
   assert.deepEqual(
     uiSections.map((section) => /^UI-(\d{2})/.exec(section)?.[1]),
-    Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, "0")),
+    Array.from({ length: 13 }, (_, i) => String(i + 1).padStart(2, "0")),
   );
   for (const section of uiSections) {
     for (const field of ["**Autorité**", "**Preuve**", "**Sévérité max**", "**Règle**", "**Pièges**", "**Sources**"]) {

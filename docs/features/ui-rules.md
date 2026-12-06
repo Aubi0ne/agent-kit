@@ -2,7 +2,7 @@
 
 ## Ce que ça fait
 
-Le profil `ts-web` pose `docs/agents/ui-rules.md` (20 règles `UI-nn` avec autorité, preuve et pièges)
+Le profil `ts-web` pose `docs/agents/ui-rules.md` (13 règles `UI-nn` avec autorité, preuve et pièges)
 et une ligne de pointeur dans `## Pointeurs` de l'`AGENTS.md` du projet. Les autres profils ne le
 posent pas : le bloc conditionnel `ui-rules` de `scripts/compose.sh` le retire.
 
@@ -11,7 +11,7 @@ posent pas : le bloc conditionnel `ui-rules` de `scripts/compose.sh` le retire.
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
 | Fichier, pointeur unique et absence de marqueurs pour `ts-web` ; fichier et pointeur en retrofit ; ni fichier ni pointeur pour `ts` | `./tests/ui-rules.test.sh` | `ui-rules : tous les cas passent` |
-| 20 règles, chacune avec autorité, preuve, règle, pièges et sources | `./tests/ui-rules.test.sh` | `ok   ui-rules : 20 règles…` |
+| 13 règles, chacune avec autorité, preuve, règle, pièges et sources | `./tests/ui-rules.test.sh` | `ok   ui-rules : 13 règles…` |
 | Le fichier n'est pas exclu du retrofit | `./tests/ui-rules.test.sh` | `ok   ui-rules : hors .example-files…` |
 | Profil complet de bout en bout (réseau) | `./tests/stacks.test.sh ts-web` | `stack ts-web : tous les cas passent` |
 | Retrofit de bout en bout (réseau) | `./tests/retrofit.test.sh ts-web` | `retrofit ts-web : tous les cas passent` |
