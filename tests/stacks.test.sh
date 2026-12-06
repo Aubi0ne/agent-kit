@@ -31,7 +31,7 @@ if git commit -q -m "chore: socle" >"$work/out" 2>&1; then ok "premier commit à
 if ! git commit -q --allow-empty -m "socle sans type" >"$work/out" 2>&1 && grep -q 'Conventional Commit' "$work/out"; then ok "commit-msg refuse un message non conventionnel"; else ko "commit-msg"; fi
 
 canaries=$(find canaries -mindepth 1 -maxdepth 1 -type d | wc -l)
-if just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = "$canaries" ] && [ "$canaries" -ge 6 ]; then
+if VERBOSE=1 just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out" && [ "$(grep -c '^ok   canary' "$work/out")" = "$canaries" ] && [ "$canaries" -ge 6 ]; then
   ok "just check : RESULT: PASS, $canaries canaries rejetés (5 du socle, le reste de la stack)"
 else ko "just check"; fi
 

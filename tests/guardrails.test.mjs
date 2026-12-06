@@ -366,6 +366,7 @@ test("gate, config lint/types, CI, dépendances et secrets sont high où qu'ils 
     "stack.just",
     ".claude/settings.json",
     ".claude/commands/x.md",
+    ".claude/hooks/block-check-output-filtering.sh",
     ".github/CODEOWNERS",
     ".github/actions/x/action.yml",
     "tsconfig.json",

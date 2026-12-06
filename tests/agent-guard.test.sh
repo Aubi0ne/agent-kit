@@ -114,6 +114,10 @@ expect 0 "canary imbriqué (ex. dans un template) : protégé mais non scanné" 
 fresh; mkdir -p .claude && printf '{}\n' > .claude/settings.json
 expect 1 "permissions d'agent protégées"
 
+fresh; mkdir -p .claude/hooks && printf '#!/usr/bin/env bash\nexit 0\n' > .claude/hooks/block-check-output-filtering.sh
+expect 1 "hooks d'agent protégés"
+expect 0 "hooks d'agent : levée humaine" ALLOW_GUARD_CHANGES=1
+
 fresh; printf 'lint:\n\ttrue\n' > stack.just
 expect 1 "recettes de stack (stack.just) protégées"
 fresh; mkdir -p .github/actions/setup && printf 'runs: {}\n' > .github/actions/setup/action.yml
