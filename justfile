@@ -146,6 +146,14 @@ check-core:
 check-cage:
     node harness/check-cage.ts
 
+# Exécuteur Sandcastle : logique pure (sans Docker, sans npm install), version épinglée comprise.
+check-executor-unit:
+    node --test executors/sandcastle/test/*.test.mjs
+
+# Exécuteur Sandcastle dans de vraies cages Docker (hôte) : scénarios du spike n° 2 (ADR 0019).
+check-executor:
+    node executors/sandcastle/scripts/check-executor.mjs
+
 # `just sync-workflows` ne lie que des workflows mergés depuis le checkout principal (issue #107).
 check-sync-workflows:
     bash tests/sync-workflows.test.sh
@@ -206,10 +214,11 @@ check-kit:
 # Runner silencieux (le même que le template) : « ✓ recette » puis RESULT: PASS, sortie complète
 # seulement en échec. /verify observe ainsi la fin du check sans être noyé par 500 lignes.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
 
-# Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé) et
-# Canary dans une vraie Cage. Docker requis. Écrit dans VERIFY_ARTIFACTS_DIR (défaut /tmp/verify).
+# Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
+# Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR
+# (défaut /tmp/verify).
 verify:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -248,4 +257,11 @@ verify:
       exit 1
     fi
     head -n 3 "$dir/cage.log" >&2
+    echo "verify: check-executor..." >&2
+    if ! just check-executor >"$dir/executor.log" 2>&1; then
+      cat "$dir/executor.log" >&2
+      echo "RESULT: FAIL (check-executor)" >&2
+      exit 1
+    fi
+    grep -E '^(✓|  boucle JSON|check-executor|RESULT)' "$dir/executor.log" >&2
     echo "RESULT: PASS" >&2

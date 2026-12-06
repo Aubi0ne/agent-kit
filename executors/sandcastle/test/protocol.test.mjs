@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  EXECUTOR_OPS,
+  ProtocolError,
+  encodeResponse,
+  errorResponse,
+  parseRequest,
+  parseResponseLine,
+} from "../lib/protocol.mjs";
+import { PINNED_SHA } from "./fixtures.mjs";
+
+test("protocole : les quatre opérations sont déclarées", () => {
+  assert.deepEqual(EXECUTOR_OPS, ["loop", "resume", "exec", "harvest"]);
+});
+
+test("protocole : une requête loop minimale est acceptée", () => {
+  const request = parseRequest(
+    JSON.stringify({
+      op: "loop",
+      runId: "run-42",
+      step: "implement",
+      repo: "/src/project",
+      runDir: "/runs/run-42",
+      branch: "agent/issue-42",
+      base: PINNED_SHA,
+      image: "agent-kit:dev",
+      model: "opencode-go/deepseek-v4.1-flash",
+      variant: "max",
+      prompt: "implémente",
+      gateCommand: "just guard && just check",
+      authFile: "/home/dev/auth.json",
+      policyFile: "/home/dev/egress-policy.json",
+    }),
+  );
+  assert.equal(request.op, "loop");
+  assert.equal(request.runId, "run-42");
+  assert.equal(request.gateCommand, "just guard && just check");
+});
+
+test("protocole : une requête inconnue est refusée avec un code", () => {
+  assert.throws(
+    () => parseRequest(JSON.stringify({ op: "deploy", runId: "r", step: "s" })),
+    (error) => error instanceof ProtocolError && error.code === "EOP",
+  );
+});
+
+test("protocole : un JSON invalide est refusé avec un code", () => {
+  assert.throws(
+    () => parseRequest("pas du JSON"),
+    (error) => error instanceof ProtocolError && error.code === "EJSON",
+  );
+});
+
+test("protocole : un runId ou une étape hors motif est refusé", () => {
+  const base = {
+    op: "exec",
+    runId: "run-42",
+    step: "gate",
+    runDir: "/runs/run-42",
+    image: "img",
+    command: "true",
+  };
+  assert.throws(() => parseRequest(JSON.stringify({ ...base, runId: "run 42" })), /runId/);
+  assert.throws(() => parseRequest(JSON.stringify({ ...base, step: "--label" })), /step/);
+  assert.throws(() => parseRequest(JSON.stringify({ ...base, runId: "../escape" })), /runId/);
+});
+
+test("protocole : un champ requis absent est refusé et nommé", () => {
+  assert.throws(
+    () => parseRequest(JSON.stringify({ op: "loop", runId: "r", step: "s" })),
+    (error) => error instanceof ProtocolError && error.code === "EFIELD" && /repo/.test(error.message),
+  );
+});
+
+test("protocole : une branche de base nommée est refusée avant toute Cage", () => {
+  const request = {
+    op: "loop",
+    runId: "run-42",
+    step: "implement",
+    repo: "/src/project",
+    runDir: "/runs/run-42",
+    branch: "agent/issue-42",
+    base: "main",
+    image: "agent-kit:dev",
+    model: "opencode-go/deepseek-v4.1-flash",
+    prompt: "implémente",
+    gateCommand: "just check",
+    authFile: "/home/dev/auth.json",
+    policyFile: "/home/dev/egress-policy.json",
+  };
+  assert.throws(
+    () => parseRequest(JSON.stringify(request)),
+    (error) => error instanceof ProtocolError && error.code === "EBASE" && /SHA/.test(error.message),
+  );
+});
+
+test("protocole : la dernière ligne JSON gagne sur les bannières", () => {
+  const stdout = [
+    "[Agent] Started",
+    "bruit de Sandcastle",
+    '{"ok":true,"op":"loop"}',
+    "",
+  ].join("\n");
+  assert.deepEqual(parseResponseLine(stdout), { ok: true, op: "loop" });
+});
+
+test("protocole : sans ligne JSON, la réponse est illisible", () => {
+  assert.throws(() => parseResponseLine("[Agent] Started\nrien"), /JSON/);
+});
+
+test("protocole : une erreur est rendue en JSON, jamais par le seul code de sortie", () => {
+  const error = new ProtocolError("EBASE", "base nommée refusée");
+  const response = errorResponse(error);
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, "EBASE");
+  assert.equal(response.error.message, "base nommée refusée");
+  assert.equal(JSON.parse(encodeResponse(response)).ok, false);
+});

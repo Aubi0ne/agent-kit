@@ -24,12 +24,14 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 | `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
 | `.agents/skills/` | `new-project`, `init-project`, `verify`, `prune-context` + skills vendorisés (`.agents/vendored-skills.json`). |
 | `harness/` · `.t3/workflows/` | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`). |
+| `executors/sandcastle/` | Exécuteur à dépendances (ADR 0019) : contrat JSON, Cage, proxy, récolte. Installation : `docs/agents/executors.md`. |
 | `templates/` | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` et `ts-effect` qui étendent `ts`, ADR 0011). |
-| `justfile` | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
+| `justfile` | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `check-executor`, `guard`, `link-skills`, `update-skills`, `sync-workflows`. |
 
 ## Agent skills
 - **Issue tracker** : GitHub Issues pour les tickets, `docs/specs/` pour les specs. See `docs/agents/issue-tracker.md`.
 - **Triage labels** : rôles canoniques. See `docs/agents/triage-labels.md`.
 - **Domain docs** : single-context (`GLOSSARY.md`, `docs/adr/`). See `docs/agents/domain.md`.
 - **Workflows T3** : version, manifeste d'empreinte et redémarrage. See `docs/agents/workflows.md`.
+- **Exécuteur Sandcastle** : installation, contrat JSON, Cage et purge. See `docs/agents/executors.md`.
 - **Modèles et matrice** : `models.json` v2 (fallbacks, délégation), rendu et validation. See `docs/agents/models.md`.

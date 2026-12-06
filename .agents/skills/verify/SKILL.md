@@ -11,11 +11,14 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
 1. `just verify > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1` — doit finir par `RESULT: PASS`.
    **Attends la fin de la commande avant de soumettre** : elle enchaîne `just check` (sortie bornée,
    journal complet dans `check-tests.log`), le guard du template (rouge puis levé,
-   `scratch-guard-1.log`/`scratch-guard-2.log`) et `just check-cage` (Docker requis, ADR 0019).
+   `scratch-guard-1.log`/`scratch-guard-2.log`), `just check-cage` (Docker requis, ADR 0019) et
+   `just check-executor` (cages Docker, `executor.log` ; `npm ci` dans `executors/sandcastle/`).
 2. Lis `check.log` et `check-tests.log` : `RESULT: PASS` et les tests des AC (par exemple
-   `Canary : mode namespace`, le refus `<ip>.nip.io`, `proxy : connexions simultanées`). Lis
-   `cage.log` : vert puis rouge avec `ssh: readable` (sentinelle montée) et le refus du proxy pour
-   `<ip-publique>.nip.io:443`.
+   `Canary : mode namespace`, le refus `<ip>.nip.io`, `proxy : connexions simultanées`, les tests
+   `executor` de version épinglée et de récolte piégée). Lis `cage.log` : vert puis rouge avec
+   `ssh: readable` (sentinelle montée) et le refus du proxy pour `<ip-publique>.nip.io:443`. Lis
+   `executor.log` : chaque `✓` (gate rouge → vert, reprise, SSRF, SIGKILL, Canary), la ligne
+   `boucle JSON` avec `attempts[].gate.exitCode` rouge puis vert, et `RESULT: PASS`.
 3. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
    réel (T3 Code : `just sync-workflows` puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
    sans « workflow definitions file was not loaded »). Si `harness/core.ts` ou un module importé par un
