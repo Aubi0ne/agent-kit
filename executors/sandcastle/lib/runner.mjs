@@ -4,7 +4,7 @@
  * Docker ni dépendance. Toute réponse est écrite sur la dernière ligne de stdout.
  */
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCageSpec } from "./cage.mjs";
 import {
@@ -25,6 +25,9 @@ import { createProxyController, runSocketPaths } from "./proxy.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const RELAY_FILE = resolve(HERE, "../relay.cjs");
+
+/** Preuves par défaut à côté du run, jamais dedans : un succès supprime le clone, pas les preuves. */
+export const defaultEvidenceOut = (runDir) => join(dirname(runDir), `${basename(runDir)}-proof`);
 
 export class RunnerError extends Error {
   constructor(code, message) {
@@ -164,7 +167,7 @@ const runCageLoop = async (request, deps, options = {}) => {
     await proxy.down();
   }
 
-  const proofDir = request.evidenceOut ?? join(run.runDir, "proof");
+  const proofDir = request.evidenceOut ?? defaultEvidenceOut(run.runDir);
   if (loopResult !== undefined && bundleError === undefined) {
     try {
       // Un dossier fourni par l'appelant n'est jamais effacé ici : la récolte refuse un dossier non
@@ -257,7 +260,7 @@ const runHarvest = async (request, deps) => {
   } finally {
     if (sandbox !== undefined) await sandbox.close();
   }
-  const proof = request.evidenceOut ?? join(run.runDir, "proof");
+  const proof = request.evidenceOut ?? defaultEvidenceOut(run.runDir);
   if (request.evidenceOut === undefined) rmSync(proof, { recursive: true, force: true });
   const report = deps.safeHarvest({
     source: staging,

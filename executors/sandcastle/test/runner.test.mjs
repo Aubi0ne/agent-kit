@@ -171,6 +171,17 @@ test("runner : le succès sans ask supprime le clone et garde evidenceOut", asyn
   assert.equal(result.evidenceOut, evidenceOut);
 });
 
+test("runner : un succès sans evidenceOut garde les preuves hors du clone", async () => {
+  const { dir: source, base } = repo("runner-success-default");
+  const runDir = join(scratch, "run-success-default");
+  const { deps } = world({ gates: [{ exitCode: 0, stderr: "" }] });
+  const result = await runRequest(request({ repo: source, runDir, base }), deps);
+  assert.equal(result.ok, true);
+  assert.equal(existsSync(runDir), false, "le clone est supprimé");
+  assert.equal(result.evidenceOut, join(scratch, "run-success-default-proof"));
+  assert.equal(existsSync(join(result.evidenceOut, "proof.txt")), true, "les preuves survivent au succès");
+});
+
 test("runner : une reprise reprend la session du marqueur après close()", async () => {
   const { dir: source, base } = repo("runner-resume");
   const runDir = join(scratch, "run-resume");

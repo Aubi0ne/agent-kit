@@ -48,12 +48,13 @@ Champs communs : `op` (`loop`, `resume`, `exec`, `harvest`), `runId` et `step` (
 | `maxAttempts` | corrections maximales (défaut 3) |
 | `retain` | `true` pour garder le clone après un succès (un `ask` suit) |
 | `evidence` | `{paths, maxFiles, maxBytes}` pour la récolte des preuves |
-| `evidenceOut` | dossier de preuves durable, hors du clone (défaut `runDir/proof`, supprimé au succès) |
+| `evidenceOut` | dossier de preuves durable, hors du clone (défaut `<runDir>-proof`, à côté du clone) |
 
 Réponse : `{ok, base, branch, head, bundle, sessionId, attempts[], output, evidence, evidenceOut, cloneKept}`.
 Chaque `attempts[n]` porte `gate.exitCode` (rouge puis vert), `gate.stderr`, `output` (JSON de la
-balise `<result>`) et `sessionId`. `evidenceOut` permet aux preuves de survivre au succès qui
-supprime le clone ; l'appelant fournit un dossier vide par phase. La séquence est : agent → proxy **coupé** → gate → proxy
+balise `<result>`) et `sessionId`. Le défaut de `evidenceOut` est placé à côté de `runDir` : un succès
+qui supprime le clone ne supprime pas les preuves. L'appelant qui fournit `evidenceOut` donne un
+dossier vide par phase. La séquence est : agent → proxy **coupé** → gate → proxy
 **relancé** → reprise de session pour la correction.
 
 ### `resume`
