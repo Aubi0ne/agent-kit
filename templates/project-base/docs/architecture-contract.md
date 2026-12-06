@@ -92,7 +92,9 @@ tests modifiés ou supprimés sont high. Diff vide, base introuvable ou égale �
 Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.gate` est lu dans le
 `harness.json` **de la base** : une branche ne choisit pas son gate.
 
-Mécanisation : en `pr.gate: auto`, `core.prGateReasons` exige un rayon `low` pour ouvrir la PR sans
-humain (script absent ou illisible = inconnu = humain). Le merge reste humain.
+Mécanisation : en `pr.gate: auto`, `core.prGateReasons` n'ouvre la PR prête que si le rayon est
+`low` et qu'aucune autre raison n'est signalée ; toute raison l'ouvre en brouillon (`## À regarder`),
+sans question (script absent ou illisible = inconnu = brouillon). Un échec soft du guard vaut levée
+déléguée (`## Levée de guard`, label `allow-guard-changes` posé sur la PR). Le merge reste humain.
 
-Status: accepted (ADR 0015, précisée par ADR 0016 et 0017)
+Status: accepted (ADR 0015, précisée par ADR 0016, 0017 et 0020)

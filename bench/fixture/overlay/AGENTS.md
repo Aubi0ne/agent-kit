@@ -42,4 +42,4 @@ harnais pousse la branche et ouvre la PR.
 - Langage du domaine : `GLOSSARY.md`.
 - Preuves par capacité : `docs/features/`. Preuve comportementale : `.agents/skills/verify/SKILL.md`.
 - Tickets locaux : `docs/tickets/` (`harness.json` : `tickets.kind: "files"`). Gate PR `auto` à titre
-  provisoire ; seul un rayon d'impact `low` ouvre la PR sans humain.
+  provisoire ; seul un rayon d'impact `low` ouvre la PR prête, sinon elle est en brouillon.

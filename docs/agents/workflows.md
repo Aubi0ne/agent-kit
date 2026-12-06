@@ -69,10 +69,23 @@ ou redémarrer T3 depuis l'application. Sans redémarrage, le nouveau `name@vers
 enregistré. Le redémarrage coupe les sessions en cours ; un run reprend à sa dernière étape
 journalisée.
 
-## Levée du guard : trois chemins
+## Gate PR : prête ou brouillon
 
-`ALLOW_GUARD_CHANGES=1` reste toujours une décision humaine. Trois entrées la portent, selon le
-moment où la décision tombe :
+`pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose la
+question « Ouvrir la PR ? » dès que `core.prGateReasons` liste une raison. En `auto`, il ne pose
+plus aucune question (ADR 0020) : sans raison, la PR s'ouvre prête ; avec au moins une raison
+(rayon non `low`, levée du guard, `/verify` corrigé, blocker ouvert), elle s'ouvre **en brouillon**
+et son corps commence par `## À regarder`, qui liste ces raisons. **Seul un rayon `low` s'ouvre
+prête** ; toute autre raison ouvre une PR en brouillon, et le merge reste humain.
+
+Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers protégés et origine) et le
+harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
+`--draft`, GitLab avec le préfixe `Draft:`.
+
+## Levée du guard : quatre chemins
+
+`ALLOW_GUARD_CHANGES=1` reste une décision humaine ; un Projet en `pr.gate: auto` la délègue par
+écrit (ADR 0020). Quatre entrées la portent, selon le moment où la décision tombe :
 
 1. **Rétro** : `weekly-retro` calcule la levée (`core.needsGuardOverride`) quand une décision
    appliquée touche `lint` ou `guard`, et la transmet au run (`allowGuardChanges: true`). La
@@ -86,31 +99,39 @@ moment où la décision tombe :
    ```
 
    Le label est lu au moment du dispatch. L'ajouter après le démarrage ne change pas le run en
-   cours (`agent:in-progress` est déjà posé) : c'est le chemin 3 qui s'applique alors.
-3. **Réponse à `gate-blocked`** : quand `just check` est vert et que le guard ne refuse que des
-   fichiers protégés (échec « soft »), `ticket-to-pr` saute `gate-fix` — aucun agent ne peut corriger
-   un fichier qu'on lui demande justement de modifier — et pose directement la question
-   « `<projet> : levée du guard manquante (<fichiers>)` » avec le choix « Lever le guard ». La levée
-   vaut pour la suite du run : les gates suivants (corrections de review, re-verify, `just mutate`)
-   tournent avec `ALLOW_GUARD_CHANGES=1`, et la PR la mentionne (`prGateReasons`, `prBody`). Aucun
-   choix « Re-tester » n'est proposé : relancer la même gate sans la variable ne peut pas aboutir.
-   Refuser la levée arrête le run (`gate <étape> : levée du guard refusée`).
+   cours (`agent:in-progress` est déjà posé) : c'est le chemin 3 ou 4 qui s'applique alors.
+3. **Réponse à `gate-blocked` en `pr.gate: human`** : quand `just check` est vert et que le guard ne
+   refuse que des fichiers protégés (échec « soft »), `ticket-to-pr` saute `gate-fix` — aucun agent
+   ne peut corriger un fichier qu'on lui demande justement de modifier — et pose directement la
+   question « `<projet> : levée du guard manquante (<fichiers>)` » avec le choix « Lever le guard ».
+   La levée vaut pour la suite du run : les gates suivants (corrections de review, re-verify,
+   `just mutate`) tournent avec `ALLOW_GUARD_CHANGES=1`, et la PR la mentionne
+   (`prGateReasons`, `prBody`). Aucun choix « Re-tester » n'est proposé : relancer la même gate sans
+   la variable ne peut pas aboutir. Refuser la levée arrête le run
+   (`gate <étape> : levée du guard refusée`).
+4. **Échec soft en `pr.gate: auto`** : le contrat vaut délégation écrite (ADR 0020). `ticket-to-pr`
+   saute `gate-fix` et la question : il relance la gate avec `ALLOW_GUARD_CHANGES=1`, ouvre une PR
+   en brouillon (`## Levée de guard` avec la liste des fichiers) et y pose le label
+   `allow-guard-changes`.
 
 Un échec des règles 1-2 du guard (test désactivé, config lint/types sans opt-out) n'est jamais
 levable : il reste à corriger par l'auteur. De même, un `just check` rouge ou un arbre non propre
 n'est jamais « soft » : `runGate` efface cette classification tant que ces constats existent.
 
-### Preuves mécaniques des trois chemins
+### Preuves mécaniques des chemins
 
 | Chemin | Test de `tests/core.test.ts` |
 | :--- | :--- |
 | Rétro | `core.needsGuardOverride` — « rétro : faits de la forge + findings de la semaine… » |
 | Label d'issue | `startTicketRun(..., true)` transmet `allowGuardChanges`, `listReady` conserve les labels — « dispatch : comptage des PR agent et runs T3, démarrage idempotent » et « tickets github : commandes construites… » |
-| `gate-blocked` soft | `runGate` rend `soft` sur un vrai dépôt ; `prGateReasons` et `prBody` portent la mention — « worktree + gate + restauration + preuve… », « guard soft : … », « gate PR : … », « prBody : … » |
+| `gate-blocked` soft (`human`) | `runGate` rend `soft` sur un vrai dépôt ; `prGateDecision` demande — « worktree + gate + restauration + preuve… », « guard soft : … », « gate PR : … » |
+| Levée soft (`auto`) | `core.autoLiftsSoftGuard` et `softGuardFailure` (échec dur jamais levé) ; `prBody` rend `## Levée de guard` — « gate PR auto : un échec soft… », « prBody : brouillon… » |
+| PR en brouillon | `core.prGateDecision` distingue question, prête et brouillon ; `openPullRequest` envoie `--draft` / `Draft:` et pose le label — « gate PR en auto… », « forge GitHub : PR en brouillon… », « GitLab : faits de rétro… » |
 
 ## Portée
 
 - `.t3/workflows/*.ts` et `versions.json` sont protégés par `just guard` : un bump est un changement
-  de harnais et exige une levée humaine (`allow-guard-changes`), comme le reste du harnais.
+  de harnais et exige une levée (`allow-guard-changes`), humaine ou déléguée par `pr.gate: auto`
+  (ADR 0020), comme le reste du harnais.
 - Les workflows des projets cibles (`.t3/workflows/` du projet) suivent la même règle ; le manifeste
   est créé avec le premier workflow.

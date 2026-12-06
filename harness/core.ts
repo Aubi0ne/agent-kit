@@ -391,6 +391,8 @@ export interface Resolved {
   readonly ticketTitle: string;
   /** `pr.gate` du contrat ; absent dans les runs journalisés avant son ajout = `human`. */
   readonly prGate?: PrGate;
+  /** Label de levée du guard du contrat (`tickets.labels.allowGuardChanges`, défaut `allow-guard-changes`). */
+  readonly allowGuardLabel?: string;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -525,7 +527,7 @@ export const resolveTicket = async (
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
-  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, ...loaded };
+  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes", ...loaded };
 };
 
 export interface PrGateFacts {
@@ -533,7 +535,7 @@ export interface PrGateFacts {
   readonly allowGuardChanges: boolean;
   /** La première preuve /verify a échoué et l'auteur a dû corriger. */
   readonly verifyRetried: boolean;
-  /** Rayon d'impact (`just risk`) ; seul `low` laisse `pr.gate: auto` ouvrir la PR sans humain. */
+  /** Rayon d'impact (`just risk`) ; seul `low` laisse `pr.gate: auto` ouvrir la PR prête. */
   readonly risk: BlastRisk;
 }
 
@@ -553,7 +555,8 @@ export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk>
   }
 };
 
-/** Raisons de demander à un humain avant la PR ; vide = la PR s'ouvre seule (`pr.gate: auto` et rayon low). */
+/** Raisons de ne pas ouvrir la PR prête ; vide = PR prête. En `human`, la question est posée ; en `auto`,
+ *  une raison ouvre la PR en brouillon (ADR 0020). */
 export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): ReadonlyArray<string> => {
   if ((gate ?? "human") === "human") return ["pr.gate : human (validation avant toute PR)"];
   const reasons: Array<string> = [];
@@ -561,10 +564,28 @@ export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): Rea
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
   if (facts.risk !== "low") {
-    reasons.push(`rayon d'impact ${facts.risk === "unknown" ? "inconnu (scripts/risk.mjs absent ou base invalide)" : facts.risk} : seul un rayon low s'ouvre sans humain (just risk)`);
+    reasons.push(`rayon d'impact ${facts.risk === "unknown" ? "inconnu (scripts/risk.mjs absent ou base invalide)" : facts.risk} : seul un rayon low s'ouvre prête (just risk)`);
   }
   return reasons;
 };
+
+export interface PrGateDecision {
+  /** `human` pose la question ; `auto` n'en pose jamais. */
+  readonly ask: boolean;
+  /** `auto` avec au moins une raison : PR en brouillon. */
+  readonly draft: boolean;
+  readonly reasons: ReadonlyArray<string>;
+}
+
+/** Décision du gate PR : en `auto`, aucune question ; les raisons décident prête ou brouillon (ADR 0020). */
+export const prGateDecision = (gate: PrGate | undefined, facts: PrGateFacts): PrGateDecision => {
+  const reasons = prGateReasons(gate, facts);
+  if ((gate ?? "human") === "human") return { ask: true, draft: false, reasons };
+  return { ask: false, draft: reasons.length > 0, reasons };
+};
+
+/** En `pr.gate: auto`, un échec soft du guard vaut délégation écrite : le run lève et continue (ADR 0020). */
+export const autoLiftsSoftGuard = (gate: PrGate | undefined): boolean => (gate ?? "human") === "auto";
 
 /** Rattache la PR au ticket par le port du contrat (label prOpen, lien) ; sans harness.json, rien à faire. */
 export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
@@ -853,7 +874,7 @@ const PROOF_LEVELS: Readonly<Record<ProofLevel, string>> = {
   5: "scénario + cas limite/erreur sur le commit livré",
 };
 
-/** Porte du changement : seul un rayon low se referme sans humain en `pr.gate: auto`. */
+/** Porte du changement : seul un rayon low s'ouvre prête en `pr.gate: auto`. */
 const RISK_DOORS: Readonly<Record<BlastRisk, string>> = {
   low: "porte réversible (UI, docs ou tests ajoutés)",
   medium: "porte réversible sous réserve de relecture (API, outillage ou contrat)",
@@ -895,6 +916,15 @@ const proofText = (p: Checked, level: ProofLevel): { after: string; unproven: st
   return { after, unproven };
 };
 
+/** Origine de la levée du guard : `auto` = délégation écrite du contrat, `human` = choix au gate,
+ *  `input` = label du ticket ou rétro. */
+export interface GuardOverride {
+  readonly files: ReadonlyArray<string>;
+  readonly origin: "auto" | "human" | "input";
+  /** Label de levée posé sur la PR (`tickets.labels.allowGuardChanges`, défaut `allow-guard-changes`). */
+  readonly label?: string;
+}
+
 export interface PrBodyInput {
   readonly summary: string;
   readonly ticket: string;
@@ -905,8 +935,27 @@ export interface PrBodyInput {
   readonly rounds: number;
   readonly ledger: ReadonlyArray<Tracked>;
   readonly allowGuardChanges: boolean;
+  /** Raisons d'ouvrir la PR en brouillon, listées en tête (`## À regarder`). */
+  readonly draftReasons?: ReadonlyArray<string>;
+  /** Fichiers protégés couverts par la levée du guard, et son origine. */
+  readonly guardOverride?: GuardOverride;
   readonly runRef: string; // ex. « T3 run_123 »
 }
+
+const GUARD_ORIGINS: Readonly<Record<GuardOverride["origin"], string>> = {
+  auto: "délégation écrite par `pr.gate: auto` (ADR 0020)",
+  human: "levée validée par un humain dans le workflow",
+  input: "levée accordée avant le run (label du ticket ou rétro)",
+};
+
+const guardOverrideSection = (p: PrBodyInput): string => {
+  if (!p.allowGuardChanges) return "";
+  const origin = p.guardOverride === undefined ? "levée accordée pour ce run" : GUARD_ORIGINS[p.guardOverride.origin];
+  const files = p.guardOverride?.files ?? [];
+  const listed = files.length === 0 ? "" : `\n\n${files.map((f) => `- \`${f}\``).join("\n")}`;
+  const label = p.guardOverride?.label ?? "allow-guard-changes";
+  return `## Levée de guard\n\`ALLOW_GUARD_CHANGES=1\` — ${origin}.${listed}\n\nLabel \`${label}\` posé sur la PR.`;
+};
 
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
@@ -937,13 +986,15 @@ export const prBody = (p: PrBodyInput): string => {
     p.proof.artifacts.length === 0
       ? ""
       : `<details><summary>Artefacts (machine du run, ${p.proof.artifacts.length})</summary>\n\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}\n</details>`;
+  const watch = p.draftReasons ?? [];
   return [
+    watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
     `## Ticket\n${ticketTarget}${closes}`,
     `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
     p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
     `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
     p.rounds > 0 || p.ledger.length > 0 ? review : "",
-    p.allowGuardChanges ? "> ⚠ Levée du guard approuvée par un humain dans le workflow : poser le label `allow-guard-changes` pour la CI." : "",
+    guardOverrideSection(p),
     `## Assistance IA\n${p.runRef} · \`ticket-to-pr\``,
   ]
     .filter(Boolean)
@@ -1001,21 +1052,65 @@ const glabApi = async (host: string, endpoint: string, fields: Record<string, st
 };
 const project = (path: string) => `projects/${encodeURIComponent(path)}`;
 
+/** Options de création : brouillon (GitHub `--draft`, GitLab `Draft:`), labels à poser après coup. */
+export interface PullRequestOptions {
+  readonly draft?: boolean;
+  readonly labels?: ReadonlyArray<string>;
+}
+
+const draftMrTitle = (title: string): string => (/^draft:\s*/i.test(title) ? title : `Draft: ${title}`);
+
+/** Pose les labels sur la PR/MR créée ou retrouvée ; sans label, ne fait rien. */
+const addPullRequestLabels = async (
+  forge: Forge,
+  cwd: string,
+  target: { readonly url?: string; readonly iid?: unknown },
+  labels: ReadonlyArray<string>,
+): Promise<void> => {
+  if (labels.length === 0) return;
+  if (forge.kind === "gitlab") {
+    if (target.iid === undefined) throw new Error("MR GitLab sans iid : label non posé (relancer pour retrouver la MR)");
+    await glabApi(forge.host, `${project(forge.path)}/merge_requests/${String(target.iid)}`, { add_labels: labels.join(",") }, "PUT");
+    return;
+  }
+  if (target.url === undefined) throw new Error("PR GitHub sans URL : label non posé");
+  await sh("gh", ["pr", "edit", target.url, ...labels.flatMap((label) => ["--add-label", label])], { cwd, timeoutMs: 60_000 });
+};
+
 /** Push + PR (GitHub) ou MR (GitLab), idempotent : une PR/MR ouverte pour la branche est réutilisée. Rend l'URL. */
-export const openPullRequest = async (r: Resolved, wt: Worktree, title: string, body: string): Promise<string> => {
+export const openPullRequest = async (
+  r: Resolved,
+  wt: Worktree,
+  title: string,
+  body: string,
+  options: PullRequestOptions = {},
+): Promise<string> => {
   const forge = forgeOrFail(r.remote);
+  const labels = options.labels ?? [];
   await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
   if (forge.kind === "gitlab") {
     const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
-    if (open.length > 0) return String(open[0].web_url);
-    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
+    if (open.length > 0) {
+      await addPullRequestLabels(forge, wt.path, { iid: open[0].iid }, labels);
+      return String(open[0].web_url);
+    }
+    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(title) : title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
+    await addPullRequestLabels(forge, wt.path, { iid: mr.iid }, labels);
     return String(mr.web_url);
   }
   const existing = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
-  if (existing.code === 0 && existing.stdout.trim() !== "") return existing.stdout.trim();
+  if (existing.code === 0 && existing.stdout.trim() !== "") {
+    const url = existing.stdout.trim();
+    await addPullRequestLabels(forge, wt.path, { url }, labels);
+    return url;
+  }
   const bodyFile = join(wt.artifacts, "pr-body.md");
   writeFileSync(bodyFile, body);
-  return sh("gh", ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", title, "--body-file", bodyFile], { cwd: wt.path });
+  const args = ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", title, "--body-file", bodyFile];
+  if (options.draft === true) args.push("--draft");
+  const url = await sh("gh", args, { cwd: wt.path });
+  await addPullRequestLabels(forge, wt.path, { url }, labels);
+  return url;
 };
 
 const clip = (text: unknown, max = 600) => tail(String(text ?? ""), max);

@@ -37,7 +37,8 @@ Un projet ne se valide pas en relisant le diff : il se valide par ce que la mach
 - `docs/features/<capacité>.md` : le comportement attendu et **la commande qui le prouve**.
   `just features` la vérifie dans `just check`.
 - `just risk [base]` : rayon d'impact (`high`/`medium`/`low`), fermé par défaut (chemin inconnu =
-  medium). En `pr.gate: auto`, le harness n'ouvre la PR sans humain que si le rayon est `low`
+  medium). En `pr.gate: auto`, une PR ne s'ouvre prête que si le rayon est `low` et qu'aucune autre
+  raison n'est signalée ; sinon elle s'ouvre en brouillon, `## À regarder` en tête
   (`core.prGateReasons`) ; le merge reste humain.
 - Une correction qui revient monte l'échelle (impossible → CI → skill → review humaine) :
   `just guardrail-mine` agrège les findings des runs. La règle, son canary et la correction des

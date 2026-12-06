@@ -54,6 +54,7 @@ export const Resolved = Schema.Struct({
   ticket: Schema.String,
   ticketTitle: Schema.String,
   prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
+  allowGuardLabel: Schema.optional(Schema.String), // label du contrat (défaut allow-guard-changes)
 });
 export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
 export const Gate = Schema.Struct({
