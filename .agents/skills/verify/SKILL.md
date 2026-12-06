@@ -8,30 +8,25 @@ description: Preuve comportementale d'un changement du kit lui-même (guard du t
 Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dépôt.
 
 ## Scénario
-1. `just check > "$VERIFY_ARTIFACTS_DIR/check.log" 2>&1` — doit passer.
-2. Le template se pose et son guard mord, dans un projet jetable :
-   ```bash
-   hr=$PWD p="$VERIFY_ARTIFACTS_DIR/scratch" && rm -rf "$p" && mkdir -p "$p" && cd "$p"
-   git init -q -b main && git commit -q --allow-empty -m base && git checkout -qb work
-   cp -a "$hr/templates/project-base/." .
-   ./scripts/agent-guard.sh;                        echo "exit=$?  (attendu 1 : fichiers protégés)"
-   ALLOW_GUARD_CHANGES=1 ./scripts/agent-guard.sh;  echo "exit=$?  (attendu 0)"
-   ```
-   Sorties dans `$VERIFY_ARTIFACTS_DIR/scratch-guard.log`.
-3. Canary de la Cage (Docker requis, ADR 0019) : `just check-cage > "$VERIFY_ARTIFACTS_DIR/cage.log" 2>&1`
-   — doit finir vert, puis rouge avec `ssh: readable` (sentinelle montée), et citer dans `cage.log` le
-   refus du proxy pour `<ip-publique>.nip.io:443`.
-4. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
+1. `just verify > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1` — doit finir par `RESULT: PASS`.
+   **Attends la fin de la commande avant de soumettre** : elle enchaîne `just check` (sortie bornée,
+   journal complet dans `check-tests.log`), le guard du template (rouge puis levé,
+   `scratch-guard-1.log`/`scratch-guard-2.log`) et `just check-cage` (Docker requis, ADR 0019).
+2. Lis `check.log` et `check-tests.log` : `RESULT: PASS` et les tests des AC (par exemple
+   `Canary : mode namespace`, le refus `<ip>.nip.io`, `proxy : connexions simultanées`). Lis
+   `cage.log` : vert puis rouge avec `ssh: readable` (sentinelle montée) et le refus du proxy pour
+   `<ip-publique>.nip.io:443`.
+3. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
    réel (T3 Code : `just sync-workflows` puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
    sans « workflow definitions file was not loaded »). Si `harness/core.ts` ou un module importé par un
    workflow a changé, **redémarrer le serveur avant** (`systemctl --user restart t3code`) : le rechargement
    à chaud ne rafraîchit pas les imports du cœur ; un run qui échoue sur « `<fonction> is not a function` »
    le révèle. Moteur absent : le dire dans `proofSummary`.
-5. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
+4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
 
 ## Échec si
-Une commande ne donne pas le code attendu, `engine-load.log` signale un fichier non chargé, un run
+`verify.log` ne finit pas par `RESULT: PASS`, `engine-load.log` signale un fichier non chargé, un run
 échoue sur « `<fonction> is not a function` », ou un artefact listé manque.
 
 ## Rendre
