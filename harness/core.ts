@@ -908,6 +908,15 @@ export interface PrBodyInput {
   readonly runRef: string; // ex. « T3 run_123 »
 }
 
+const ISSUE_REF = /^#(\d+)$/;
+const ISSUE_URL_REF = /\/issues\/(\d+)\/?(?:[?#].*)?$/;
+
+/** Numéro d'issue derrière `#N` ou une URL `/issues/N` : la PR ferme l'issue quelle que soit la forme. */
+const closingNumber = (ref: string | undefined): string | undefined => {
+  const value = ref?.trim() ?? "";
+  return ISSUE_REF.exec(value)?.[1] ?? ISSUE_URL_REF.exec(value)?.[1];
+};
+
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const resolved = resolvedBlockers(p.ledger);
@@ -921,7 +930,8 @@ export const prBody = (p: PrBodyInput): string => {
     .filter(Boolean)
     .join("\n\n");
   const ticketTarget = p.ticketUrl ?? `\`${p.ticket}\``;
-  const closes = /^#\d+$/.test(p.ticket) ? `\nCloses ${p.ticket}` : "";
+  const closing = closingNumber(p.ticket) ?? closingNumber(p.ticketUrl);
+  const closes = closing === undefined ? "" : `\nCloses #${closing}`;
   const risk = p.risk ?? "unknown";
   const level = deduceProofLevel(p.proof);
   const deduced = explicitProofLevel(p.proof.proofLevel) === undefined ? " (déduit)" : "";

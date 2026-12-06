@@ -13,7 +13,8 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
   libre (non `#N`) bloque toujours.
 - Labels de cycle de vie : `ready-for-agent` (prêt), `agent:in-progress` (run en cours),
   `agent:pr-open` (PR ouverte), `agent:failed` (run en échec), `allow-guard-changes` (levée humaine du
-  guard sur la PR).
+  guard sur la PR). `listReady` écarte `agent:in-progress`, `agent:pr-open` et `agent:failed` : une PR
+  ouverte ne se relance pas, même si l'issue a gardé `ready-for-agent` (run lancé sans `claim`).
 - Les échanges s'ajoutent en commentaires de l'issue.
 
 ## Migration

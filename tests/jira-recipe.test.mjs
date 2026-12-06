@@ -340,6 +340,36 @@ test("list : JQL par défaut (projet, label, non terminé, FIFO) et blockers « 
   assertNoTokenOnDisk(dir);
 });
 
+test("list : une issue dont la PR est ouverte n'est plus proposée, même sans claim", async (t) => {
+  const issue = (key, labels) => ({
+    key,
+    fields: {
+      summary: key,
+      description: "",
+      created: "2026-11-01T09:00:00.000+0000",
+      labels,
+      status: { name: "To Do", statusCategory: { key: "new" } },
+      issuelinks: [],
+    },
+  });
+  const jira = await startJira(t, {
+    issues: [
+      issue("PROJ-1", ["ready-for-agent"]),
+      issue("PROJ-2", ["ready-for-agent", "agent:pr-open"]),
+    ],
+  });
+  const dir = tempDir(t);
+  const out = join(dir, "out.json");
+
+  const result = await runRecipe(["list", out], jiraEnv(jira.url));
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(readFileSync(out, "utf8")).map((ticket) => ticket.ref),
+    ["PROJ-1"],
+    "agent:pr-open écarte l'issue de la file de la recette (AC-3)",
+  );
+});
+
 test("fetch et isDone : JSON du protocole (titre, corps, URL, état terminé)", async (t) => {
   const jira = await startJira(t);
   const dir = tempDir(t);
