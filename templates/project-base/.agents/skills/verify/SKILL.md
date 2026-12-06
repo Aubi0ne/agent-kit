@@ -36,7 +36,9 @@ par navigateur) — jamais en appelant le code interne. Couvrir chaque critère 
 ## 4. Critères d'échec (n'importe lequel suffit)
 - L'app ne démarre pas, ou un critère d'acceptation n'est pas observé.
 - Erreur ou stack trace dans les logs pendant le scénario.
-- Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n`.
+- Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n`. Une commande
+  sans sortie attendue (ex. `rg` sans match) consigne sa commande et `exit=$?` : un fichier vide
+  n'est pas une preuve.
 - [TODO: CUSTOMIZE] critères propres au projet (perf, a11y…).
 
 ## 5. Arrêter et rendre compte

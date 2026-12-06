@@ -183,6 +183,18 @@ test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", a
   const full = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
   assert.deepEqual([full.passed, full.problems], [true, []]);
 
+  // Une commande sans sortie (rg sans match) laissée en fichier vide n'est pas une preuve :
+  // le vérificateur consigne la commande et son code de sortie dans un artefact non vide.
+  writeFileSync(join(dir, "rg-t3.log"), "");
+  const empty = await core.checkProof(
+    wt,
+    { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md"), join(dir, "rg-t3.log")] },
+    sha,
+    ticket,
+  );
+  assert.equal(empty.passed, false, "un artefact vide invalide la preuve");
+  assert.match(empty.problems.join("\n"), /artefacts absents ou vides : .*rg-t3\.log/);
+
   const noIds = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, "Ticket sans identifiants");
   assert.equal(noIds.passed, true, "ticket sans AC-n : plan.md seul requis");
 });
@@ -586,8 +598,17 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.doesNotMatch(impl, /CODING_STANDARDS\.md/);
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
-  assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
-  assert.match(brief.verify(r, "/tmp/v"), /Non prouvé/);
+  const verifyBrief = brief.verify(r, "/tmp/v");
+  assert.match(verifyBrief, /plan\.md[\s\S]*sans lire `src\/`/);
+  assert.match(verifyBrief, /Non prouvé/);
+  assert.match(verifyBrief, /artefact.*non vide/i);
+  assert.match(verifyBrief, /exit=/, "une commande sans sortie consigne son code de sortie");
+});
+
+test("skill verify : un artefact vide n'est pas une preuve, la commande consigne son code", () => {
+  const skill = readFileSync(join(core.KIT_ROOT, ".agents/skills/verify/SKILL.md"), "utf8");
+  assert.match(skill, /artefact.*vide/i);
+  assert.match(skill, /exit=\$\?/);
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {

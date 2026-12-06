@@ -29,7 +29,12 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
 
 ## Échec si
 Une commande ne donne pas le code attendu, `engine-load.log` signale un fichier non chargé, un run
-échoue sur « `<fonction> is not a function` », ou un artefact listé manque.
+échoue sur « `<fonction> is not a function` », ou un artefact listé manque ou est vide.
+
+## Preuves sans sortie
+Un `rg` sans match, un `git diff` vide ou une commande silencieuse produisent une sortie vide :
+un fichier vide n'est pas une preuve. Consigner la commande et son code de sortie, par exemple
+`{ rg -n '"t3"' harness/; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/rg-t3.log" 2>&1`.
 
 ## Rendre
 `{ passed, proofSummary, artifacts }` : `proofSummary` cite les codes de sortie observés ; `artifacts` =
