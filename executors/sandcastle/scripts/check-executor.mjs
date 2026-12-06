@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { CANARY_SCRIPT, evaluateCanary } from "../../../harness/sandbox.ts";
 import { shellQuote } from "../lib/cage.mjs";
+import { checkRunId, suiteToken } from "../lib/check-suite.mjs";
 import { createRunClone, readMarker, sweepOrphans } from "../lib/lifecycle.mjs";
 import { runRequest } from "../lib/runner.mjs";
 import { createSandcastle } from "../lib/sandcastle-driver.mjs";
@@ -154,6 +156,20 @@ const cleanupContainers = (runIds) => {
   }
 };
 
+/** Reliquats de l'ancienne suite à runId fixe : seuls ses conteneurs de test sont retirés. */
+const cleanupLegacyChecks = () => {
+  for (const legacy of ["loop-run", "ssrf-run", "kill-run", "canary-run"]) {
+    try {
+      const ids = docker(["ps", "-aq", "--filter", `label=agent-kit.run=${legacy}`, "--filter", `ancestor=${IMAGE}`])
+        .split("\n")
+        .filter(Boolean);
+      if (ids.length > 0) execFileSync("docker", ["rm", "-f", ...ids], { stdio: "ignore" });
+    } catch {
+      // Un reliquat d'une exécution interrompue ne doit pas empêcher la relance.
+    }
+  }
+};
+
 const main = async () => {
   if (!existsSync(join(ROOT, "node_modules/@ai-hero/sandcastle"))) {
     throw new Error(`Sandcastle absent : cd ${ROOT} && npm ci --ignore-scripts`);
@@ -163,7 +179,13 @@ const main = async () => {
   } catch {
     throw new Error("Docker requis pour just check-executor");
   }
-
+  const token = suiteToken({ nonce: randomUUID() });
+  const ids = {
+    loop: checkRunId("loop", token),
+    ssrf: checkRunId("ssrf", token),
+    kill: checkRunId("kill", token),
+    canary: checkRunId("canary", token),
+  };
   const scratch = mkdtempSync(join(tmpdir(), "ak-exec-"));
   const runtime = join(scratch, "runtime");
   mkdirSync(runtime, { recursive: true });
@@ -226,7 +248,7 @@ const main = async () => {
     const loopDir = join(scratch, "loop-run");
     const loopProof = join(scratch, "loop-proof");
     const loop = callChild({
-      ...common("loop-run", loopDir, "implement", loopProof),
+      ...common(ids.loop, loopDir, "implement", loopProof),
       op: "loop",
       prompt: "le gate doit passer",
       retain: true,
@@ -240,13 +262,13 @@ const main = async () => {
     assert.equal(loop.result.attempts[1].output.summary, "corrigé");
     assert.equal(readMarker(loopDir).status, "ask");
     assert.equal(existsSync(join(loopDir, "sessions/sess-check.json")), true);
-    assert.equal(loop.result.bundle.ref, "refs/agent-kit/loop-run/agent/check-executor");
+    assert.equal(loop.result.bundle.ref, `refs/agent-kit/${ids.loop}/agent/check-executor`);
     assert.equal(git(source, ["rev-parse", loop.result.bundle.ref]), loop.result.head);
     assert.equal(git(source, ["rev-parse", "main"]), base);
     assert.equal(git(join(loopDir, "clone"), ["rev-parse", "HEAD"]), base);
     assert.equal(existsSync(join(loopProof, "run.bundle")), true, "la preuve survit au clone");
     assert.equal(
-      docker(["ps", "-aq", "--filter", "label=agent-kit.run=loop-run"]),
+      docker(["ps", "-aq", "--filter", `label=agent-kit.run=${ids.loop}`]),
       "",
       "aucune Cage ne doit survivre à la boucle",
     );
@@ -258,7 +280,7 @@ const main = async () => {
     // 2. reprise de session après close(), sur le même clone, puis succès qui le supprime.
     const resumeProof = join(scratch, "resume-proof");
     const resumed = await call({
-      ...common("loop-run", loopDir, "implement", resumeProof),
+      ...common(ids.loop, loopDir, "implement", resumeProof),
       op: "resume",
       prompt: "ask: la suite",
       retain: false,
@@ -303,7 +325,7 @@ const main = async () => {
     ].join("\n");
     const ssrf = await call({
       op: "exec",
-      runId: "ssrf-run",
+      runId: ids.ssrf,
       step: "ssrf",
       repo: source,
       runDir: ssrfRun,
@@ -324,6 +346,7 @@ const main = async () => {
 
     // 4. SIGKILL du runner puis balayage des orphelins du même (run, étape).
     const killDir = join(scratch, "kill-run");
+    sweepOrphans({ runId: ids.kill, step: "kill" });
     const child = spawn(process.execPath, [join(ROOT, "runner.mjs")], {
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -333,7 +356,7 @@ const main = async () => {
     child.stdin.end(
       JSON.stringify({
         op: "exec",
-        runId: "kill-run",
+        runId: ids.kill,
         step: "kill",
         repo: source,
         runDir: killDir,
@@ -347,7 +370,7 @@ const main = async () => {
     let orphan = "";
     while (Date.now() - killStarted < 60_000) {
       if (child.exitCode !== null) throw new Error(`runner terminé avant la Cage : ${childStderr}`);
-      orphan = docker(["ps", "-aq", "--filter", "label=agent-kit.run=kill-run"]);
+      orphan = docker(["ps", "-aq", "--filter", `label=agent-kit.run=${ids.kill}`]);
       if (orphan !== "") break;
       await sleep(100);
     }
@@ -355,10 +378,10 @@ const main = async () => {
     child.kill("SIGKILL");
     await once(child, "exit");
     await sleep(300);
-    assert.equal(docker(["ps", "-aq", "--filter", "label=agent-kit.run=kill-run"]), orphan);
-    const swept = sweepOrphans({ runId: "kill-run", step: "kill" });
+    assert.equal(docker(["ps", "-aq", "--filter", `label=agent-kit.run=${ids.kill}`]), orphan);
+    const swept = sweepOrphans({ runId: ids.kill, step: "kill" });
     assert.deepEqual(swept, [orphan]);
-    assert.equal(docker(["ps", "-aq", "--filter", "label=agent-kit.run=kill-run"]), "");
+    assert.equal(docker(["ps", "-aq", "--filter", `label=agent-kit.run=${ids.kill}`]), "");
     rmSync(killDir, { recursive: true, force: true });
     console.log(`✓ SIGKILL puis balayage des orphelins (${seconds(Date.now() - killStarted)})`);
 
@@ -369,7 +392,7 @@ const main = async () => {
       runDir: canaryDir,
       branch: "agent/canary",
       base,
-      runId: "canary-run",
+      runId: ids.canary,
     });
     mkdirSync(join(canaryDir, "evidence"), { recursive: true });
     writeFileSync(join(canaryDir, "evidence/canary.py"), CANARY_SCRIPT);
@@ -392,7 +415,7 @@ const main = async () => {
     ].join(" ");
     const canaryRun = await call({
       op: "exec",
-      runId: "canary-run",
+      runId: ids.canary,
       step: "canary",
       runDir: canaryDir,
       branch: "agent/canary",
@@ -424,7 +447,7 @@ const main = async () => {
       `✓ Canary de la Cage (${seconds(canaryRun.ms)}) git-hooks=${canaryByName["git-hooks"]} git-config=${canaryByName["git-config"]} ${verdict.warnings.length === 0 ? "sans avertissement" : verdict.warnings.join(" · ")}`,
     );
   } finally {
-    cleanupContainers(["loop-run", "ssrf-run", "kill-run", "canary-run"]);
+    cleanupContainers(Object.values(ids));
     rmSync(scratch, { recursive: true, force: true });
   }
   console.log("RESULT: PASS");
