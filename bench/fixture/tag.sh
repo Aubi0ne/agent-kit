@@ -9,6 +9,7 @@
 #   tag.sh build [--force]   compose le dépôt local et crée le tag (idempotent)
 #   tag.sh verify            vérifie le tag, le manifeste et le hash d'archive
 #   tag.sh check             verify + clone au tag + guard/check + contrat + audit du diff
+#   tag.sh resolve           resolveTicket + worktree au tag + guard/check (prérequis AC-6, hors pool)
 #
 # Le dépôt composé vit hors du Kit (défaut bench/.fixture-repo, ignoré par git) : rien n'est poussé.
 # Variables : BENCH_SEED_REPO, BENCH_FIXTURE_REPO, BENCH_FIXTURE_ARCHIVE, BENCH_FIXTURE_DATE,
@@ -67,7 +68,7 @@ SOCLE_DIFF=(
 )
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -393,6 +394,62 @@ check() {
   git -C "$REPO" diff --stat "$TAG^" "$TAG" | sed 's/^/    /'
 }
 
+cleanup_resolve() {
+  if [ -n "${WORK:-}" ] && [ -d "$WORK" ]; then
+    git -C "$REPO" worktree remove --force "$WORK/worktree" >/dev/null 2>&1 || true
+    git -C "$REPO" branch -D agent/test-fixture-ac6 >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+  fi
+}
+
+resolve_proof() {
+  build
+  require_tools
+  local home_src=${BENCH_HOME:-${AGENT_HOME:-}}
+  [ -n "$home_src" ] || die "AGENT_HOME (ou BENCH_HOME) requis pour resolve : il porte models.json"
+  [ -f "$home_src/models.json" ] || die "models.json absent de $home_src"
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/bench-fixture-resolve.XXXXXX")
+  trap cleanup_resolve EXIT
+  local home=$WORK/home wt=$WORK/worktree branch=agent/test-fixture-ac6
+  mkdir -p "$home"
+  cp "$home_src/models.json" "$home/models.json"
+  cat >"$home/AGENTS.md" <<EOF
+# Home — probe fixture
+
+<!-- home-schema: 1 -->
+
+## Projets
+
+| Nom | Chemin | Remote | Base | Statut |
+| :--- | :--- | :--- | :--- | :--- |
+| fixture-minishop | \`$REPO\` | — | main | actif |
+EOF
+  cat >"$WORK/resolve.mjs" <<'JS'
+import { pathToFileURL } from "node:url";
+const { resolveTicket } = await import(pathToFileURL(process.env.KIT_CORE).href);
+const r = await resolveTicket(process.env.FIXTURE_REPO, "docs/tickets/00-smoke.md", "main", process.env.FIXTURE_HOME);
+console.log(JSON.stringify({ name: r.name, repo: r.repo, base: r.base, prGate: r.prGate, ticketFile: r.ticketFile, ticketTitle: r.ticketTitle }, null, 2));
+JS
+  KIT_CORE="$KIT_ROOT/harness/core.ts" FIXTURE_REPO="$REPO" FIXTURE_HOME="$home" \
+    node --experimental-strip-types "$WORK/resolve.mjs" >"$WORK/resolve.json" 2>"$WORK/resolve.err" ||
+    { cat "$WORK/resolve.err" >&2; die "resolveTicket a échoué"; }
+  cat "$WORK/resolve.json" >&2
+
+  git -C "$REPO" branch -D "$branch" >/dev/null 2>&1 || true
+  git -C "$REPO" worktree add -q -b "$branch" "$wt" "$TAG" || die "création du worktree impossible"
+  if ! (cd "$wt" && just guard && just check) >"$WORK/worktree.log" 2>&1; then
+    cat "$WORK/worktree.log" >&2
+    die "guard/check dans le worktree a échoué"
+  fi
+  grep -qx 'RESULT: PASS' "$WORK/worktree.log" ||
+    { cat "$WORK/worktree.log" >&2; die "RESULT: PASS absent dans le worktree"; }
+
+  printf 'resolve: OK\n'
+  printf '  projet   : %s\n' "$(node -e 'const r = require(process.argv[1]); process.stdout.write(`${r.name} (${r.base}, pr.gate ${r.prGate})`)' "$WORK/resolve.json")"
+  printf '  ticket   : docs/tickets/00-smoke.md\n'
+  printf '  worktree : %s (créé puis supprimé, guard/check: RESULT: PASS)\n' "$wt"
+}
+
 command=${1:-}
 [ $# -gt 0 ] && shift
 case $command in
@@ -403,6 +460,10 @@ case $command in
     git -C "$REPO" cat-file -p "refs/tags/$TAG" >&2
     ;;
   check) check "$@" ;;
+  resolve)
+    require_tools
+    resolve_proof
+    ;;
   -h | --help | help) usage ;;
   '') usage; exit 2 ;;
   *) die "commande inconnue : $command (build, verify, check)" ;;

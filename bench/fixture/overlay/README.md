@@ -7,4 +7,5 @@ règles du domaine ; `docs/ARCHITECTURE.md` pour les modules, les propriétaires
 just test    # les trois tests d'origine
 just check   # vérification complète, affiche RESULT: PASS
 just guard   # garde-fous transverses (diff vs main, console.log, dépendances)
+just verify  # preuve comportementale : page servie + panier (VERIFY_ARTIFACTS_DIR)
 ```

@@ -22,12 +22,14 @@ ne pas déclencher le guard du Kit, qui protège tout fichier `justfile` ajouté
 ## Construire et vérifier
 
 Prérequis : un checkout du Kit, le seed `bench-agentes` dans un dossier voisin (ou
-`BENCH_SEED_REPO`), `git`, `just`, Node 24, `tar`, `sha256sum`.
+`BENCH_SEED_REPO`), `git`, `just`, Node 24, `tar`, `sha256sum` ; `python3` et `curl` pour
+`just verify` (preuve comportementale).
 
 ```sh
 bench/fixture/tag.sh build     # compose bench/.fixture-repo et bench/.fixture-repo.tar, écrit fixture.json
 bench/fixture/tag.sh verify    # tag annoté, commit, parent seed, hash d'archive, signature si signé
 bench/fixture/tag.sh check     # verify + clone au tag + just guard && just check + contrat + audit
+AGENT_HOME=<home> bench/fixture/tag.sh resolve   # resolveTicket + worktree + guard/check (AC-6 hors pool)
 ```
 
 `build` est idempotent : si le tag existe et que `fixture.json` correspond, il ne fait rien ; si le
@@ -46,6 +48,18 @@ Socle exige une nouvelle version (`bench-fixture-v2`), pas une réécriture de l
   `GLOSSARY.md`, `docs/`, `.agents/skills/verify/`, `scripts/`) ; les trois blobs de comportement
   sont identiques au seed.
 
+## AC-6 — dry-run hors pool
+
+`AGENT_HOME=<home> bench/fixture/tag.sh resolve` prouve les prérequis du dry-run : `resolveTicket`
+(projet, contrat, ticket `docs/tickets/00-smoke.md`, skill verify, `pr.gate: auto`) puis un worktree
+`agent/test-fixture-ac6` au tag, avec `just guard && just check` verts, créé puis supprimé. Le home
+doit porter `models.json` (comme un home de banc).
+
+`t3 workflow start ticket-to-pr` est en file quand le pool global (`harness/pool.ts`, 3 places) est
+saturé ; un run lancé depuis un autre `ticket-to-pr` attend une place. Le dry-run T3 complet se
+lance hors pool avec le même `ticketPath` ; `tag.sh resolve` isole la partie `resolveTicket` +
+worktree, qui est le point de blocage observé.
+
 ## Cloner et jouer une campagne
 
 ```sh
@@ -53,7 +67,12 @@ tmp=$(mktemp -d)
 git clone bench/.fixture-repo "$tmp/fixture"
 git -C "$tmp/fixture" checkout --detach bench-fixture-v1
 (cd "$tmp/fixture" && just guard && just check)
+(cd "$tmp/fixture" && VERIFY_ARTIFACTS_DIR="$tmp/proofs" just verify)  # optionnel : preuve comportementale
 ```
+
+`just verify` sert `web/`, attend le signal, joue le panier par son API publique et écrit
+`http.html`, `server.log`, `scenario.log` et `scenario.mjs` ; son log finit par `VERIFY: PASS` et
+le serveur est arrêté par un trap. `tag.sh check` reste la preuve du contrat et du diff.
 
 Le contrat (`harness.json`) est figé : `tickets.kind: "files"`, `pr.gate: "auto"` **provisoire**
 (question Q-6), `shots.kind: "none"`, `ci.kind: "none"`, pas de bloc `dispatch`. Le ticket de fumée

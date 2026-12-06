@@ -13,6 +13,7 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | `just check` | Avant de rendre la main : tests et cartes de feature ; affiche `RESULT: PASS`. |
 | `just check-changed` | Retour rapide : mêmes contrôles, limités aux fichiers modifiés vs la base. |
 | `just test` | Suite complète (même contrat que la CI). |
+| `just verify` | Preuve comportementale : sert `web/`, joue le panier, écrit les artefacts dans `VERIFY_ARTIFACTS_DIR`. |
 | `just features` | Cartes de feature : chaque capacité visible a sa preuve exécutable. |
 | `just risk [base]` | Rayon d'impact du diff (`high`/`medium`/`low`, fermé par défaut). |
 | `just guardrail-mine` | Agrège les findings des runs et montre les motifs récurrents. |

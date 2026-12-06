@@ -21,17 +21,16 @@ comment l'observer depuis l'extérieur. Le harnais refuse une preuve sans `plan.
 `AC-n` du ticket.
 
 ## 1. Démarrer
-Servir la page statique, sans dépendance :
+`just verify` fait tout : il sert `web/`, attend le signal de disponibilité, joue le scénario du
+panier, écrit les artefacts dans `$VERIFY_ARTIFACTS_DIR` et arrête le serveur par un trap. Le lancer
+avec le dossier de preuves du run :
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1 --directory web >"$VERIFY_ARTIFACTS_DIR/server.log" 2>&1 &
+VERIFY_ARTIFACTS_DIR="$VERIFY_ARTIFACTS_DIR" just verify
 ```
 
-Attendre le signal de disponibilité (`curl --retry 20 --retry-connrefused --retry-delay 1 -fsS
-http://127.0.0.1:4173/`), jamais un `sleep` fixe. Le log du serveur reste dans les artefacts.
-Pour un changement de la librairie, le parcours public se joue depuis `src/cart.ts` (exports
-`addItem`, `subtotalCents`, `totalCents`) avec un script Node jetable écrit dans
-`$VERIFY_ARTIFACTS_DIR/`, jamais dans le dépôt.
+Le log doit finir par `VERIFY: PASS`. Pour un diagnostic manuel, le serveur se lance avec
+`python3 -m http.server 4173 --bind 127.0.0.1 --directory web` et s'arrête à la fin.
 
 ## 2. Jouer le scénario réel
 1. `curl -fsS http://127.0.0.1:4173/` : la page contient les trois produits (thé, café, chocolat)
@@ -44,17 +43,19 @@ Pour un changement de la librairie, le parcours public se joue depuis `src/cart.
 
 ## 3. Preuve attendue
 - `$VERIFY_ARTIFACTS_DIR/plan.md` : un cas par `AC-n`.
-- `$VERIFY_ARTIFACTS_DIR/scenario.log` : commandes jouées + réponses (codes HTTP, extraits).
+- `$VERIFY_ARTIFACTS_DIR/http.html` : page servie par `just verify`.
+- `$VERIFY_ARTIFACTS_DIR/scenario.log` : assertions du panier (fusion, sous-total, total, panier vide).
+- `$VERIFY_ARTIFACTS_DIR/scenario.mjs` : script public rejoué par `just verify`.
 - `$VERIFY_ARTIFACTS_DIR/server.log` : log du serveur statique.
 - Captures `<écran>-<thème>.png` pour toute UI touchée.
 
 ## 4. Critères d'échec (n'importe lequel suffit)
-- Le serveur ne démarre pas, ou un critère d'acceptation n'est pas observé.
-- Erreur ou stack trace dans les logs pendant le scénario.
+- `just verify` échoue, ou son log ne finit pas par `VERIFY: PASS`.
+- Un critère d'acceptation n'est pas observé, ou une erreur apparaît dans les logs.
 - Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n`.
 - Le total affiché n'est pas au format français attendu, ou une dépendance nouvelle apparaît.
 
 ## 5. Arrêter et rendre compte
-Arrêter le serveur. Rendre :
+`just verify` arrête le serveur ; pour un lancement manuel, le tuer. Rendre :
 `{ passed: boolean, proofSummary: string, artifacts: string[] }` — `proofSummary` cite ce qui a
 été observé (pas ce qui était attendu) ; `artifacts` = chemins absolus existants, `plan.md` compris.

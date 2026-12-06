@@ -12,8 +12,8 @@
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
 | Ce qui doit être vrai, en une phrase | `just test` | La sortie attendue |
-| Un parcours complet | `just check` | `RESULT: PASS` |
-| L'apparence, si UI | `just test` | Le rendu du catalogue |
+| Un parcours complet | `just verify` | `VERIFY: PASS` et les artefacts |
+| L'apparence, si UI | `just verify` | La page servie et le total affiché |
 
 ## Hors périmètre
 
