@@ -34,7 +34,7 @@ demander moins, jamais plus. **ADR 0009 est amendé** : l'Exécuteur est le seul
 des dépendances. Il s'installe sur l'hôte seulement, et `just check` ne l'exige jamais.
 `weekly-retro`, dont l'agent lit le Home, sera traité par un ticket séparé.
 
-Status: proposed
+Status: accepted
 
 Considered Options:
 - **Cage d'hôte `t3-agent`** (environnement T3 lié, systemd) : construite jusqu'à #66, puis
