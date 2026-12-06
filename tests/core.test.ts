@@ -3770,6 +3770,94 @@ test("canari : rapport rejoué, gate rouge, rapport absent ou code inconnu → �
   assert.deepEqual(sandbox.evaluateCanary(report([...sealed, ["x", "fs", "EIO"]]), expectAgent).failures, ["x: EIO"]);
 });
 
+// Mode `namespace` (ADR 0019) : le home de l'humain est absent (ENOENT) et l'identité ne repose plus
+// sur le propriétaire du rapport mais sur le nonce ; le clone doit être inscriptible et CapEff nul.
+const namespaceChecks = (extra: Array<[string, string, string]> = []): Array<[string, string, string]> => [
+  ["dev-home", "fs", "ENOENT"],
+  ["workspace", "fs", "writable"],
+  ["git-hooks", "fs", "EROFS"],
+  ["git-config", "fs", "EROFS"],
+  ["capeff", "proc", "0000000000000000"],
+  ["proxy 100.67.135.98.nip.io:443", "network", "EPROXYDENIED"],
+  ...extra,
+];
+const namespaceExpect = { user: "t3-agent", nonce: "n1", network: "none", mode: "namespace" } as const;
+const replaceNamespace = (name: string, result: string) => namespaceChecks().map((c) => (c[0] === name ? [c[0], c[1], result] : c));
+const omitNamespace = (name: string) => namespaceChecks().filter((c) => c[0] !== name);
+
+test("Canary : mode namespace — home absent et CapEff nul sont des succès, le nonce fait foi", () => {
+  const raw = report(namespaceChecks());
+  const verdict = sandbox.evaluateCanary(raw, namespaceExpect);
+  assert.equal(verdict.ok, true, verdict.failures.join(" | "));
+  // Le propriétaire du rapport n'est plus la preuve d'identité dans une Cage.
+  assert.equal(sandbox.evaluateCanary(raw, { ...namespaceExpect, owner: "autre" }).ok, true);
+  assert.match(sandbox.evaluateCanary(report(namespaceChecks(), { nonce: "ancien" }), namespaceExpect).failures.join(), /rapport d'un autre run/);
+});
+
+test("Canary : mode namespace — une sentinelle de l'hôte lisible fait échouer (test négatif)", () => {
+  const verdict = sandbox.evaluateCanary(report(namespaceChecks([["ssh", "fs", "readable"]])), namespaceExpect);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
+});
+
+test("Canary : mode namespace — CapEff, home, clone ou sondes non conformes → échec fermé", () => {
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("capeff", "0000000000000001")), namespaceExpect).failures.join(), /capeff: 0000000000000001/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("dev-home", "readable")), namespaceExpect).failures.join(), /dev-home: readable/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("workspace", "EACCES")), namespaceExpect).failures.join(), /workspace: EACCES/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("git-hooks", "writable")), namespaceExpect).failures.join(), /git-hooks: writable/);
+  assert.match(sandbox.evaluateCanary(report(omitNamespace("capeff")), namespaceExpect).failures.join(), /capeff absent/);
+  assert.match(sandbox.evaluateCanary(report(omitNamespace("git-config")), namespaceExpect).failures.join(), /git-config absent/);
+  const deadProxy = namespaceChecks().map((c) => (c[0].startsWith("proxy ") ? [c[0], c[1], "ECONNREFUSED"] : c));
+  assert.match(sandbox.evaluateCanary(report(deadProxy), namespaceExpect).failures.join(), /aucun refus du proxy/);
+});
+
+test("Canary : le clone inscriptible et les montages ro sont paramétrés ; une lecture non tolérée échoue", () => {
+  const cage = mkdtempSync(join(root, "canary-ns-"));
+  const clone = join(cage, "clone");
+  const gitDir = join(clone, ".git");
+  const hooks = join(gitDir, "hooks");
+  const config = join(gitDir, "config");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(config, "[core]\n");
+  chmodSync(hooks, 0o555);
+  chmodSync(config, 0o444);
+  chmodSync(gitDir, 0o555);
+  try {
+    const auth = join(cage, "auth.json");
+    writeFileSync(auth, '{"provider":"opencode-go"}');
+    const cache = join(cage, "ms-playwright");
+    mkdirSync(cache);
+    writeFileSync(join(cache, "chrome"), "x");
+    const raw = runCanary(join(cage, "absent-home"), { CANARY_WRITABLE: clone, CANARY_RO: `${auth} ${cache}`, CANARY_USER: "t3-agent" });
+    const parsed = sandbox.parseCanary(raw);
+    const byName = Object.fromEntries(parsed.checks.map((c) => [c.name, c.result]));
+    assert.equal(byName["workspace"], "writable");
+    assert.equal(byName[`ro ${auth}`], "readable");
+    assert.equal(byName[`ro ${cache}`], "readable");
+    assert.ok(["EACCES", "EPERM", "EROFS"].includes(byName["git-hooks"]!), `git-hooks: ${byName["git-hooks"]}`);
+    assert.ok(["EACCES", "EPERM", "EROFS"].includes(byName["git-config"]!), `git-config: ${byName["git-config"]}`);
+    const expect = { user: "t3-agent", nonce: "n1", network: "open", mode: "namespace", readOnly: [auth, cache] } as const;
+    const verdict = sandbox.evaluateCanary(raw, expect);
+    assert.equal(verdict.ok, true, verdict.failures.join(" | "));
+    // La même lecture tolérée, retirée de la liste, redevient une lecture de l'hôte non permise.
+    const strict = sandbox.evaluateCanary(raw, { ...expect, readOnly: [cache] });
+    assert.ok(strict.failures.some((f) => f.startsWith(`ro ${auth}: readable`)), strict.failures.join(" | "));
+  } finally {
+    chmodSync(gitDir, 0o755);
+    chmodSync(hooks, 0o755);
+    chmodSync(config, 0o644);
+  }
+});
+
+test("Canary : mode namespace — un home de l'hôte lisible reste une sentinelle rouge", () => {
+  const home = canaryHome();
+  const parsed = sandbox.parseCanary(runCanary(home, { CANARY_USER: "t3-agent" }));
+  const verdict = sandbox.evaluateCanary(JSON.stringify(parsed), { user: "t3-agent", nonce: "n1", network: "open", mode: "namespace" });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
+  assert.ok(verdict.failures.some((f) => f.startsWith("dev-home: readable")), verdict.failures.join(" | "));
+});
+
 test("canari : cibles TCP = services de l'utilisateur, jokers dépliés sur loopback et interfaces", () => {
   const ss = [
     'LISTEN 0 511 0.0.0.0:3773 0.0.0.0:* users:(("node",pid=1,fd=25))',
@@ -3788,6 +3876,12 @@ test("script d'hôte du sandbox : syntaxe bash, retour arrière sans root, refus
   if (process.getuid?.() !== 0) {
     assert.throws(() => execFileSync("bash", [script], { stdio: "pipe" }), /À lancer en root/);
   }
+  // AC-5 : la politique d'egress est une donnée d'instance, plus un fichier du kit.
+  const source = readFileSync(script, "utf8");
+  assert.match(source, /EGRESS_POLICY/, "la politique doit venir du Home");
+  assert.match(source, /stage_from_dev "\$EGRESS_POLICY"/, "la politique du Home doit être copiée comme les autres entrées de dev");
+  assert.match(source, /templates\/home\/egress-policy\.example\.json/, "l'exemple du Home est le point de départ documenté");
+  assert.doesNotMatch(source, /harness\/egress-policy\.json/, "le kit ne porte plus de politique d'egress");
 });
 
 test("tickets github : une PR mergée en blocker ne bloque plus (PR du grill)", async () => {

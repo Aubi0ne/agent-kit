@@ -15,6 +15,8 @@
  *     (`would-deny`) pour construire la liste par observation. Les adresses privées restent refusées.
  *
  * Journal : une ligne JSON par demande sur la sortie standard (journald).
+ * Les connexions simultanées sont bornées (`server.maxConnections`, défaut 64) : une cage ne peut
+ * pas épuiser les descripteurs de l'hôte en ouvrant des tunnels.
  * Aucune dépendance : `node harness/egress-proxy.ts --policy <fichier.json> [--listen <socket>]`.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -138,8 +140,12 @@ export interface ProxyOptions {
   readonly log?: (event: EgressEvent) => void;
   /** Ouvre la connexion vers l'adresse vérifiée (tests : un faux serveur local). */
   readonly dial?: (address: string, port: number) => Socket;
+  /** Connexions simultanées ; au-delà, la nouvelle connexion est coupée. */
+  readonly maxConnections?: number;
 }
 
+/** Plafond par défaut : assez pour un run, borné pour qu'une cage ne tarisse pas l'hôte. */
+export const DEFAULT_MAX_CONNECTIONS = 64;
 const MAX_HEAD = 8 * 1024;
 const defaultLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
 
@@ -152,7 +158,7 @@ export const createEgressProxy = (options: ProxyOptions): Server => {
   const local = options.local ?? localAddresses;
   const dial = options.dial ?? ((host: string, port: number) => connect({ host, port }));
   const log = options.log ?? ((e: EgressEvent) => console.log(JSON.stringify({ t: new Date().toISOString(), ...e })));
-  return createServer((client) => {
+  const server = createServer((client) => {
     client.setTimeout(30_000, () => client.destroy());
     client.on("error", () => client.destroy());
     let head = Buffer.alloc(0);
@@ -202,6 +208,8 @@ export const createEgressProxy = (options: ProxyOptions): Server => {
     };
     client.on("data", onData);
   });
+  server.maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+  return server;
 };
 
 /** Point d'entrée : `--policy <fichier>` obligatoire ; écoute le socket systemd (LISTEN_FDS) ou `--listen`. */

@@ -142,6 +142,10 @@ check-egress:
 check-core:
     node --test tests/core.test.ts
 
+# Canary évalué dans une vraie Cage Docker (ADR 0019) : Docker requis, hors `just check`.
+check-cage:
+    node harness/check-cage.ts
+
 # `just sync-workflows` ne lie que des workflows mergés depuis le checkout principal (issue #107).
 check-sync-workflows:
     bash tests/sync-workflows.test.sh
@@ -197,5 +201,51 @@ check-forges:
 # Modèle kit / home : contrat vérifié de bout en bout.
 check-kit:
     bash tests/home-template.test.sh
+    bash tests/check-runner.test.sh
 
-check: check-templates check-core check-egress check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails
+# Runner silencieux (le même que le template) : « ✓ recette » puis RESULT: PASS, sortie complète
+# seulement en échec. /verify observe ainsi la fin du check sans être noyé par 500 lignes.
+check:
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-workflows check-skills check-docs check-kit check-recipes check-guardrails
+
+# Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé) et
+# Canary dans une vraie Cage. Docker requis. Écrit dans VERIFY_ARTIFACTS_DIR (défaut /tmp/verify).
+verify:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo=$(pwd)
+    dir="${VERIFY_ARTIFACTS_DIR:-/tmp/verify}"
+    mkdir -p "$dir"
+    echo "verify: check..." >&2
+    if ! CHECK_TEE="$dir/check-tests.log" just check >"$dir/check.log" 2>&1; then
+      tail -n 80 "$dir/check.log" >&2
+      echo "RESULT: FAIL (check)" >&2
+      exit 1
+    fi
+    tail -n 1 "$dir/check.log" >&2
+    # Le guard du template mord sur un projet jetable, puis la levée humaine le laisse passer.
+    scratch="$dir/scratch"
+    rm -rf "$scratch"
+    mkdir -p "$scratch"
+    (
+      cd "$scratch"
+      git init -q -b main
+      git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+      git checkout -qb work
+      cp -a "$repo/templates/project-base/." .
+      if ./scripts/agent-guard.sh >"$dir/scratch-guard-1.log" 2>&1; then
+        echo "verify: le guard du template n'a pas mordu" >&2
+        echo "RESULT: FAIL (scratch-guard)" >&2
+        exit 1
+      fi
+      ALLOW_GUARD_CHANGES=1 ./scripts/agent-guard.sh >"$dir/scratch-guard-2.log" 2>&1
+    )
+    echo "✓ scratch-guard" >&2
+    echo "verify: check-cage..." >&2
+    if ! just check-cage >"$dir/cage.log" 2>&1; then
+      cat "$dir/cage.log" >&2
+      echo "RESULT: FAIL (check-cage)" >&2
+      exit 1
+    fi
+    head -n 3 "$dir/cage.log" >&2
+    echo "RESULT: PASS" >&2

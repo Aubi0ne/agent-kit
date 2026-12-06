@@ -1,0 +1,4 @@
+{
+  "mode": "enforce",
+  "allow": ["opencode.ai", "models.opencode.ai"]
+}

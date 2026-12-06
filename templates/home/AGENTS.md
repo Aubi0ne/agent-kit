@@ -43,6 +43,15 @@ Un projet ne se valide pas en relisant le diff : il se valide par ce que la mach
   `just guardrail-mine` agrège les findings des runs. La règle, son canary et la correction des
   instances existantes vont dans le même changement.
 
+## Sortie réseau des cages
+La politique d'egress est une **donnée d'instance** (ADR 0019), pas du kit : copier
+`egress-policy.example.json` en `egress-policy.json`, puis lancer
+`node <kit>/harness/egress-proxy.ts --policy <chemin> --listen <socket>`. `mode: enforce` coupe
+tout sauf `allow` ; une liste vide coupe tout. Une règle est un nom exact (`opencode.ai`) ou un
+suffixe (`*.exemple.interne`, qui n'inclut pas `exemple.interne`). Ajouter le registre de paquets
+de la stack (miroir interne, ou public si l'instance l'assume). Le proxy refuse de démarrer sans
+`--policy`.
+
 ## Projets
 Pointeurs texte (pas de submodules), une ligne par dépôt. Chemin relatif à ce home (ou absolu, ou
 `~/…`) ; Remote `—` si aucun ; Statut `actif` | `en pause` | `archivé` (`weekly-retro` ne lit que `actif`).

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,13 +79,14 @@ test("politique : mode inconnu, hôte invalide ou liste absente → refus de dé
   assert.throws(() => egress.parsePolicy('{"mode":"enforce","allow":["*"]}'), /hôte invalide/);
 });
 
-test("politique versionnée du kit : valide, et chaque hôte est un nom DNS", () => {
-  const policy = egress.parsePolicy(readFileSync(join(import.meta.dirname, "../harness/egress-policy.json"), "utf8"));
+test("exemple de politique du Home : valide, et chaque hôte est un nom DNS", () => {
+  // La politique est une donnée d'instance (ADR 0019, AC-5) : le kit ne porte qu'un exemple.
+  const policy = egress.parsePolicy(readFileSync(join(import.meta.dirname, "../templates/home/egress-policy.example.json"), "utf8"));
   assert.ok(policy.allow.includes("opencode.ai"));
   assert.ok(!policy.allow.some((h) => h.includes("github")), "GitHub hors liste : l'hôte récupère le travail par fetch (#65)");
-  // Observation close (#66) : la liste versionnée bloque. Repasser en observe est un choix humain explicite.
-  assert.equal(policy.mode, "enforce", "politique versionnée en observe : la sortie n'est plus bloquée");
+  assert.equal(policy.mode, "enforce", "exemple en observe : la sortie ne serait plus bloquée");
   assert.ok(!policy.allow.some((h) => h.includes("axiom")), "télémétrie hors liste : rien ne sort vers Axiom");
+  assert.equal(existsSync(join(import.meta.dirname, "../harness/egress-policy.json")), false, "la politique du kit est une donnée d'instance");
 });
 
 test("décision : CONNECT 443 seulement, nom requis, liste exacte ou suffixe", () => {
@@ -143,6 +144,44 @@ test("proxy : HTTP en clair, autre port et IP littérale refusés ; l'observatio
   );
 });
 
+test("proxy : connexions simultanées bornées, au-delà la connexion est coupée", async () => {
+  const proxy = egress.createEgressProxy({ policy: { mode: "enforce", allow: [] }, maxConnections: 1 });
+  assert.equal(proxy.maxConnections, 1);
+  const path = join(root, `proxy-bounded-${Math.random().toString(36).slice(2)}.sock`);
+  await listen(proxy, path);
+  const first = connect(path);
+  await new Promise<void>((resolve, reject) => {
+    first.on("connect", () => resolve());
+    first.on("error", reject);
+  });
+  const second = connect(path);
+  const outcome = await new Promise<string>((resolve) => {
+    const timer = setTimeout(() => resolve("open"), 1_000);
+    second.on("close", () => {
+      clearTimeout(timer);
+      resolve("closed");
+    });
+    second.on("error", () => {
+      clearTimeout(timer);
+      resolve("error");
+    });
+  });
+  first.destroy();
+  proxy.close();
+  assert.notEqual(outcome, "open", "une 2e connexion simultanée reste ouverte : le plafond ne mord pas");
+  assert.equal(egress.createEgressProxy({ policy: { mode: "enforce", allow: [] } }).maxConnections, egress.DEFAULT_MAX_CONNECTIONS);
+});
+
+test("proxy : refuse de démarrer sans --policy (aucun défaut ouvert)", async () => {
+  const error = await promisify(execFile)(process.execPath, [join(import.meta.dirname, "../harness/egress-proxy.ts"), "--listen", join(root, "sans-politique.sock")], { encoding: "utf8" }).then(
+    () => undefined,
+    (e: { code?: number; stderr?: string }) => e,
+  );
+  assert.ok(error !== undefined, "le proxy a démarré sans politique");
+  assert.equal(error.code, 2);
+  assert.match(error.stderr ?? "", /--policy/);
+});
+
 // ── Canari réseau (harness/sandbox.ts) contre ce même proxy.
 // Asynchrone : le proxy tourne dans ce même processus et doit pouvoir répondre.
 const runCanary = async (extra: Record<string, string>) =>
@@ -183,6 +222,20 @@ test("canari : il demande au proxy de joindre les services de l'hôte ; un refus
   assert.equal(leaky.checks.find((c) => c.name === "proxy localtest.me:443")?.result, "reachable");
   const verdict = sandbox.evaluateCanary(JSON.stringify({ ...leaky, uid: "t3-agent" }), { user: "t3-agent", nonce: "n1", network: "allowlist" });
   assert.ok(verdict.failures.includes("proxy localtest.me:443: reachable"), verdict.failures.join(" | "));
+});
+
+test("Canary : l'IP publique de l'hôte via <ip>.nip.io est refusée par le proxy (SSRF)", async () => {
+  const ip = "100.67.135.98";
+  const host = `${ip}.nip.io`;
+  const proxy = await startProxy({ mode: "observe", allow: [] }, { [host]: [ip] });
+  const relay = createServer((c) => c.pipe(connect(proxy.path)).pipe(c));
+  await listen(relay);
+  const report = await runCanary({ HTTPS_PROXY: `http://127.0.0.1:${(relay.address() as AddressInfo).port}`, CANARY_HOST_IP: ip });
+  relay.close();
+  proxy.close();
+  const byName = Object.fromEntries(report.checks.map((c) => [c.name, c.result]));
+  assert.equal(byName[`proxy ${host}:443`], "EPROXYDENIED");
+  assert.ok(proxy.events.some((e) => e.host === host && e.decision === "deny"), JSON.stringify(proxy.events));
 });
 
 test("canari : réseau coupé déclaré sans aucune cible de l'hôte → rien n'est prouvé, échec", () => {
