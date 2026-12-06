@@ -6,6 +6,10 @@
  * - `github` : commandes `gh` construites, runner injectable pour les tests (aucun réseau ici) ;
  * - `recipe` : commandes déclarées dans `harness.json`, sortie JSON dans `{out}`.
  *
+ * `listReady` n'expose jamais un ticket dont la PR est ouverte : label `prOpen` (github, recipe qui
+ * fournit `labels`) ou ligne `**PR:**` (files). `linkPr` pose `prOpen` et retire `ready` /
+ * `in-progress` (github), ou le statut prêt (files) : un run lancé sans `claim` ne reste pas prêt.
+ *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
 import { execFile } from "node:child_process";
@@ -78,6 +82,8 @@ const titleOf = (body: string, fallback: string): string =>
 
 const statusOf = (body: string): string => STATUS_LINE.exec(body)?.[1]?.trim() ?? "";
 
+const prOf = (body: string): string => PR_LINE.exec(body)?.[1]?.trim() ?? "";
+
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Ligne de dépendances : `**Blocked by:**` (format du kit) ou le marqueur du contrat (`tickets.blockedBy`), gras ou non. */
@@ -116,13 +122,13 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
     if (!ticket.file) throw new Error(`ticket ${ticket.ref} sans fichier local`);
     return ticket.file;
   };
+  const withStatus = (body: string, status: string): string =>
+    STATUS_LINE.test(body)
+      ? body.replace(STATUS_LINE, `**Status:** ${status}`)
+      : `**Status:** ${status}\n\n${body}`;
   const setStatus = (ticket: Ticket, status: string): void => {
     if (ticket.status === status) return;
-    const file = fileOf(ticket);
-    const next = STATUS_LINE.test(ticket.body)
-      ? ticket.body.replace(STATUS_LINE, `**Status:** ${status}`)
-      : `**Status:** ${status}\n\n${ticket.body}`;
-    writeFileSync(file, next);
+    writeFileSync(fileOf(ticket), withStatus(ticket.body, status));
   };
   return {
     kind: "files",
@@ -133,7 +139,12 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
         .filter((name) => name.endsWith(".md"))
         .sort()
         .map((name) => read(repo, join(TICKETS_DIR, name)))
-        .filter((ticket) => ticket.status === capabilities.label && ticket.blockedBy.length === 0)
+        .filter(
+          (ticket) =>
+            ticket.status === capabilities.label &&
+            ticket.blockedBy.length === 0 &&
+            prOf(ticket.body) === "",
+        )
         .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
     },
     async fetch(repo, ref) {
@@ -149,12 +160,22 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       setStatus(ticket, capabilities.label);
     },
     async linkPr(_repo, ticket, url) {
-      if (PR_LINE.exec(ticket.body)?.[1]?.trim() === url) return;
-      const file = fileOf(ticket);
-      const next = PR_LINE.test(ticket.body)
-        ? ticket.body.replace(PR_LINE, `**PR:** ${url}`)
-        : `${ticket.body.trimEnd()}\n\n**PR:** ${url}\n`;
-      writeFileSync(file, next);
+      const withPr =
+        prOf(ticket.body) === url
+          ? ticket.body
+          : PR_LINE.test(ticket.body)
+            ? ticket.body.replace(PR_LINE, `**PR:** ${url}`)
+            : `${ticket.body.trimEnd()}\n\n**PR:** ${url}\n`;
+      // Équivalent fichier du label `prOpen` : la PR ouverte sort le ticket de la file, même sans claim.
+      // Un ticket déjà terminé garde son statut (la PR ne le rouvre pas).
+      const reopenable = new Set([
+        capabilities.label,
+        capabilities.labels.inProgress,
+        capabilities.labels.prOpen,
+      ]).has(ticket.status);
+      const next = reopenable ? withStatus(withPr, capabilities.labels.prOpen) : withPr;
+      if (next === ticket.body) return;
+      writeFileSync(fileOf(ticket), next);
     },
   };
 };
@@ -240,6 +261,7 @@ export const githubTicketPort = (
         .filter(
           (issue) =>
             !issue.labels.includes(capabilities.labels.inProgress) &&
+            !issue.labels.includes(capabilities.labels.prOpen) &&
             !issue.labels.includes(capabilities.labels.failed),
         )
         .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
@@ -298,6 +320,10 @@ export const githubTicketPort = (
         options.slug,
         "--add-label",
         capabilities.labels.prOpen,
+        "--remove-label",
+        capabilities.labels.inProgress,
+        "--remove-label",
+        capabilities.label,
       ]);
       await gh(repo, [
         "issue",
@@ -385,13 +411,21 @@ export const recipeTicketPort = (
     kind: "recipe",
     async listReady(repo) {
       const raw = await readJson<
-        ReadonlyArray<{ ref: string; title: string; blockedBy?: ReadonlyArray<string> }>
+        ReadonlyArray<{
+          ref: string;
+          title: string;
+          blockedBy?: ReadonlyArray<string>;
+          labels?: ReadonlyArray<string>;
+        }>
       >(repo, recipe.list, {});
-      return raw.map((item) => ({
-        ref: item.ref,
-        title: item.title,
-        blockedBy: item.blockedBy ?? [],
-      }));
+      return raw
+        .map((item) => ({
+          ref: item.ref,
+          title: item.title,
+          blockedBy: item.blockedBy ?? [],
+          ...(item.labels === undefined ? {} : { labels: item.labels }),
+        }))
+        .filter((item) => !(item.labels ?? []).includes(capabilities.labels.prOpen));
     },
     async fetch(repo, ref) {
       const raw = await readJson<{ title: string; body: string; url?: string }>(

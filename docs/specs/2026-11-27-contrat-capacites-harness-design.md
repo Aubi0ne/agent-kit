@@ -63,7 +63,7 @@ Corollaires : les secrets des recettes viennent de l'environnement du runner, ja
 | `tickets.kind` | `files`, `github`, `recipe` | `files` |
 | `tickets.label` / `blockedBy` / `labels` | chaînes | `ready-for-agent` / `Bloqué par :` / `agent:*` |
 
-`blockedBy` est le marqueur de la ligne de dépendances, reconnu en plus de `**Blocked by:**`, en gras ou non. En `github`, une issue `#N` fermée ne bloque plus, alors qu'une dépendance en texte libre bloque toujours. Après la PR, `ticket-to-pr` appelle `linkPr` (label `prOpen`, lien vers la PR).
+`blockedBy` est le marqueur de la ligne de dépendances, reconnu en plus de `**Blocked by:**`, en gras ou non. En `github`, une issue `#N` fermée ne bloque plus, alors qu'une dépendance en texte libre bloque toujours. `listReady` n'expose jamais un ticket dont la PR est ouverte : label `prOpen` (github, ou recipe qui fournit `labels`), ligne `**PR:**` (files). Après la PR, `ticket-to-pr` appelle `linkPr` : il pose `prOpen` et retire `ready` / `in-progress` (github), ou passe le statut à `prOpen` (files) ; un run lancé sans `claim` ne laisse donc pas le ticket prêt.
 | `shots.kind` | `none`, `recipe` | `none` |
 | `shots.publish` | `none`, `orphan-branch`, `pr-comment` | `none` |
 | `ci.kind` | `none`, `github-actions`, `gitlab-ci`, `recipe` | `none` |
@@ -109,7 +109,7 @@ Placeholders : `{out}`, `{ref}`, `{reasonFile}`, `{url}`, `{sha}`.
 }
 ```
 
-- `list` → `[{ "ref": "PROJ-12", "title": "…", "blockedBy": ["PROJ-9"] }]`
+- `list` → `[{ "ref": "PROJ-12", "title": "…", "blockedBy": ["PROJ-9"], "labels": ["ready-for-agent"] }]` ; `labels` facultatif, `listReady` en écarte `prOpen`
 - `fetch` → `{ "title", "body", "url" }`
 - `isDone` → `{ "done": true }`
 

@@ -538,7 +538,7 @@ const commands = {
   async list([out], env) {
     requireOut(out);
     const ready = labels(env);
-    const skipped = new Set([ready.inProgress, ready.failed]);
+    const skipped = new Set([ready.inProgress, ready.failed, ready.prOpen]);
     const tickets = (await search(env))
       .filter((ticket) => !ticket.done)
       .filter((ticket) => !ticket.labels.some((label) => skipped.has(label)))
