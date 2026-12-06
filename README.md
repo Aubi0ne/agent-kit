@@ -36,7 +36,7 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `ope
 | `.agents/skills/` | Skills : les nôtres et ceux de [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), vendorisés à un commit précis. |
 | `templates/project-base/` | Socle d'un projet : garde-fous, canaries, ratchets de dette et de couverture, hooks, CI, release (git-cliff), glossaire, ADR, `/verify`. |
 | `templates/stacks/` | Profils prêts à l'emploi : `python` (uv, ruff, pyright strict, import-linter, deptry, pytest, mutmut) `ts` (TypeScript 7, oxlint type-aware, Biome, dependency-cruiser, knip, Vitest, Stryker) `ts-web` (étend `ts` : React, Vite, Vitest jsdom, Playwright) et `ts-effect`, expérimental (étend `ts` : Effect 4 de bout en bout, serveur HttpApi et page Effect UI). |
-| `templates/home/` | Socle d'un Home Repo (`AGENTS.md`, `global/AGENTS.md`, `justfile` épinglé sur un tag `kit_ref`). |
+| `templates/home/` | Socle d'un Home Repo (`AGENTS.md`, `global/AGENTS.md`, `machine.json`, `justfile` épinglé sur un tag `kit_ref`). |
 | `harness/` | Logique déterministe des workflows, sans moteur. |
 | `.t3/workflows/` | Adapter pour [T3 Code](https://github.com/pingdotgg/t3code) : `ticket-to-pr`, `weekly-retro`. |
 | `docs/adr/` | Décisions du kit. |
@@ -105,6 +105,7 @@ just setup   # checkout sur kit_ref, check-home, liens skills + global/AGENTS.md
 - **Monter de version** : changer `kit_ref` dans le `justfile` du home puis relancer `just setup` (un simple `git checkout <tag>`, jamais de `git merge`).
 - **Règles globales** : les règles qui doivent aussi s'appliquer aux workflows dans les worktrees projet vivent dans `global/AGENTS.md` du home (lié dans `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`…).
 - **Routage des modèles** : `models.json` (optionnel) à la racine du home est l'unique source de la matrice de délégation : un principal et une liste ordonnée de fallbacks par rôle et par projet, des catégories humaines, les pièges à quota et l'exploration gratuite. Le bloc de `global/AGENTS.md` est généré (`just models`) et vérifié (`just check-models`). Voir `docs/agents/models.md` et l'ADR 0018.
+- **Plafond machine** : `machine.json` (optionnel) à la racine du home borne les runs simultanés de l'hôte, tous Projets confondus (`{ "version": 1, "maxRuns": 3 }`). Absent ou `maxRuns` omis = aucun plafond ; un Projet peut demander moins (`dispatch.wip`), jamais plus ; `just check` refuse un `maxRuns` non entier ou inférieur à 1. Un run qui attend un humain ne compte pas.
 - **Étanchéité perso / pro** : 1 serveur T3 = 1 home ; utiliser une machine, un utilisateur OS ou un devcontainer dédié pour isoler les contextes.
 
 ## Mettre à jour les skills tiers

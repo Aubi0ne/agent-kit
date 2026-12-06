@@ -27,8 +27,9 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
 
 ## Échec si
 `verify.log` ne finit pas par `RESULT: PASS`, `engine-load.log` signale un fichier non chargé, un run
-échoue sur « `<fonction> is not a function` », ou un artefact listé manque.
+échoue sur « `<fonction> is not a function` », ou un artefact listé manque ou est vide.
 
 ## Rendre
 `{ passed, proofSummary, artifacts }` : `proofSummary` cite les codes de sortie observés ; `artifacts` =
-chemins absolus des `.log` écrits.
+chemins absolus des `.log` non vides écrits. Un artefact vide n'est pas une preuve et invalide tout le
+retour : capturer stdout et stderr (`2>&1`) ou ne pas lister le fichier.

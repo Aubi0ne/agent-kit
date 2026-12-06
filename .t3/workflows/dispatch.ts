@@ -1,7 +1,8 @@
 /**
  * dispatch — adapter T3. Toutes les minutes, démarre les tickets prêts des projets listés dans la
- * section `## Dispatch` du home, selon leur `harness.json` (cadence et WIP). La décision est dans
- * `harness/dispatch.ts` ; ce fichier ne fait que lire le contrat, compter et lancer les runs.
+ * section `## Dispatch` du home, selon leur `harness.json` (cadence et WIP) et le plafond machine
+ * du Home (`machine.json`). La décision est dans `harness/dispatch.ts` ; ce fichier ne fait que
+ * lire le contrat, compter et lancer les runs.
  *
  * `every("1 minute")` est le minimum T3 ; la cadence réelle de chaque dépôt (`dispatch.every`) est
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
@@ -10,6 +11,7 @@ import * as core from "../../harness/core.ts";
 import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
+import * as machine from "../../harness/machine.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
 
@@ -26,7 +28,7 @@ const Report = Schema.Array(ProjectReport);
 
 export default workflow(
   "dispatch",
-  { version: 3, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 4, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     yield* title(`Dispatch ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
@@ -38,9 +40,16 @@ export default workflow(
       },
       io(async () => {
         const home = core.agentHome();
-        // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place (gates
-        // compris) sont déduits une fois par tick, puis consommés projet après projet.
-        let poolFree = Math.max(0, POOL_CONCURRENCY - (await core.runsHoldingPool()));
+        const machineCheck = machine.readMachineConfig(home);
+        if (!machineCheck.ok) throw new Error(machineCheck.errors.join("\n"));
+        const maxRuns = machineCheck.config?.maxRuns;
+        // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place sont
+        // déduits une fois par tick, puis consommés projet après projet. Le pool compte les gates,
+        // le plafond machine non : un run qui attend un humain ne consomme pas de RAM.
+        const slots = await core.runsHoldingSlots();
+        let poolFree = Math.max(0, POOL_CONCURRENCY - slots.pool);
+        let machineFree =
+          maxRuns === undefined ? Number.POSITIVE_INFINITY : Math.max(0, maxRuns - slots.machine);
         const out: Array<{
           project: string;
           started: Array<string>;
@@ -96,8 +105,10 @@ export default workflow(
               openAgentPrs: await core.openAgentPrs(project.path, project.remote),
               running: [],
               pool: { free: poolFree, size: POOL_CONCURRENCY },
+              ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
             });
             poolFree = plan.poolFree;
+            machineFree = plan.machineFree;
             const fetched = new Map<string, tickets.Ticket>();
             const execution = await dispatch.executeDispatch(plan, {
               claim: async (ticket) => {
