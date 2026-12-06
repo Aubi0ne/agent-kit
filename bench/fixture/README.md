@@ -60,6 +60,14 @@ saturé ; un run lancé depuis un autre `ticket-to-pr` attend une place. Le dry-
 lance hors pool avec le même `ticketPath` ; `tag.sh resolve` isole la partie `resolveTicket` +
 worktree, qui est le point de blocage observé.
 
+Dry-run T3 réel, fait à la main le 2026-12-06 sur un clone neuf de la fixture (run
+`20e286ea738d460d4c36723a61bc4b72`) : `@pool` → `resolve` (projet `fixture-minishop`) → `worktree`
+(`agent/00-smoke-61bc4b72` au commit `74c1c0f`) → `implement` atteint. L'agent d'`implement` ne
+démarre pas tant que le clone n'est pas enregistré comme projet T3 (« No project is registered at
+… »). Le runner de campagne (#70) devra donc enregistrer chaque clone comme projet T3 avant le
+`start`. Run annulé, worktree et branche supprimés. Log : `fixture-dry-run.log` dans
+`~/.local/state/home-repo/runs/453c639a/manual/`.
+
 ## Cloner et jouer une campagne
 
 ```sh
@@ -119,3 +127,12 @@ git -C bench/.fixture-repo push origin bench-fixture-v1
 `main` reste la branche protégée. Une PR de test `agent/test-fixture` se crée puis se ferme à la
 main ; si l'accès à la forge privée n'est pas disponible, s'arrêter et le signaler plutôt que de
 forcer.
+
+Fait le 2026-12-06 : dépôt privé `Aubi0ne/bench-fixture-minishop` (`gh repo view --json
+visibility` → `PRIVATE`), `main` et le tag `bench-fixture-v1` poussés (`74c1c0f`, objet de tag
+`725d77b`), remote `origin` posé sur `bench/.fixture-repo`. PR de test
+<https://github.com/Aubi0ne/bench-fixture-minishop/pull/1> (`agent/test-fixture` → `main`) créée à
+10:10:00Z puis fermée sans merge à 10:10:08Z, branche supprimée : seul `main` reste sur le remote.
+Limite : la protection de branche de `main` est refusée par GitHub sur un dépôt privé d'un compte
+gratuit (HTTP 403 « Upgrade to GitHub Pro ») ; `main` reste la seule base des PR mais n'est pas
+protégée par la forge. Log : `fixture-remote.log` dans le même dossier que le log d'AC-6.
