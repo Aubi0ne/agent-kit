@@ -1,4 +1,0 @@
-{
-  "mode": "enforce",
-  "allow": ["opencode.ai", "models.opencode.ai", "registry.npmjs.org"]
-}

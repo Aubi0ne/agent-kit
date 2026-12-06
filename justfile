@@ -142,6 +142,10 @@ check-egress:
 check-core:
     node --test tests/core.test.ts
 
+# Canary évalué dans une vraie Cage Docker (ADR 0019) : Docker requis, hors `just check`.
+check-cage:
+    node harness/check-cage.ts
+
 # `just sync-workflows` ne lie que des workflows mergés depuis le checkout principal (issue #107).
 check-sync-workflows:
     bash tests/sync-workflows.test.sh
