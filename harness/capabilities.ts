@@ -2,8 +2,8 @@
  * Contrat de capacités d'un dépôt cible (`harness.json`), lu par le harness.
  *
  * Absent, le fichier produit les défauts historiques : ticket fichier, pas de shots, pas de CI,
- * gate humain avant PR, run non sandboxé (`sandbox` `none`/`false` avec avertissement), dispatch
- * manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
+ * gate humain avant PR, run non sandboxé (`sandbox` absent : `required: false`, avertissement),
+ * dispatch manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
  * future ou recette incomplète sont des erreurs actionnables, rendues avant le worktree.
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
@@ -31,40 +31,23 @@ export type CiKind = (typeof CI_KINDS)[number];
 export const PR_GATES = ["human", "auto"] as const;
 export type PrGate = (typeof PR_GATES)[number];
 
-/** Frontière exigée par le projet ; aucune n'est encore appliquée par le harness (tickets #64-#66). */
-export const SANDBOX_KINDS = ["none", "bwrap", "container", "environment"] as const;
-export type SandboxKind = (typeof SANDBOX_KINDS)[number];
-
+/** Exigence d'isolation d'un run (ADR 0019) ; aucune frontière n'est construite par le harness. */
 export const SANDBOX_NETWORKS = ["open", "none", "allowlist"] as const;
 export type SandboxNetwork = (typeof SANDBOX_NETWORKS)[number];
 
+/**
+ * Exigence de la Cage, transmise à l'Exécuteur (ADR 0019). `required: true` refuse le run tant
+ * qu'aucun Exécuteur disponible n'est injecté par l'adapter ; `network` et `profile` décrivent la
+ * Cage demandée. `profile` absent = profil par défaut du Home.
+ */
 export interface SandboxCapabilities {
-  readonly kind: SandboxKind;
-  /** `true` : le run refuse de démarrer si la sonde du kind échoue (préflight avant le worktree). */
   readonly required: boolean;
-  /** Exigence réseau du sandbox, déclarative ; non appliquée avant le ticket #66. */
-  readonly network?: SandboxNetwork;
+  readonly network: SandboxNetwork;
+  readonly profile?: string;
 }
 
-export const DEFAULT_SANDBOX: SandboxCapabilities = { kind: "none", required: false };
-
-/** Sonde et correctif d'un sandbox exigé : le préflight échoue avec ce message actionnable. */
-export const SANDBOX_PREREQUISITES: Readonly<
-  Record<Exclude<SandboxKind, "none">, { readonly probe: string; readonly fix: string }>
-> = {
-  bwrap: {
-    probe: "command -v bwrap",
-    fix: "installer bubblewrap (ex. sudo apt install bubblewrap) et un profil AppArmor autorisant les user namespaces, ou repasser sandbox.kind à \"none\"",
-  },
-  container: {
-    probe: "command -v podman",
-    fix: "installer podman rootless (/etc/subuid et /etc/subgid provisionnés), ou repasser sandbox.kind à \"none\"",
-  },
-  environment: {
-    probe: "t3 environment list --json",
-    fix: "lier un environnement T3 (t3 environment link), ou repasser sandbox.kind à \"none\"",
-  },
-};
+/** Bloc absent : run non sandboxé, comportement historique, avec un avertissement au resolve. */
+export const DEFAULT_SANDBOX: SandboxCapabilities = { required: false, network: "open" };
 
 export interface TicketLabels {
   readonly inProgress: string;
@@ -120,7 +103,7 @@ export interface Capabilities {
   readonly shots: ShotsCapabilities;
   readonly ci: CiCapabilities;
   readonly pr: PrCapabilities;
-  /** Absent = `none`/`false` : run non sandboxé, avec un avertissement au resolve. */
+  /** Absent = `required: false`, `network: "open"` : run non sandboxé, avec un avertissement au resolve. */
   readonly sandbox: SandboxCapabilities;
   /** Absent = démarrage manuel uniquement. */
   readonly dispatch?: DispatchCapabilities;
@@ -305,7 +288,7 @@ const parseSandbox = (
 ): SandboxCapabilities => {
   if (value === undefined) {
     warnings.push(
-      'sandbox : bloc absent → run non sandboxé (défaut kind: "none", required: false) ; ajouter un bloc "sandbox" pour déclarer la frontière exigée',
+      'sandbox : bloc absent → run non sandboxé (défaut required: false, network: "open") ; ajouter un bloc "sandbox" pour déclarer l\'exigence (ADR 0019)',
     );
     return DEFAULT_SANDBOX;
   }
@@ -313,42 +296,45 @@ const parseSandbox = (
     errors.push('harness.json : "sandbox" doit être un objet');
     return DEFAULT_SANDBOX;
   }
-  const rawKind = value.kind === undefined ? "none" : text(value.kind);
-  if (rawKind === undefined || !SANDBOX_KINDS.includes(rawKind as SandboxKind)) {
+  let valid = true;
+  if (value.kind !== undefined) {
     errors.push(
-      `harness.json : "sandbox.kind": "${String(value.kind)}" inconnu ; valeurs : ${SANDBOX_KINDS.join(", ")}`,
+      'harness.json : "sandbox.kind" n\'existe plus : le bloc déclare une exigence { required, network, profile? }, pas un outil (ADR 0019) ; retirer "kind" et préciser required/network',
     );
-    return DEFAULT_SANDBOX;
+    valid = false;
   }
-  const kind = rawKind as SandboxKind;
-  if (value.required !== undefined && typeof value.required !== "boolean") {
-    errors.push('harness.json : "sandbox.required" doit être un booléen (true ou false)');
-    return { kind, required: false };
+  if (typeof value.required !== "boolean") {
+    errors.push('harness.json : "sandbox.required" obligatoire et booléen (true ou false) — ADR 0019 : l\'exigence ne se devine pas');
+    valid = false;
   }
-  const required = value.required === true;
-  if (kind === "none" && required) {
+  const rawNetwork = text(value.network);
+  if (rawNetwork === undefined || !SANDBOX_NETWORKS.includes(rawNetwork as SandboxNetwork)) {
     errors.push(
-      'harness.json : "sandbox.kind": "none" avec "required": true est contradictoire — choisir bwrap, container ou environment, ou retirer "required"',
+      `harness.json : "sandbox.network": ${value.network === undefined ? "obligatoire" : `"${String(value.network)}" inconnu`} ; valeurs : ${SANDBOX_NETWORKS.join(", ")}`,
     );
-    return { kind, required: false };
+    valid = false;
   }
-  let network: SandboxNetwork | undefined;
-  if (value.network !== undefined) {
-    const rawNetwork = text(value.network);
-    if (rawNetwork === undefined || !SANDBOX_NETWORKS.includes(rawNetwork as SandboxNetwork)) {
-      errors.push(
-        `harness.json : "sandbox.network": "${String(value.network)}" inconnu ; valeurs : ${SANDBOX_NETWORKS.join(", ")}`,
-      );
-    } else {
-      network = rawNetwork as SandboxNetwork;
+  let profile: string | undefined;
+  if (value.profile !== undefined) {
+    profile = text(value.profile);
+    if (profile === undefined) {
+      errors.push('harness.json : "sandbox.profile" doit être une chaîne non vide (profil d\'image de l\'Exécuteur)');
+      valid = false;
     }
   }
-  if (kind !== "none" && !required) {
+  const required = value.required === true;
+  const network = (
+    rawNetwork !== undefined && SANDBOX_NETWORKS.includes(rawNetwork as SandboxNetwork)
+      ? rawNetwork
+      : DEFAULT_SANDBOX.network
+  ) as SandboxNetwork;
+  if (!valid) return { required, network, ...(profile === undefined ? {} : { profile }) };
+  if (!required) {
     warnings.push(
-      `sandbox "${kind}" déclaré sans "required": true → le run n'est pas isolé par le contrat ; passer required à true pour refuser un run sans frontière`,
+      `sandbox : required: false → run non sandboxé (network: "${network}") ; passer required à true pour exiger l'Exécuteur (ADR 0019)`,
     );
   }
-  return { kind, required, ...(network === undefined ? {} : { network }) };
+  return { required, network, ...(profile === undefined ? {} : { profile }) };
 };
 
 const parseDispatch = (value: unknown, errors: Array<string>): DispatchCapabilities | undefined => {
@@ -406,7 +392,7 @@ export const readCapabilities = (repo: string): CapabilitiesCheck => {
       capabilities: DEFAULT_CAPABILITIES,
       errors: [],
       warnings: [
-        'sandbox : harness.json absent → run non sandboxé (défaut kind: "none", required: false) ; créer harness.json avec un bloc "sandbox" pour déclarer la frontière exigée',
+        'sandbox : harness.json absent → run non sandboxé (défaut required: false, network: "open") ; créer harness.json avec un bloc "sandbox" pour déclarer l\'exigence (ADR 0019)',
       ],
     };
   }

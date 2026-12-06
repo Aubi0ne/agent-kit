@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, SANDBOX_PREREQUISITES, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { ticketPort } from "./tickets.ts";
 
@@ -450,51 +450,47 @@ export interface SandboxAvailability {
 }
 
 /**
- * Sonde de disponibilité d'un sandbox. Fail-closed : une sonde qui ne peut pas s'exécuter
- * (binaire absent, sortie illisible) rend `ok: false`, jamais une exception.
+ * Sonde de l'Exécuteur, injectée par l'adapter (ADR 0019). `harness/` ne sonde jamais lui-même :
+ * il ne connaît ni binaire, ni chemin. Sans port, le préflight reste fermé.
  */
-export const sandboxAvailable = async (sandbox: SandboxCapabilities, cwd: string): Promise<SandboxAvailability> => {
-  if (sandbox.kind === "none") return { ok: true, detail: "aucune frontière déclarée" };
-  try {
-    if (sandbox.kind === "environment") {
-      const out = await exec("t3", ["environment", "list", "--json"], { cwd, timeoutMs: 15_000 });
-      if (out.code !== 0) return { ok: false, detail: tail(out.stderr, 300).trim() || `t3 → code ${out.code}` };
-      const environments: unknown = JSON.parse(out.stdout);
-      return Array.isArray(environments) && environments.length > 0
-        ? { ok: true, detail: `${environments.length} environnement(s) lié(s)` }
-        : { ok: false, detail: "aucun environnement lié" };
-    }
-    const binary = sandbox.kind === "bwrap" ? "bwrap" : "podman";
-    const out = await exec("/bin/sh", ["-c", `command -v ${binary}`], { cwd, timeoutMs: 10_000 });
-    const found = out.stdout.trim();
-    return out.code === 0 && found !== ""
-      ? { ok: true, detail: found }
-      : { ok: false, detail: `\`command -v ${binary}\` n'a rien trouvé` };
-  } catch (error) {
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-  }
-};
+export type ExecutorProbe = () => Promise<SandboxAvailability>;
 
-/** Préflight du contrat `sandbox` : refuse un kind requis sans frontière tenable (sonde d'hôte puis wrapper). */
-const sandboxPreflight = async (sandbox: SandboxCapabilities, cwd: string): Promise<void> => {
+/** Aucun Exécuteur disponible : un run `sandbox.required` ne démarre pas. */
+const noExecutor: ExecutorProbe = async () => ({
+  ok: false,
+  detail: "aucun Exécuteur installé (ADR 0019 : Sandcastle arrive avec le ticket #142)",
+});
+
+/**
+ * Préflight du contrat `sandbox` : un run qui exige l'isolation ne démarre pas sans Exécuteur.
+ * Fail-closed, avant tout clone ou worktree.
+ */
+const sandboxPreflight = async (
+  sandbox: SandboxCapabilities,
+  executorAvailable: ExecutorProbe,
+): Promise<void> => {
   if (!sandbox.required) return;
-  if (sandbox.kind === "none") {
-    throw new Error('sandbox "none" ne peut pas être requis : choisir bwrap, container ou environment dans harness.json');
-  }
-  const prerequisite = SANDBOX_PREREQUISITES[sandbox.kind];
-  const availability = await sandboxAvailable(sandbox, cwd);
-  if (!availability.ok) {
-    throw new Error(
-      `sandbox "${sandbox.kind}" requis mais indisponible (sonde : ${prerequisite.probe} ; ${availability.detail}) : ${prerequisite.fix}. Le run est refusé avant tout worktree.`,
-    );
-  }
+  const availability = await executorAvailable().catch(
+    (error: unknown): SandboxAvailability => ({
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  if (availability.ok) return;
+  const profile = sandbox.profile === undefined ? "" : `, profile: "${sandbox.profile}"`;
   throw new Error(
-    `sandbox "${sandbox.kind}" requis mais aucun wrapper sandbox n'est encore implémenté (#64-#67) : le run serait full-access sans frontière, malgré ${prerequisite.probe} (${availability.detail}). Repasser "sandbox.required" à false pour l'assumer explicitement, ou attendre le wrapper. Le run est refusé avant tout worktree.`,
+    `sandbox requis (network: "${sandbox.network}"${profile}) mais Exécuteur indisponible (${availability.detail}) : le run est refusé avant tout clone ou worktree (ADR 0019). Repasser "sandbox.required" à false pour l'assumer explicitement, ou installer l'Exécuteur.`,
   );
 };
 
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
-export const resolveTicket = async (repoPath: string, ticketPath: string, baseBranch?: string, home?: string): Promise<Resolved> => {
+export const resolveTicket = async (
+  repoPath: string,
+  ticketPath: string,
+  baseBranch?: string,
+  home?: string,
+  executorAvailable: ExecutorProbe = noExecutor,
+): Promise<Resolved> => {
   const proj = resolveProject(repoPath, home);
   const modelsCheck = readModelsConfig(agentHome(home));
   if (!modelsCheck.ok) throw new Error(modelsCheck.errors.join("\n"));
@@ -510,7 +506,7 @@ export const resolveTicket = async (repoPath: string, ticketPath: string, baseBr
     throw new Error(contract.errors.join("\n"));
   }
   for (const warning of contract.warnings) console.warn(`WARN ${warning}`);
-  await sandboxPreflight(contract.capabilities.sandbox, repo);
+  await sandboxPreflight(contract.capabilities.sandbox, executorAvailable);
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
@@ -1062,109 +1058,6 @@ export const openAgentPrs = async (repo: string, remote: string): Promise<number
     return raw.filter((mr) => String(mr.source_branch ?? "").startsWith("agent/")).length;
   }
   return 0;
-};
-
-/** Un run `waiting` arrêté sur une question humaine (gate, blocage) : son étape en cours est un `ask`. */
-const waitsOnHuman = async (runId: string): Promise<boolean> => {
-  const shown = JSON.parse(
-    await sh("t3", ["workflow", "show", runId, "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
-  ) as { steps?: ReadonlyArray<Record<string, unknown>> };
-  return (shown.steps ?? []).some((step) => step.kind === "ask" && step.status === "running");
-};
-
-/** Un run du projet : tagué par lui, ou ticket-to-pr encore en file (pas encore de tags, titre `ticket-to-pr <projet>/<ref>`). */
-const runOfProject = (run: Record<string, unknown>, project: string): boolean => {
-  if (Array.isArray(run.tags)) return run.tags.includes(project);
-  return run.workflow === "ticket-to-pr" && String(run.title ?? "").startsWith(`ticket-to-pr ${project}/`);
-};
-
-/**
- * Runs T3 du projet qui occupent une place de WIP : `running`, `paused`, et `waiting` sur un agent
- * ou en file (T3 dit `waiting` dans les deux cas). Un run arrêté sur un `ask` libère sa place.
- * Interrogé par statut : `t3 workflow list` plafonne à 500 runs, que les runs dispatch récents remplissent.
- */
-export const activeDispatchRuns = async (project: string): Promise<number> => {
-  let active = 0;
-  for (const status of ["running", "paused", "waiting"] as const) {
-    const raw: Array<Record<string, unknown>> = JSON.parse(
-      await sh("t3", ["workflow", "list", "--json", "--status", status], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
-    );
-    for (const run of raw) {
-      if (!runOfProject(run, project)) continue;
-      if (status !== "waiting" || !(await waitsOnHuman(String(run.runId)))) active++;
-    }
-  }
-  return active;
-};
-
-/** Un run `waiting` encore en file (`queue`) n'occupe pas de place dans le pool ; tout le reste oui. */
-const queuedRun = async (runId: string): Promise<boolean> => {
-  const shown = JSON.parse(
-    await sh("t3", ["workflow", "show", runId, "--json"], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
-  ) as { steps?: ReadonlyArray<Record<string, unknown>> };
-  return (shown.steps ?? []).some((step) => step.kind === "queue" && step.status === "running");
-};
-
-/**
- * Runs `ticket-to-pr` qui tiennent une place du pool T3, tous projets confondus : `running`,
- * `paused`, et `waiting` hors file (agent ou gate : T3 ne relâche pas la place avant la fin du run).
- * Une seule source de capacité (`POOL_CONCURRENCY`) est comparée à ce compte par le dispatch.
- */
-export const runsHoldingPool = async (): Promise<number> => {
-  let holding = 0;
-  for (const status of ["running", "paused", "waiting"] as const) {
-    const raw: Array<Record<string, unknown>> = JSON.parse(
-      await sh("t3", ["workflow", "list", "--json", "--status", status], { cwd: KIT_ROOT, timeoutMs: 60_000 }),
-    );
-    for (const run of raw) {
-      if (run.workflow !== "ticket-to-pr") continue;
-      if (status === "waiting" && (await queuedRun(String(run.runId)))) continue;
-      holding++;
-    }
-  }
-  return holding;
-};
-
-/** Statuts d'un run fini : sa clé ne démarre plus rien (`t3 workflow start` rend le même run). */
-const ENDED_RUN = new Set(["completed", "stopped", "skipped", "cancelled"]);
-const MAX_TICKET_RUNS = 20;
-
-/**
- * Démarre un run ticket-to-pr et rend son `runId`. Clé idempotente `<projet>/<ref>` : deux ticks
- * concurrents ne lancent qu'un run. Un ticket remis en file après un run fini (annulé, échoué puis
- * relabellisé) prend la clé suivante `<projet>/<ref>~<n>`, sinon T3 rendrait l'ancien run sans rien
- * relancer. `allowGuardChanges` transmet la levée humaine portée par le label du ticket (dispatch).
- */
-export const startTicketRun = async (
-  project: string,
-  ref: string,
-  home?: string,
-  allowGuardChanges = false,
-): Promise<string> => {
-  const base = `${project}/${ref}`;
-  const input = allowGuardChanges
-    ? { repoPath: project, ticketPath: ref, allowGuardChanges: true }
-    : { repoPath: project, ticketPath: ref };
-  for (let attempt = 1; attempt <= MAX_TICKET_RUNS; attempt++) {
-    const key = attempt === 1 ? base : `${base}~${attempt}`;
-    const out = await sh(
-      "t3",
-      [
-        "workflow",
-        "start",
-        "ticket-to-pr",
-        "--key",
-        key,
-        "--json",
-        "--input",
-        JSON.stringify(input),
-      ],
-      { cwd: agentHome(home), timeoutMs: 60_000 },
-    );
-    const run = (JSON.parse(out) as { run?: { runId?: unknown; status?: unknown } }).run;
-    if (!ENDED_RUN.has(String(run?.status))) return String(run?.runId);
-  }
-  throw new Error(`${base} : ${MAX_TICKET_RUNS} runs déjà finis pour ce ticket, aucun relancé`);
 };
 
 // ── weekly-retro ───────────────────────────────────────────────────────────────
