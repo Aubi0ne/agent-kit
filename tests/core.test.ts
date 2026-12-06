@@ -303,7 +303,7 @@ case "$2" in
   *"merge_requests?state=merged"*) echo '[{"iid":3,"title":"feat: x","web_url":"https://gitlab.example.com/grp/app/-/merge_requests/3","merged_at":"2026-11-28T10:00:00Z"},{"iid":2,"title":"vieux","web_url":"u","merged_at":"2026-11-01T10:00:00Z"}]' ;;
   *"merge_requests/3/notes"*) echo '[{"system":false,"body":"catch vide","author":{"username":"r"},"position":{"new_path":"a.py","new_line":3}},{"system":true,"body":"approved"},{"system":false,"body":"général","author":{"username":"r"}}]' ;;
   *"state=opened"*) echo '[]' ;;
-  *) echo '{"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}' ;;
+  *) echo '{"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9","iid":9}' ;;
 esac\n`);
   chmodSync(join(bin, "glab"), 0o755);
   process.env.PATH = `${bin}:${process.env.PATH}`;
@@ -321,10 +321,245 @@ esac\n`);
   const wt = await core.createWorktree(r, "run_gl0001");
   const url = await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR");
   assert.equal(url, "https://gitlab.example.com/grp/app/-/merge_requests/9");
+  const draftUrl = await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR", {
+    draft: true,
+    labels: ["allow-guard-changes"],
+  });
+  assert.equal(draftUrl, url);
   const calls = readFileSync(log, "utf8");
   assert.match(calls, /^gitlab\.example\.com\|api projects\/grp%2Fapp\/merge_requests --method POST .*-f source_branch=agent\/0001-hello-/m);
   assert.match(calls, /-f target_branch=main/);
+  assert.match(calls, /-f title=Draft: feat\(hello\): saluer/, "GitLab : le titre « Draft: » crée la MR en brouillon");
+  assert.match(calls, /api projects\/grp%2Fapp\/merge_requests\/9 --method PUT .*-f add_labels=allow-guard-changes/);
   assert.equal(git(bare, "branch", "--list", wt.branch).trim(), wt.branch, "la branche est poussée avant la MR");
+});
+
+test("forge GitHub : PR en brouillon (--draft) et label allow-guard-changes posé sur la PR", async () => {
+  const { home, repo } = fixture("github-draft");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  const bin = join(root, "github-draft", "bin");
+  const log = join(root, "github-draft", "gh.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view") exit 1 ;;
+  "pr create") printf 'https://github.com/o/app/pull/7\\n' ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "github-draft", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const wt = await core.createWorktree(r, "run_ghdraft");
+    const url = await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la PR", {
+      draft: true,
+      labels: ["allow-guard-changes"],
+    });
+    assert.equal(url, "https://github.com/o/app/pull/7");
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    assert.match(calls[0] ?? "", /^pr view agent\/0001-hello-.* --json url --jq \.url$/);
+    assert.match(calls[1] ?? "", /^pr create .*--title feat\(hello\): saluer .*--draft$/);
+    assert.equal(calls[2], "pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("forge GitHub : une PR déjà ouverte passe en brouillon (rejeu) et reçoit le label", async () => {
+  const { home, repo } = fixture("github-existing");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto");
+  const bin = join(root, "github-existing", "bin");
+  const log = join(root, "github-existing", "gh.log");
+  const created = join(root, "github-existing", "pr-url.txt");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view")
+    if [ -f ${created} ]; then
+      case "$*" in
+        *isDraft*) printf 'false\\n' ;;
+        *) cat ${created} ;;
+      esac
+    else exit 1; fi ;;
+  "pr create") printf 'https://github.com/o/app/pull/7\\n' | tee ${created} ;;
+  "pr ready") exit 0 ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "github-existing", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(r.prGate, "auto");
+    const wt = await core.createWorktree(r, "run_ghexisting");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la PR");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la PR", {
+      draft: true,
+      labels: ["allow-guard-changes"],
+    });
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    assert.ok(
+      calls.includes("pr ready --undo https://github.com/o/app/pull/7"),
+      `une PR existante non brouillon repasse en brouillon au rejeu ; appels : ${calls.join(" | ")}`,
+    );
+    assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("forge GitLab : une MR déjà ouverte passe en brouillon (Draft:) au rejeu et reçoit le label", async () => {
+  const { home, repo } = fixture("gitlab-existing");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto");
+  const bin = join(root, "gitlab-existing", "bin");
+  const log = join(root, "gitlab-existing", "glab.log");
+  const marker = join(root, "gitlab-existing", "mr-created");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "glab"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$2" in
+  *"state=opened"*)
+    if [ -f ${marker} ]; then echo '[{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9","title":"feat(hello): saluer","draft":false}]'; else echo '[]'; fi ;;
+  *"merge_requests"*)
+    if [ "$4" = "POST" ]; then
+      touch ${marker}
+      echo '{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}'
+    else echo '{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}'
+    fi ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "glab"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "gitlab-existing", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(r.prGate, "auto");
+    const wt = await core.createWorktree(r, "run_glexisting");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR");
+    await core.openPullRequest(r, wt, "feat(hello): saluer", "Corps de la MR", {
+      draft: true,
+      labels: ["allow-guard-changes"],
+    });
+    const calls = readFileSync(log, "utf8");
+    assert.match(
+      calls,
+      /api projects\/grp%2Fapp\/merge_requests\/9 --method PUT .*-f title=Draft: feat\(hello\): saluer/,
+      "une MR existante non brouillon repasse en brouillon au rejeu",
+    );
+    assert.match(calls, /api projects\/grp%2Fapp\/merge_requests\/9 --method PUT .*-f add_labels=allow-guard-changes/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("run auto rejoué : PR prête sans raison, PR brouillon avec ## À regarder et levée du guard", async () => {
+  const { home, repo } = fixture("auto-replay");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  writeFileSync(join(repo, "justfile"), 'guard:\n    ./scripts/agent-guard.sh\ncheck:\n    true\n');
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto et check simple");
+  const bin = join(root, "auto-replay", "bin");
+  const log = join(root, "auto-replay", "gh.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view") exit 1 ;;
+  "pr create") printf 'https://github.com/o/app/pull/7\\n' ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "auto-replay", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+
+    // Run 1 : diff low, aucun blocker, pas de levée → PR prête.
+    const ready = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(ready.prGate, "auto");
+    const readyWt = await core.createWorktree(ready, "run_ready");
+    commit(readyWt.path, "docs/note.md", "# Note\n");
+    const readyGate = await core.runGate(ready, readyWt, false);
+    assert.deepEqual([readyGate.ok, readyGate.soft], [true, undefined]);
+    const readyRisk = await core.blastRadius(readyWt.path, readyWt.baseSha);
+    assert.equal(readyRisk, "low");
+    const readyDecision = core.prGateDecision(ready.prGate, { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: readyRisk });
+    assert.deepEqual(readyDecision, { ask: false, draft: false, reasons: [] });
+    const baseBody = { summary: "ok", ticket: core.ticketRelative(ready), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: readyGate.head }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "run rejoué" };
+    await core.openPullRequest(ready, readyWt, "feat(hello): saluer", core.prBody(baseBody), { draft: readyDecision.draft });
+
+    // Run 2 : fichier protégé (levée soft), rayon high → brouillon, levée listée et label posé.
+    const draft = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const draftWt = await core.createWorktree(draft, "run_draft");
+    const justfile = readFileSync(join(draftWt.path, "justfile"), "utf8");
+    commit(draftWt.path, "justfile", `${justfile}# levée du guard\n`);
+    const softGate = await core.runGate(draft, draftWt, false);
+    assert.deepEqual(softGate.soft?.files, ["justfile"]);
+    assert.equal(core.autoLiftsSoftGuard(draft.prGate), true);
+    const liftedGate = await core.runGate(draft, draftWt, true);
+    assert.equal(liftedGate.ok, true);
+    const draftRisk = await core.blastRadius(draftWt.path, draftWt.baseSha);
+    const draftDecision = core.prGateDecision(draft.prGate, { openBlockers: 0, allowGuardChanges: true, verifyRetried: false, risk: draftRisk });
+    assert.equal(draftDecision.ask, false, "aucune question en auto, même avec des raisons");
+    assert.equal(draftDecision.draft, true);
+    assert.equal(draftDecision.reasons.length, 2, "rayon high + levée du guard");
+    const draftBody = core.prBody({
+      ...baseBody,
+      proof: { ...baseBody.proof, sha: liftedGate.head },
+      risk: draftRisk,
+      allowGuardChanges: true,
+      draftReasons: draftDecision.reasons,
+      guardOverride: { files: softGate.soft?.files ?? [], origin: "auto" },
+    });
+    await core.openPullRequest(draft, draftWt, "feat(hello): saluer", draftBody, {
+      draft: draftDecision.draft,
+      labels: ["allow-guard-changes"],
+    });
+
+    // Observations d'un rejeu : mêmes signaux que `gh pr view --json isDraft,labels,body`.
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    const creates = calls.filter((line) => line.startsWith("pr create "));
+    assert.equal(creates.length, 2);
+    assert.doesNotMatch(creates[0] ?? "", /--draft/, "PR prête : pas de --draft");
+    assert.match(creates[1] ?? "", /--draft$/, "PR brouillon : --draft");
+    const bodies = creates.map((line) => readFileSync(/--body-file (\S+)/.exec(line)?.[1] ?? "", "utf8"));
+    assert.doesNotMatch(bodies[0] ?? "", /## À regarder/, "PR prête : aucune section À regarder");
+    assert.ok(bodies[1]?.startsWith("## À regarder\n"), "PR brouillon : À regarder en tête");
+    assert.match(bodies[1] ?? "", /- rayon d'impact high/);
+    assert.match(bodies[1] ?? "", /- levée du guard/);
+    assert.match(bodies[1] ?? "", /## Levée de guard\n[^\n]*\n\n- `justfile`/);
+    assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
 });
 
 test("ci gitlab-ci : état du pipeline d'un SHA et logs des jobs en échec via glab api", async () => {
@@ -1283,7 +1518,7 @@ test("capacités : fichier absent → défauts, partiel → fusion, kind ou vers
   assert.match(badGate.errors.join(" "), /pr\.gate.*yolo.*human, auto/);
 });
 
-test("gate PR : human demande toujours ; auto ouvre seul sauf blocker ouvert, levée du guard ou /verify corrigé", () => {
+test("gate PR : human demande toujours ; auto liste les raisons qui ouvrent en brouillon (blocker, levée du guard, /verify corrigé)", () => {
   const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: "low" as const };
   assert.equal(core.prGateReasons("human", clean).length, 1);
   assert.match(core.prGateReasons("human", clean)[0] ?? "", /pr\.gate/);
@@ -1294,7 +1529,67 @@ test("gate PR : human demande toujours ; auto ouvre seul sauf blocker ouvert, le
   assert.equal(core.prGateReasons("auto", { openBlockers: 1, allowGuardChanges: true, verifyRetried: true, risk: "low" }).length, 3);
 });
 
-test("gate PR auto : seul un rayon d'impact low ouvre la PR sans humain (just risk)", () => {
+test("gate PR en auto : aucune question, PR prête sans raison ou en brouillon avec une raison ; human demande", () => {
+  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: "low" as const };
+  assert.deepEqual(core.prGateDecision("auto", clean), { ask: false, draft: false, reasons: [] });
+  const draft = core.prGateDecision("auto", { ...clean, risk: "medium" });
+  assert.equal(draft.ask, false, "pr.gate auto ne pose aucune question au gate PR");
+  assert.equal(draft.draft, true, "une raison ouvre une PR en brouillon");
+  assert.equal(draft.reasons.length, 1);
+  assert.match(draft.reasons[0] ?? "", /rayon d'impact medium/);
+  const soft = core.prGateDecision("auto", { ...clean, allowGuardChanges: true });
+  assert.equal(soft.draft, true, "une levée du guard ouvre aussi la PR en brouillon");
+  assert.match(soft.reasons.join(" "), /levée du guard/);
+  assert.equal(core.prGateDecision(undefined, clean).ask, true, "pr.gate absent des anciens runs = human");
+  const human = core.prGateDecision("human", clean);
+  assert.equal(human.ask, true);
+  assert.equal(human.draft, false);
+});
+
+test("gate PR auto : un échec soft du guard est levé sans question ; un échec dur ne l'est jamais", () => {
+  assert.equal(core.autoLiftsSoftGuard("auto"), true);
+  assert.equal(core.autoLiftsSoftGuard("human"), false);
+  assert.equal(core.autoLiftsSoftGuard(undefined), false, "pr.gate absent = human");
+  const hard = [
+    "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
+    "test désactivé/isolé ajouté : tests/hello.test.js:1",
+    "agent-guard: corrige le code ; ne contourne pas le guard.",
+  ].join("\n");
+  assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levée, même en auto");
+});
+
+test("prBody : brouillon commençant par ## À regarder, levée du guard avec la liste des fichiers", () => {
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "high",
+    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: true,
+    draftReasons: ["rayon d'impact high : seul un rayon low s'ouvre prête (just risk)", "levée du guard (allowGuardChanges) : fichiers protégés modifiés"],
+    guardOverride: { files: ["justfile", "harness/core.ts"], origin: "auto" },
+    runRef: "test",
+  });
+  assert.ok(body.startsWith("## À regarder\n"), "la section À regarder est en tête du corps");
+  assert.match(body, /## À regarder\n- rayon d'impact high : seul un rayon low s'ouvre prête \(just risk\)\n- levée du guard/);
+  assert.match(body, /## Levée de guard\n[^\n]*\n\n- `justfile`\n- `harness\/core\.ts`/);
+  assert.match(body, /délégation écrite par `pr\.gate: auto`/);
+
+  const ready = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.doesNotMatch(ready, /## À regarder|## Levée de guard/, "une PR prête ne porte aucune des deux sections");
+});
+
+test("gate PR auto : seul un rayon d'impact low ouvre la PR prête (just risk)", () => {
   const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false };
   assert.deepEqual(core.prGateReasons("auto", { ...clean, risk: "low" }), []);
   assert.match(core.prGateReasons("auto", { ...clean, risk: "medium" }).join(" "), /rayon d'impact medium/);

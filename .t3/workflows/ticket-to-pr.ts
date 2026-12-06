@@ -1,8 +1,10 @@
 /**
  * ticket-to-pr — adapter T3 Code. Un ticket clair → une PR ; l'humain n'intervient qu'au gate final
- * (`pr.gate: human` de harness.json, défaut) ou sur escalade ; en `auto`, la PR s'ouvre seule sauf
- * raison de demander (core.prGateReasons) et l'humain garde le merge. Séquence et verdicts : harness/core.ts (indépendant du moteur). Ce fichier n'ajoute
- * que la durabilité T3 : étapes journalisées, threads d'agents, questions, store.
+ * (`pr.gate: human` de harness.json, défaut) ou sur escalade ; en `auto`, aucune question : la PR
+ * s'ouvre prête, ou en brouillon avec une section `## À regarder` quand `core.prGateReasons` en
+ * liste (ADR 0020). L'humain garde le merge. Séquence et verdicts : harness/core.ts (indépendant de
+ * T3). Ce fichier n'ajoute que la durabilité T3 : étapes journalisées, threads d'agents, questions,
+ * store.
  *
  * Versionnage : T3 identifie la définition par `name@version`. Toute modification de ce fichier
  * exige un bump de `version` et la mise à jour de `.t3/workflows/versions.json`
@@ -54,9 +56,11 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 6, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 7, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
+    let guardFiles: ReadonlyArray<string> = [];
+    let guardOrigin: core.GuardOverride["origin"] = input.allowGuardChanges === true ? "input" : "human";
 
     // 0. Contrat du projet + worktree isolé.
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxAvailable)));
@@ -78,7 +82,8 @@ export default workflow(
     const author = impl.thread;
 
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
-    //    des fichiers protégés ne se corrige pas : la levée humaine est proposée tout de suite.
+    //    des fichiers protégés ne se corrige pas : en `pr.gate: auto`, le contrat vaut délégation
+    //    écrite (levée sans question, ADR 0020) ; en `human`, la levée est proposée tout de suite.
     const green = (label: string) =>
       Effect.gen(function* () {
         for (let attempt = 0; ; attempt++) {
@@ -86,6 +91,12 @@ export default workflow(
           if (gate.ok) return gate.head;
           if (gate.soft !== undefined && !allow) {
             const files = gate.soft.files.join(", ") || "fichiers protégés";
+            if (core.autoLiftsSoftGuard(r.prGate)) {
+              allow = true;
+              guardFiles = gate.soft.files;
+              guardOrigin = "auto";
+              continue;
+            }
             const answer = yield* ask(`gate-blocked/${label}/guard`, {
               kind: "blocked",
               title: `${r.name} : levée du guard manquante (${files})`,
@@ -102,6 +113,8 @@ export default workflow(
               return yield* stop(`gate ${label} : levée du guard refusée (${files})`);
             }
             allow = true;
+            guardFiles = gate.soft.files;
+            guardOrigin = "human";
             continue;
           }
           if (gate.soft !== undefined) {
@@ -244,16 +257,17 @@ export default workflow(
       ),
     );
 
-    // 5. Gate avant tout effet externe : humain si pr.gate le veut (human, ou auto avec une raison), sinon PR directe.
-    // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low passe sans humain en pr.gate auto.
+    // 5. Gate avant tout effet externe. En `pr.gate: human`, l'humain valide. En `auto`, aucune
+    //    question : PR prête si aucune raison, sinon PR en brouillon avec `## À regarder` (ADR 0020).
+    // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low s'ouvre prête.
     const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
-    const reasons = core.prGateReasons(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
-    if (reasons.length > 0) {
+    const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
+    if (prGate.ask) {
       const decision = yield* ask("open-pr", {
         kind: "gate",
         title: `Ouvrir la PR « ${impl.value.prTitle} » sur ${r.name} ?`,
         data: {
-          reasons,
+          reasons: prGate.reasons,
           ticket: { file: core.ticketRelative(r), title: r.ticketTitle, excerpt: r.ticket.slice(0, 1_500) },
           summary: impl.value.summary,
           branch: wt.branch,
@@ -268,8 +282,21 @@ export default workflow(
       if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
     }
 
-    const body = core.prBody({ summary: impl.value.summary, ticket: core.ticketRelative(r), ticketUrl: r.ticketUrl, risk, proof, rounds, ledger, allowGuardChanges: allow, runRef: `Run T3 \`${run.id}\`` });
-    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body)));
+    const body = core.prBody({
+      summary: impl.value.summary,
+      ticket: core.ticketRelative(r),
+      ticketUrl: r.ticketUrl,
+      risk,
+      proof,
+      rounds,
+      ledger,
+      allowGuardChanges: allow,
+      draftReasons: prGate.draft ? prGate.reasons : [],
+      ...(allow ? { guardOverride: { files: guardFiles, origin: guardOrigin, label: r.allowGuardLabel ?? "allow-guard-changes" } } : {}),
+      runRef: `Run T3 \`${run.id}\``,
+    });
+    const labels = allow ? [r.allowGuardLabel ?? "allow-guard-changes"] : [];
+    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body, { draft: prGate.draft, labels })));
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);
     // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.

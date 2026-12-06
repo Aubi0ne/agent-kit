@@ -6,7 +6,7 @@
 // est aussi inspecté : une suppression inline de type ou de règle de correctness est high, une autre
 // suppression de lint est medium (jamais low) ; un fichier non suivi illisible est high.
 // Avec `pr.gate: auto` (lu dans harness.json **sur la base**, jamais sur la branche), seul un rayon
-// faible passe sans humain : le harness (core.prGateReasons) l'exige avant d'ouvrir la PR.
+// faible ouvre la PR prête : le harness (core.prGateReasons) l'exige, sinon la PR est en brouillon.
 // Usage : risk.mjs [base] [--json]. Base par défaut : AGENT_GUARD_BASE, sinon origin/HEAD, sinon main.
 // Sorties : 0 = classé ; 2 = base introuvable ou égale à HEAD (RISK: high, AUTO-MERGE: no).
 import { spawnSync } from "node:child_process";
