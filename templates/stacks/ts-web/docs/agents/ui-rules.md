@@ -20,7 +20,8 @@ rejouable et ses pièges. Aucun texte des sources n'est recopié (pas de vendori
    qui reste ; un correctif de bug suit `just prove` (rouge sur la base, vert sur HEAD).
 2. **Sonde `/verify`** : `npx --no-install playwright cli` (fourni par `@playwright/test` ≥ 1.59, aucune
    dépendance), lancé depuis `$VERIFY_ARTIFACTS_DIR` pour ne pas créer `.playwright-cli/` dans le
-   worktree (`press Tab`, `set-forced-colors active`, `set-reduced-motion reduce`, `resize`).
+   worktree (`press Tab`, `resize`, et `run-code` pour l'émulation média : `page.emulateMedia({ forcedColors: 'active' })`,
+   `page.emulateMedia({ reducedMotion: 'reduce' })` ; la CLI n'a pas de commande `set-forced-colors`).
 
 Motifs de référence : `maisonnee/e2e/catalogue.spec.ts:25-40` (focus trap et restitution), `:134`
 (`aria-live`), `:156-181` (roving `tabindex`). Comparaison témoin avec / sans règles :
@@ -85,7 +86,7 @@ entre dans le contenu ; sonde `/verify` `press Tab`, `press Enter`.
 ### UI-05 — La couleur n'est jamais le seul signal
 **Autorité** : norme hors axe — WCAG 2.2 SC 1.4.1 (A). **Sévérité max** : `blocker`.
 **Preuve** : e2e + statique — tout état (erreur, succès, retard, sélection) porte un texte, une icône
-libellée, une forme ou un soulignement ; test en gris et `forced-colors` ; sonde `/verify` `set-forced-colors active`.
+libellée, une forme ou un soulignement ; test en gris et `forced-colors` ; sonde `/verify` `run-code "async page => { await page.emulateMedia({ forcedColors: 'active' }); }"`.
 **Règle** : chaque information colorée est doublée d'un signal non coloré.
 **Pièges** : rouge/vert seuls, icône `aria-hidden` sans texte, variante sombre qui change le sens.
 **Écart** : axe ne teste pas 1.4.1 ; maisonmee `Badge.tsx:11` « jamais une couleur seule ». **Sources** : S1.
@@ -101,7 +102,7 @@ horizontal hors tableau ; sonde `/verify` `resize 320 800` puis zoom 200 %.
 ### UI-07 — Contraste forcé : aucune information perdue
 **Autorité** : mesure navigateur — CSS `forced-colors`. **Sévérité max** : `blocker`.
 **Preuve** : e2e — sous `forced-colors: active`, contrôles distinguables, bordures/fonds non perdus,
-icônes visibles, focus visible ; sonde `/verify` `set-forced-colors active`.
+icônes visibles, focus visible ; sonde `/verify` `run-code "async page => { await page.emulateMedia({ forcedColors: 'active' }); }"`.
 **Règle** : ne pas dépendre d'un fond ou dégradé seul ; `border`, `outline`, `currentColor` ; pas de
 `forced-color-adjust: none` sans remplacement.
 **Pièges** : dégradés disparus, `box-shadow` supprimé, case maison sans coche, `fill` SVG en dur.
@@ -110,7 +111,7 @@ icônes visibles, focus visible ; sonde `/verify` `set-forced-colors active`.
 ### UI-08 — Mouvement réduit
 **Autorité** : norme hors axe — WCAG 2.2 SC 2.3.3, 2.2.2. **Sévérité max** : `blocker`.
 **Preuve** : e2e — sous `prefers-reduced-motion: reduce`, `getAnimations()` vide ou opacité seule, pas de
-boucle, pas de translation au scroll ; sonde `/verify` `set-reduced-motion reduce`.
+boucle, pas de translation au scroll ; sonde `/verify` `run-code "async page => { await page.emulateMedia({ reducedMotion: 'reduce' }); }"`.
 **Règle** : remplacer les translations par un fondu ou un état instantané ; arrêter les boucles ; garder
 les changements d'état essentiels.
 **Pièges** : `motion-reduce` sur quelques éléments seulement, animations JS non couvertes, vidéo > 5 s sans contrôle.
