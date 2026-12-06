@@ -2,7 +2,7 @@
 
 > **Date de relevé des sources primaires :** 2026-12-06
 > **Issue :** [Aubi0ne/agent-kit#103](https://github.com/Aubi0ne/agent-kit/issues/103) · **Tickets dépendants :** `#146`, `#147`, `#150` · **Tickets liés :** `#57`, `#88`, `#61`, `#143`
-> **Statut :** propositions uniquement — les verdicts restent humains.
+> **Statut :** verdict humain rendu le 2026-12-06 : toutes les propositions de la §4 sont retenues. Appliqué dans #146, #147 et #150.
 
 ## 1. Résumé
 

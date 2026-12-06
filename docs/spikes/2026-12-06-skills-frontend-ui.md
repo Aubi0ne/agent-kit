@@ -2,7 +2,7 @@
 
 - **Ticket** : `Aubi0ne/agent-kit#102` (attendu par `#146`, `#147`, `#150` ; liés `#144`, `#145`, `#92`, `maisonnee#69`–`#72`)
 - **Date d'investigation** : 2026-12-06
-- **Statut** : propositions pour arbitrage humain (aucune implémentation, aucun vendoring, aucune modification de dépôt)
+- **Statut** : verdict humain rendu le 2026-12-06 : toutes les propositions de la §4 sont retenues. Appliqué dans #146, #147 et #150.
 
 ## 1. Résumé
 
