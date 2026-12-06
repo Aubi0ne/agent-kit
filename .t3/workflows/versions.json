@@ -1,5 +1,5 @@
 {
   "ticket-to-pr": { "version": 6, "sha256": "d33099b5d41ae320" },
-  "dispatch": { "version": 4, "sha256": "77e4c7d3caf386b0" },
+  "dispatch": { "version": 5, "sha256": "4373d8d900f88e6d" },
   "weekly-retro": { "version": 2, "sha256": "3e3553c2437716c0" }
 }

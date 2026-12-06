@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
+import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort } from "./tickets.ts";
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
@@ -118,6 +119,8 @@ export interface HomeCheck {
   readonly file: string;
   readonly schemaVersion: number | null;
   readonly projects: ReadonlyArray<Project>;
+  /** Plafond machine déclaré par `machine.json`, ou absent. */
+  readonly machine?: MachineConfig;
   readonly errors: ReadonlyArray<string>;
   readonly warnings: ReadonlyArray<string>;
 }
@@ -330,7 +333,19 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
     }
   }
 
-  return { ok: errors.length === 0, home: dir, file, schemaVersion, projects, errors, warnings };
+  const machine = readMachineConfig(dir);
+  if (!machine.ok) errors.push(...machine.errors);
+
+  return {
+    ok: errors.length === 0,
+    home: dir,
+    file,
+    schemaVersion,
+    projects,
+    ...(machine.ok && machine.config !== undefined ? { machine: machine.config } : {}),
+    errors,
+    warnings,
+  };
 };
 
 /** Résout le modèle principal et ses fallbacks depuis `$AGENT_HOME/models.json` (rôle et projet optionnels). */

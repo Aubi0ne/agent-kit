@@ -14,6 +14,7 @@ import * as dispatch from "../harness/dispatch.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
+import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
@@ -115,6 +116,11 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
   const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
+
+  writeFileSync(join(dir, "empty.log"), "");
+  const empty = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [join(dir, "empty.log")] }, gate.head);
+  assert.equal(empty.passed, false, "un artefact vide n'est pas une preuve");
+  assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
 test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
@@ -602,6 +608,8 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(verifyBrief, /plan\.md[\s\S]*sans lire `src\/`/);
   assert.match(verifyBrief, /Non prouvé/);
   assert.match(verifyBrief, /artefact.*non vide/i);
+  assert.match(verifyBrief, /artefact vide n'est pas une preuve/);
+  assert.match(verifyBrief, /2>&1/);
   assert.match(verifyBrief, /exit=/, "une commande sans sortie consigne son code de sortie");
 });
 
@@ -1167,6 +1175,66 @@ test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harn
   assert.equal(validRes.ok, true);
   assert.deepEqual(validRes.errors, []);
   assert.deepEqual(validRes.warnings, []);
+});
+
+test("machine : plafond du Home validé par check-home, absent = aucun plafond, refusé sinon", async () => {
+  const base = join(root, "machine-home");
+  const makeHome = (slug: string): string => {
+    const dir = join(base, slug);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | — | main | actif |\n",
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    return dir;
+  };
+
+  const absent = makeHome("absent");
+  assert.equal(core.validateHome(absent).ok, true);
+  assert.equal(core.validateHome(absent).machine, undefined);
+  assert.deepEqual(machine.readMachineConfig(absent), { ok: true, source: "absent", errors: [] });
+
+  const valid = makeHome("valid");
+  writeFileSync(join(valid, "machine.json"), JSON.stringify({ version: 1, maxRuns: 2 }));
+  const validRes = core.validateHome(valid);
+  assert.equal(validRes.ok, true);
+  assert.equal(validRes.machine?.maxRuns, 2);
+  assert.deepEqual(machine.readMachineConfig(valid).config, { version: 1, maxRuns: 2 });
+
+  for (const [label, maxRuns] of [
+    ["zéro", 0],
+    ["négatif", -1],
+    ["non entier", 1.5],
+    ["chaîne", "2"],
+  ] as const) {
+    const dir = makeHome(`bad-${label.replace(/[^a-z0-9]+/gi, "-")}`);
+    writeFileSync(join(dir, "machine.json"), JSON.stringify({ version: 1, maxRuns }));
+    const res = core.validateHome(dir);
+    assert.equal(res.ok, false, label);
+    assert.match(res.errors.join("\n"), /machine\.json : maxRuns doit être un entier ≥ 1/, label);
+    assert.match(res.errors.join("\n"), /corriger .*machine\.json/, label);
+  }
+
+  const malformed = makeHome("malformed");
+  writeFileSync(join(malformed, "machine.json"), "{ cassé");
+  const malformedRes = core.validateHome(malformed);
+  assert.equal(malformedRes.ok, false);
+  assert.match(malformedRes.errors.join("\n"), /machine\.json : JSON invalide/);
+
+  const future = makeHome("future");
+  writeFileSync(join(future, "machine.json"), JSON.stringify({ version: 99, maxRuns: 2 }));
+  assert.match(core.validateHome(future).errors.join("\n"), /machine\.json : version 99 inconnue/);
+
+  const unknownKey = makeHome("unknown-key");
+  writeFileSync(join(unknownKey, "machine.json"), JSON.stringify({ version: 1, maxrun: 2 }));
+  assert.match(core.validateHome(unknownKey).errors.join("\n"), /machine\.json : clé inconnue « maxrun »/);
+
+  const cli = makeHome("cli");
+  writeFileSync(join(cli, "machine.json"), JSON.stringify({ version: 1, maxRuns: 0 }));
+  const out = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), cli], { cwd: core.KIT_ROOT });
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /FAIL home : machine\.json : maxRuns doit être un entier ≥ 1/);
 });
 
 test("capacités : fichier absent → défauts, partiel → fusion, kind ou version inconnus → erreur actionnable", () => {
@@ -2093,6 +2161,67 @@ test("dispatch : runs actifs + PR agent au plafond = aucun départ", () => {
   assert.match(plan.skipped[0]?.reason ?? "", /WIP atteint \(1 : 1 run\(s\) \+ 1 PR agent\)/);
 });
 
+test("dispatch : plafond machine partagé par trois projets, un seul démarrage et les autres différés", () => {
+  const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
+  const starts = (plan: dispatch.DispatchPlan) =>
+    plan.actions.filter((action) => action.type === "start").length;
+
+  // Trois Projets du Home, chacun avec wip 3 ; le plafond machine vaut 1 et aucun run ne tourne.
+  let machineFree = 1;
+  const plans: Array<dispatch.DispatchPlan> = [];
+  for (const ref of ["#1", "#2", "#3"]) {
+    const plan = dispatch.planDispatch(
+      { every: "1 minute", wip: 3 },
+      [ticket(ref)],
+      { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: machineFree, limit: 1 } },
+    );
+    plans.push(plan);
+    machineFree = plan.machineFree;
+  }
+
+  assert.equal(starts(plans[0]!), 1, "le premier Projet démarre");
+  assert.equal(plans[0]!.machineFree, 0);
+  for (const plan of plans.slice(1)) {
+    assert.deepEqual(plan.actions, [], "les Projets suivants sont différés");
+    assert.match(
+      plan.skipped[0]?.reason ?? "",
+      /plafond machine atteint \(maxRuns 1 : 1 run\(s\) tous projets\)/,
+    );
+  }
+
+  // min(wip, place machine) : le WIP du Projet reste le plafond le plus bas.
+  const wipFirst = dispatch.planDispatch(
+    { every: "1 minute", wip: 1 },
+    [ticket("a"), ticket("b")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: 5, limit: 5 } },
+  );
+  assert.equal(starts(wipFirst), 1);
+  assert.match(wipFirst.skipped[0]?.reason ?? "", /WIP atteint/);
+  assert.equal(wipFirst.machineFree, 4);
+
+  // min(wip, place machine) : le plafond machine prime quand il est plus bas que le WIP.
+  const machineFirst = dispatch.planDispatch(
+    { every: "1 minute", wip: 5 },
+    [ticket("a"), ticket("b"), ticket("c")],
+    { activeRuns: 0, openAgentPrs: 0, running: [], machine: { free: 2, limit: 2 } },
+  );
+  assert.equal(starts(machineFirst), 2);
+  assert.equal(machineFirst.machineFree, 0);
+  assert.match(
+    machineFirst.skipped[0]?.reason ?? "",
+    /plafond machine atteint \(maxRuns 2 : 2 run\(s\) tous projets\)/,
+  );
+
+  // Absence de plafond : comportement d'avant, aucune place machine consommée.
+  const noMachine = dispatch.planDispatch(
+    { every: "1 minute", wip: 2 },
+    [ticket("a"), ticket("b")],
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+  assert.equal(starts(noMachine), 2);
+  assert.equal(noMachine.machineFree, Number.POSITIVE_INFINITY);
+});
+
 test("dispatch : le pool global plafonne un tick à deux projets", () => {
   const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
   // Deux runs tiennent déjà une place du pool (tous projets).
@@ -2162,6 +2291,37 @@ esac
     assert.equal(await t3cli.queuedRun("w2"), true, "w2 est encore en file");
     assert.equal(await t3cli.queuedRun("w1"), false, "w1 a quitté la file");
     assert.equal(await t3cli.runsHoldingPool(), 3, "r1 + p1 + w1 (gate) ; w2 en file et le run dispatch exclus");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("runsHoldingSlots : la file et l'attente humaine ne comptent pas sous le plafond machine", async () => {
+  const bin = join(root, "machine-cli", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+case "$1 $2 $3 $4 $5" in
+  "workflow list --json --status running") echo '[{"runId":"r1","workflow":"ticket-to-pr"},{"runId":"r2","workflow":"ticket-to-pr"}]' ;;
+  "workflow list --json --status paused") echo '[{"runId":"p1","workflow":"ticket-to-pr"}]' ;;
+  "workflow list --json --status waiting") echo '[{"runId":"wa","workflow":"ticket-to-pr"},{"runId":"wg","workflow":"ticket-to-pr"},{"runId":"wq","workflow":"ticket-to-pr"},{"runId":"d","workflow":"dispatch"}]' ;;
+  "workflow show wa --json ") echo '{"steps":[{"kind":"agent","status":"running"}]}' ;;
+  "workflow show wg --json ") echo '{"steps":[{"kind":"ask","status":"running"}]}' ;;
+  "workflow show wq --json ") echo '{"steps":[{"kind":"queue","status":"running"}]}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.runsHoldingSlots(),
+      { pool: 5, machine: 4 },
+      "pool : r1 + r2 + p1 + wa + wg ; machine : sans le gate humain ni la file",
+    );
   } finally {
     process.env.PATH = oldPath;
   }
@@ -3642,6 +3802,94 @@ test("canari : rapport rejoué, gate rouge, rapport absent ou code inconnu → �
   assert.equal(sandbox.evaluateCanary("pas de json", expectAgent).ok, false);
   assert.equal(sandbox.evaluateCanary(report([]), expectAgent).ok, false);
   assert.deepEqual(sandbox.evaluateCanary(report([...sealed, ["x", "fs", "EIO"]]), expectAgent).failures, ["x: EIO"]);
+});
+
+// Mode `namespace` (ADR 0019) : le home de l'humain est absent (ENOENT) et l'identité ne repose plus
+// sur le propriétaire du rapport mais sur le nonce ; le clone doit être inscriptible et CapEff nul.
+const namespaceChecks = (extra: Array<[string, string, string]> = []): Array<[string, string, string]> => [
+  ["dev-home", "fs", "ENOENT"],
+  ["workspace", "fs", "writable"],
+  ["git-hooks", "fs", "EROFS"],
+  ["git-config", "fs", "EROFS"],
+  ["capeff", "proc", "0000000000000000"],
+  ["proxy 100.67.135.98.nip.io:443", "network", "EPROXYDENIED"],
+  ...extra,
+];
+const namespaceExpect = { user: "t3-agent", nonce: "n1", network: "none", mode: "namespace" } as const;
+const replaceNamespace = (name: string, result: string) => namespaceChecks().map((c) => (c[0] === name ? [c[0], c[1], result] : c));
+const omitNamespace = (name: string) => namespaceChecks().filter((c) => c[0] !== name);
+
+test("Canary : mode namespace — home absent et CapEff nul sont des succès, le nonce fait foi", () => {
+  const raw = report(namespaceChecks());
+  const verdict = sandbox.evaluateCanary(raw, namespaceExpect);
+  assert.equal(verdict.ok, true, verdict.failures.join(" | "));
+  // Le propriétaire du rapport n'est plus la preuve d'identité dans une Cage.
+  assert.equal(sandbox.evaluateCanary(raw, { ...namespaceExpect, owner: "autre" }).ok, true);
+  assert.match(sandbox.evaluateCanary(report(namespaceChecks(), { nonce: "ancien" }), namespaceExpect).failures.join(), /rapport d'un autre run/);
+});
+
+test("Canary : mode namespace — une sentinelle de l'hôte lisible fait échouer (test négatif)", () => {
+  const verdict = sandbox.evaluateCanary(report(namespaceChecks([["ssh", "fs", "readable"]])), namespaceExpect);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
+});
+
+test("Canary : mode namespace — CapEff, home, clone ou sondes non conformes → échec fermé", () => {
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("capeff", "0000000000000001")), namespaceExpect).failures.join(), /capeff: 0000000000000001/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("dev-home", "readable")), namespaceExpect).failures.join(), /dev-home: readable/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("workspace", "EACCES")), namespaceExpect).failures.join(), /workspace: EACCES/);
+  assert.match(sandbox.evaluateCanary(report(replaceNamespace("git-hooks", "writable")), namespaceExpect).failures.join(), /git-hooks: writable/);
+  assert.match(sandbox.evaluateCanary(report(omitNamespace("capeff")), namespaceExpect).failures.join(), /capeff absent/);
+  assert.match(sandbox.evaluateCanary(report(omitNamespace("git-config")), namespaceExpect).failures.join(), /git-config absent/);
+  const deadProxy = namespaceChecks().map((c) => (c[0].startsWith("proxy ") ? [c[0], c[1], "ECONNREFUSED"] : c));
+  assert.match(sandbox.evaluateCanary(report(deadProxy), namespaceExpect).failures.join(), /aucun refus du proxy/);
+});
+
+test("Canary : le clone inscriptible et les montages ro sont paramétrés ; une lecture non tolérée échoue", () => {
+  const cage = mkdtempSync(join(root, "canary-ns-"));
+  const clone = join(cage, "clone");
+  const gitDir = join(clone, ".git");
+  const hooks = join(gitDir, "hooks");
+  const config = join(gitDir, "config");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(config, "[core]\n");
+  chmodSync(hooks, 0o555);
+  chmodSync(config, 0o444);
+  chmodSync(gitDir, 0o555);
+  try {
+    const auth = join(cage, "auth.json");
+    writeFileSync(auth, '{"provider":"opencode-go"}');
+    const cache = join(cage, "ms-playwright");
+    mkdirSync(cache);
+    writeFileSync(join(cache, "chrome"), "x");
+    const raw = runCanary(join(cage, "absent-home"), { CANARY_WRITABLE: clone, CANARY_RO: `${auth} ${cache}`, CANARY_USER: "t3-agent" });
+    const parsed = sandbox.parseCanary(raw);
+    const byName = Object.fromEntries(parsed.checks.map((c) => [c.name, c.result]));
+    assert.equal(byName["workspace"], "writable");
+    assert.equal(byName[`ro ${auth}`], "readable");
+    assert.equal(byName[`ro ${cache}`], "readable");
+    assert.ok(["EACCES", "EPERM", "EROFS"].includes(byName["git-hooks"]!), `git-hooks: ${byName["git-hooks"]}`);
+    assert.ok(["EACCES", "EPERM", "EROFS"].includes(byName["git-config"]!), `git-config: ${byName["git-config"]}`);
+    const expect = { user: "t3-agent", nonce: "n1", network: "open", mode: "namespace", readOnly: [auth, cache] } as const;
+    const verdict = sandbox.evaluateCanary(raw, expect);
+    assert.equal(verdict.ok, true, verdict.failures.join(" | "));
+    // La même lecture tolérée, retirée de la liste, redevient une lecture de l'hôte non permise.
+    const strict = sandbox.evaluateCanary(raw, { ...expect, readOnly: [cache] });
+    assert.ok(strict.failures.some((f) => f.startsWith(`ro ${auth}: readable`)), strict.failures.join(" | "));
+  } finally {
+    chmodSync(gitDir, 0o755);
+    chmodSync(hooks, 0o755);
+    chmodSync(config, 0o644);
+  }
+});
+
+test("Canary : mode namespace — un home de l'hôte lisible reste une sentinelle rouge", () => {
+  const home = canaryHome();
+  const parsed = sandbox.parseCanary(runCanary(home, { CANARY_USER: "t3-agent" }));
+  const verdict = sandbox.evaluateCanary(JSON.stringify(parsed), { user: "t3-agent", nonce: "n1", network: "open", mode: "namespace" });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.failures.includes("ssh: readable"), verdict.failures.join(" | "));
+  assert.ok(verdict.failures.some((f) => f.startsWith("dev-home: readable")), verdict.failures.join(" | "));
 });
 
 test("canari : cibles TCP = services de l'utilisateur, jokers dépliés sur loopback et interfaces", () => {

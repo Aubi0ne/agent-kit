@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "tag": "bench-fixture-v1",
+  "commit": "74c1c0fdd44474a80359fac62e74f99314f9c144",
+  "tag_object": "725d77bea39d3ef19ab9fdd64e56ffa273d46f1b",
+  "archive": {
+    "format": "tar",
+    "prefix": "bench-fixture-v1/",
+    "sha256": "3d1f42dd830689312355064597c42a3ae28d69c1b369aea4b52953aa13de9571"
+  },
+  "seed": {
+    "repository": "bench-agentes",
+    "commit": "1911836",
+    "commit_full": "1911836ce16f80f34ac7a07ea08ddfc83d4f6571"
+  },
+  "frozen_at": "2026-12-06T00:40:32Z",
+  "kit": {
+    "version": "v1.13.0-6-g08a5487",
+    "tag": "v1.13.0",
+    "commit": "08a5487336c94ffa9a803adbe03c0d9e859f7ece",
+    "socle_dirty": false
+  }
+}

@@ -62,6 +62,62 @@ printf '\ncontract:\n    exit 1\n' >> stack.just
 expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract
 git checkout -q stack.just
 
+# ── check.sh : sortie silencieuse si vert, complète si rouge, VERBOSE=1 ──
+printf '\nnoisy:\n    @echo "bruit vert"\n\nnoisy-fail:\n    @echo "bruit rouge 1"; echo "bruit rouge 2" >&2; exit 1\n' >> stack.just
+mkdir -p "$work/tmp"
+expect 0 "check : une recette verte est silencieuse" env TMPDIR="$work/tmp" ./scripts/check.sh noisy
+grep -q '✓ noisy (' "$work/out" && ok "check : ligne concise ✓ <recette> (<took>s)" || ko "check : ligne concise ✓"
+! grep -q 'bruit vert' "$work/out" && ok "check : la sortie d'une recette verte n'est pas affichée" || ko "check : sortie verte affichée"
+grep -qx 'RESULT: PASS' "$work/out" && ok "check : RESULT: PASS après silence" || ko "check : RESULT: PASS"
+[ -z "$(ls -A "$work/tmp")" ] && ok "check : fichier temporaire nettoyé (trap)" || { ls -A "$work/tmp" >"$work/out"; ko "check : fichier temporaire restant"; }
+expect 0 "check : dépassement de budget averti sans bloquer" env CHECK_BUDGET_S=-1 ./scripts/check.sh noisy
+grep -q 'budget' "$work/out" && ok "check : avertissement de budget affiché" || ko "check : avertissement de budget"
+expect 1 "check : une recette rouge affiche toute sa sortie" ./scripts/check.sh noisy-fail
+grep -q 'bruit rouge 1' "$work/out" && grep -q 'bruit rouge 2' "$work/out" && ok "check : stdout et stderr complets en échec" || ko "check : sortie d'échec tronquée"
+grep -qx 'RESULT: FAIL (noisy-fail)' "$work/out" && ok "check : RESULT: FAIL (recette)" || ko "check : RESULT: FAIL (recette)"
+expect 0 "check : VERBOSE=1 affiche la sortie en temps réel" env VERBOSE=1 ./scripts/check.sh noisy
+grep -q 'bruit vert' "$work/out" && ok "check : VERBOSE=1 conserve la sortie" || ko "check : VERBOSE=1 sans sortie"
+expect 1 "check : VERBOSE=1 n'affiche pas deux fois l'échec" env VERBOSE=1 ./scripts/check.sh noisy-fail
+[ "$(grep -c 'bruit rouge 1' "$work/out")" = 1 ] && ok "check : sortie d'échec non dupliquée en VERBOSE=1" || ko "check : sortie d'échec dupliquée"
+
+# ── hook PreToolUse : pas de filtrage de la sortie des vérifications ──
+hook=./.claude/hooks/block-check-output-filtering.sh
+[ -x "$hook" ] && ok "hook : exécutable" || ko "hook : non exécutable"
+bash -n "$hook" && ok "hook : syntaxe bash" || ko "hook : syntaxe bash"
+expect_hook() { # expect_hook <0|2> <libellé> <commande>
+  want=$1 label=$2 cmd=$3
+  if printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | "$hook" >"$work/out" 2>&1; then got=0; else got=$?; fi
+  if [ "$got" = "$want" ]; then ok "$label"; else ko "$label (attendu $want, obtenu $got)"; fi
+}
+settings_ok=$(node -e '
+const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const entries = s.hooks?.PreToolUse ?? [];
+const wired = entries.some((e) => e.matcher === "Bash" && (e.hooks ?? []).some((h) => h.type === "command" && String(h.command).includes(".claude/hooks/block-check-output-filtering.sh")));
+if (!wired) process.exit(1);
+' .claude/settings.json && echo yes || echo no)
+[ "$settings_ok" = yes ] && ok "hook : branché en PreToolUse (Bash)" || ko "hook : câblage PreToolUse (Bash) absent"
+expect_hook 0 "hook : commande de vérification sans pipe acceptée" "just check"
+expect_hook 0 "hook : filtrage d'un fichier de log accepté" "grep -n FAIL /tmp/just-check.log"
+expect_hook 0 "hook : redirection vers un log puis filtre acceptée" "just check > /tmp/just-check.log 2>&1 && tail -n 20 /tmp/just-check.log"
+expect_hook 0 "hook : just --list filtré reste accepté" "just --list | grep check"
+expect_hook 0 "hook : commande sans rapport acceptée" "echo hi | tail -n 1"
+expect_hook 0 "hook : pipe cité dans une chaîne accepté" "echo 'just check | tail'"
+expect_hook 2 "hook : just check | tail refusé" "just check | tail -n 20"
+expect_hook 2 "hook : just check 2>&1 | grep refusé" "just check 2>&1 | grep FAIL"
+expect_hook 2 "hook : just check-changed | head refusé" "just check-changed | head"
+expect_hook 2 "hook : just test | more refusé" "just test | more"
+expect_hook 2 "hook : just unit | rg refusé" "just unit | rg fail"
+expect_hook 2 "hook : just lint | sed refusé" "just lint | sed -n 1,5p"
+expect_hook 2 "hook : just typecheck | awk refusé" "just typecheck | awk '{print}'"
+expect_hook 2 "hook : just mutate | less refusé" "just mutate | less"
+expect_hook 2 "hook : just guard | fgrep refusé" "just guard | fgrep agent"
+expect_hook 2 "hook : vitest | head refusé" "vitest run | head"
+expect_hook 2 "hook : pytest | tail refusé" "pytest -q | tail"
+expect_hook 2 "hook : oxlint | grep refusé" "oxlint src | grep error"
+expect_hook 2 "hook : tsc | egrep refusé" "tsc --noEmit | egrep error"
+expect_hook 2 "hook : cd && just check | tail refusé" "cd app && just check | tail"
+grep -q 'sans pipe' "$work/out" && ok "hook : le refus explique de relancer sans pipe" || ko "hook : message du refus"
+
 # ── canaries ──
 expect 0 "canaries : les 5 garde-fous du socle mordent" just canaries
 [ "$(grep -c '^ok   canary' "$work/out")" = 5 ] && ok "canaries : 5 rejets" || ko "canaries : 5 rejets"
@@ -172,5 +228,27 @@ expect 1 "pre-commit : n'affiche que ce qui reste (lint des fichiers indexés)" 
 grep -q 'reste à corriger (just lint)' "$work/out" && ok "pre-commit : « reste à corriger »" || ko "pre-commit : message"
 git reset -q --hard
 expect 1 "commit-msg : message non conventionnel refusé" git commit -q --allow-empty -m "un message libre"
+
+# ── prove : rouge sur la base, vert sur HEAD (ticket bug) ──
+printf '#!/usr/bin/env bash\ntest -f fixed.txt\n' > bug.sh && chmod +x bug.sh
+git add bug.sh && git commit -qm "test: reproduit le bug"
+repro=$(git rev-parse HEAD)
+printf 'corrigé\n' > fixed.txt && git add fixed.txt && git commit -qm "fix: corrige le bug"
+expect 0 "prove : échoue sur la base puis passe sur HEAD (rouge → vert)" just prove './bug.sh' "$repro"
+grep -q '^prove: PASS' "$work/out" && ok "prove : ligne PASS" || ko "prove : ligne PASS"
+grep -q 'COMPORTEMENTAL' "$work/out" && ok "prove : échec de la base classé comportemental" || ko "prove : classification comportementale"
+expect 0 "prove : commande avec arguments transmise telle quelle" just prove 'bash bug.sh' "$repro"
+expect 0 "prove : --repro-commit (commit 1 = repro rouge, HEAD = fix vert)" just prove --repro-commit "$repro" './bug.sh'
+expect 1 "prove : commande déjà verte sur la base refusée" just prove 'true' "$repro"
+grep -q 'passe déjà sur' "$work/out" && ok "prove : refuse une preuve déjà verte sur la base" || ko "prove : refus déjà vert"
+expect 1 "prove : commande toujours rouge sur HEAD refusée" just prove 'false' "$repro"
+grep -q 'échoue encore sur HEAD' "$work/out" && ok "prove : refuse une preuve toujours rouge sur HEAD" || ko "prove : refus toujours rouge"
+expect 1 "prove : échec de compilation/import distingué du comportemental" just prove '. ./absent.sh' "$repro"
+grep -q 'COMPILATION/IMPORT' "$work/out" && ok "prove : label COMPILATION/IMPORT" || ko "prove : label compilation/import"
+[ "$(git worktree list | wc -l)" = 1 ] && ok "prove : worktree jetable nettoyé" || { git worktree list >"$work/out"; ko "prove : worktree nettoyé"; }
+printf 'sale\n' > sale.txt
+expect 1 "prove : arbre non propre refusé (la preuve porte sur HEAD)" just prove './bug.sh' "$repro"
+rm sale.txt
+[ -z "$(git status --porcelain)" ] && ok "prove : aucun artefact laissé dans le dépôt" || { git status --porcelain >"$work/out"; ko "prove : arbre propre"; }
 
 [ "$failures" -eq 0 ] && echo "template: tous les cas passent" || { echo "template: $failures cas en échec" >&2; exit 1; }

@@ -11,6 +11,7 @@ const res = validateHome(target, fileName);
 for (const w of res.warnings) console.error(`WARN home : ${w}`);
 for (const e of res.errors) console.error(`FAIL home : ${e}`);
 if (res.ok) {
-  console.log(`ok   home : ${res.home} (schéma v${res.schemaVersion ?? "legacy"}, ${res.projects.length} projet(s))`);
+  const cap = res.machine?.maxRuns === undefined ? "" : `, plafond machine ${res.machine.maxRuns}`;
+  console.log(`ok   home : ${res.home} (schéma v${res.schemaVersion ?? "legacy"}, ${res.projects.length} projet(s)${cap})`);
 }
 process.exit(res.ok ? 0 : 1);

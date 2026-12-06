@@ -76,6 +76,17 @@ check "## Dispatch : dossier local sans harness.json ni dispatch refusé" '! jus
 printf '{"version":1,"dispatch":{"every":"2 minutes","wip":1}}\n' > "$work/app/harness.json"
 check "## Dispatch : dossier local avec dispatch valide passe sans warning" 'just check >"$work/dispatch4.out" 2>&1 && ! grep -q "WARN home :" "$work/dispatch4.out"'
 
+# 5b. Plafond machine : absent = aucun plafond, entier >= 1 accepté, non entier ou < 1 refusé.
+rm -f "$home/machine.json"
+check "machine.json absent : pas de plafond, check vert" 'just check >"$work/machine1.out" 2>&1'
+printf '{"version":1,"maxRuns":2}\n' > "$home/machine.json"
+check "machine.json maxRuns 2 : check vert et plafond affiché" 'just check >"$work/machine2.out" 2>&1 && grep -q "plafond machine 2" "$work/machine2.out"'
+printf '{"version":1,"maxRuns":0}\n' > "$home/machine.json"
+check "machine.json maxRuns 0 : refusé avec message actionnable" '! just check >"$work/machine3.out" 2>&1 && grep -q "maxRuns doit être un entier ≥ 1" "$work/machine3.out" && grep -q "machine.json" "$work/machine3.out"'
+printf '{"version":1,"maxRuns":1.5}\n' > "$home/machine.json"
+check "machine.json maxRuns non entier : refusé" '! just check >"$work/machine4.out" 2>&1 && grep -q "maxRuns doit être un entier ≥ 1" "$work/machine4.out"'
+rm -f "$home/machine.json"
+
 # 6. just project-status depuis le Home Repo instancié : progression jusqu'au vert sans réseau.
 sed -i '/^| :--- | :--- | :--- | :--- | :--- |$/a\| onboard | `../onboard` | — | main | actif |' "$home/AGENTS.md"
 check "project-status : projet absent échoue (exit 1) et indique repo" '! just project-status onboard >"$work/ps1.out" 2>&1 && grep -q "Prochaine action (repo)" "$work/ps1.out"'
