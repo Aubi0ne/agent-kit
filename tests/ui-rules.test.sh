@@ -20,13 +20,13 @@ if [ -f "$rules" ] && [ "$(grep -cF -- "$pointer" "$work/web/AGENTS.md")" -eq 1 
   ok "ts-web : fichier posé, pointeur unique, marqueurs retirés"
 else ko "ts-web compose"; fi
 
-if [ "$(grep -c '^### UI-' "$rules")" -eq 20 ] \
-  && [ "$(grep -c '\*\*Autorité\*\*' "$rules")" -eq 20 ] \
-  && [ "$(grep -c '\*\*Preuve\*\*' "$rules")" -eq 20 ] \
-  && [ "$(grep -c '\*\*Règle\*\*' "$rules")" -eq 20 ] \
-  && [ "$(grep -c '\*\*Pièges\*\*' "$rules")" -eq 20 ] \
-  && [ "$(grep -c '\*\*Sources\*\*' "$rules")" -eq 20 ]; then
-  ok "20 règles, chacune avec autorité, preuve, règle, pièges et sources"
+if [ "$(grep -c '^### UI-' "$rules")" -eq 13 ] \
+  && [ "$(grep -c '\*\*Autorité\*\*' "$rules")" -eq 13 ] \
+  && [ "$(grep -c '\*\*Preuve\*\*' "$rules")" -eq 13 ] \
+  && [ "$(grep -c '\*\*Règle\*\*' "$rules")" -eq 13 ] \
+  && [ "$(grep -c '\*\*Pièges\*\*' "$rules")" -eq 13 ] \
+  && [ "$(grep -c '\*\*Sources\*\*' "$rules")" -eq 13 ]; then
+  ok "13 règles, chacune avec autorité, preuve, règle, pièges et sources"
 else ko "format des règles"; fi
 
 if ! grep -q 'docs/agents/ui-rules.md' "$repo/templates/stacks/ts-web/.example-files"; then

@@ -1,10 +1,12 @@
-# Règles UI/UX de la stack `ts-web` (`UI-01`…`UI-20`)
+# Règles UI/UX de la stack `ts-web` (`UI-01`…`UI-13`)
 
 Contrat UI/UX des projets `ts-web`, pointé par `AGENTS.md#pointeurs`. Il ne remplace pas ce que
 `axe`/`jsx-a11y` vérifient déjà (#144), les choix de design (`docs/design/DESIGN.md`, #147, quand il est
 posé) ni les budgets de performance (#145). Il garde les **normes WCAG 2.2 qu'axe ne voit pas** et les
-**consensus de métier** qu'un modèle rate sans consigne. Chaque règle a une autorité, une preuve
-rejouable et ses pièges. Aucun texte des sources n'est recopié (pas de vendoring).
+**écarts observés** qui justifient une règle. Chaque règle a une autorité, une preuve rejouable et ses
+pièges. Un thème de consensus sans écart observé n'entre pas ici : il va dans
+`docs/agents/ui-references/consensus-interaction.md` (budget 120 lignes), sans ID `UI-nn`, et ne peut
+pas produire de `blocker`. Aucun texte des sources n'est recopié (pas de vendoring).
 
 ## Sévérité (rôle `review`)
 
@@ -24,8 +26,8 @@ rejouable et ses pièges. Aucun texte des sources n'est recopié (pas de vendori
    `page.emulateMedia({ reducedMotion: 'reduce' })` ; la CLI n'a pas de commande `set-forced-colors`).
 
 Motifs de référence : `maisonnee/e2e/catalogue.spec.ts:25-40` (focus trap et restitution), `:134`
-(`aria-live`), `:156-181` (roving `tabindex`). Comparaison témoin avec / sans règles :
-`docs/agents/ui-references/ab-witness.md` (budget 120 lignes).
+(`aria-live`), `:156-181` (roving `tabindex`). Le protocole A/B non exécuté, hors périmètre #146, est
+dans `docs/agents/ui-references/ab-witness.md` : il ne justifie aucune règle de ce fichier.
 
 ## Sources primaires
 
@@ -33,10 +35,10 @@ Motifs de référence : `maisonnee/e2e/catalogue.spec.ts:25-40` (focus trap et r
 | :--- | :--- | :--- | :--- |
 | S1 | [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/) | Recommendation 2023-10-05 | Norme ; SC cités par règle |
 | S2 | [W3C WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/patterns/) | édition 2026-12-06 | Dialog, Menu, Tabs, Combobox, Grid |
-| S3 | [Apple WWDC 2018 — Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/) | session 803 | Ressorts, interruptibilité, vélocité |
+| S3 | [Apple WWDC 2018 — Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/) | session 803 | Réduire le mouvement ; référence pour l'interaction |
 | S4 | [Vercel Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines/blob/434b7f91/command.md) | `434b7f91`, MIT | Focus, formulaires, motion, navigation ; filtré (ni Title Case, `&`, APCA, `maximum-scale=1`, Next.js, `nuqs`) |
-| S5 | [Rauno Freiberg — Invisible Details of Interaction Design](https://rauno.me/craft/interaction-design) | 2023 | Tolérance, interruption, mouvement |
-| S6 | [Emil Kowalski — Great Animations](https://emilkowal.ski/ui/great-animations) et [The Easing Blueprint](https://animations.dev/learn/animation-theory/the-easing-blueprint) | 2024 | `ease-out`, durées courtes, courbes |
+| S5 | [Rauno Freiberg — Invisible Details of Interaction Design](https://rauno.me/craft/interaction-design) | 2023 | Référence pour `consensus-interaction.md` |
+| S6 | [Emil Kowalski — Great Animations](https://emilkowal.ski/ui/great-animations) et [The Easing Blueprint](https://animations.dev/learn/animation-theory/the-easing-blueprint) | 2024 | Durées et courbes ; référence pour `consensus-interaction.md` |
 | S7 | [NN/g — 10 Usability Heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/), [Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/), [Infinite Scrolling](https://www.nngroup.com/articles/infinite-scrolling-tips/) | 1994–2023 | H1, H3, H5, H9 ; erreurs ; scroll infini |
 | S8 | [W3C CSS Color Adjust 1 — `forced-colors`](https://drafts.csswg.org/css-color-adjust-1/#forced-colors-mode) | Working Draft | Contraste forcé |
 
@@ -44,10 +46,11 @@ Motifs de référence : `maisonnee/e2e/catalogue.spec.ts:25-40` (focus trap et r
 
 | Écart | Preuve | Règles |
 | :--- | :--- | :--- |
-| `axe` ne voit ni le focus trap, ni la restitution, ni `aria-live`, ni le roving `tabindex` ; maisonmee les a vérifiés par des assertions dédiées. | `maisonnee/e2e/catalogue.spec.ts:25-40,134,156-181` ; #144 | UI-01 à UI-04, UI-15 |
-| Revue de #38 (maisonnee) : tâche absente rendue en squelette, erreur de chargement sans « Réessayer », refus serveur générique. | `maisonnee` `f80b962` (`e2e/task-form.spec.ts:154,164,176`) | UI-13, UI-14, UI-20 |
-| Aucune règle par défaut pour le rollback optimiste, l'undo, le retour navigateur et le scroll infini. | Témoin `docs/agents/ui-references/ab-witness.md` ; S5, S6, S7 | UI-11, UI-12, UI-18, UI-19 |
-| `axe` ne voit pas la couleur seule (1.4.1), le reflow (1.4.4, 1.4.10), le label vs placeholder (3.3.2), le collage (3.3.8), `forced-colors`. | #144 ; S1 ; S8 | UI-05 à UI-07, UI-16, UI-17 |
+| `axe` ne voit ni le focus trap, ni la restitution, ni `aria-live`, ni le roving `tabindex` ; maisonmee les a vérifiés par des assertions dédiées. | `maisonnee/e2e/catalogue.spec.ts:25-40,134,156-181` ; #144 | UI-01 à UI-04, UI-12 |
+| Revue de #38 (maisonnee) : tâche absente rendue en squelette, erreur de chargement sans « Réessayer », refus serveur générique. | `maisonnee` `f80b962` (`e2e/task-form.spec.ts:154,164,176`) | UI-10, UI-11 |
+| Aucune règle par défaut pour le rollback optimiste ; le ticket #146 le donne en exemple canonique. | Ticket #146 ; S7 H1/H9 | UI-09 |
+| `axe` ne voit pas la couleur seule (1.4.1), le reflow (1.4.4, 1.4.10), `forced-colors`, le mouvement réduit (2.3.3), la persistance du label (3.3.2). | #144 ; S1 ; S8 | UI-05 à UI-08, UI-13 |
+| Thèmes de consensus sans écart observé dans #146 (animation/easing, touch, undo, collage/auth, navigation/retour, infinite scroll, double envoi) : déplacés en référence, pas d'ID `UI-nn`. | `docs/agents/ui-references/consensus-interaction.md` ; #92 ; #104 | — |
 
 ## Règles
 
@@ -117,42 +120,16 @@ les changements d'état essentiels.
 **Pièges** : `motion-reduce` sur quelques éléments seulement, animations JS non couvertes, vidéo > 5 s sans contrôle.
 **Écart** : axe ne teste pas 2.3.3. **Sources** : S1 ; S3 ; S6.
 
-### UI-09 — Animation interruptible, easing et durée
-**Autorité** : consensus — Apple, Rauno, Emil. **Sévérité max** : `warning`.
-**Preuve** : e2e + statique — une nouvelle entrée au milieu reprend depuis la valeur courante, sans saut ;
-`transition-property` jamais `all` ; micro-interaction < 300 ms, entrée en `ease-out` ; grep `transition: all`.
-**Règle** : animation interruptible, pas de file d'attente, `transform`/`opacity`, `ease-out` pour les
-entrées et réactions, valeurs du `DESIGN.md` s'il existe (sinon le défaut ci-dessus).
-**Pièges** : `transition: all`, `ease-in` en entrée, > 1 s sans raison, propriétés de layout, `transform-origin` faux.
-**Écart** : S4 §Animation ; S5 ; S6 ; témoin. **Sources** : S3, S5, S6, S4.
-
-### UI-10 — Tolérance tactile, capture et annulation du pointeur
-**Autorité** : consensus — Apple, Rauno. **Sévérité max** : `warning`.
-**Preuve** : e2e — tap sous le seuil, drag au-delà sans saut, `pointercancel`/`lostpointercapture`
-propre, sélection désactivée pendant le drag ; sonde `/verify` geste lent puis interrompu.
-**Règle** : seuil et hystérésis, buffer d'entrée, capture du pointeur, annulation ; 24 px minimum CI
-(#144), 44 px choix du `DESIGN.md` s'il existe.
-**Pièges** : drag à chaque mouvement, perte de capture au scroll, rubber-band sans annulation, deux pointeurs.
-**Écart** : S4 §Touch & Interaction ; S5 ; S3. **Sources** : S3, S5, S4.
-
-### UI-11 — Optimistic update : rollback visible, jamais silencieux
+### UI-09 — Optimistic update : rollback visible, jamais silencieux
 **Autorité** : consensus — NN/g H1, H9. **Sévérité max** : `warning`.
 **Preuve** : e2e — mutation reflétée immédiatement, réponse 500 : retour à l'état initial **et** erreur
 visible ; deux mutations rapides ne perdent pas la dernière ; sonde `/verify` réponse 500 simulée.
 **Règle** : mise à jour immédiate, retour arrière seulement avec message visible, mutation en vol mise en
 file ou fusionnée.
 **Pièges** : rollback qui écrase une édition récente, toast disparu avant lecture, liste qui saute, 409.
-**Écart** : exemple du ticket ; témoin. **Sources** : S7 ; S4 §Navigation & State.
+**Écart** : exemple canonique du ticket #146 (mutation optimiste sans rollback). **Sources** : S7 ; S4.
 
-### UI-12 — Undo plutôt que confirmation
-**Autorité** : consensus — NN/g H3, H5. **Sévérité max** : `warning`.
-**Preuve** : e2e — action réversible appliquée puis « Annuler » restaure ; action irréversible (suppression
-définitive, révocation) confirmée avec sa conséquence ; sonde `/verify` clic, annulation.
-**Règle** : `Undo` pour le réversible, confirmation seulement pour l'irréversible.
-**Pièges** : undo après navigation, cascade déjà propagée, bouton destructif par défaut, fenêtre trop courte.
-**Écart** : S7 ; S4 ; témoin. **Sources** : S7, S4.
-
-### UI-13 — États explicites : chargement, vide, erreur, succès
+### UI-10 — États explicites : chargement, vide, erreur, succès
 **Autorité** : consensus — NN/g H1. **Sévérité max** : `warning`.
 **Preuve** : e2e — chaque écran asynchrone a un chargement (squelette ou `role="status"`), un vide
 (explication + action), une erreur (cause + « Réessayer ») et un succès ; une requête échouée ne laisse
@@ -161,7 +138,7 @@ pas un squelette éternel ; sonde `/verify` requête interrompue.
 **Pièges** : booléen `isLoading` seul, squelette sur erreur, vide indistinguable du chargement, données périmées.
 **Écart** : revue #38 (maisonnee), `f80b962`. **Sources** : S7 ; S4 ; maisonmee `f80b962`.
 
-### UI-14 — Messages d'erreur : cause, action, focus sur la première erreur
+### UI-11 — Messages d'erreur : cause, action, focus sur la première erreur
 **Autorité** : consensus — NN/g H9, Error-Message Guidelines. **Sévérité max** : `warning`.
 **Preuve** : e2e + jugement — message inline près du champ, cause + action, focus sur la première erreur,
 saisie conservée, pas de validation à chaque frappe ; serveur : message ciblé, pas « Une erreur est
@@ -170,7 +147,7 @@ survenue ». La qualité de la copie est `jugement` ; sonde `/verify` soumission
 **Pièges** : bordure rouge seule, message générique, formulaire vidé, résumé non lié, validation à la frappe.
 **Écart** : revue #38 `task-form.spec.ts:176`. **Sources** : S7 ; S4.
 
-### UI-15 — Annonces asynchrones : `aria-live` présent avant le message
+### UI-12 — Annonces asynchrones : `aria-live` présent avant le message
 **Autorité** : norme hors axe — WCAG 2.2 SC 4.1.3. **Sévérité max** : `blocker`.
 **Preuve** : e2e — `role="status"` ou `aria-live="polite"` existe avant la mise à jour et contient le
 message après ; toasts dans une région persistante ; sonde `/verify` toast puis DOM.
@@ -178,7 +155,7 @@ message après ; toasts dans une région persistante ; sonde `/verify` toast pui
 **Pièges** : région créée avec le message, `aria-live` sur un élément caché, `assertive` partout.
 **Écart** : axe ne teste pas 4.1.3 ; maisonmee `catalogue.spec.ts:134`. **Sources** : S1 ; S4.
 
-### UI-16 — Label visible, placeholder jamais label
+### UI-13 — Label visible, placeholder jamais label
 **Autorité** : norme hors axe — WCAG 2.2 SC 3.3.2. **Sévérité max** : `blocker`.
 **Preuve** : e2e + statique — `<label>` visible (ou `aria-label` pour une recherche icône seule),
 placeholder seulement exemple, clic label → focus, `autocomplete`/`name`/`type`/`inputmode` renseignés.
@@ -186,43 +163,11 @@ placeholder seulement exemple, clic label → focus, `autocomplete`/`name`/`type
 **Pièges** : placeholder qui disparaît, `aria-label` dupliqué, label non associé, requis par la couleur seule.
 **Écart** : axe ne teste pas la persistance. **Sources** : S1 ; S4 §Forms.
 
-### UI-17 — Collage et authentification non bloqués
-**Autorité** : norme hors axe — WCAG 2.2 SC 3.3.8. **Sévérité max** : `blocker`.
-**Preuve** : e2e + statique — aucun `onPaste` + `preventDefault`, collage OTP et mot de passe, gestionnaires
-de mots de passe autorisés, pas de test cognitif seul ; sonde `/verify` collage OTP.
-**Règle** : ne jamais bloquer le collage ; autoriser les gestionnaires ; authentification accessible.
-**Pièges** : champs OTP qui bloquent le collage, `autocomplete="off"` au login, CAPTCHA sans alternative.
-**Écart** : S4 §Forms ; S1 §3.3.8. **Sources** : S1, S4.
-
-### UI-18 — Liens pour naviguer, état dans l'URL, retour qui restaure
-**Autorité** : consensus — S4, NN/g H1/H3. **Sévérité max** : `warning`.
-**Preuve** : e2e — `<a href>` (Cmd/Ctrl+clic, clic-milieu), filtres/onglets/pagination dans l'URL, Retour
-restaure vue et position ; sonde `/verify` clic-milieu puis Retour.
-**Règle** : lien pour naviguer, bouton pour agir ; URL reflète l'état ; retour restaure.
-**Pièges** : `useState` seul, `router.push` sans URL, modale hors URL, Retour qui ferme l'app.
-**Écart** : S4 §Navigation & State ; témoin. **Sources** : S4, S7.
-
-### UI-19 — Infinite scroll : jamais par défaut sur une vue orientée tâche
-**Autorité** : consensus — NN/g Infinite Scrolling. **Sévérité max** : `warning`.
-**Preuve** : e2e + jugement — si utilisé : pied de page atteignable, compteur/fin visibles, Retour
-restaure la position, clavier peut atteindre la fin, « Charger plus » possible ; sonde `/verify` pied de page puis Retour.
-**Règle** : préférer pagination ou « Charger plus » pour une liste orientée tâche ; sinon préserver la
-position, afficher compteur et fin, laisser le pied de page et le clavier accessibles.
-**Pièges** : pas de fin (illusion de complétude), pied de page inaccessible, Retour en haut, scrollbar qui ment.
-**Écart** : S7 ; S4 ; témoin. **Sources** : S7, S4.
-
-### UI-20 — Soumission : pas de double envoi, pas de bouton pré-désactivé
-**Autorité** : consensus — S4 Forms, NN/g H5. **Sévérité max** : `warning`.
-**Preuve** : e2e — bouton actif avant la requête, état occupé pendant, double clic = une requête, après
-erreur bouton actif et saisie conservée ; sonde `/verify` double clic puis 500.
-**Règle** : actif jusqu'au départ, puis occupé ; jamais pré-désactivé parce que le formulaire est invalide.
-**Pièges** : `disabled` tant qu'invalide, aucun état occupé, bouton mort après erreur, spinner sans libellé.
-**Écart** : S4 ; S7 ; symptôme « double clic sur Valider ». **Sources** : S4, S7.
-
 ## Ce que ce fichier ne fait pas
 
 - Pas de définition de composant, de pattern ou de propriété CSS : le modèle les connaît.
 - Pas de choix esthétique (couleurs, rayons, typographie, valeurs d'easing) : `docs/design/DESIGN.md` (#147).
 - Pas de seuil de performance (LCP, bundle, virtualisation) : #145.
 - Pas de règle déjà mécanisée par `axe`/`jsx-a11y` : #144.
+- Pas de règle de consensus sans écart observé : `docs/agents/ui-references/consensus-interaction.md`.
 - Pas de skill global : `scripts/link-skills.sh` chargerait sa description dans toutes les sessions.
