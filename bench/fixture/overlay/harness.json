@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "tickets": {
+    "kind": "files"
+  },
+  "shots": {
+    "kind": "none"
+  },
+  "ci": {
+    "kind": "none"
+  },
+  "pr": {
+    "gate": "auto"
+  },
+  "sandbox": {
+    "kind": "none",
+    "required": false
+  }
+}
