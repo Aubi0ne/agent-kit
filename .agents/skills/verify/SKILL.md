@@ -25,6 +25,17 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
 4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
 
+## Après merge
+Un ticket qui change le workflow qui l'exécute (gate PR, dispatch, questions de `ticket-to-pr`) ne peut
+pas s'observer en direct : le moteur tourne sur `main` jusqu'au merge. Ces critères se marquent
+« après merge » dans `plan.md` et se prouvent par leur test de rejeu (`node --test tests/core.test.ts`,
+sortie capturée) ; ils vont dans « Non prouvé » sans faire échouer `passed`. Ne pas lancer de run réel
+pour les observer.
+
+## Budget
+Le scénario ci-dessus passe d'abord. Pas de protocole long (A/B à sous-agents, installation de
+navigateur) si le ticket ne le demande pas : un `just verify` coupé par le délai est un échec.
+
 ## Échec si
 `verify.log` ne finit pas par `RESULT: PASS`, `engine-load.log` signale un fichier non chargé, un run
 échoue sur « `<fonction> is not a function` », ou un artefact listé manque ou est vide.
