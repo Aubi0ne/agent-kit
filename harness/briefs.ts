@@ -34,6 +34,7 @@ export const verify = (r: Resolved, dir: string): string => `Tu es le vérificat
 1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, docs/features/ et .agents/skills/verify/SKILL.md. Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits).
 2. Sondes : démarre l'app comme le décrit le skill /verify, joue le plan et la section « Preuve /verify attendue » du ticket, puis \`just verify\` s'il existe — avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Capture stdout et stderr (\`2>&1\`) : un artefact vide n'est pas une preuve et invalide tout le retour. Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
 - N'écris, ne modifie et ne commite rien dans le worktree : il serait restauré et ta preuve invalidée.
+- Chaque artefact listé doit exister et être non vide : une commande sans sortie attendue (ex. \`rg\` sans match) consigne sa commande et son code de sortie (\`{ rg ...; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/x.log" 2>&1\`).
 - passed = true seulement si tout le plan est observé ; proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu, avec une ligne explicite « Non prouvé : … » (ou « Non prouvé : rien ») pour ce qui n'a pas été observé ; artifacts = chemins absolus des preuves non vides écrites dans ${dir}, ${VERIFY_PLAN} compris.
 
 --- TICKET ---

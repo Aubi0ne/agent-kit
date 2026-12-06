@@ -1,7 +1,7 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -17,6 +17,7 @@ import * as models from "../harness/models.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
+import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
@@ -187,6 +188,18 @@ test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", a
   writeFileSync(join(dir, "plan.md"), "AC-1 : nominal Ada\nAC-2 : nom vide → erreur\n");
   const full = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
   assert.deepEqual([full.passed, full.problems], [true, []]);
+
+  // Une commande sans sortie (rg sans match) laissée en fichier vide n'est pas une preuve :
+  // le vérificateur consigne la commande et son code de sortie dans un artefact non vide.
+  writeFileSync(join(dir, "rg-t3.log"), "");
+  const empty = await core.checkProof(
+    wt,
+    { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md"), join(dir, "rg-t3.log")] },
+    sha,
+    ticket,
+  );
+  assert.equal(empty.passed, false, "un artefact vide invalide la preuve");
+  assert.match(empty.problems.join("\n"), /artefacts absents ou vides : .*rg-t3\.log/);
 
   const noIds = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, "Ticket sans identifiants");
   assert.equal(noIds.passed, true, "ticket sans AC-n : plan.md seul requis");
@@ -591,10 +604,19 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.doesNotMatch(impl, /CODING_STANDARDS\.md/);
   assert.match(impl, /just check-changed/);
   assert.match(brief.review(r, 1, "main..HEAD", [], ""), /CODING_STANDARDS\.md/);
-  assert.match(brief.verify(r, "/tmp/v"), /plan\.md[\s\S]*sans lire `src\/`/);
-  assert.match(brief.verify(r, "/tmp/v"), /Non prouvé/);
-  assert.match(brief.verify(r, "/tmp/v"), /artefact vide n'est pas une preuve/);
-  assert.match(brief.verify(r, "/tmp/v"), /2>&1/);
+  const verifyBrief = brief.verify(r, "/tmp/v");
+  assert.match(verifyBrief, /plan\.md[\s\S]*sans lire `src\/`/);
+  assert.match(verifyBrief, /Non prouvé/);
+  assert.match(verifyBrief, /artefact.*non vide/i);
+  assert.match(verifyBrief, /artefact vide n'est pas une preuve/);
+  assert.match(verifyBrief, /2>&1/);
+  assert.match(verifyBrief, /exit=/, "une commande sans sortie consigne son code de sortie");
+});
+
+test("skill verify : un artefact vide n'est pas une preuve, la commande consigne son code", () => {
+  const skill = readFileSync(join(core.KIT_ROOT, ".agents/skills/verify/SKILL.md"), "utf8");
+  assert.match(skill, /artefact.*vide/i);
+  assert.match(skill, /exit=\$\?/);
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
@@ -842,33 +864,40 @@ test("resolveTicket : refuse avant tout worktree si harness.json contredit le d�
   }
 });
 
-test("sandbox requis et indisponible : resolveTicket refuse avant tout worktree (faux PATH sans bwrap)", async () => {
+test("sandbox requis sans Exécuteur : resolveTicket refuse avant tout clone ou worktree (port injecté)", async () => {
   const { home, repo } = fixture("sandbox-preflight");
   writeFileSync(
     join(repo, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+    JSON.stringify({
+      version: 1,
+      sandbox: { required: true, network: "none", profile: "maisonnee-dev" },
+    }),
   );
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "chore: sandbox requis");
 
-  const bin = join(root, "sandbox-preflight-bin");
-  mkdirSync(bin);
-  for (const tool of ["git", "just", "bash", "sh"]) {
-    symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
-  }
-  const oldPath = process.env.PATH;
-  process.env.PATH = bin;
-  try {
-    await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), (error: Error) => {
-      assert.match(error.message, /sandbox "bwrap" requis mais indisponible/);
-      assert.match(error.message, /command -v bwrap/);
-      assert.match(error.message, /installer bubblewrap/);
-      assert.match(error.message, /avant tout worktree/);
+  const probes: Array<string> = [];
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home, async () => {
+      probes.push("unavailable");
+      return { ok: false, detail: "aucun Exécuteur installé (fake)" };
+    }),
+    (error: Error) => {
+      assert.match(error.message, /sandbox requis/);
+      assert.match(error.message, /Exécuteur indisponible/);
+      assert.match(error.message, /aucun Exécuteur installé \(fake\)/);
+      assert.match(error.message, /ADR 0019/);
+      assert.match(error.message, /avant tout clone ou worktree/);
       return true;
-    });
-  } finally {
-    process.env.PATH = oldPath;
-  }
+    },
+  );
+  assert.deepEqual(probes, ["unavailable"], "la sonde de l'Exécuteur est appelée une fois");
+
+  // Sans port injecté, le préflight reste fermé : aucun run ne s'auto-déclare sandboxé.
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home),
+    /aucun Exécuteur installé/,
+  );
 
   const listed = git(repo, "worktree", "list", "--porcelain");
   assert.equal(
@@ -879,76 +908,50 @@ test("sandbox requis et indisponible : resolveTicket refuse avant tout worktree 
   assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
 });
 
-test("sandbox requis et binaire présent : resolveTicket refuse quand même, aucun wrapper implémenté", async () => {
+test("sandbox requis avec Exécuteur disponible : resolveTicket démarre (port fake)", async () => {
   const { home, repo } = fixture("sandbox-preflight-present");
   writeFileSync(
     join(repo, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+    JSON.stringify({
+      version: 1,
+      sandbox: { required: true, network: "allowlist", profile: "maisonnee-dev" },
+    }),
   );
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "chore: sandbox requis");
 
-  const bin = join(root, "sandbox-preflight-present-bin");
-  mkdirSync(bin);
-  for (const tool of ["git", "just", "bash", "sh"]) {
-    symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
-  }
-  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(bin, "bwrap"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = bin;
-  try {
-    await assert.rejects(core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home), (error: Error) => {
-      assert.match(error.message, /sandbox "bwrap" requis mais aucun wrapper sandbox n'est encore implémenté/);
-      assert.match(error.message, /#64-#67/);
-      assert.match(error.message, /avant tout worktree/);
-      return true;
-    });
-  } finally {
-    process.env.PATH = oldPath;
-  }
-
-  const listed = git(repo, "worktree", "list", "--porcelain");
-  assert.equal(
-    listed.split("\n").filter((line) => line.startsWith("worktree ")).length,
-    1,
-    "aucun worktree créé par le préflight",
+  const resolved = await core.resolveTicket(
+    "app",
+    "docs/tickets/0001-hello.md",
+    undefined,
+    home,
+    async () => ({ ok: true, detail: "exécuteur fake prêt" }),
   );
-  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
+  assert.equal(resolved.name, "app");
 });
 
-test("sandboxAvailable : sondes bwrap, podman et environnement fail-closed, sans exception", async () => {
-  const bin = join(root, "sandbox-probes-bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "t3"), "#!/bin/sh\necho '[]'\n");
-  chmodSync(join(bin, "t3"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = bin;
-  try {
-    assert.deepEqual(await core.sandboxAvailable({ kind: "none", required: false }, root), {
-      ok: true,
-      detail: "aucune frontière déclarée",
-    });
-    const bwrap = await core.sandboxAvailable({ kind: "bwrap", required: true }, root);
-    assert.equal(bwrap.ok, false);
-    assert.match(bwrap.detail, /command -v bwrap/);
-    const container = await core.sandboxAvailable({ kind: "container", required: true }, root);
-    assert.equal(container.ok, false);
-    assert.match(container.detail, /command -v podman/);
-    const environment = await core.sandboxAvailable({ kind: "environment", required: true }, root);
-    assert.deepEqual(environment, { ok: false, detail: "aucun environnement lié" });
+test("sandbox requis : une sonde d'Exécuteur qui jette reste un refus fermé", async () => {
+  const { home, repo } = fixture("sandbox-preflight-throws");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "none" } }),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: sandbox requis");
 
-    writeFileSync(join(bin, "t3"), '#!/bin/sh\necho \'[{"id":"env-1"}]\'\n');
-    assert.deepEqual(await core.sandboxAvailable({ kind: "environment", required: true }, root), {
-      ok: true,
-      detail: "1 environnement(s) lié(s)",
-    });
-  } finally {
-    process.env.PATH = oldPath;
-  }
+  await assert.rejects(
+    core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home, async () => {
+      throw new Error("sonde cassée");
+    }),
+    (error: Error) => {
+      assert.match(error.message, /Exécuteur indisponible/);
+      assert.match(error.message, /sonde cassée/);
+      return true;
+    },
+  );
 });
 
-test("sandbox absent ou none/non requis : resolveTicket démarre comme aujourd'hui, avec un avertissement non bloquant", async () => {
+test("sandbox absent ou désactivé : resolveTicket démarre comme aujourd'hui, avec un avertissement", async () => {
   const { home, repo } = fixture("sandbox-default");
   const warnings: Array<string> = [];
   const original = console.warn;
@@ -959,36 +962,31 @@ test("sandbox absent ou none/non requis : resolveTicket démarre comme aujourd'h
     writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1 }));
     const absent = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
     assert.equal(absent.name, "app");
-    assert.match(warnings.join("\n"), /sandbox.*absent.*none.*required: false/);
+    assert.match(warnings.join("\n"), /sandbox.*absent.*required: false/);
 
     warnings.length = 0;
     writeFileSync(
       join(repo, "harness.json"),
-      JSON.stringify({ version: 1, sandbox: { kind: "none", required: false } }),
+      JSON.stringify({ version: 1, sandbox: { required: false, network: "none" } }),
     );
-    const none = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
-    assert.equal(none.name, "app");
-    assert.deepEqual(warnings, [], "un sandbox none explicite ne prévient pas");
-
-    warnings.length = 0;
-    writeFileSync(
-      join(repo, "harness.json"),
-      JSON.stringify({ version: 1, sandbox: { kind: "none" } }),
-    );
-    const noRequired = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
-    assert.equal(noRequired.name, "app");
-    assert.deepEqual(warnings, [], "required absent vaut false");
-
-    warnings.length = 0;
-    writeFileSync(
-      join(repo, "harness.json"),
-      JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: false } }),
-    );
-    const notRequired = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
-    assert.equal(notRequired.name, "app");
-    assert.match(warnings.join("\n"), /sandbox "bwrap".*required.*true/);
+    const off = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    assert.equal(off.name, "app");
+    assert.match(warnings.join("\n"), /sandbox.*required: false.*non sandboxé/);
   } finally {
     console.warn = original;
+  }
+});
+
+test("t3-cli : la sonde d'Exécuteur est fermée tant que l'Exécuteur n'est pas livré (ADR 0019)", async () => {
+  const availability = await t3cli.sandboxAvailable();
+  assert.equal(availability.ok, false);
+  assert.match(availability.detail, /Exécuteur.*ADR 0019/);
+});
+
+test("harness : aucun appel à la CLI t3 (ADR 0001)", () => {
+  const dir = join(core.KIT_ROOT, "harness");
+  for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts"))) {
+    assert.doesNotMatch(readFileSync(join(dir, file), "utf8"), /(["'])t3\1/, `${file} appelle la CLI t3`);
   }
 });
 
@@ -1394,72 +1392,82 @@ test("capacités : une recette incomplète ou un dispatch invalide est refusé a
   assert.match(broken.errors.join(" "), /illisible/);
 });
 
-test("sandbox : absent → none/false + avertissement ; kind inconnu, required non booléen ou network inconnu refusés", () => {
+test("sandbox : exigence { required, network, profile? } ; absent → false/open + avertissement, kind refusé (ADR 0019)", () => {
   const dir = join(root, "sandbox-capabilities");
   mkdirSync(dir, { recursive: true });
+
+  assert.equal("SANDBOX_KINDS" in capabilities, false, "SANDBOX_KINDS a disparu (ADR 0019)");
+  assert.equal("SANDBOX_PREREQUISITES" in capabilities, false, "SANDBOX_PREREQUISITES a disparu (ADR 0019)");
 
   writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1 }));
   const absent = capabilities.readCapabilities(dir);
   assert.equal(absent.ok, true);
-  assert.deepEqual(absent.capabilities?.sandbox, { kind: "none", required: false });
-  assert.match(absent.warnings.join(" "), /sandbox.*absent.*none.*required: false/);
+  assert.deepEqual(absent.capabilities?.sandbox, { required: false, network: "open" });
+  assert.match(absent.warnings.join(" "), /sandbox.*absent.*required: false/);
 
   const defaults = capabilities.readCapabilities(join(root, "sandbox-capabilities-absent"));
-  assert.deepEqual(defaults.capabilities?.sandbox, { kind: "none", required: false });
+  assert.deepEqual(defaults.capabilities?.sandbox, { required: false, network: "open" });
   assert.match(defaults.warnings.join(" "), /sandbox.*absent/);
 
   writeFileSync(
     join(dir, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true, network: "open" } }),
+    JSON.stringify({ version: 1, sandbox: { required: false, network: "none" } }),
   );
-  const bwrap = capabilities.readCapabilities(dir);
-  assert.equal(bwrap.ok, true);
-  assert.deepEqual(bwrap.capabilities?.sandbox, { kind: "bwrap", required: true, network: "open" });
-  assert.deepEqual(bwrap.warnings, []);
+  const off = capabilities.readCapabilities(dir);
+  assert.equal(off.ok, true);
+  assert.deepEqual(off.capabilities?.sandbox, { required: false, network: "none" });
+  assert.match(off.warnings.join(" "), /sandbox.*required: false.*non sandboxé/);
 
-  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "bwrap" } }));
-  const partialSandbox = capabilities.readCapabilities(dir);
-  assert.equal(partialSandbox.ok, true);
-  assert.deepEqual(partialSandbox.capabilities?.sandbox, { kind: "bwrap", required: false });
-  assert.match(partialSandbox.warnings.join(" "), /sandbox "bwrap".*required.*true/);
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "allowlist", profile: "maisonnee-dev" } }),
+  );
+  const on = capabilities.readCapabilities(dir);
+  assert.equal(on.ok, true);
+  assert.deepEqual(on.capabilities?.sandbox, {
+    required: true,
+    network: "allowlist",
+    profile: "maisonnee-dev",
+  });
+  assert.deepEqual(on.warnings, []);
 
-  for (const kind of ["docker-rootful", "chroot"]) {
-    writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind, required: true } }));
-    const unknown = capabilities.readCapabilities(dir);
-    assert.equal(unknown.ok, false);
-    assert.match(
-      unknown.errors.join(" "),
-      new RegExp(`sandbox\\.kind.*${kind}.*none, bwrap, container, environment`),
-    );
-  }
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+  );
+  const kind = capabilities.readCapabilities(dir);
+  assert.equal(kind.ok, false);
+  assert.match(kind.errors.join(" "), /sandbox\.kind.*n'existe plus.*ADR 0019/);
+  assert.match(kind.errors.join(" "), /required, network, profile/);
 
-  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: "yes" } }));
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { required: true } }));
+  const noNetwork = capabilities.readCapabilities(dir);
+  assert.equal(noNetwork.ok, false);
+  assert.match(noNetwork.errors.join(" "), /sandbox\.network.*obligatoire/);
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { required: "yes", network: "open" } }),
+  );
   const badRequired = capabilities.readCapabilities(dir);
   assert.equal(badRequired.ok, false);
   assert.match(badRequired.errors.join(" "), /sandbox\.required.*booléen/);
 
-  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, sandbox: { kind: "none", required: true } }));
-  const contradictory = capabilities.readCapabilities(dir);
-  assert.equal(contradictory.ok, false);
-  assert.match(contradictory.errors.join(" "), /sandbox\.kind.*none.*required/);
-
   writeFileSync(
     join(dir, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "container", required: false, network: "allowlist" } }),
-  );
-  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.sandbox, {
-    kind: "container",
-    required: false,
-    network: "allowlist",
-  });
-
-  writeFileSync(
-    join(dir, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "container", required: false, network: "vpn" } }),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "vpn" } }),
   );
   const badNetwork = capabilities.readCapabilities(dir);
   assert.equal(badNetwork.ok, false);
   assert.match(badNetwork.errors.join(" "), /sandbox\.network.*vpn.*open, none, allowlist/);
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "none", profile: 42 } }),
+  );
+  const badProfile = capabilities.readCapabilities(dir);
+  assert.equal(badProfile.ok, false);
+  assert.match(badProfile.errors.join(" "), /sandbox\.profile.*chaîne/);
 });
 
 test("contrat croisé : validateProjectContract vérifie remote, workflows et recettes just sans réseau", async () => {
@@ -1694,7 +1702,7 @@ test("CLI check-contract : valide un dépôt cohérent et échoue avec code ≠ 
   assert.match(missingCli.stderr, /FAIL contract :.*introuvable/);
 });
 
-test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et required non booléen", async () => {
+test("CLI check-contract --json : expose l'exigence sandbox et refuse kind, network ou required invalides", async () => {
   const base = join(root, "cli-sandbox");
   const repo = join(base, "app");
   mkdirSync(repo, { recursive: true });
@@ -1702,16 +1710,20 @@ test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et
 
   writeFileSync(
     join(repo, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: true } }),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "allowlist", profile: "maisonnee-dev" } }),
   );
   const good = await core.exec("node", [cli, repo, "--json"], { cwd: core.KIT_ROOT });
   assert.equal(good.code, 0);
   const parsed = JSON.parse(good.stdout) as {
     ok: boolean;
-    capabilities: { sandbox: { kind: string; required: boolean } };
+    capabilities: { sandbox: { required: boolean; network: string; profile?: string } };
   };
   assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.capabilities.sandbox, { kind: "bwrap", required: true });
+  assert.deepEqual(parsed.capabilities.sandbox, {
+    required: true,
+    network: "allowlist",
+    profile: "maisonnee-dev",
+  });
 
   const goodJust = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
   assert.equal(goodJust.code, 0);
@@ -1721,10 +1733,20 @@ test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et
   assert.equal(goodJustJson.code, 0);
   const parsedJust = JSON.parse(goodJustJson.stdout) as {
     ok: boolean;
-    capabilities: { sandbox: { kind: string; required: boolean } };
+    capabilities: { sandbox: { required: boolean; network: string; profile?: string } };
   };
   assert.equal(parsedJust.ok, true);
-  assert.deepEqual(parsedJust.capabilities.sandbox, { kind: "bwrap", required: true });
+  assert.deepEqual(parsedJust.capabilities.sandbox, {
+    required: true,
+    network: "allowlist",
+    profile: "maisonnee-dev",
+  });
+
+  // Bloc absent : le contrat passe, mais l'avertissement nomme le run non sandboxé.
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1 }));
+  const absent = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.equal(absent.code, 0);
+  assert.match(absent.stderr, /WARN contract : sandbox.*absent.*required: false/);
 
   const jsonFirst = await core.exec("node", [cli, "--json", repo], { cwd: core.KIT_ROOT });
   assert.equal(jsonFirst.code, 0);
@@ -1747,15 +1769,23 @@ test("CLI check-contract --json : expose le bloc sandbox, refuse kind inconnu et
   assert.equal(unknown.code, 1);
   const refused = JSON.parse(unknown.stdout) as { ok: boolean; errors: ReadonlyArray<string> };
   assert.equal(refused.ok, false);
-  assert.match(refused.errors.join(" "), /sandbox\.kind.*docker-rootful.*none, bwrap, container, environment/);
+  assert.match(refused.errors.join(" "), /sandbox\.kind.*ADR 0019/);
 
   writeFileSync(
     join(repo, "harness.json"),
-    JSON.stringify({ version: 1, sandbox: { kind: "bwrap", required: "yes" } }),
+    JSON.stringify({ version: 1, sandbox: { required: "yes", network: "open" } }),
   );
   const badRequired = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
   assert.equal(badRequired.code, 1);
   assert.match(badRequired.stderr, /FAIL contract :.*sandbox\.required.*booléen/);
+
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, sandbox: { required: true, network: "vpn" } }),
+  );
+  const badNetwork = await core.exec("just", ["check-contract", repo], { cwd: core.KIT_ROOT });
+  assert.equal(badNetwork.code, 1);
+  assert.match(badNetwork.stderr, /FAIL contract :.*sandbox\.network.*vpn/);
 });
 
 test("tickets files : listReady, fetch, claim/release et linkPr idempotents", async () => {
@@ -2256,7 +2286,11 @@ esac
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}:${oldPath}`;
   try {
-    assert.equal(await core.runsHoldingPool(), 3, "r1 + p1 + w1 (gate) ; w2 en file et le run dispatch exclus");
+    assert.equal(await t3cli.waitsOnHuman("w1"), true, "w1 attend un humain (ask)");
+    assert.equal(await t3cli.waitsOnHuman("w2"), false, "w2 n'attend pas un humain");
+    assert.equal(await t3cli.queuedRun("w2"), true, "w2 est encore en file");
+    assert.equal(await t3cli.queuedRun("w1"), false, "w1 a quitté la file");
+    assert.equal(await t3cli.runsHoldingPool(), 3, "r1 + p1 + w1 (gate) ; w2 en file et le run dispatch exclus");
   } finally {
     process.env.PATH = oldPath;
   }
@@ -2284,7 +2318,7 @@ esac
   process.env.PATH = `${bin}:${oldPath}`;
   try {
     assert.deepEqual(
-      await core.runsHoldingSlots(),
+      await t3cli.runsHoldingSlots(),
       { pool: 5, machine: 4 },
       "pool : r1 + r2 + p1 + wa + wg ; machine : sans le gate humain ni la file",
     );
@@ -2399,10 +2433,10 @@ esac
     assert.equal(await core.openAgentPrs(repo, "https://github.com/o/app.git"), 1);
     // Actif : running, paused, et waiting sur un agent ou en file (sans tags tant qu'il attend). Un run au
     // gate humain (ask) libère sa place. Interrogé par statut : la liste brute plafonne à 500 runs.
-    assert.equal(await core.activeDispatchRuns("app"), 4);
+    assert.equal(await t3cli.activeDispatchRuns("app"), 4);
     assert.match(readFileSync(log, "utf8"), /workflow list --json --status waiting/);
     // Les clés app/#6 et app/#6~2 désignent des runs finis : le ticket remis en file prend app/#6~3.
-    assert.equal(await core.startTicketRun("app", "#6", home), "fresh");
+    assert.equal(await t3cli.startTicketRun("app", "#6", home), "fresh");
     const calls = readFileSync(log, "utf8");
     assert.match(
       calls,
@@ -2411,7 +2445,7 @@ esac
     assert.match(calls, /--key app\/#6~2 --json/);
     assert.match(calls, /--key app\/#6~3 --json/);
     // La levée humaine portée par le label suit le ticket jusqu'à l'entrée du run.
-    assert.equal(await core.startTicketRun("app", "#7", home, true), "fresh");
+    assert.equal(await t3cli.startTicketRun("app", "#7", home, true), "fresh");
     assert.match(
       readFileSync(log, "utf8"),
       /workflow start ticket-to-pr --key app\/#7 --json --input \{"repoPath":"app","ticketPath":"#7","allowGuardChanges":true\}/,
@@ -3867,21 +3901,6 @@ test("canari : cibles TCP = services de l'utilisateur, jokers dépliés sur loop
   ].join("\n");
   assert.deepEqual(sandbox.tcpTargetsFromSs(ss, ["100.64.0.1"]), ["127.0.0.1:3773", "100.64.0.1:3773", "127.0.0.1:49374", "127.0.0.1:8080", "100.64.0.1:8080"]);
   assert.equal(sandbox.shq("a'b c"), String.raw`'a'\''b c'`);
-});
-
-test("script d'hôte du sandbox : syntaxe bash, retour arrière sans root, refus sans root", () => {
-  const script = join(import.meta.dirname, "../docs/runbooks/sandbox-host-setup.sh");
-  execFileSync("bash", ["-n", script]);
-  assert.match(execFileSync("bash", [script, "--rollback-help"], { encoding: "utf8" }), /userdel t3-agent/);
-  if (process.getuid?.() !== 0) {
-    assert.throws(() => execFileSync("bash", [script], { stdio: "pipe" }), /À lancer en root/);
-  }
-  // AC-5 : la politique d'egress est une donnée d'instance, plus un fichier du kit.
-  const source = readFileSync(script, "utf8");
-  assert.match(source, /EGRESS_POLICY/, "la politique doit venir du Home");
-  assert.match(source, /stage_from_dev "\$EGRESS_POLICY"/, "la politique du Home doit être copiée comme les autres entrées de dev");
-  assert.match(source, /templates\/home\/egress-policy\.example\.json/, "l'exemple du Home est le point de départ documenté");
-  assert.doesNotMatch(source, /harness\/egress-policy\.json/, "le kit ne porte plus de politique d'egress");
 });
 
 test("tickets github : une PR mergée en blocker ne bloque plus (PR du grill)", async () => {

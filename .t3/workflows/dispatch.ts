@@ -12,6 +12,7 @@ import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
 import * as machine from "../../harness/machine.ts";
+import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
 
@@ -28,7 +29,7 @@ const Report = Schema.Array(ProjectReport);
 
 export default workflow(
   "dispatch",
-  { version: 4, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 5, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     yield* title(`Dispatch ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
@@ -46,7 +47,7 @@ export default workflow(
         // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place sont
         // déduits une fois par tick, puis consommés projet après projet. Le pool compte les gates,
         // le plafond machine non : un run qui attend un humain ne consomme pas de RAM.
-        const slots = await core.runsHoldingSlots();
+        const slots = await t3cli.runsHoldingSlots();
         let poolFree = Math.max(0, POOL_CONCURRENCY - slots.pool);
         let machineFree =
           maxRuns === undefined ? Number.POSITIVE_INFINITY : Math.max(0, maxRuns - slots.machine);
@@ -101,7 +102,7 @@ export default workflow(
             );
             const candidates = await port.listReady(project.path);
             const plan = dispatch.planDispatch(caps.dispatch, candidates, {
-              activeRuns: await core.activeDispatchRuns(name),
+              activeRuns: await t3cli.activeDispatchRuns(name),
               openAgentPrs: await core.openAgentPrs(project.path, project.remote),
               running: [],
               pool: { free: poolFree, size: POOL_CONCURRENCY },
@@ -121,7 +122,7 @@ export default workflow(
                   // Le label humain `allow-guard-changes` suit le ticket : sans lui, aucune levée.
                   const label = caps.tickets.labels.allowGuardChanges ?? "allow-guard-changes";
                   const lift = (ticket.labels ?? []).includes(label);
-                  await core.startTicketRun(name, ticket.ref, home, lift);
+                  await t3cli.startTicketRun(name, ticket.ref, home, lift);
                 } catch (error) {
                   const full = fetched.get(ticket.ref);
                   if (full !== undefined) {
