@@ -41,8 +41,9 @@ git checkout -q -b chore/agent-harness
 "$repo/scripts/compose.sh" --retrofit --forge gitlab "$stack" . >"$work/out"
 manifest=$([ "$stack" = python ] && echo pyproject.toml || echo package.json)
 if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.yml ] && [ ! -e .github ] && [ -f .gitlab/CODEOWNERS ] && [ ! -e canaries/boundary ] && [ -d canaries/adr-edit ] \
-  && [ ! -e index.html ] && [ ! -e e2e ] && [ ! -e canaries/a11y ]; then
-  ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, CODEOWNERS dans .gitlab/, canaries posés"
+  && [ ! -e index.html ] && [ ! -e e2e ] && [ ! -e canaries/a11y ] \
+  && ! ls "$p/docs/adr/0003-"* "$p/docs/adr/0004-"* "$p/docs/adr/0005-"* >/dev/null 2>&1; then
+  ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, aucune ADR de profil (0003 à 0005), CODEOWNERS dans .gitlab/, canaries posés"
 else ko "compose --retrofit"; fi
 
 # ── 3. Spécialisation (ce que fait /init-project) : dépendances, chemins, dette existante ──
