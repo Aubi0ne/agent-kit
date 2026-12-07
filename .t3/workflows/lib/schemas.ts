@@ -60,14 +60,18 @@ export const Resolved = Schema.Struct({
   allowGuardLabel: Schema.optional(Schema.String), // label du contrat (défaut allow-guard-changes)
 });
 export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
+const guardSoft = Schema.Struct({ findings: Schema.Array(Schema.String), files: Schema.Array(Schema.String) });
+
 export const Gate = Schema.Struct({
   ok: Schema.Boolean,
   stderr: Schema.String,
   head: Schema.String,
   // Échec du guard limité à des fichiers protégés : aucune correction d'agent ne peut le résoudre.
-  soft: Schema.optional(
-    Schema.Struct({ findings: Schema.Array(Schema.String), files: Schema.Array(Schema.String) }),
-  ),
+  soft: Schema.optional(guardSoft),
+  // Constats « fichier protégé » couverts par la levée bornée du gate (gate vert).
+  lifted: Schema.optional(guardSoft),
+  // Guard du projet antérieur à `protected` : mise à jour requise, le workflow s'arrête.
+  outdatedGuard: Schema.optional(Schema.Boolean),
 });
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
 export const Proof = Schema.Struct(proofFields);

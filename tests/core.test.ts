@@ -273,6 +273,77 @@ test("levée bornée : un guard de projet qui ne la comprend pas est signalé ex
   assert.deepEqual(plain.soft?.files, ["justfile"]);
 });
 
+test("schéma T3 : un Gate décodé conserve lifted et outdatedGuard", async () => {
+  type FakeSchema = {
+    kind: string;
+    fields?: Record<string, FakeSchema>;
+    items?: FakeSchema;
+    inner?: FakeSchema;
+    values?: ReadonlyArray<unknown>;
+  };
+  const fakeSchema = {
+    Struct: (fields: Record<string, FakeSchema>): FakeSchema => ({ kind: "struct", fields }),
+    Literals: (values: ReadonlyArray<unknown>): FakeSchema => ({ kind: "literals", values }),
+    optional: (inner: FakeSchema): FakeSchema => ({ kind: "optional", inner }),
+    Array: (items: FakeSchema): FakeSchema => ({ kind: "array", items }),
+    String: { kind: "string" } as FakeSchema,
+    Number: { kind: "number" } as FakeSchema,
+    Boolean: { kind: "boolean" } as FakeSchema,
+  };
+  // Même contrat qu'Effect : un Schema.Struct ne garde que les clés déclarées.
+  const decode = (schema: FakeSchema, value: unknown): unknown => {
+    switch (schema.kind) {
+      case "optional":
+        return value === undefined ? undefined : decode(schema.inner as FakeSchema, value);
+      case "struct": {
+        const source = (value ?? {}) as Record<string, unknown>;
+        const out: Record<string, unknown> = {};
+        for (const [key, field] of Object.entries(schema.fields ?? {})) {
+          const decoded = decode(field, source[key]);
+          if (decoded !== undefined) out[key] = decoded;
+        }
+        return out;
+      }
+      case "array":
+        return (value as ReadonlyArray<unknown>).map((item) => decode(schema.items as FakeSchema, item));
+      case "literals":
+        assert.ok((schema.values ?? []).includes(value), `valeur hors littéraux : ${String(value)}`);
+        return value;
+      case "string":
+        assert.equal(typeof value, "string");
+        return value;
+      case "number":
+        assert.equal(typeof value, "number");
+        return value;
+      case "boolean":
+        assert.equal(typeof value, "boolean");
+        return value;
+      default:
+        throw new Error(`schéma inconnu : ${schema.kind}`);
+    }
+  };
+  const globals = globalThis as { Schema?: unknown };
+  const previous = globals.Schema;
+  globals.Schema = fakeSchema;
+  try {
+    const schemas = (await import("../.t3/workflows/lib/schemas.ts")) as { Gate: FakeSchema };
+    const soft = { findings: ["fichier protégé modifié : justfile"], files: ["justfile"] };
+    const decoded = decode(schemas.Gate, {
+      ok: false,
+      stderr: "guard rouge",
+      head: "abc123",
+      soft,
+      lifted: soft,
+      outdatedGuard: true,
+      inconnu: "éliminé comme par Effect",
+    });
+    assert.deepEqual(decoded, { ok: false, stderr: "guard rouge", head: "abc123", soft, lifted: soft, outdatedGuard: true });
+  } finally {
+    if (previous === undefined) delete globals.Schema;
+    else globals.Schema = previous;
+  }
+});
+
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
   const { home } = fixture("mutate");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
