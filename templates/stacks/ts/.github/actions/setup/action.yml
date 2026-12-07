@@ -9,8 +9,8 @@ runs:
       run: |
         curl --proto '=https' --tlsv1.2 -sSf "${JUST_INSTALL_URL:-https://just.systems/install.sh}" | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-    - uses: pnpm/action-setup@v6.1.1
-    - uses: actions/setup-node@v7
+    - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
         cache: pnpm

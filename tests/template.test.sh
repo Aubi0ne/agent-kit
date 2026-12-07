@@ -6,7 +6,8 @@ set -euo pipefail
 # Les variables du guard héritées (ex. posées par la CI pour le dépôt réel) faussent les dépôts jetables.
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 
-tpl="$(cd "$(dirname "$0")/.." && pwd)/templates/project-base"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+tpl="$repo/templates/project-base"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -33,6 +34,51 @@ for model in $models; do
   done
 done
 
+# ── supply chain GitHub : worktree T3, actions épinglées, Dependabot ──
+t3="$tpl/t3.json"
+if [ -f "$t3" ] && node -e '
+const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const script = (s.scripts ?? []).find((x) => x.name === "Setup Worktree");
+if (script === undefined || script.command !== "just setup" || script.runOnWorktreeCreate !== true) process.exit(1);
+' "$t3"; then ok "t3.json : Setup Worktree lance just setup à la création du worktree"; else ko "t3.json : Setup Worktree absent ou incomplet"; fi
+
+for db in "$repo/.github/dependabot.yml" "$tpl/.github/dependabot.yml"; do
+  label=${db#"$repo/"}
+  if [ -f "$db" ] && node -e '
+const text = require("fs").readFileSync(process.argv[1], "utf8");
+const block = text.split(/\n[ \t]*-[ \t]+/).find((b) => /package-ecosystem:[ \t]*github-actions\b/.test(b));
+if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)) process.exit(1);
+' "$db"; then ok "dependabot $label : github-actions hebdomadaire"; else ko "dependabot $label : github-actions hebdomadaire absent"; fi
+done
+
+# Actions tierces : SHA de commit complet + version lisible en commentaire. Les actions locales (./…)
+# suivent le dépôt et n'ont rien à épingler.
+unpinned_uses() { # <fichier>… : affiche chaque `uses:` tiers non épinglé
+  local f ref line
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    while IFS= read -r line; do
+      [[ $line =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*(.+)$ ]] || continue
+      ref=${BASH_REMATCH[1]}
+      [[ $ref == ./* ]] && continue
+      [[ $ref =~ ^[^[:space:]]+@[0-9a-f]{40}[[:space:]]+\#[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$ ]] && continue
+      printf '%s: %s\n' "$f" "$line"
+    done <"$f"
+  done
+}
+gh_files=("$repo"/.github/workflows/*.yml "$tpl"/.github/workflows/*.yml "$tpl"/.github/actions/*/action.yml "$repo"/templates/stacks/*/.github/actions/*/action.yml)
+violations=$(unpinned_uses "${gh_files[@]}")
+if [ -z "$violations" ]; then ok "workflows : actions tierces épinglées (SHA complet + # vX.Y.Z)"
+else printf '%s\n' "$violations" >"$work/out"; ko "workflows : actions tierces non épinglées"; fi
+# Le contrôle mord : tag mobile et SHA sans version refusés, action locale et SHA commenté admis.
+canary="$work/uses-canary.yml"
+printf '%s\n' \
+  '- uses: actions/checkout@v7' \
+  '- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' \
+  '- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1' \
+  '- uses: ./.github/actions/setup' >"$canary"
+if [ "$(unpinned_uses "$canary" | wc -l)" = 2 ]; then ok "workflows : le contrôle mord (tag mobile, SHA sans version)"; else unpinned_uses "$canary" >"$work/out"; ko "workflows : contrôle mal calibré"; fi
+
 p="$work/app"
 cp -a "$tpl/." "$p" && cd "$p"
 # Stack minimale : lint = pas de « FIXME » dans src/ (ou CHANGED_FILES), fix = espaces de fin retirés.
@@ -44,6 +90,7 @@ sed -i 's|^\(\s*\)@echo "just fix : .*|\1sed -i "s/[[:space:]]*$//" {{ files }}|
 printf 'build:\n    true\n\ndeploy-to env sha:\n    printf "%%s\\n" {{ sha }} > .deployed-{{ env }}\n\nsmoke env:\n    test ! -f .smoke-fail-{{ env }}\n' > deploy.just
 printf '.deployed-*\n.smoke-fail-*\n' > .gitignore
 git init -q -b main && git add -A && git commit -qm "chore: socle" && just setup >/dev/null && git checkout -q -b work
+expect 0 "setup : rejouable à la création d'un worktree (idempotent)" just setup
 
 # ── check.sh ──
 expect 0 "check : vert" just check
