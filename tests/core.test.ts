@@ -846,12 +846,16 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(verifyBrief, /artefact vide n'est pas une preuve/);
   assert.match(verifyBrief, /2>&1/);
   assert.match(verifyBrief, /exit=/, "une commande sans sortie consigne son code de sortie");
+  assert.match(verifyBrief, /après merge/, "un comportement observable seulement après le merge se marque comme tel");
+  assert.match(verifyBrief, /passed = true seulement si tout le plan est observé, hors lignes « après merge »/);
+  assert.match(verifyBrief, /`just verify` d'abord/, "la commande du skill passe avant toute sonde longue");
 });
 
 test("skill verify : un artefact vide n'est pas une preuve, la commande consigne son code", () => {
   const skill = readFileSync(join(core.KIT_ROOT, ".agents/skills/verify/SKILL.md"), "utf8");
   assert.match(skill, /artefact.*vide/i);
   assert.match(skill, /exit=\$\?/);
+  assert.match(skill, /## Après merge/, "un changement du workflow lui-même se prouve par rejeu, pas en direct");
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
