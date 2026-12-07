@@ -26,6 +26,7 @@ test("check-executor : node_modules retiré (Sandcastle absent) → code 69, pr�
     const run = spawnSync(process.execPath, [join(scratch, "executors/sandcastle/scripts/check-executor.mjs")], {
       encoding: "utf8",
       timeout: 60_000,
+      env: { ...process.env, AGENT_KIT_CAGE: "1" },
     });
     assert.equal(run.status, 69, run.stderr);
     assert.match(run.stderr, /Sandcastle absent/);
@@ -33,4 +34,14 @@ test("check-executor : node_modules retiré (Sandcastle absent) → code 69, pr�
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("check-cage : AGENT_KIT_CAGE=1 ne saute aucun contrôle (Docker absent → code 69)", () => {
+  const run = spawnSync(process.execPath, [join(KIT, "harness/check-cage.ts")], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, PATH: "", AGENT_KIT_CAGE: "1" },
+  });
+  assert.equal(run.status, 69, run.stderr);
+  assert.match(run.stderr, /prérequis d'environnement absent : Docker/);
 });

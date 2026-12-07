@@ -5,7 +5,7 @@
  */
 import { assertPinnedSha } from "./cage.mjs";
 
-export const EXECUTOR_OPS = ["loop", "resume", "exec", "harvest"];
+export const EXECUTOR_OPS = ["loop", "resume", "exec", "gate", "harvest", "finish"];
 
 export class ProtocolError extends Error {
   constructor(code, message) {
@@ -20,7 +20,9 @@ const REQUIRED = {
   loop: ["repo", "runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "authFile", "policyFile"],
   resume: ["runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "authFile", "policyFile"],
   exec: ["runDir", "image", "command"],
+  gate: ["runDir", "image", "base", "branch"],
   harvest: ["runDir", "branch", "base", "hostRepo"],
+  finish: ["runDir"],
 };
 
 const field = (request, name) => {
@@ -50,7 +52,7 @@ export const parseRequest = (raw) => {
   if (!RUN_ID.test(runId)) throw new ProtocolError("ERUNID", `runId invalide : ${JSON.stringify(runId)}`);
   if (!RUN_ID.test(step)) throw new ProtocolError("ESTEP", `step invalide : ${JSON.stringify(step)}`);
   for (const name of REQUIRED[request.op]) field(request, name);
-  if (["loop", "resume", "harvest"].includes(request.op)) {
+  if (["loop", "resume", "gate", "harvest"].includes(request.op)) {
     try {
       assertPinnedSha(request.base);
     } catch (error) {

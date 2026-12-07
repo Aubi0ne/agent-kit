@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCageSpec } from "./cage.mjs";
+import { assertGateCommand, buildCageSpec, shellQuote } from "./cage.mjs";
 import {
   importBundle,
   safeHarvest,
@@ -110,6 +110,45 @@ const specFor = (request, run, deps) => {
 const proxyFor = (request, deps, paths) =>
   deps.createProxy({ policyFile: request.policyFile, socket: paths.socket });
 
+/**
+ * Le staging `/run/evidence` appartient à l'appelant : il est pré-rempli avant la Cage et n'est
+ * jamais effacé. Une graine hôte y est fusionnée ; ses fichiers remplacent leur version locale,
+ * les autres preuves pré-remplies restent intactes.
+ */
+const seedEvidence = (request, deps, staging) => {
+  mkdirSync(staging, { recursive: true });
+  if (typeof request.evidenceSeed !== "string" || request.evidenceSeed === "") return;
+  if (resolve(request.evidenceSeed) === resolve(staging)) return;
+  deps.safeHarvest({ source: request.evidenceSeed, dest: staging, paths: ["."], merge: true });
+};
+
+/**
+ * Environnement commun du code du Projet dans la Cage : `AGENT_GUARD_BASE` ne reçoit que le SHA
+ * figé, et `ALLOW_GUARD_CHANGES` n'est posé que sur demande explicite.
+ */
+const cageEnv = (request) => {
+  const parts = [`export ALLOW_GUARD_CHANGES=${request.allowGuardChanges === true ? "1" : ""}`];
+  if (typeof request.base === "string" && request.base !== "") {
+    parts.unshift(`export AGENT_GUARD_BASE=${shellQuote(request.base)}`);
+  }
+  return `${parts.join("; ")}; `;
+};
+
+const harvested = (request, deps, staging) => {
+  if (request.evidence === undefined) return {};
+  const proofDir = request.evidenceOut ?? defaultEvidenceOut(request.runDir);
+  if (request.evidenceOut === undefined) rmSync(proofDir, { recursive: true, force: true });
+  const report = deps.safeHarvest({
+    source: staging,
+    dest: proofDir,
+    paths: request.evidence.paths ?? ["."],
+    maxFiles: request.evidence.maxFiles,
+    maxBytes: request.evidence.maxBytes,
+    merge: request.evidence.merge === true,
+  });
+  return { evidence: report, evidenceOut: proofDir };
+};
+
 const finish = (deps, runDir, status, patch) => {
   if (runDir === undefined || !isDirectory(runDir)) return;
   try {
@@ -134,6 +173,7 @@ const runCageLoop = async (request, deps, options = {}) => {
   try {
     await proxy.up();
     await deps.sweepOrphans({ runId: request.runId, step: request.step });
+    seedEvidence(request, deps, staging);
     sandbox = await deps.createSandbox({
       request: { ...request, branch: request.branch ?? run.marker?.branch },
       spec,
@@ -179,6 +219,7 @@ const runCageLoop = async (request, deps, options = {}) => {
         paths: request.evidence?.paths ?? ["."],
         maxFiles: request.evidence?.maxFiles,
         maxBytes: request.evidence?.maxBytes,
+        merge: request.evidence?.merge === true,
       });
       bundle = deps.importBundle({
         bundle: join(proofDir, "run.bundle"),
@@ -225,15 +266,17 @@ const runCageLoop = async (request, deps, options = {}) => {
 const runExec = async (request, deps) => {
   const execRequest = { ...request, branch: request.branch ?? `agent-kit/exec-${request.runId}` };
   const run = prepareRun(execRequest, deps);
-  const { paths, spec } = specFor(execRequest, run, deps);
+  const { paths, staging, spec } = specFor(execRequest, run, deps);
   const proxy = request.proxy === true ? proxyFor(execRequest, deps, paths) : noopProxy;
   let sandbox;
   try {
     await proxy.up();
     await deps.sweepOrphans({ runId: request.runId, step: request.step });
+    seedEvidence(execRequest, deps, staging);
     sandbox = await deps.createSandbox({ request: execRequest, spec, paths, clone: run.clone });
     const started = Date.now();
-    const result = await sandbox.exec(request.command);
+    const result = await sandbox.exec(`${cageEnv(execRequest)}${request.command}`);
+    const head = await sandbox.exec("git rev-parse HEAD");
     return {
       ok: true,
       runId: request.runId,
@@ -241,12 +284,78 @@ const runExec = async (request, deps) => {
       exitCode: typeof result.exitCode === "number" ? result.exitCode : result.code,
       stdout: result.stdout ?? "",
       stderr: result.stderr ?? "",
+      head: (head.stdout ?? "").trim(),
       durationMs: Date.now() - started,
+      ...harvested(execRequest, deps, staging),
     };
   } finally {
     if (sandbox !== undefined) await sandbox.close();
     await proxy.down();
   }
+};
+
+/**
+ * Gate hors réseau dans une seule Cage : arbre propre, `just guard`, `just check`, HEAD. Chaque
+ * commande reçoit le SHA de base figé ; le proxy n'est jamais démarré (Q8). Un gate rouge est une
+ * donnée (`guard`/`check`), jamais une erreur de protocole.
+ */
+const runGate = async (request, deps) => {
+  const guardCommand = request.guardCommand ?? "just guard";
+  const checkCommand = request.checkCommand ?? "just check";
+  // Une commande absente ou vide ne peut pas devenir un contrôle sauté : elle est refusée avant la Cage.
+  assertGateCommand(guardCommand);
+  assertGateCommand(checkCommand);
+  const run = prepareRun(request, deps);
+  const { spec, staging } = specFor(request, run, deps);
+  let sandbox;
+  try {
+    await deps.sweepOrphans({ runId: request.runId, step: request.step });
+    seedEvidence(request, deps, staging);
+    sandbox = await deps.createSandbox({ request, spec, clone: run.clone });
+    const env = cageEnv(request);
+    const result = async (command) => {
+      const out = await sandbox.exec(`${env}${command}`);
+      return {
+        exitCode: typeof out.exitCode === "number" ? out.exitCode : out.code ?? 1,
+        stdout: out.stdout ?? "",
+        stderr: out.stderr ?? "",
+      };
+    };
+    const dirty = await result("git status --porcelain");
+    const guard = await result(guardCommand);
+    const check = await result(checkCommand);
+    const head = await result("git rev-parse HEAD");
+    return {
+      ok: true,
+      runId: request.runId,
+      step: request.step,
+      base: request.base,
+      head: head.stdout.trim(),
+      dirty: dirty.stdout,
+      guard,
+      check,
+    };
+  } finally {
+    if (sandbox !== undefined) await sandbox.close();
+  }
+};
+
+/**
+ * Fin d'un run réussi : supprime le clone et ses sessions. Idempotent : un second appel sur un
+ * dossier absent ne recrée rien et rend `removed: false`. Un dossier non marqué n'est jamais
+ * supprimé.
+ */
+const runFinish = async (request, deps) => {
+  if (typeof request.runDir !== "string" || !request.runDir.startsWith("/")) {
+    throw new RunnerError("ERUNDIR", "runDir doit être un chemin absolu");
+  }
+  if (!existsSync(request.runDir)) {
+    return { ok: true, runId: request.runId, runDir: request.runDir, removed: false };
+  }
+  deps.readMarker(request.runDir);
+  await deps.sweepOrphans({ runId: request.runId, step: request.step });
+  deps.finalizeRun({ runDir: request.runDir, status: "success", now: deps.now() });
+  return { ok: true, runId: request.runId, runDir: request.runDir, removed: true };
 };
 
 const runHarvest = async (request, deps) => {
@@ -255,6 +364,7 @@ const runHarvest = async (request, deps) => {
   let sandbox;
   try {
     await deps.sweepOrphans({ runId: request.runId, step: request.step });
+    seedEvidence(request, deps, staging);
     sandbox = await deps.createSandbox({ request, spec, clone: run.clone });
     await deps.bundleInCage({ sandbox, base: request.base, out: "/run/evidence/run.bundle" });
   } finally {
@@ -268,6 +378,7 @@ const runHarvest = async (request, deps) => {
     paths: request.evidence?.paths ?? ["."],
     maxFiles: request.evidence?.maxFiles,
     maxBytes: request.evidence?.maxBytes,
+    merge: request.evidence?.merge === true,
   });
   const bundle = deps.importBundle({
     bundle: join(proof, "run.bundle"),
@@ -290,8 +401,12 @@ export const runRequest = async (request, injected = {}) => {
     }
     case "exec":
       return runExec(request, deps);
+    case "gate":
+      return runGate(request, deps);
     case "harvest":
       return runHarvest(request, deps);
+    case "finish":
+      return runFinish(request, deps);
     default:
       throw new RunnerError("EOP", `opération inconnue : ${request.op}`);
   }

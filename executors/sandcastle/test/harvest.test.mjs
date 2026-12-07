@@ -51,6 +51,41 @@ test("récolte : un dossier régulier est copié", () => {
   assert.equal(execFileSync("cat", [join(dest, "sub/b.txt")], { encoding: "utf8" }), "b\n");
 });
 
+test("récolte : une destination non vide exige merge, qui remplace un fichier régulier", () => {
+  const source = join(scratch, "merge-src");
+  mkdirSync(source);
+  writeFileSync(join(source, "verify.log"), "neuf\n");
+  const dest = join(scratch, "merge-out");
+  mkdirSync(dest);
+  writeFileSync(join(dest, "verify.log"), "ancien\n");
+  writeFileSync(join(dest, "plan.md"), "plan existant\n");
+  assert.throws(
+    () => safeHarvest({ source, dest }),
+    (error) => error instanceof HarvestError && error.code === "EDEST",
+  );
+  assert.deepEqual(safeHarvest({ source, dest, merge: true }), { files: 1, bytes: 5 });
+  assert.equal(execFileSync("cat", [join(dest, "verify.log")], { encoding: "utf8" }), "neuf\n");
+  assert.equal(execFileSync("cat", [join(dest, "plan.md")], { encoding: "utf8" }), "plan existant\n", "un fichier étranger est conservé");
+});
+
+test("récolte : merge refuse un lien symbolique déjà présent dans la destination", () => {
+  const source = join(scratch, "merge-symlink-src");
+  mkdirSync(source);
+  writeFileSync(join(source, "verify.log"), "neuf\n");
+  const dest = join(scratch, "merge-symlink-out");
+  mkdirSync(dest);
+  writeFileSync(join(dest, "keep.txt"), "garde\n");
+  const outside = join(scratch, "outside.txt");
+  writeFileSync(outside, "intact\n");
+  symlinkSync(outside, join(dest, "verify.log"));
+  assert.throws(
+    () => safeHarvest({ source, dest, merge: true }),
+    (error) => error instanceof HarvestError && error.code === "ESYMLINK",
+  );
+  assert.equal(execFileSync("cat", [outside], { encoding: "utf8" }), "intact\n", "la cible du lien n'est jamais écrite");
+  assert.equal(existsSync(join(dest, "keep.txt")), true, "une fusion en échec ne détruit pas les preuves déjà là");
+});
+
 test("récolte : un lien symbolique est refusé et la destination est retirée", () => {
   const source = join(scratch, "symlink");
   mkdirSync(source);
