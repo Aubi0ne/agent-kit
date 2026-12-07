@@ -2972,6 +2972,222 @@ test("linkTicketPr : le ticket du contrat reçoit la PR, sans harness.json rien 
   assert.match(readFileSync(join(repo, "docs/tickets/0001-hello.md"), "utf8"), /\*\*PR:\*\* https:\/\/github\.com\/o\/app\/pull\/4/);
 });
 
+test("run en échec : commit de sauvegarde, push et lien compare, même sans commit propre (AC-5a, AC-5e)", async () => {
+  const dir = join(root, "failure-save");
+  const origin = join(dir, "origin.git");
+  const repo = join(dir, "app");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  git(dir, "init", "--bare", "-q", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  commit(repo, "src/app.js", "const x = 1;\n");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  git(repo, "checkout", "-q", "-b", "agent/echec");
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticket: "#153",
+    ticketTitle: "ticket en échec",
+  };
+  const wt: core.Worktree = {
+    path: repo,
+    branch: "agent/echec",
+    baseSha: git(repo, "rev-parse", "main"),
+    artifacts: join(dir, "artifacts"),
+  };
+
+  writeFileSync(join(repo, "src/wip.js"), "// travail non commité\n");
+  const result = await core.saveRunFailure(
+    r,
+    wt,
+    { reason: "verify", step: "verify/implement/1", detail: "défaut observé : AC-1" },
+    "run_42",
+  );
+  assert.equal(result.failed, "verify");
+  assert.equal(result.branch, "agent/echec");
+  assert.equal(result.compare, "https://github.com/o/app/compare/main...agent/echec");
+  assert.equal(result.commit, git(repo, "rev-parse", "HEAD"));
+  assert.equal(
+    git(repo, "log", "-1", "--format=%s"),
+    "wip: sauvegarde du run run_42 (échec : verify)",
+    "le commit de sauvegarde suit le format du ticket",
+  );
+  assert.equal(git(repo, "status", "--porcelain"), "", "les changements non commités sont dans le commit");
+  assert.equal(git(origin, "rev-parse", "agent/echec"), result.commit, "la branche est poussée");
+
+  const clean = await core.saveRunFailure(
+    r,
+    wt,
+    { reason: "review", step: "review", detail: "R1-1 blocker · spec · src/app.js:1" },
+    "run_43",
+  );
+  assert.equal(clean.commit, undefined, "arbre propre : aucun commit de sauvegarde");
+  assert.equal(git(origin, "rev-parse", "agent/echec"), git(repo, "rev-parse", "HEAD"), "push même sans commit propre");
+
+  assert.equal(
+    core.compareUrl("https://gitlab.com/o/app.git", "main", "agent/echec"),
+    "https://gitlab.com/o/app/-/compare/main...agent/echec",
+    "GitLab : lien compare de la MR",
+  );
+  assert.equal(core.compareUrl("https://gitlab.exemple.com/grp/app.git", "main", "agent/echec"), "https://gitlab.exemple.com/grp/app/-/compare/main...agent/echec");
+  assert.equal(core.compareUrl("/chemin/local", "main", "agent/echec"), undefined, "forge inconnue : pas de lien inventé");
+});
+
+test("run en échec : le commit de sauvegarde ignore les hooks du projet (AC-5a)", async () => {
+  const dir = join(root, "failure-hooks");
+  const origin = join(dir, "origin.git");
+  const repo = join(dir, "app");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  git(dir, "init", "--bare", "-q", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  commit(repo, "src/app.js", "const x = 1;\n");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  git(repo, "checkout", "-q", "-b", "agent/hooks");
+
+  // Hooks du template tels que `just setup` les active : commit-msg refuse `wip:` et pre-commit
+  // lance `just guard`/`just lint`, rouges par construction sur un run en échec.
+  cpSync(join(core.KIT_ROOT, "templates/project-base/.githooks"), join(repo, ".githooks"), { recursive: true });
+  cpSync(join(core.KIT_ROOT, "templates/project-base/scripts/conventional.sh"), join(repo, "scripts/conventional.sh"));
+  cpSync(join(core.KIT_ROOT, "templates/project-base/scripts/legacy-hooks.sh"), join(repo, "scripts/legacy-hooks.sh"));
+  chmodSync(join(repo, ".githooks/commit-msg"), 0o755);
+  chmodSync(join(repo, ".githooks/pre-commit"), 0o755);
+  chmodSync(join(repo, "scripts/conventional.sh"), 0o755);
+  chmodSync(join(repo, "scripts/legacy-hooks.sh"), 0o755);
+  git(repo, "config", "core.hooksPath", ".githooks");
+
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticket: "#153",
+    ticketTitle: "ticket en échec",
+  };
+  const wt: core.Worktree = {
+    path: repo,
+    branch: "agent/hooks",
+    baseSha: git(repo, "rev-parse", "main"),
+    artifacts: join(dir, "artifacts"),
+  };
+  writeFileSync(join(repo, "src/wip.js"), "// sauvé sans hooks\n");
+
+  const result = await core.saveRunFailure(
+    r,
+    wt,
+    { reason: "gate", step: "gate/implement/3", detail: "just guard → code 1" },
+    "run_hooks",
+  );
+
+  assert.equal(result.compare, "https://github.com/o/app/compare/main...agent/hooks");
+  assert.equal(
+    git(repo, "log", "-1", "--format=%s"),
+    "wip: sauvegarde du run run_hooks (échec : gate)",
+    "le commit de sauvegarde passe malgré commit-msg",
+  );
+  assert.equal(git(repo, "status", "--porcelain"), "", "les hooks n'ont pas laissé de modifications");
+  assert.equal(git(origin, "rev-parse", "agent/hooks"), result.commit, "la branche est poussée malgré les hooks");
+});
+
+test("run en échec : l'issue github reçoit commentaire, labels et lien compare (AC-5c, AC-5d)", async () => {
+  const dir = join(root, "failure-ticket-github");
+  const origin = join(dir, "origin.git");
+  const repo = join(dir, "app");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  git(dir, "init", "--bare", "-q", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  commit(repo, "harness.json", JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  commit(repo, "src/app.js", "const x = 1;\n");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  git(repo, "checkout", "-q", "-b", "agent/echec");
+
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    if (args[0] === "issue" && args[1] === "view") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({ number: 153, title: "en échec", body: "", url: "https://github.com/o/app/issues/153", state: "OPEN" }),
+      };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticketFile: "#153",
+    ticket: "# en échec",
+    ticketTitle: "en échec",
+  };
+  const wt: core.Worktree = {
+    path: repo,
+    branch: "agent/echec",
+    baseSha: git(repo, "rev-parse", "main"),
+    artifacts: join(dir, "artifacts"),
+  };
+  writeFileSync(join(repo, "src/wip.js"), "// travail non commité\n");
+
+  const result = await core.saveRunFailure(
+    r,
+    wt,
+    { reason: "review", step: "review", detail: "R1-1 blocker · spec · `src/app.js:1` — AC-2 non couvert" },
+    "run_44",
+    { run },
+  );
+
+  const edit = calls.find(([, args]) => args[0] === "issue" && args[1] === "edit");
+  assert.deepEqual(
+    edit?.[1],
+    [
+      "issue",
+      "edit",
+      "153",
+      "--repo",
+      "o/app",
+      "--add-label",
+      "agent:failed",
+      "--remove-label",
+      "agent:in-progress",
+      "--remove-label",
+      "ready-for-agent",
+    ],
+    "agent:failed remplace in-progress, ready n'est pas remis",
+  );
+  const comment = calls.find(([, args]) => args[0] === "issue" && args[1] === "comment");
+  assert.ok(comment !== undefined, "l'issue reçoit un commentaire");
+  assert.equal(calls.some(([, args]) => args[0] === "pr"), false, "aucune PR n'est créée");
+  const body = String(comment[1][comment[1].length - 1]);
+  assert.match(body, /Échec du run : review non convergente/);
+  assert.match(body, /Étape : review/);
+  assert.match(body, /R1-1 blocker/);
+  assert.match(body, new RegExp(`Comparaison : ${result.compare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+});
+
+test("échec de run : auto sauvegarde et signale, human garde ses questions (AC-8)", () => {
+  assert.equal(core.autoFailsRun("auto"), true);
+  assert.equal(core.autoFailsRun("human"), false);
+  assert.equal(core.autoFailsRun(undefined), false, "pr.gate absent = human : les questions existantes restent");
+  assert.equal(
+    core.failureCommitMessage("run_1", "gate"),
+    "wip: sauvegarde du run run_1 (échec : gate)",
+  );
+});
+
 test("tickets recipe : JSON, placeholders et raison de libération", async () => {
   const repo = join(root, "tickets-recipe");
   const tmpRoot = join(repo, "tmp");
@@ -3098,6 +3314,188 @@ esac
     writeFileSync(payloadFile, JSON.stringify(payload));
     await assert.rejects(port.listReady(repo), pattern);
   }
+});
+
+test("tickets files : fail passe le ticket en échec et le sort de la file (AC-6)", async () => {
+  const repo = join(root, "tickets-files-fail");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(
+    join(repo, "docs/tickets/0001-a.md"),
+    "# feat(a): a\n\n**Status:** agent:in-progress\n**Blocked by:** None\n",
+  );
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  const ticket = await port.fetch(repo, "docs/tickets/0001-a.md");
+
+  await port.fail(repo, ticket, "Échec du run : verify");
+
+  const body = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
+  assert.match(body, /\*\*Status:\*\* failed/, "le fichier porte le statut d'échec");
+  assert.doesNotMatch(body, /\*\*Status:\*\* agent:in-progress/, "le statut en cours est remplacé");
+  assert.deepEqual(await port.listReady(repo), [], "un ticket en échec n'est jamais relancé");
+});
+
+test("tickets github : fail commente la raison et remplace agent:in-progress par agent:failed (AC-5d, AC-6)", async () => {
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+  const ticket: tickets.Ticket = { ref: "#153", title: "en échec", body: "", status: "OPEN", blockedBy: [] };
+  const reason = "Échec du run : verify\n\nÉtape : verify/implement/1\n\nComparaison : https://github.com/o/r/compare/main...agent/echec";
+
+  await port.fail("/repo", ticket, reason);
+
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, [...args]]),
+    [
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "153",
+          "--repo",
+          "o/r",
+          "--add-label",
+          "agent:failed",
+          "--remove-label",
+          "agent:in-progress",
+          "--remove-label",
+          "ready-for-agent",
+        ],
+      ],
+      ["gh", ["issue", "comment", "153", "--repo", "o/r", "--body", reason]],
+    ],
+    "agent:failed remplace in-progress, ready est retiré, la raison part en commentaire",
+  );
+});
+
+test("tickets recipe : fail écrit la raison, ou journalise son absence (AC-6)", async () => {
+  const repo = join(root, "tickets-recipe-fail");
+  const tmpRoot = join(repo, "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const script = join(repo, "recipe.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+set -eu
+printf 'fail %s %s\\n' "$2" "$(cat "$3")" >> "$LOG"
+`,
+  );
+  chmodSync(script, 0o755);
+  const log = join(repo, "calls.log");
+  const base = {
+    ...capabilities.DEFAULT_CAPABILITIES.tickets,
+    kind: "recipe" as const,
+  };
+  const withoutFail = {
+    list: "list {out}",
+    fetch: "fetch {ref} {out}",
+    isDone: "isDone {ref} {out}",
+    claim: "claim {ref}",
+    release: "release {ref} {reasonFile}",
+    linkPr: "linkPr {ref} {url}",
+  };
+  const ticket: tickets.Ticket = { ref: "PROJ-1", title: "un", body: "", status: "ready", blockedBy: [] };
+  const failRecipe = `LOG=${log} sh ${script} fail {ref} {reasonFile}`;
+
+  assert.equal(
+    capabilities.parseCapabilities({ version: 1, tickets: { kind: "recipe", ...withoutFail } }).ok,
+    true,
+    "une recette antérieure sans fail reste valide",
+  );
+  assert.equal(
+    capabilities.parseCapabilities({
+      version: 1,
+      tickets: { kind: "recipe", ...withoutFail, fail: failRecipe },
+    }).ok,
+    true,
+    "la recette fail optionnelle est acceptée",
+  );
+  assert.match(
+    capabilities
+      .parseCapabilities({ version: 1, tickets: { kind: "recipe", ...withoutFail, fail: 3 } })
+      .errors.join(" "),
+    /tickets\.fail.*chaîne/,
+    "une recette fail mal typée est refusée",
+  );
+
+  const withFail = tickets.recipeTicketPort(
+    { ...base, recipe: { ...withoutFail, fail: failRecipe } },
+    { tmpRoot },
+  );
+  await withFail.fail(repo, ticket, "Échec du run : gate\nÉtape : gate/implement/3");
+  assert.equal(
+    readFileSync(log, "utf8"),
+    "fail PROJ-1 Échec du run : gate\nÉtape : gate/implement/3\n",
+    "la recette reçoit la référence et la raison",
+  );
+
+  const warnings: Array<string> = [];
+  const saved = console.warn;
+  console.warn = (message?: unknown) => warnings.push(String(message));
+  try {
+    const noFail = tickets.recipeTicketPort({ ...base, recipe: withoutFail }, { tmpRoot });
+    await noFail.fail(repo, ticket, "Échec du run : review");
+  } finally {
+    console.warn = saved;
+  }
+  assert.equal(
+    readFileSync(log, "utf8"),
+    "fail PROJ-1 Échec du run : gate\nÉtape : gate/implement/3\n",
+    "sans recette fail, aucune commande n'est inventée",
+  );
+  assert.match(warnings.join("\n"), /fail absente.*PROJ-1.*review/, "l'absence est journalisée avec la raison");
+});
+
+test("tickets github : agent:failed n'est pas relancé par le dispatch (AC-7)", async () => {
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          {
+            number: 153,
+            title: "en échec",
+            url: "u153",
+            body: "**Blocked by:** None",
+            labels: [{ name: "ready-for-agent" }, { name: "agent:failed" }],
+          },
+          {
+            number: 154,
+            title: "prêt",
+            url: "u154",
+            body: "**Blocked by:** None",
+            labels: [{ name: "ready-for-agent" }],
+          },
+        ]),
+      };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  const ready = await port.listReady("/repo");
+  assert.deepEqual(ready.map((ticket) => ticket.ref), ["#154"], "agent:failed écarte l'issue de la file");
+
+  const plan = dispatch.planDispatch(
+    { every: "2 minutes", wip: 2 },
+    ready,
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+  assert.deepEqual(
+    plan.actions.map((action) => [action.type, action.ticket.ref]),
+    [
+      ["claim", "#154"],
+      ["start", "#154"],
+    ],
+    "seul le ticket prêt démarre",
+  );
+  assert.equal(plan.actions.some((action) => action.ticket.ref === "#153"), false);
 });
 
 test("tickets : chaque kind du contrat a un adaptateur (canary)", () => {

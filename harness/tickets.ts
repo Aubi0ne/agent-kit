@@ -9,7 +9,9 @@
  * `listReady` n'expose jamais un ticket dont la PR est ouverte : labels `inProgress` / `prOpen` /
  * `failed` (github, recipe qui fournit `labels`) ou ligne `**PR:**` non vide (files). `linkPr`
  * pose `prOpen` et retire `ready` / `in-progress` (github), ou le statut prêt (files) : un run
- * lancé sans `claim` ne reste pas prêt.
+ * lancé sans `claim` ne reste pas prêt. `fail` signale un run qui n'aboutit pas : commentaire et
+ * label `failed` (github), statut `failed` (files), recette `fail` optionnelle (recipe, absente =
+ * journalisée seulement) ; il ne remet jamais le ticket en file.
  *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
@@ -43,6 +45,8 @@ export interface TicketPort {
   claim(repo: string, ticket: Ticket): Promise<void>;
   release(repo: string, ticket: Ticket, reason: string): Promise<void>;
   linkPr(repo: string, ticket: Ticket, url: string): Promise<void>;
+  /** Run qui n'aboutit pas : signale la raison au tracker, sans remettre le ticket en file. */
+  fail(repo: string, ticket: Ticket, reason: string): Promise<void>;
 }
 
 export interface CommandResult {
@@ -76,6 +80,8 @@ const TICKETS_DIR = "docs/tickets";
 const STATUS_LINE = /^\*\*Status:\*\*[ \t]*(.*)$/m;
 const PR_LINE = /^\*\*PR:\*\*[ \t]*(.*)$/m;
 const DONE_STATUSES = new Set(["done", "closed", "terminé"]);
+/** Équivalent fichier du label `failed` : un run qui n'aboutit pas ne remet jamais le ticket prêt. */
+const FILES_FAILED_STATUS = "failed";
 const NO_VALUE = /^(none|aucune?)(?:$|\s|\()/i;
 
 const isEmptyField = (value: string): boolean =>
@@ -180,6 +186,11 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       const next = movesToPrOpen ? withStatus(withPr, capabilities.labels.prOpen) : withPr;
       if (next === ticket.body) return;
       writeFileSync(fileOf(ticket), next);
+    },
+    async fail(_repo, ticket, _reason) {
+      // Un ticket terminé garde son statut : un run en échec ne rouvre pas un travail livré.
+      if (DONE_STATUSES.has(ticket.status)) return;
+      setStatus(ticket, FILES_FAILED_STATUS);
     },
   };
 };
@@ -340,6 +351,32 @@ export const githubTicketPort = (
         options.slug,
         "--body",
         `PR : ${url}`,
+      ]);
+    },
+    async fail(repo, ticket, reason) {
+      // `agent:failed` remplace `agent:in-progress` ; `ready-for-agent` est retiré pour qu'un run
+      // lancé sans claim ne reste pas dans la file. `listReady` écarte de toute façon `agent:failed`.
+      await gh(repo, [
+        "issue",
+        "edit",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--add-label",
+        capabilities.labels.failed,
+        "--remove-label",
+        capabilities.labels.inProgress,
+        "--remove-label",
+        capabilities.label,
+      ]);
+      await gh(repo, [
+        "issue",
+        "comment",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--body",
+        reason,
       ]);
     },
   };
@@ -503,6 +540,22 @@ export const recipeTicketPort = (
     },
     async linkPr(repo, ticket, url) {
       await execute(repo, recipe.linkPr, { ref: ticket.ref, url });
+    },
+    async fail(repo, ticket, reason) {
+      const template = recipe.fail;
+      if (template === undefined) {
+        // Recette antérieure sans `fail` : l'échec reste visible dans le journal du run, sans
+        // inventer une commande que le tracker ne fournit pas (AC-6).
+        console.warn(
+          `recette ticket (fail absente) : ${ticket.ref} n'est pas marqué en échec — ${reason}`,
+        );
+        return;
+      }
+      await withTempDir(options.tmpRoot, async (dir) => {
+        const reasonFile = join(dir, "reason.txt");
+        writeFileSync(reasonFile, reason);
+        await execute(repo, template, { ref: ticket.ref, reasonFile });
+      });
     },
   };
 };

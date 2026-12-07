@@ -143,6 +143,24 @@ harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub l
 `--draft`, GitLab avec le préfixe `Draft:` ; une PR/MR déjà ouverte est réutilisée et repasse en
 brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
 
+## Run qui n'aboutit pas : branche poussée, issue signalée
+
+En `pr.gate: auto`, les quatre échecs qui posaient une question — `/verify` rouge après correction
+de l'auteur, review encore bloquée après le dernier tour, `just check` rouge après les tentatives
+`gate-fix`, mutation rouge après correction — ne posent plus de question (ADR 0020). Le workflow :
+
+1. commite les changements non commités en `wip: sauvegarde du run <id> (échec : <raison>)`, pousse
+   la branche `agent/*` même sans commit propre, et **n'ouvre aucune PR** ;
+2. commente l'issue avec la raison, l'étape en échec, le résumé de preuve ou les blockers et le lien
+   `compare/<base>...<branche>` (`core.compareUrl`, GitHub et GitLab), puis remplace
+   `agent:in-progress` par `agent:failed` via `ticketPort.fail` — jamais `ready-for-agent` ;
+3. rend `{ failed, branch, compare }` comme résultat du run (`t3 workflow show --json`).
+
+`ticketPort.fail` suit chaque `tickets.kind` : commentaire et label `failed` (github), statut
+`**Status:** failed` (files), recette `fail` optionnelle (recipe ; absente, l'échec est journalisé
+seulement). En `pr.gate: human`, les quatre échecs posent toujours leur question et ne poussent rien :
+le défaut du contrat reste la validation humaine avant tout effet externe.
+
 ## Levée du guard : quatre chemins
 
 `ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
@@ -209,6 +227,7 @@ lèverait aussi les constats non protégés.
 | Levée bornée | `runGate(..., true)` passe `ALLOW_GUARD_CHANGES=protected` ; `liftedGuardFindings` et `guardLiftCheck` — « levée bornée : seuls les fichiers protégés… », « levée bornée : un fichier protégé nouveau… », « levée bornée : le gate suivant refuse une assertion retirée… », « levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement » ; le schéma T3 du `Gate` conserve `lifted` et `outdatedGuard` — « schéma T3 : un Gate décodé conserve lifted et outdatedGuard » |
 | Liste recalculée dans la PR | `runGate` rend `lifted` sur le diff courant ; `prBody` liste le dernier gate — « levée bornée : le gate suivant refuse une assertion retirée et la liste suit le diff courant » |
 | PR en brouillon | `core.prGateDecision` distingue question, prête et brouillon ; `openPullRequest` envoie `--draft` / `Draft:` et pose le label — « gate PR en auto… », « forge GitHub : PR en brouillon… », « GitLab : faits de rétro… » |
+| Run en échec en auto | `core.saveRunFailure` commite et pousse, `compareUrl` couvre GitHub et GitLab, `failureNote` porte raison/étape/détail/lien ; `ticketPort.fail` est testé par kind et `autoFailsRun` garde `human` inchangé — « run en échec : … », « tickets … : fail … », « échec de run : auto sauvegarde… » |
 
 ## Portée
 

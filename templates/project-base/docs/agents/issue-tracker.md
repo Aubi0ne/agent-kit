@@ -9,6 +9,9 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
   dépendances, au format de `docs/tickets/_TEMPLATE.md` ; jamais un fichier de tickets combiné.
 - Lignes en tête de ticket : `**Status:**` (rôles de `triage-labels.md`), `**Blocked by:**` et,
   une fois une PR ouverte par `linkPr`, `**PR:**` (`**Status:**` passe à `agent:pr-open`).
+- Run qui n'aboutit pas en `pr.gate: auto` : aucune PR, le harness pousse la branche `agent/*` et
+  passe `**Status:** failed`. Pour relancer, repasser `**Status:** ready-for-agent` ; le harness ne
+  remet jamais le ticket prêt de lui-même.
 - Remise en file manuelle (ex. PR fermée à relancer) : repasser `**Status:** ready-for-agent` et
   retirer ou vider la ligne `**PR:**` (`None`, `aucun`/`aucune`, `—`, `-` ou vide sont ignorés).
 - Les échanges s'ajoutent en bas du fichier sous `## Comments`.

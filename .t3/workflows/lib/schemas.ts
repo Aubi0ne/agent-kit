@@ -2,7 +2,7 @@
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
 import { PR_GATES } from "../../../harness/capabilities.ts";
-import { BUG_CLASSES, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
+import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const findingFields = {
   id: Schema.String,
@@ -84,6 +84,14 @@ export const Checked = Schema.Struct({
   machine: Schema.optional(MachineOutcome),
 });
 export const MachineVerify = Schema.Struct({ outcome: MachineOutcome, code: Schema.Number, log: Schema.String, tail: Schema.String, sha: Schema.String });
+
+/** Résultat d'un run en échec en `pr.gate: auto` : aucune PR, branche poussée, issue signalée (ADR 0020). */
+export const FailureResult = Schema.Struct({
+  failed: Schema.Literals(FAILURE_REASONS),
+  branch: Schema.String,
+  compare: Schema.String,
+  commit: Schema.optional(Schema.String),
+});
 
 export const Proposal = Schema.Struct({
   id: Schema.String,
