@@ -15,7 +15,8 @@
  *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/), qui lit
  *     le journal machine et rend un verdict typé (pass | defect | incomplete)
  *     → checkProof (reclasse mécaniquement) → verifyRoute : defect ⇒ 1 correction + gate + re-verify,
- *       puis humain ; incomplete ⇒ 1 re-vérification, puis PR avec raison si `just verify` est vert
+ *       puis humain (renvoi à l'auteur borné, re-vérifier seulement après un commit) ; incomplete ⇒ 1
+ *       re-vérification, puis PR avec raison si `just verify` est vert
  *   → review, 3 tours max : modifiedProofDiff non vide ⇒ agent « audit des preuves » (STD-034) ;
  *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
@@ -968,12 +969,15 @@ export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: bo
   return { ok: false, stderr: tail(`just mutate → code ${out.code}\n${detail}`), head };
 };
 
+/** HEAD du worktree, lu à l'instant (une réponse humaine peut avoir commité depuis la preuve). */
+export const headOf = (wt: Worktree): Promise<string> => sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+
 /**
  * Vérificateurs et reviewers n'écrivent pas dans le worktree. S'ils l'ont fait, on le remet exactement
  * dans l'état audité (worktree jetable du run ; fichiers ignorés conservés) et on le signale.
  */
 export const restoreIfTouched = async (wt: Worktree, expected: string): Promise<Array<string>> => {
-  const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+  const head = await headOf(wt);
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
   if (head === expected && dirty === "") return [];
   await sh("git", ["reset", "--quiet", "--hard", expected], { cwd: wt.path });
@@ -1200,6 +1204,48 @@ export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: s
   return { ...v, verdict, passed: verdict === "pass", problems, sha, ...(machine === undefined ? {} : { machine }) };
 };
 
+/** Réponses humaines à la question `verify-blocked`. */
+export type VerifyBlockedChoice = "send" | "reverify" | "abandon";
+
+/** Nombre maximal de renvois à l'auteur après un défaut qui persiste (#187 AC-3). */
+export const MAX_VERIFY_SENDS = 2;
+
+/** Essais déjà consommés par le routage d'une preuve (`verifyRoute`). */
+export interface VerifyTried {
+  readonly fixed: boolean;
+  readonly reverified: boolean;
+  /** Renvois à l'auteur déjà accordés par un humain sur `verify-blocked`. */
+  readonly sent?: number;
+}
+
+/** Question `verify-blocked` : réponses proposées, bornées par le verdict et les renvois déjà accordés. */
+export interface VerifyBlocked {
+  readonly choices: ReadonlyArray<VerifyBlockedChoice>;
+}
+
+/**
+ * Réponses de la question `verify-blocked` : « Renvoyer à l'auteur » n'existe que sur un défaut et
+ * tant que `MAX_VERIFY_SENDS` n'est pas atteint ; « Re-vérifier » et « Abandonner » restent toujours
+ * proposés (un « Re-vérifier » sans nouveau commit repose la question, cf. `reverifyRoute`).
+ */
+export const verifyBlocked = (c: Checked, tried: VerifyTried): VerifyBlocked => ({
+  choices: c.verdict === "defect" && (tried.sent ?? 0) < MAX_VERIFY_SENDS ? ["send", "reverify", "abandon"] : ["reverify", "abandon"],
+});
+
+/**
+ * Suite d'un « Re-vérifier » humain : `unchanged` quand HEAD est encore le commit de la preuve qui a
+ * bloqué (#187 AC-2). L'adapter repose alors la question au lieu de relancer gate et vérificateur ;
+ * `reverify` seulement après un commit, qui donne quelque chose de neuf à observer.
+ */
+export const reverifyRoute = (c: Checked, head: string): "unchanged" | "reverify" => (c.sha === head ? "unchanged" : "reverify");
+
+/** Titre de la question `verify-blocked` ; `unchangedNotice` dit qu'un « Re-vérifier » vient de ne
+ *  rien changer (#187 AC-2). */
+export const verifyBlockedTitle = (c: Checked, unchangedNotice: boolean): string => {
+  if (unchangedNotice) return `rien n'a changé depuis le blocage (commit ${c.sha.slice(0, 8)})`;
+  return c.verdict === "defect" ? "/verify observe un défaut après correction" : "`just verify` n'aboutit pas";
+};
+
 /** Suite à donner à une preuve. */
 export type VerifyRoute = "accept" | "reverify" | "fix" | "blocked";
 
@@ -1210,11 +1256,20 @@ export type VerifyRoute = "accept" | "reverify" | "fix" | "blocked";
  * - `defect` ⇒ fix (une fois), puis blocked (humain) ;
  * - `incomplete` ⇒ reverify (une fois, vérificateur frais), puis accept si `just verify` est vert ou
  *   absent (PR avec la raison « preuve incomplète »), sinon blocked.
+ *
+ * `answer` porte le choix humain rendu à la question `verify-blocked` : `send` (« Renvoyer à
+ * l'auteur ») rouvre une correction (`fix`) tant que `MAX_VERIFY_SENDS` n'est pas atteint (#187 AC-1,
+ * AC-3) ; au-delà, la réponse reste `blocked`. Un `send` ne vaut jamais sur un `incomplete` : il n'y a
+ * pas de défaut à corriger. « Re-vérifier » est décidé par `reverifyRoute` avant tout relance.
  */
-export const verifyRoute = (c: Checked, tried: { readonly fixed: boolean; readonly reverified: boolean }): VerifyRoute => {
+export const verifyRoute = (c: Checked, tried: VerifyTried, answer?: VerifyBlockedChoice): VerifyRoute => {
   if (c.machine === "env") return "blocked";
   if (c.verdict === "pass" && c.passed) return "accept";
-  if (c.verdict === "defect") return tried.fixed ? "blocked" : "fix";
+  if (c.verdict === "defect") {
+    if (!tried.fixed) return "fix";
+    if (answer === "send" && (tried.sent ?? 0) < MAX_VERIFY_SENDS) return "fix";
+    return "blocked";
+  }
   if (!tried.reverified) return "reverify";
   return machineGreen(c.machine) ? "accept" : "blocked";
 };

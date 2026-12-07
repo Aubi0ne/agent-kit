@@ -129,6 +129,17 @@ pendant 5 h via `core.stateDir()/quota-cooldowns.jsonl`, partagé entre runs. Le
 (`brief.resumeAfterQuota`). Si tout est épuisé, l'étape `quota-wait` met le run en pause avec
 « quotas épuisés : … » ; `resume` ne le relance qu'après la libération d'un compartiment.
 
+## Vérification bloquée (#187)
+
+Sur un verdict `defect` qui persiste après la correction automatique, `verify-blocked` propose
+« Renvoyer à l'auteur » : le même auteur corrige avec les défauts observés et la raison saisie, puis
+une nouvelle vérification est lancée. Le renvoi est borné à `core.MAX_VERIFY_SENDS` (2) ; au-delà,
+seuls un « Re-vérifier » après un commit et « Abandonner » restent utiles.
+
+« Re-vérifier » sur le SHA de la preuve qui a bloqué ne relance ni gate ni vérificateur : le run
+repose la question en indiquant que rien n'a changé (`core.reverifyRoute`). Il faut un nouveau commit
+pour qu'une re-vérification ait quelque chose de neuf à observer.
+
 ## Gate PR : prête ou brouillon
 
 `pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose la
