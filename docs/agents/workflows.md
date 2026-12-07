@@ -118,6 +118,17 @@ Le serveur garde les définitions en mémoire : sans redémarrage, le nouveau `n
 servi. Un run ne reprend jamais contre une définition qui a changé — la bascule attend qu'il soit
 terminé ou sorti.
 
+## Fallback de quota (#166)
+
+`ticket-to-pr` classifie l'échec d'un agent (`usage_limit`, `transient`, `other`). Sur `usage_limit`
+il repart, dans le même run et la même place du pool, sur le premier fallback disponible du rôle
+(ordre de `models.json`), sans passer par `queue ticket-to-pr`. Un compartiment de quota épuisé
+(OpenCode Go = un pot payant, Antigravity = Gemini et Claude séparés, Claude Code = un) est évité
+pendant 5 h via `core.stateDir()/quota-cooldowns.jsonl`, partagé entre runs. Les étapes
+`thread: author` relaient leur travail à un agent neuf sur le fallback avec le diff courant
+(`brief.resumeAfterQuota`). Si tout est épuisé, l'étape `quota-wait` met le run en pause avec
+« quotas épuisés : … » ; `resume` ne le relance qu'après la libération d'un compartiment.
+
 ## Gate PR : prête ou brouillon
 
 `pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose la

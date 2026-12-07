@@ -44,6 +44,19 @@ Corrige la cause dans le code, jamais en contournant la vérification.
 ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
 
+/**
+ * Brief d'un agent neuf qui reprend le travail d'un thread interrompu par un quota épuisé : le diff
+ * courant reste dans le worktree, la consigne d'origine est reprise telle quelle.
+ */
+export const resumeAfterQuota = (diff: string, original: string): string => `Un autre agent a été interrompu par un quota épuisé. Tu reprends son travail dans le même worktree, sans recommencer de zéro.
+Le diff courant (base..arbre de travail, éventuellement tronqué) est ci-dessous : lis-le, puis termine la consigne d'origine.
+${diff.trim() === "" ? "(aucun changement pour l'instant)" : `--- DIFF COURANT ---
+${diff}`}
+
+--- CONSIGNE D'ORIGINE ---
+${original}`;
+
+
 const machineLine = (m: MachineVerify | undefined): string =>
   m === undefined || m.outcome === "absent"
     ? "Le projet n'a pas de recette `just verify` : le harnais n'a rien lancé pour toi."

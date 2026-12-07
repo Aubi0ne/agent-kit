@@ -59,6 +59,30 @@ export const showRun = async (runId: string): Promise<RunDetails> =>
     }),
   ) as RunDetails;
 
+/**
+ * Dernière erreur d'un thread (classe typée et texte quand le CLI les expose) : `agent.try` ne rend
+ * que « turn was cut short: failed », la classification de quota a besoin du détail du provider.
+ * Best-effort : un thread d'un environnement lié ou un CLI indisponible rend une chaîne vide.
+ */
+export const threadError = async (threadId: string): Promise<string> => {
+  try {
+    const shown = JSON.parse(
+      await sh("t3", ["thread", "show", threadId, "--json", "--messages", "0"], {
+        cwd: KIT_ROOT,
+        timeoutMs: T3_TIMEOUT_MS,
+      }),
+    ) as {
+      error?: unknown;
+      thread?: { lastErrorClass?: unknown; lastError?: unknown; lastErrorCode?: unknown };
+    };
+    return [shown.thread?.lastErrorClass, shown.thread?.lastError, shown.thread?.lastErrorCode, shown.error]
+      .filter((part): part is string => typeof part === "string" && part.trim() !== "")
+      .join("\n");
+  } catch {
+    return "";
+  }
+};
+
 /** Un run `waiting` arrêté sur une question humaine (gate, blocage) : son étape en cours est un `ask`. */
 export const waitsOnHuman = async (runId: string): Promise<boolean> => {
   const shown = await showRun(runId);

@@ -14,6 +14,7 @@ import * as dispatch from "../harness/dispatch.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
+import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
@@ -123,7 +124,7 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
-test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
+test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont levables", () => {
   const stderr = [
     "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
     "fichier protégé modifié : justfile",
@@ -141,6 +142,32 @@ test("guard soft : seuls les constats de fichiers protégés sont levables", () 
     "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});",
   );
   assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levable");
+
+  // Une note datée dans un ADR existant est demandée par certains tickets (append-only) : le guard
+  // la classe levable, comme un fichier protégé, pas comme une correction d'auteur.
+  const adr = [
+    "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
+    "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
+    "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine.",
+  ].join("\n");
+  assert.deepEqual(core.softGuardFailure(adr), {
+    findings: [
+      "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
+    ],
+    files: ["docs/adr/0018-matrice-modeles-unique.md"],
+  });
+  const adrAndProtected = adr
+    .replace("agent-guard: corrige", "fichier protégé modifié : harness/core.ts\nagent-guard: corrige");
+  assert.deepEqual(core.softGuardFailure(adrAndProtected)?.files, [
+    "docs/adr/0018-matrice-modeles-unique.md",
+    "harness/core.ts",
+  ]);
+  const adrAndHard = adr.replace(
+    "agent-guard: corrige",
+    "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});\nagent-guard: corrige",
+  );
+  assert.equal(core.softGuardFailure(adrAndHard), undefined, "un ADR ne rend pas levable une règle 1-2");
+
   assert.equal(core.softGuardFailure("agent-guard: OK (base origin/main @ 4a572e4)"), undefined);
   assert.equal(core.softGuardFailure("agent-guard: base 'main' introuvable"), undefined);
 });
@@ -1435,6 +1462,33 @@ test("t3-cli : la sonde d'Exécuteur est fermée tant que l'Exécuteur n'est pas
   const availability = await t3cli.sandboxAvailable();
   assert.equal(availability.ok, false);
   assert.match(availability.detail, /Exécuteur.*ADR 0019/);
+});
+
+test("t3-cli : l'erreur d'un thread alimente la classification de quota (AC-1)", async () => {
+  const bin = join(root, "thread-error-cli", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+case "$1 $2 $3" in
+  "thread show t-usage") echo '{"thread":{"lastErrorClass":"usage_limit","lastError":"the agent'"'"'s turn was cut short: 429 Too Many Requests","lastErrorCode":"api_error_429"},"error":null}' ;;
+  "thread show t-clean") echo '{"thread":{},"error":null}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const usage = await t3cli.threadError("t-usage");
+    assert.match(usage, /usage_limit/, "la classe typée du thread est reprise");
+    assert.match(usage, /429/, "le texte du thread est repris");
+    assert.equal(await t3cli.threadError("t-clean"), "", "pas d'erreur, pas de bruit");
+    assert.equal(await t3cli.threadError("t-inconnu"), "", "un échec de lecture ne casse pas le run");
+  } finally {
+    process.env.PATH = oldPath;
+  }
 });
 
 test("harness : aucun appel à la CLI t3 (ADR 0001)", () => {
@@ -4238,6 +4292,205 @@ test("adaptation T3 : fallbacks résolus, agentModel inchangé", () => {
   writeFileSync(join(home, "models.json"), "{ invalid");
   assert.throws(() => core.resolveWorkflowModel("implement", "app", home), /models\.json illisible/);
   assert.throws(() => core.resolveWorkflowModels("implement", "app", home), /models\.json illisible/);
+});
+
+test("quotas : classification des échecs Claude, Antigravity et OpenCode Go (AC-1)", () => {
+  // Fixtures anonymisées, calquées sur les messages que T3 expose pour chaque provider.
+  const usageLimits = [
+    [
+      "Claude Code",
+      {
+        class: "usage_limit",
+        message: "You have reached your Claude usage limit for this period.",
+        code: "api_error_429",
+      },
+    ],
+    [
+      "Claude Code (texte T3)",
+      "the agent's turn was cut short: API Error: Request rejected (429) · All credentials for model fixture-model are cooling down via provider fixture",
+    ],
+    [
+      "Claude Code (JSON réel)",
+      {
+        type: "error",
+        error: "rate_limit",
+        api_error: "usage_limit_reached",
+        api_error_status: 429,
+        rateLimitType: "five_hour",
+        status: "rejected",
+      },
+    ],
+    [
+      "Antigravity (quota)",
+      {
+        class: "usage_limit",
+        message: "You have reached your Antigravity quota for this period.",
+        code: "RESOURCE_EXHAUSTED",
+      },
+    ],
+    [
+      "Antigravity (429)",
+      "the agent's turn was cut short: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
+    ],
+    [
+      "OpenCode Go (rate limit)",
+      "the agent's turn was cut short: 429 Too Many Requests: The model provider's usage or rate limit was reached. Try again later.",
+    ],
+    [
+      "OpenCode Go (pot commun)",
+      { message: "Go usage limit reached for model fixture-model", code: "provider.rate-limit" },
+    ],
+  ] as const;
+  for (const [provider, failure] of usageLimits) {
+    assert.equal(quota.classifyAgentFailure(failure), "usage_limit", provider);
+  }
+
+  const transient = [
+    "the agent's turn was cut short: 503 Service Unavailable",
+    "the agent's turn was cut short: socket hang up",
+    "the agent could not be started: ECONNREFUSED",
+    { class: "transport_error", message: "connection reset by peer" },
+    { class: "provider_error", message: "upstream failed", retryable: true },
+  ] as const;
+  for (const failure of transient) {
+    assert.equal(quota.classifyAgentFailure(failure), "transient", JSON.stringify(failure));
+  }
+
+  const others = [
+    "the agent did not return a result: its turn ended with none accepted",
+    "the agent's result did not fit: Expected string",
+    "verdict: ENOENT: no such file or directory",
+    "the suite ran 429 assertions",
+    { class: "validation_error", message: "invalid model option" },
+    { class: "permission_error", message: "not signed in" },
+  ] as const;
+  for (const failure of others) {
+    assert.equal(quota.classifyAgentFailure(failure), "other", JSON.stringify(failure));
+  }
+});
+
+test("quotas : compartiments par provider, un pot OpenCode Go, Gemini/Claude séparés (AC-3)", () => {
+  const compartment = (provider: string, model: string): string | undefined =>
+    quota.quotaCompartment({ provider, model });
+
+  assert.equal(compartment("opencode", "opencode-go/deepseek-v4.1-flash"), "opencode-go");
+  assert.equal(compartment("opencode", "opencode-go/kimi-k3.1-pro"), "opencode-go");
+  assert.equal(
+    compartment("opencode", "opencode-go/deepseek-v4.1-flash"),
+    compartment("opencode", "opencode-go/mimo-v2.6-flash"),
+    "tous les modèles payants OpenCode Go partagent le même pot",
+  );
+  assert.equal(compartment("opencode", "opencode-go/beam-contributor"), undefined);
+  assert.equal(compartment("opencode", "opencode-go/iceman-contributor-free"), undefined);
+  assert.equal(compartment("opencode", "deepseek-v4.1-flash-free"), undefined);
+
+  assert.equal(compartment("antigravity", "gemini-pro-plan-neon"), "antigravity-gemini");
+  assert.equal(compartment("antigravity", "gemini-3-flash"), "antigravity-gemini");
+  assert.equal(compartment("antigravity", "claude-sonnet-5-5"), "antigravity-claude");
+  assert.notEqual(
+    compartment("antigravity", "gemini-pro-plan-neon"),
+    compartment("antigravity", "claude-sonnet-5-5"),
+    "Antigravity tient deux compartiments de quota",
+  );
+
+  assert.equal(compartment("claudeAgent", "claude-opus-5-5"), "claude-code");
+  assert.equal(compartment("claudeAgent", "claude-sonnet-5-5"), "claude-code");
+  assert.equal(compartment("autre", "modele"), "provider:autre");
+});
+
+test("quotas : refroidissement borné, partagé entre runs et expirant (AC-3)", () => {
+  const file = join(core.stateDir(), quota.QUOTA_STATE_FILE);
+  rmSync(file, { force: true });
+  const now = Date.parse("2026-12-07T10:00:00Z");
+  const paid = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" };
+  const otherPaid = { provider: "opencode", model: "opencode-go/kimi-k3.1-pro" };
+  const free = { provider: "opencode", model: "opencode-go/beam-contributor" };
+
+  try {
+    assert.deepEqual(quota.activeQuotaCooldowns(now), []);
+    quota.markQuotaExhausted(paid, now);
+    assert.deepEqual(quota.activeQuotaCooldowns(now + 1), ["opencode-go"]);
+    assert.deepEqual(
+      quota.activeQuotaCooldowns(now + quota.QUOTA_COOLDOWN_MS - 1),
+      ["opencode-go"],
+      "le refroidissement dure jusqu'à la borne",
+    );
+    assert.deepEqual(quota.activeQuotaCooldowns(now + quota.QUOTA_COOLDOWN_MS), [], "puis expire");
+
+    quota.markQuotaExhausted(paid, now);
+    assert.equal(
+      quota.isQuotaCooling(otherPaid, new Set(quota.activeQuotaCooldowns(now + 1))),
+      true,
+      "un autre modèle payant OpenCode Go lit le même compartiment",
+    );
+
+    // Les gratuits ne consomment pas le pot commun : les refroidir ne fait rien.
+    quota.markQuotaExhausted(free, now);
+    assert.deepEqual(quota.activeQuotaCooldowns(now + 1), ["opencode-go"]);
+
+    // Le fichier est partagé entre runs (relu depuis stateDir), tolère un contenu corrompu.
+    assert.equal(existsSync(file), true);
+    assert.match(readFileSync(file, "utf8"), /opencode-go/);
+    writeFileSync(file, "{ pas du json\n");
+    assert.deepEqual(quota.activeQuotaCooldowns(now), []);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("quotas : premier fallback disponible dans l'ordre déclaré, pause explicite sinon (AC-2, AC-5)", () => {
+  const primary = { provider: "claudeAgent", model: "claude-opus-5-5" };
+  const first = { provider: "antigravity", model: "gemini-pro-plan-neon" };
+  const second = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" };
+  const free = { provider: "opencode", model: "opencode-go/beam-contributor" };
+
+  assert.deepEqual(
+    quota.availableModels([primary, first, second], new Set(["claude-code", "antigravity-gemini"])),
+    [second],
+    "le premier fallback non refroidi, dans l'ordre déclaré",
+  );
+  assert.deepEqual(quota.availableModels([primary, first, second], new Set()), [primary, first, second]);
+  assert.deepEqual(
+    quota.availableModels([primary, free], new Set(["claude-code", "provider:opencode"])),
+    [free],
+    "un modèle gratuit n'a pas de compartiment et reste disponible",
+  );
+  assert.deepEqual(
+    quota.availableModels([primary, first, second], new Set(["claude-code", "antigravity-gemini", "opencode-go"])),
+    [],
+    "tout est refroidi : le run doit se mettre en pause",
+  );
+
+  const reason = quota.quotaExhaustedReason([primary, first]);
+  assert.match(reason, /^quotas épuisés : /);
+  assert.match(reason, /claude-opus-5-5/);
+  assert.match(reason, /gemini-pro-plan-neon/);
+});
+
+
+test("worktreeDiff : le brief de reprise voit le travail courant, même non commité", async () => {
+  const { repo } = fixture("resume-diff");
+  const base = git(repo, "rev-parse", "HEAD");
+  writeFileSync(join(repo, "a-suivi.txt"), "avant\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "suivi");
+  writeFileSync(join(repo, "a-suivi.txt"), "après\n");
+  writeFileSync(join(repo, "zz-gros.txt"), `${"x".repeat(core.MAX_RESUME_DIFF + 100)}\n`);
+  git(repo, "add", "zz-gros.txt");
+
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: base, artifacts: root };
+  const diff = await core.worktreeDiff(wt);
+  assert.match(diff, /\+après/, "le diff porte les modifications non commitées");
+  assert.match(diff, /diff tronqué/, "un diff énorme est borné pour rester dans un brief");
+});
+
+test("briefs : la reprise après quota porte le diff courant et la consigne d'origine", () => {
+  const text = brief.resumeAfterQuota("diff --git a/x b/x\n+fait", "Corrige le gate rouge.");
+  assert.match(text, /quota épuisé/);
+  assert.match(text, /Un autre agent/);
+  assert.match(text, /diff --git a\/x b\/x/);
+  assert.match(text, /Corrige le gate rouge\./);
+  assert.match(brief.resumeAfterQuota("", "consigne"), /aucun changement/);
 });
 
 test("rendu de la matrice : catégories, pièges, table des rôles et surcharges projet", () => {

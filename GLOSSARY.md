@@ -55,7 +55,7 @@ leurs fallbacks sont lues par les workflows.
 
 **Fallback**:
 La liste ordonnée de modèles de secours d'une spec de rôle ; le premier modèle disponible remplace
-le principal quand celui-ci atteint son quota (#130).
+le principal quand celui-ci atteint son quota (#166).
 
 **Garde-fou**:
 Une vérification mécanique qui refuse un changement, prouvée par son **Canary**.

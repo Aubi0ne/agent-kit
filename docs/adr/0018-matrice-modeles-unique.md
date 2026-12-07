@@ -43,3 +43,7 @@ Considered Options:
 - Faire hériter les fallbacks entre niveaux de résolution : plus de magie, des surcharges projet
   ambiguës ; la spec gagnante reste la seule à porter ses secours.
 - Garder le rendu dans le Home Repo : chaque home réimplémenterait le format et sa vérification.
+
+Note (2026-12-07) : les renvois à #130 ci-dessus à propos de l'usage du fallback sur `usage_limit`
+datent. #130 a traité le pool de runs et la relance sur place, pas la bascule de modèle. La bascule
+sur le fallback est le ticket #166, décrite par l'ADR 0022.

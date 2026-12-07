@@ -42,7 +42,7 @@ export const agentModel = (role: WorkflowRole, project?: string, home?: string):
 };
 
 /**
- * Modèle principal et fallbacks T3 d'un rôle, prêts pour le secours sur `usage_limit` (issue #130).
+ * Modèle principal et fallbacks T3 d'un rôle, prêts pour le secours sur `usage_limit` (issue #166).
  * `agentModel` reste l'API historique des workflows : ce PR n'en change pas le comportement.
  */
 export const agentModels = (role: WorkflowRole, project?: string, home?: string): AgentModels => {
