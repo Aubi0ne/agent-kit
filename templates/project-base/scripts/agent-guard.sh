@@ -7,20 +7,24 @@
 #   3. supprime un fichier de test                                  ┐
 #   4. ajoute une suppression inline de lint/types                  │ levables par
 #   5. modifie un fichier protégé (garde-fous, CI, hooks, recettes,  │ ALLOW_GUARD_CHANGES=1
-#      setup et reporters du runner de tests)                       │
-#   6. modifie ou supprime une ADR existante (append-only)          │
-#   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   │
+#      setup et reporters du runner de tests)                       │ (le 5 seul l'est
+#   6. modifie ou supprime une ADR existante (append-only)          │  aussi par
+#   7. emploie un terme « _Avoid_ » de GLOSSARY.md                   │  =protected)
 #   8. ajoute un hook du runner de tests (pytest_*, hookimpl,       │
 #      résultat de test réécrit) : il peut truquer tous les verdicts │
 #   9. retire des assertions d'un test ou une ligne de preuve d'une │
 #      carte docs/features/*.md : la preuve ne doit pas maigrir      │
 #  10. commite un asset de PR (capture…) dans .github/pr-assets/ ou  │
 #      .gitlab/pr-assets/ : il se joint à la PR/MR, pas au dépôt    ┘
-# ALLOW_GUARD_CHANGES=1 est une décision HUMAINE (label CI « allow-guard-changes »). Un Home peut
+# ALLOW_GUARD_CHANGES=1 est une décision HUMAINE : elle lève TOUS les constats soft (label CI
+# « allow-guard-changes »). ALLOW_GUARD_CHANGES=protected est la levée BORNÉE utilisée par le harnais
+# à chaque gate : elle ne lève que les constats « fichier protégé » et laisse rouges les autres
+# (assertion retirée, test supprimé, suppression inline, ADR, glossaire, package.json…). Un Home peut
 # déléguer l'exécution de cette décision par écrit (global/AGENTS.md) : l'agent pose alors le label
 # lui-même, avec la justification dans la PR, et n'utilise jamais la variable en local pour pousser.
 # Env : AGENT_GUARD_BASE (défaut : main ; origin/<base> est préféré s'il existe) ;
-#       AGENT_GUARD_PROTECTED_EXTRA (motifs protégés en plus, posés par le justfile).
+#       AGENT_GUARD_PROTECTED_EXTRA (motifs protégés en plus, posés par le justfile) ;
+#       ALLOW_GUARD_CHANGES (1 = tous les soft, protected = fichiers protégés seuls).
 # Sorties : 0 = OK, 1 = violation, 2 = base introuvable.
 # Syntaxe POSIX volontaire (vérifiée par `sh -n` et `bash -n`) ; bash requis pour pipefail.
 set -euo pipefail
@@ -128,10 +132,16 @@ fi
 mb=$(git merge-base "$ref" HEAD) || { say "aucun ancêtre commun entre HEAD et $ref."; exit 2; }
 
 hard=''   # jamais levable
-soft=''   # levable par un humain
+soft=''   # levable par une levée humaine globale
+soft_protected='' # sous-ensemble « fichier protégé » : levable par la levée bornée
+soft_other=''     # le reste : jamais levé par la levée bornée
 add_hard() { hard="$hard$1
 "; }
 add_soft() { soft="$soft$1
+"; soft_other="$soft_other$1
+"; }
+add_protected() { soft="$soft$1
+"; soft_protected="$soft_protected$1
 "; }
 matches() { printf '%s\n' "$1" | grep -Eq "$2"; }
 
@@ -148,7 +158,7 @@ while IFS=$tab read -r st p1 p2; do
   for p in "$p1" ${p2:+"$p2"}; do
     changed="$changed$p
 "
-    if matches "$p" "$protected"; then add_soft "fichier protégé $what : $p"; fi
+    if matches "$p" "$protected"; then add_protected "fichier protégé $what : $p"; fi
     if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
   done
   case $st in
@@ -171,7 +181,7 @@ while IFS= read -r p; do
   [ -n "$p" ] || continue
   changed="$changed$p
 "
-  if matches "$p" "$protected"; then add_soft "fichier protégé ajouté : $p"; fi
+  if matches "$p" "$protected"; then add_protected "fichier protégé ajouté : $p"; fi
   if matches "$p" "$pr_assets"; then add_soft "asset de PR commité : $p (joindre le fichier à la PR/MR, jamais dans .github/pr-assets/ ou .gitlab/pr-assets/)"; fi
   if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
 done <<EOF
@@ -266,10 +276,20 @@ $hits"
 fi
 
 # ── Verdict ─────────────────────────────────────────────────────────────────────
-if [ -n "$soft" ] && [ "$allow" = 1 ]; then
-  say "ALLOW_GUARD_CHANGES=1 — levée HUMAINE de :"
-  printf '%s' "$soft" >&2
-  soft=''
+# `1` lève tous les soft (décision humaine globale) ; `protected` ne lève que les constats
+# « fichier protégé » et laisse le reste en échec (levée bornée du harnais, à chaque gate).
+lifted=''
+case "$allow" in
+  1) [ -z "$soft" ] || { lifted=$soft; soft=''; } ;;
+  protected) [ -z "$soft_protected" ] || { lifted=$soft_protected; soft=$soft_other; } ;;
+esac
+if [ -n "$lifted" ]; then
+  if [ "$allow" = protected ]; then
+    say "levée bornée (ALLOW_GUARD_CHANGES=protected) de :"
+  else
+    say "ALLOW_GUARD_CHANGES=1 — levée HUMAINE de :"
+  fi
+  printf '%s' "$lifted" >&2
 fi
 if [ -n "$hard$soft" ]; then
   say "ÉCHEC (base $ref @ $(git rev-parse --short "$mb"))"

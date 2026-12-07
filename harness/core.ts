@@ -704,6 +704,8 @@ export interface Gate {
   readonly head: string;
   /** Échec du guard limité à des fichiers protégés : aucune correction d'agent ne peut le résoudre. */
   readonly soft?: GuardSoft;
+  /** Constats « fichier protégé » couverts par la levée bornée du gate (gate vert). */
+  readonly lifted?: GuardSoft;
 }
 
 export interface GuardSoft {
@@ -711,11 +713,25 @@ export interface GuardSoft {
   readonly files: ReadonlyArray<string>;
 }
 
+/** Constat de fichier protégé : le seul type que la levée bornée (`ALLOW_GUARD_CHANGES=protected`) lève. */
+const PROTECTED_FINDING = /^fichier protégé (?:modifié|ajouté|supprimé|renommé) : (.+)$/;
+
+/** Tous les constats sont des fichiers protégés ; sinon `undefined` (rien à lever en bloc). */
+const protectedFindings = (findings: ReadonlyArray<string>): GuardSoft | undefined => {
+  const files: Array<string> = [];
+  for (const finding of findings) {
+    const match = PROTECTED_FINDING.exec(finding);
+    if (match === null) return undefined;
+    files.push(match[1]);
+  }
+  return findings.length === 0 ? undefined : { findings, files };
+};
+
 /**
- * Sonde le stderr de `just guard` : un échec dont TOUS les constats sont des fichiers protégés ou une
- * note datée dans un ADR existant est levable (`ALLOW_GUARD_CHANGES=1`), donc une décision humaine ;
- * tout autre constat (test désactivé, config lint, suppression inline, assertion retirée…) reste à
- * corriger par l'auteur.
+ * Sonde le stderr de `just guard` : un échec dont TOUS les constats sont des fichiers protégés est
+ * levable (`ALLOW_GUARD_CHANGES=protected`), donc une décision humaine ; tout autre constat (ADR
+ * existante modifiée, test désactivé, config lint, suppression inline…) reste à corriger par
+ * l'auteur. Cet ensemble est exactement celui que lève la levée bornée du guard.
  */
 export const softGuardFailure = (stderr: string): GuardSoft | undefined => {
   const lines = stderr.split(/\r?\n/);
@@ -727,41 +743,77 @@ export const softGuardFailure = (stderr: string): GuardSoft | undefined => {
     if (line.trim() === "") continue;
     findings.push(line.trimEnd());
   }
-  if (findings.length === 0) return undefined;
-  const files: Array<string> = [];
-  for (const finding of findings) {
-    const match =
-      /^fichier protégé (?:modifié|ajouté|supprimé|renommé) : (.+)$/.exec(finding) ??
-      /^ADR existante modifiée \(append-only[^)]*\) : (.+)$/.exec(finding);
-    if (match === null) return undefined;
-    files.push(match[1]);
-  }
-  return { findings, files };
+  return protectedFindings(findings);
 };
 
-/** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au guard. */
+/** Constats levés par la levée bornée, lus dans la sortie du guard (`ALLOW_GUARD_CHANGES=protected`).
+ *  Absent si le gate n'a rien levé ou si un constat non protégé s'y est glissé. */
+export const liftedGuardFindings = (stderr: string): GuardSoft | undefined => {
+  const lines = stderr.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.startsWith("agent-guard: levée bornée"));
+  if (start < 0) return undefined;
+  const findings: Array<string> = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("agent-guard:")) break;
+    if (line.trim() === "") continue;
+    findings.push(line.trimEnd());
+  }
+  return protectedFindings(findings);
+};
+
+export interface GuardLiftCheck {
+  /** Fichiers protégés couverts par le gate courant (recalculés sur le diff courant). */
+  readonly files: ReadonlyArray<string>;
+  /** Fichiers protégés qu'aucune décision déjà prise ne couvre. */
+  readonly pending: ReadonlyArray<string>;
+}
+
+/**
+ * Levée bornée recalculée à chaque gate. `auto` (délégation du contrat) et `input` (label du ticket
+ * ou rétro : décision prise avant le run) couvrent les fichiers protégés nouveaux sans rouvrir de
+ * question ; `human` n'a validé que les fichiers nommés au gate, tout nouveau exige une décision.
+ */
+export const guardLiftCheck = (
+  origin: "auto" | "human" | "input",
+  approved: ReadonlyArray<string>,
+  lifted: ReadonlyArray<string>,
+): GuardLiftCheck => {
+  const pending = origin === "human" ? lifted.filter((file) => !approved.includes(file)) : [];
+  return { files: lifted, pending };
+};
+
+/** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au
+ *  guard en mode borné (`protected`) : seuls les fichiers protégés sont levés, à chaque gate. */
 export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
-  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "" };
+  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "protected" : "" };
   const errors: Array<string> = [];
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
   if (dirty !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
   let soft: GuardSoft | undefined;
+  let lifted: GuardSoft | undefined;
   const guard = await exec("just", ["guard"], { cwd: wt.path, env });
   if (guard.code !== 0) {
     errors.push(`just guard → code ${guard.code}\n${guard.stderr}`);
     soft = softGuardFailure(guard.stderr);
+  } else {
+    lifted = liftedGuardFindings(guard.stderr);
   }
   const check = await exec("just", ["check"], { cwd: wt.path, env });
   if (check.code !== 0) {
     errors.push(`just check → code ${check.code}\n${check.stderr}`);
     soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
+    lifted = undefined;
   }
-  if (dirty !== "") soft = undefined;
+  if (dirty !== "") {
+    soft = undefined;
+    lifted = undefined;
+  }
   return {
     ok: errors.length === 0,
     stderr: tail(errors.join("\n\n")),
     head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }),
     ...(soft === undefined ? {} : { soft }),
+    ...(lifted === undefined ? {} : { lifted }),
   };
 };
 
@@ -776,7 +828,7 @@ export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: bo
   const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   const recipes = await recipesOf(wt.path);
   if (!recipes.includes("mutate")) return { ok: true, stderr: "", head };
-  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "" };
+  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "protected" : "" };
   const out = await exec("just", ["mutate"], { cwd: wt.path, env, timeoutMs: 15 * 60_000 });
   if (out.code === 0) return { ok: true, stderr: "", head };
   const detail = [out.stderr.trim(), out.stdout.trim()].filter(Boolean).join("\n");
@@ -1202,7 +1254,7 @@ const guardOverrideSection = (p: PrBodyInput): string => {
   const files = p.guardOverride?.files ?? [];
   const listed = files.length === 0 ? "" : `\n\n${files.map((f) => `- \`${f}\``).join("\n")}`;
   const label = p.guardOverride?.label ?? "allow-guard-changes";
-  return `## Levée de guard\n\`ALLOW_GUARD_CHANGES=1\` — ${origin}.${listed}\n\nLabel \`${label}\` posé sur la PR.`;
+  return `## Levée de guard\n\`ALLOW_GUARD_CHANGES=protected\` — ${origin}.${listed}\n\nLabel \`${label}\` posé sur la PR.`;
 };
 
 const ISSUE_REF = /^#([1-9]\d*)$/;

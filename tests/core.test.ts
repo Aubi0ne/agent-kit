@@ -172,6 +172,76 @@ test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont 
   assert.equal(core.softGuardFailure("agent-guard: base 'main' introuvable"), undefined);
 });
 
+test("levée bornée : seuls les fichiers protégés sont levés et annoncés", () => {
+  const stderr = [
+    "./scripts/agent-guard.sh",
+    "agent-guard: levée bornée (ALLOW_GUARD_CHANGES=protected) de :",
+    "fichier protégé modifié : justfile",
+    "fichier protégé ajouté : .github/workflows/ci.yml",
+    "agent-guard: OK (base main @ 1234567)",
+  ].join("\n");
+  assert.deepEqual(core.liftedGuardFindings(stderr), {
+    findings: ["fichier protégé modifié : justfile", "fichier protégé ajouté : .github/workflows/ci.yml"],
+    files: ["justfile", ".github/workflows/ci.yml"],
+  });
+  assert.equal(
+    core.liftedGuardFindings(stderr.replace("fichier protégé ajouté", "assertions nettes retirées")),
+    undefined,
+    "un constat non protégé qui se glisse dans la liste n'est pas levé",
+  );
+  assert.equal(core.liftedGuardFindings("agent-guard: OK (base main @ 1234567)"), undefined, "gate vert sans levée");
+});
+
+test("levée bornée : un fichier protégé nouveau rouvre la décision humaine, pas en auto ni via le label", () => {
+  const approved = ["justfile"];
+  const files = ["justfile", ".github/workflows/ci.yml"];
+  assert.deepEqual(core.guardLiftCheck("human", approved, files), { files, pending: [".github/workflows/ci.yml"] });
+  assert.deepEqual(core.guardLiftCheck("human", files, files), { files, pending: [] });
+  assert.deepEqual(core.guardLiftCheck("auto", approved, files), { files, pending: [] }, "en auto, le contrat ajoute sans question");
+  assert.deepEqual(core.guardLiftCheck("input", approved, files), { files, pending: [] }, "label/rétro : décision prise avant le run");
+});
+
+test("levée bornée : le gate suivant refuse une assertion retirée et la liste suit le diff courant", async () => {
+  const { home, repo } = fixture("bounded-lift");
+  const assertions = "it('adds', () => {\n  expect(1 + 1).toBe(2);\n  expect(2 + 2).toBe(4);\n});\n";
+  commit(repo, "tests/math.test.js", assertions);
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_bounded");
+  const originalJustfile = readFileSync(join(wt.path, "justfile"), "utf8");
+  commit(wt.path, "FIXED", "1\n");
+  commit(wt.path, "justfile", `${originalJustfile}# levée bornée\n`);
+  commit(wt.path, ".github/workflows/ci.yml", "on: push\n");
+
+  const both = await core.runGate(r, wt, true);
+  assert.equal(both.ok, true, "des fichiers protégés seuls passent sous la levée bornée");
+  assert.deepEqual(both.lifted?.files, [".github/workflows/ci.yml", "justfile"]);
+
+  commit(wt.path, "justfile", originalJustfile);
+  const current = await core.runGate(r, wt, true);
+  assert.equal(current.ok, true);
+  assert.deepEqual(current.lifted?.files, [".github/workflows/ci.yml"], "la levée est recalculée sur le diff du gate courant");
+
+  const body = core.prBody({
+    summary: "ok",
+    ticket: core.ticketRelative(r),
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: current.head },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: true,
+    guardOverride: { files: current.lifted?.files ?? [], origin: "human" },
+    runRef: "run borné",
+  });
+  assert.match(body, /## Levée de guard\n[^\n]*\n\n- `\.github\/workflows\/ci\.yml`/);
+  assert.doesNotMatch(body, /- `justfile`/, "la PR liste le dernier gate, pas le premier");
+
+  commit(wt.path, "tests/math.test.js", "it('adds', () => {\n  expect(1 + 1).toBe(2);\n});\n");
+  const red = await core.runGate(r, wt, true);
+  assert.equal(red.ok, false, "un tour de correction qui retire une assertion casse le gate suivant");
+  assert.equal(red.soft, undefined, "un constat non protégé n'est jamais levé");
+  assert.match(red.stderr, /assertions nettes retirées : tests\/math\.test\.js/);
+});
+
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
   const { home } = fixture("mutate");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
@@ -188,6 +258,18 @@ test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, h
   writeFileSync(join(wt.path, "MUTANTS_OK"), "1\n");
   const green = await core.runMutate(r, wt, false);
   assert.deepEqual([green.ok, green.stderr, green.head], [true, "", red.head]);
+});
+
+test("runMutate : la levée transmise est bornée aux fichiers protégés, jamais globale", async () => {
+  const { home } = fixture("mutate-bounded");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_mut_bounded");
+  commit(wt.path, "justfile", 'mutate:\n    [ "$ALLOW_GUARD_CHANGES" = protected ] || { echo "levée=$ALLOW_GUARD_CHANGES" >&2; exit 1; }\n');
+  const lifted = await core.runMutate(r, wt, true);
+  assert.deepEqual([lifted.ok, lifted.stderr], [true, ""], "la levée accordée passe en mode borné");
+  const plain = await core.runMutate(r, wt, false);
+  assert.equal(plain.ok, false);
+  assert.match(plain.stderr, /levée=$/m, "sans levée, la variable reste vide");
 });
 
 test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", async () => {
