@@ -27,6 +27,12 @@ expect() { # expect <code> <libellé> [env...]  — lance le guard dans le dép�
   else printf 'FAIL %s (attendu %s, obtenu %s)\n' "$label" "$want" "$got"; sed 's/^/     /' "$work/err"; failures=$((failures + 1)); fi
 }
 
+contains() { # contains <motif littéral> <libellé> — vérifie la dernière sortie capturée par expect
+  motif=$1 label=$2
+  if grep -qF -- "$motif" "$work/err"; then printf 'ok   %s\n' "$label"
+  else printf 'FAIL %s (motif absent : %s)\n' "$label" "$motif"; sed 's/^/     /' "$work/err"; failures=$((failures + 1)); fi
+}
+
 fresh; printf 'export const sub = (a, b) => a - b;\n' >> src/math.js
 expect 0 "changement de code ordinaire"
 
@@ -49,6 +55,27 @@ expect 0 "mention en prose (.md)"
 fresh; printf 'check:\n\techo ok\n' > justfile
 expect 1 "justfile protégé"
 expect 0 "justfile : levée humaine" ALLOW_GUARD_CHANGES=1
+expect 0 "justfile : levée bornée aux fichiers protégés" ALLOW_GUARD_CHANGES=protected
+contains "fichier protégé modifié : justfile" "levée bornée : le fichier levé est nommé"
+contains "levée bornée" "levée bornée : la levée est annoncée"
+
+# La levée bornée ne couvre QUE les constats « fichier protégé » : tout autre constat reste rouge.
+fresh; printf 'it("adds", () => {\n  expect(add(1, 2)).toBe(3);\n  expect(add(2, 2)).toBe(4);\n});\n' > tests/math.test.js
+git add -A && git commit -qm assertions
+base=$(git rev-parse HEAD)
+printf 'it("adds", () => {\n  expect(add(1, 2)).toBe(3);\n});\n' > tests/math.test.js
+printf 'check:\n\techo ok\n' > justfile
+expect 1 "fichier protégé + assertion retirée : la levée bornée refuse" AGENT_GUARD_BASE="$base" ALLOW_GUARD_CHANGES=protected
+contains "assertions nettes retirées : tests/math.test.js" "levée bornée : le constat non protégé est affiché"
+
+fresh; printf 'check:\n\techo ok\n' > justfile && git rm -q tests/math.test.js
+expect 1 "fichier protégé + test supprimé : la levée bornée refuse" ALLOW_GUARD_CHANGES=protected
+contains "fichier de test supprimé : tests/math.test.js" "levée bornée : le test supprimé est affiché"
+
+fresh; printf 'check:\n\techo ok\n' > justfile
+printf '// eslint-disable-next-line\nexport const x = 1;\n' > src/x.js
+expect 1 "fichier protégé + suppression inline : la levée bornée refuse" ALLOW_GUARD_CHANGES=protected
+contains "suppression inline lint/types ajoutée" "levée bornée : la suppression inline est affichée"
 
 fresh; mkdir -p .github/workflows && printf 'on: push\n' > .github/workflows/ci.yml
 expect 1 "CI ajoutée (non suivie)"
@@ -85,6 +112,7 @@ fresh; mkdir -p docs/adr && printf '# A\n' > docs/adr/0001-a.md && git add -A &&
 printf '# A modifiée\n' > docs/adr/0001-a.md
 expect 1 "ADR existante modifiée (append-only)"
 expect 0 "ADR modifiée : levée humaine" ALLOW_GUARD_CHANGES=1
+expect 1 "ADR modifiée : refusée en levée bornée" ALLOW_GUARD_CHANGES=protected
 
 fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
 printf '{}\n' > .eslintrc.json

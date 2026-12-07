@@ -209,7 +209,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 9, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 10, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -238,11 +238,35 @@ export default workflow(
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
     //    des fichiers protégés ne se corrige pas : en `pr.gate: auto`, le contrat vaut délégation
     //    écrite (levée sans question, ADR 0020) ; en `human`, la levée est proposée tout de suite.
+    //    La levée est BORNÉE aux fichiers protégés et recalculée à chaque gate : un constat non
+    //    protégé (assertion retirée, test supprimé, suppression inline…) reste rouge, même après
+    //    une levée accordée plus tôt.
     const green = (label: string) =>
       Effect.gen(function* () {
         for (let attempt = 0; ; attempt++) {
           const gate = yield* step(`gate/${label}/${attempt}`, { returns: Gate }, io(() => core.runGate(r, wt, allow)));
-          if (gate.ok) return gate.head;
+          if (gate.ok) {
+            if (allow) {
+              const lift = core.guardLiftCheck(guardOrigin, guardFiles, gate.lifted?.files ?? []);
+              guardFiles = lift.files; // le diff du gate courant, pas celui qui a motivé la levée
+              if (lift.pending.length > 0) {
+                const files = lift.pending.join(", ");
+                const answer = yield* ask(`gate-lift/${label}/guard`, {
+                  kind: "blocked",
+                  title: `${r.name} : nouveau fichier protégé (${files})`,
+                  data: { worktree: wt.path, branch: wt.branch, files: lift.pending, guard: gate.lifted },
+                  choices: [
+                    { value: "Lever le guard", description: `Étendre la levée aux fichiers protégés : ${files}` },
+                    { value: "Abandonner", requireReason: true },
+                  ],
+                });
+                if (Option.isNone(answer) || answer.value.choice !== "Lever le guard") {
+                  return yield* stop(`gate ${label} : levée du guard refusée pour ${files}`);
+                }
+              }
+            }
+            return gate.head;
+          }
           if (gate.soft !== undefined && !allow) {
             const files = gate.soft.files.join(", ") || "fichiers protégés";
             if (core.autoLiftsSoftGuard(r.prGate)) {
@@ -258,7 +282,7 @@ export default workflow(
               choices: [
                 {
                   value: "Lever le guard",
-                  description: "Décision humaine : relancer la gate avec ALLOW_GUARD_CHANGES=1 pour la suite du run",
+                  description: "Décision humaine : les gates suivants lèvent uniquement les fichiers protégés (ALLOW_GUARD_CHANGES=protected)",
                 },
                 { value: "Abandonner", requireReason: true },
               ],
@@ -272,7 +296,8 @@ export default workflow(
             continue;
           }
           if (gate.soft !== undefined) {
-            return yield* stop(`gate ${label} : échec levable persistant malgré ALLOW_GUARD_CHANGES (${gate.soft.files.join(", ")})`);
+            if (gate.outdatedGuard === true) return yield* stop(`gate ${label} : ${core.OUTDATED_GUARD_MESSAGE}`);
+            return yield* stop(`gate ${label} : échec levable persistant malgré la levée bornée (${gate.soft.files.join(", ")})`);
           }
           if (attempt < MAX_GATE_FIXES) {
             const fixed = yield* agentRetry(`gate-fix/${label}/${attempt + 1}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
@@ -436,7 +461,10 @@ export default workflow(
     //    question : PR prête si aucune raison, sinon PR en brouillon avec `## À regarder` (ADR 0020).
     // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low s'ouvre prête.
     const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
-    const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, proofIncomplete: proof.verdict === "incomplete", risk });
+    // La levée ne pèse sur la PR que si le dernier gate couvre encore des fichiers protégés :
+    // la liste est recalculée à chaque gate, et un fichier revenu à la base sort de la levée.
+    const guardLift = allow && guardFiles.length > 0;
+    const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: guardLift, verifyRetried, proofIncomplete: proof.verdict === "incomplete", risk });
     if (prGate.ask) {
       const decision = yield* ask("open-pr", {
         kind: "gate",
@@ -449,7 +477,7 @@ export default workflow(
           head,
           verify: proof,
           review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
-          allowGuardChanges: allow,
+          allowGuardChanges: guardLift,
           risk,
         },
         choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
@@ -465,12 +493,12 @@ export default workflow(
       proof,
       rounds,
       ledger,
-      allowGuardChanges: allow,
+      allowGuardChanges: guardLift,
       draftReasons: prGate.draft ? prGate.reasons : [],
-      ...(allow ? { guardOverride: { files: guardFiles, origin: guardOrigin, label: r.allowGuardLabel ?? "allow-guard-changes" } } : {}),
+      ...(guardLift ? { guardOverride: { files: guardFiles, origin: guardOrigin, label: r.allowGuardLabel ?? "allow-guard-changes" } } : {}),
       runRef: `Run T3 \`${run.id}\``,
     });
-    const labels = allow ? [r.allowGuardLabel ?? "allow-guard-changes"] : [];
+    const labels = guardLift ? [r.allowGuardLabel ?? "allow-guard-changes"] : [];
     const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body, { draft: prGate.draft, labels })));
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);

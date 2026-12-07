@@ -94,7 +94,8 @@ Base par défaut : `AGENT_GUARD_BASE`, sinon `origin/HEAD`, sinon `main`. `pr.ga
 
 Mécanisation : en `pr.gate: auto`, `core.prGateReasons` n'ouvre la PR prête que si le rayon est
 `low` et qu'aucune autre raison n'est signalée ; toute raison l'ouvre en brouillon (`## À regarder`),
-sans question (script absent ou illisible = inconnu = brouillon). Un échec soft du guard vaut levée
-déléguée (`## Levée de guard`, label `allow-guard-changes` posé sur la PR). Le merge reste humain.
+sans question (script absent ou illisible = inconnu = brouillon). Un échec soft du guard **limité à
+des fichiers protégés** vaut levée déléguée, bornée à ces fichiers (`## Levée de guard`, label
+`allow-guard-changes` posé sur la PR) ; un autre constat soft reste à corriger. Le merge reste humain.
 
 Status: accepted (ADR 0015, précisée par ADR 0016, 0017 et 0020)

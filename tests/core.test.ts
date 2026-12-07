@@ -124,7 +124,7 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
-test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont levables", () => {
+test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
   const stderr = [
     "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
     "fichier protégé modifié : justfile",
@@ -143,25 +143,18 @@ test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont 
   );
   assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levable");
 
-  // Une note datée dans un ADR existant est demandée par certains tickets (append-only) : le guard
-  // la classe levable, comme un fichier protégé, pas comme une correction d'auteur.
+  // Un ADR existant reste append-only : la levée bornée (`protected`) ne le lève pas, donc le harnais
+  // ne le classe pas levable (sinon le gate resterait rouge après « Lever le guard »). On écrit un
+  // nouvel ADR qui remplace l'ancien.
   const adr = [
     "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
     "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
     "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine.",
   ].join("\n");
-  assert.deepEqual(core.softGuardFailure(adr), {
-    findings: [
-      "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
-    ],
-    files: ["docs/adr/0018-matrice-modeles-unique.md"],
-  });
+  assert.equal(core.softGuardFailure(adr), undefined, "une ADR modifiée est à corriger par l'auteur");
   const adrAndProtected = adr
     .replace("agent-guard: corrige", "fichier protégé modifié : harness/core.ts\nagent-guard: corrige");
-  assert.deepEqual(core.softGuardFailure(adrAndProtected)?.files, [
-    "docs/adr/0018-matrice-modeles-unique.md",
-    "harness/core.ts",
-  ]);
+  assert.equal(core.softGuardFailure(adrAndProtected), undefined, "une ADR modifiée rend l'échec non levable");
   const adrAndHard = adr.replace(
     "agent-guard: corrige",
     "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});\nagent-guard: corrige",
@@ -170,6 +163,178 @@ test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont 
 
   assert.equal(core.softGuardFailure("agent-guard: OK (base origin/main @ 4a572e4)"), undefined);
   assert.equal(core.softGuardFailure("agent-guard: base 'main' introuvable"), undefined);
+});
+
+test("levée bornée : seuls les fichiers protégés sont levés et annoncés", () => {
+  const stderr = [
+    "./scripts/agent-guard.sh",
+    "agent-guard: levée bornée (ALLOW_GUARD_CHANGES=protected) de :",
+    "fichier protégé modifié : justfile",
+    "fichier protégé ajouté : .github/workflows/ci.yml",
+    "agent-guard: OK (base main @ 1234567)",
+  ].join("\n");
+  assert.deepEqual(core.liftedGuardFindings(stderr), {
+    findings: ["fichier protégé modifié : justfile", "fichier protégé ajouté : .github/workflows/ci.yml"],
+    files: ["justfile", ".github/workflows/ci.yml"],
+  });
+  assert.equal(
+    core.liftedGuardFindings(stderr.replace("fichier protégé ajouté", "assertions nettes retirées")),
+    undefined,
+    "un constat non protégé qui se glisse dans la liste n'est pas levé",
+  );
+  assert.equal(core.liftedGuardFindings("agent-guard: OK (base main @ 1234567)"), undefined, "gate vert sans levée");
+});
+
+test("levée bornée : un fichier protégé nouveau rouvre la décision humaine, pas en auto ni via le label", () => {
+  const approved = ["justfile"];
+  const files = ["justfile", ".github/workflows/ci.yml"];
+  assert.deepEqual(core.guardLiftCheck("human", approved, files), { files, pending: [".github/workflows/ci.yml"] });
+  assert.deepEqual(core.guardLiftCheck("human", files, files), { files, pending: [] });
+  assert.deepEqual(core.guardLiftCheck("auto", approved, files), { files, pending: [] }, "en auto, le contrat ajoute sans question");
+  assert.deepEqual(core.guardLiftCheck("input", approved, files), { files, pending: [] }, "label/rétro : décision prise avant le run");
+});
+
+test("levée bornée : le gate suivant refuse une assertion retirée et la liste suit le diff courant", async () => {
+  const { home, repo } = fixture("bounded-lift");
+  const assertions = "it('adds', () => {\n  expect(1 + 1).toBe(2);\n  expect(2 + 2).toBe(4);\n});\n";
+  commit(repo, "tests/math.test.js", assertions);
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_bounded");
+  const originalJustfile = readFileSync(join(wt.path, "justfile"), "utf8");
+  commit(wt.path, "FIXED", "1\n");
+  commit(wt.path, "justfile", `${originalJustfile}# levée bornée\n`);
+  commit(wt.path, ".github/workflows/ci.yml", "on: push\n");
+
+  const both = await core.runGate(r, wt, true);
+  assert.equal(both.ok, true, "des fichiers protégés seuls passent sous la levée bornée");
+  assert.deepEqual(both.lifted?.files, [".github/workflows/ci.yml", "justfile"]);
+
+  commit(wt.path, "justfile", originalJustfile);
+  const current = await core.runGate(r, wt, true);
+  assert.equal(current.ok, true);
+  assert.deepEqual(current.lifted?.files, [".github/workflows/ci.yml"], "la levée est recalculée sur le diff du gate courant");
+
+  const body = core.prBody({
+    summary: "ok",
+    ticket: core.ticketRelative(r),
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: current.head },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: true,
+    guardOverride: { files: current.lifted?.files ?? [], origin: "human" },
+    runRef: "run borné",
+  });
+  assert.match(body, /## Levée de guard\n[^\n]*\n\n- `\.github\/workflows\/ci\.yml`/);
+  assert.doesNotMatch(body, /- `justfile`/, "la PR liste le dernier gate, pas le premier");
+
+  commit(wt.path, "tests/math.test.js", "it('adds', () => {\n  expect(1 + 1).toBe(2);\n});\n");
+  const red = await core.runGate(r, wt, true);
+  assert.equal(red.ok, false, "un tour de correction qui retire une assertion casse le gate suivant");
+  assert.equal(red.soft, undefined, "un constat non protégé n'est jamais levé");
+  assert.match(red.stderr, /assertions nettes retirées : tests\/math\.test\.js/);
+});
+
+test("levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement", async () => {
+  const { home, repo } = fixture("outdated-guard");
+  // Copie antérieure du template : seul ALLOW_GUARD_CHANGES=1 lève, `protected` est ignoré.
+  commit(
+    repo,
+    "scripts/agent-guard.sh",
+    [
+      "#!/usr/bin/env bash",
+      'if [ "${ALLOW_GUARD_CHANGES:-}" = 1 ]; then exit 0; fi',
+      'echo "agent-guard: ÉCHEC (base main @ 1234567)" >&2',
+      'echo "fichier protégé modifié : justfile" >&2',
+      'echo "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine." >&2',
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_outdated");
+  commit(wt.path, "FIXED", "1\n");
+
+  const outdated = await core.runGate(r, wt, true);
+  assert.equal(outdated.ok, false);
+  assert.equal(outdated.outdatedGuard, true, "un guard qui ignore `protected` est détecté");
+  assert.ok(outdated.soft !== undefined, "l'échec reste classé soft pour la décision");
+  assert.match(outdated.stderr, /mettre à jour scripts\/agent-guard\.sh/, "le message nomme le script à mettre à jour");
+
+  const plain = await core.runGate(r, wt, false);
+  assert.equal(plain.outdatedGuard, undefined, "sans levée, la question humaine habituelle s'applique");
+  assert.deepEqual(plain.soft?.files, ["justfile"]);
+});
+
+test("schéma T3 : un Gate décodé conserve lifted et outdatedGuard", async () => {
+  type FakeSchema = {
+    kind: string;
+    fields?: Record<string, FakeSchema>;
+    items?: FakeSchema;
+    inner?: FakeSchema;
+    values?: ReadonlyArray<unknown>;
+  };
+  const fakeSchema = {
+    Struct: (fields: Record<string, FakeSchema>): FakeSchema => ({ kind: "struct", fields }),
+    Literals: (values: ReadonlyArray<unknown>): FakeSchema => ({ kind: "literals", values }),
+    optional: (inner: FakeSchema): FakeSchema => ({ kind: "optional", inner }),
+    Array: (items: FakeSchema): FakeSchema => ({ kind: "array", items }),
+    String: { kind: "string" } as FakeSchema,
+    Number: { kind: "number" } as FakeSchema,
+    Boolean: { kind: "boolean" } as FakeSchema,
+  };
+  // Même contrat qu'Effect : un Schema.Struct ne garde que les clés déclarées.
+  const decode = (schema: FakeSchema, value: unknown): unknown => {
+    switch (schema.kind) {
+      case "optional":
+        return value === undefined ? undefined : decode(schema.inner as FakeSchema, value);
+      case "struct": {
+        const source = (value ?? {}) as Record<string, unknown>;
+        const out: Record<string, unknown> = {};
+        for (const [key, field] of Object.entries(schema.fields ?? {})) {
+          const decoded = decode(field, source[key]);
+          if (decoded !== undefined) out[key] = decoded;
+        }
+        return out;
+      }
+      case "array":
+        return (value as ReadonlyArray<unknown>).map((item) => decode(schema.items as FakeSchema, item));
+      case "literals":
+        assert.ok((schema.values ?? []).includes(value), `valeur hors littéraux : ${String(value)}`);
+        return value;
+      case "string":
+        assert.equal(typeof value, "string");
+        return value;
+      case "number":
+        assert.equal(typeof value, "number");
+        return value;
+      case "boolean":
+        assert.equal(typeof value, "boolean");
+        return value;
+      default:
+        throw new Error(`schéma inconnu : ${schema.kind}`);
+    }
+  };
+  const globals = globalThis as { Schema?: unknown };
+  const previous = globals.Schema;
+  globals.Schema = fakeSchema;
+  try {
+    const schemas = (await import("../.t3/workflows/lib/schemas.ts")) as { Gate: FakeSchema };
+    const soft = { findings: ["fichier protégé modifié : justfile"], files: ["justfile"] };
+    const decoded = decode(schemas.Gate, {
+      ok: false,
+      stderr: "guard rouge",
+      head: "abc123",
+      soft,
+      lifted: soft,
+      outdatedGuard: true,
+      inconnu: "éliminé comme par Effect",
+    });
+    assert.deepEqual(decoded, { ok: false, stderr: "guard rouge", head: "abc123", soft, lifted: soft, outdatedGuard: true });
+  } finally {
+    if (previous === undefined) delete globals.Schema;
+    else globals.Schema = previous;
+  }
 });
 
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
@@ -188,6 +353,18 @@ test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, h
   writeFileSync(join(wt.path, "MUTANTS_OK"), "1\n");
   const green = await core.runMutate(r, wt, false);
   assert.deepEqual([green.ok, green.stderr, green.head], [true, "", red.head]);
+});
+
+test("runMutate : la levée transmise est bornée aux fichiers protégés, jamais globale", async () => {
+  const { home } = fixture("mutate-bounded");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_mut_bounded");
+  commit(wt.path, "justfile", 'mutate:\n    [ "$ALLOW_GUARD_CHANGES" = protected ] || { echo "levée=$ALLOW_GUARD_CHANGES" >&2; exit 1; }\n');
+  const lifted = await core.runMutate(r, wt, true);
+  assert.deepEqual([lifted.ok, lifted.stderr], [true, ""], "la levée accordée passe en mode borné");
+  const plain = await core.runMutate(r, wt, false);
+  assert.equal(plain.ok, false);
+  assert.match(plain.stderr, /levée=$/m, "sans levée, la variable reste vide");
 });
 
 test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", async () => {

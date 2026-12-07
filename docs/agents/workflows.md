@@ -145,8 +145,21 @@ brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
 
 ## Levée du guard : quatre chemins
 
-`ALLOW_GUARD_CHANGES=1` reste une décision humaine ; un Projet en `pr.gate: auto` la délègue par
-écrit (ADR 0020). Quatre entrées la portent, selon le moment où la décision tombe :
+`ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
+constats soft du guard (le label CI `allow-guard-changes` garde ce sens). Le harnais, lui, n'utilise
+jamais ce mode : à chaque gate, il passe `ALLOW_GUARD_CHANGES=protected`, une levée **bornée aux
+constats « fichier protégé »**. Un constat non protégé (assertion retirée, test supprimé,
+suppression inline, ADR modifiée, terme du glossaire, script `package.json`…) reste rouge même après
+une levée accordée plus tôt : un tour de `gate-fix`, `review-fix` ou `verify-fix` ne peut pas le
+faire disparaître d'une PR.
+
+La liste des fichiers levés est **recalculée à chaque gate sur le diff courant**. Un fichier
+protégé nouveau apparu après une levée accordée au gate rouvre la question en `pr.gate: human` (elle
+le nomme) ; en `auto`, il est ajouté sans question et apparaît dans `## Levée de guard`. Un label
+d'issue ou une rétro valent décision prise avant le run : les fichiers protégés nouveaux y sont
+couverts sans question, et listés.
+
+Quatre entrées portent la levée, selon le moment où la décision tombe :
 
 1. **Rétro** : `weekly-retro` calcule la levée (`core.needsGuardOverride`) quand une décision
    appliquée touche `lint` ou `guard`, et la transmet au run (`allowGuardChanges: true`). La
@@ -166,18 +179,24 @@ brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
    ne peut corriger un fichier qu'on lui demande justement de modifier — et pose directement la
    question « `<projet> : levée du guard manquante (<fichiers>)` » avec le choix « Lever le guard ».
    La levée vaut pour la suite du run : les gates suivants (corrections de review, re-verify,
-   `just mutate`) tournent avec `ALLOW_GUARD_CHANGES=1`, et la PR la mentionne
-   (`prGateReasons`, `prBody`). Aucun choix « Re-tester » n'est proposé : relancer la même gate sans
-   la variable ne peut pas aboutir. Refuser la levée arrête le run
+   `just mutate`) tournent avec `ALLOW_GUARD_CHANGES=protected`, et la PR la mentionne
+   (`prGateReasons`, `prBody`). Un fichier protégé nouveau apparu plus tard rouvre la question
+   (`gate-lift/...`) et doit être accepté nommément. Aucun choix « Re-tester » n'est proposé :
+   relancer la même gate sans la variable ne peut pas aboutir. Refuser la levée arrête le run
    (`gate <étape> : levée du guard refusée`).
 4. **Échec soft en `pr.gate: auto`** : le contrat vaut délégation écrite (ADR 0020). `ticket-to-pr`
-   saute `gate-fix` et la question : il relance la gate avec `ALLOW_GUARD_CHANGES=1`, ouvre une PR
-   en brouillon (`## Levée de guard` avec la liste des fichiers) et y pose le label
-   `allow-guard-changes`.
+   saute `gate-fix` et la question : il relance la gate avec `ALLOW_GUARD_CHANGES=protected`, ouvre
+   une PR en brouillon (`## Levée de guard` avec la liste des fichiers du dernier gate) et y pose le
+   label `allow-guard-changes`. Un fichier protégé nouveau y est ajouté sans question.
 
 Un échec des règles 1-2 du guard (test désactivé, config lint/types sans opt-out) n'est jamais
 levable : il reste à corriger par l'auteur. De même, un `just check` rouge ou un arbre non propre
 n'est jamais « soft » : `runGate` efface cette classification tant que ces constats existent.
+
+Un guard de projet antérieur à `protected` (copie du template non mise à jour) est détecté quand un
+échec soft persiste malgré la levée : le run s'arrête avec « mettre à jour scripts/agent-guard.sh
+depuis le template », sans rejouer la question ni ouvrir de PR. Il ne retombe jamais sur `=1`, qui
+lèverait aussi les constats non protégés.
 
 ### Preuves mécaniques des chemins
 
@@ -187,6 +206,8 @@ n'est jamais « soft » : `runGate` efface cette classification tant que ces con
 | Label d'issue | `startTicketRun(..., true)` transmet `allowGuardChanges`, `listReady` conserve les labels — « dispatch : comptage des PR agent et runs T3, démarrage idempotent » et « tickets github : commandes construites… » |
 | `gate-blocked` soft (`human`) | `runGate` rend `soft` sur un vrai dépôt ; `prGateDecision` demande — « worktree + gate + restauration + preuve… », « guard soft : … », « gate PR : … » |
 | Levée soft (`auto`) | `core.autoLiftsSoftGuard` et `softGuardFailure` (échec dur jamais levé) ; `prBody` rend `## Levée de guard` — « gate PR auto : un échec soft… », « prBody : brouillon… » |
+| Levée bornée | `runGate(..., true)` passe `ALLOW_GUARD_CHANGES=protected` ; `liftedGuardFindings` et `guardLiftCheck` — « levée bornée : seuls les fichiers protégés… », « levée bornée : un fichier protégé nouveau… », « levée bornée : le gate suivant refuse une assertion retirée… », « levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement » ; le schéma T3 du `Gate` conserve `lifted` et `outdatedGuard` — « schéma T3 : un Gate décodé conserve lifted et outdatedGuard » |
+| Liste recalculée dans la PR | `runGate` rend `lifted` sur le diff courant ; `prBody` liste le dernier gate — « levée bornée : le gate suivant refuse une assertion retirée et la liste suit le diff courant » |
 | PR en brouillon | `core.prGateDecision` distingue question, prête et brouillon ; `openPullRequest` envoie `--draft` / `Draft:` et pose le label — « gate PR en auto… », « forge GitHub : PR en brouillon… », « GitLab : faits de rétro… » |
 
 ## Portée
