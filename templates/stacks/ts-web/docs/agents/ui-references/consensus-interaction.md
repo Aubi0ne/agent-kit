@@ -32,7 +32,7 @@ un tap sous le seuil ne devient pas un drag ; `pointercancel` / `lostpointercapt
 irréversible (suppression définitive, révocation).
 **Preuve** : e2e — action appliquée puis « Annuler » restaure ; l'irréversible demande confirmation.
 **Pièges** : undo après navigation, cascade déjà propagée, bouton destructif par défaut, fenêtre trop courte.
-**Pourquoi non retenue** : S7 H3/H5 et S4 §Navigation & State la documentent ; maisonmee l'implémente
+**Pourquoi non retenue** : S7 H3/H5 et S4 §Navigation & State la documentent ; maisonnee l'implémente
 (toast d'annulation) sans écart de revue dans #146.
 
 ## Collage et authentification non bloqués
@@ -50,7 +50,7 @@ règle reste une norme à vérifier par axe/review si un formulaire d'auth arriv
 dans l'URL ; Retour restaure la vue et la position.
 **Preuve** : e2e — Cmd/Ctrl+clic, clic-milieu, Retour.
 **Pièges** : `useState` seul, `router.push` sans URL, modale hors URL, Retour qui ferme l'app.
-**Pourquoi non retenue** : S4 §Navigation & State et S7 H1/H3 la documentent ; maisonmee l'utilise
+**Pourquoi non retenue** : S4 §Navigation & State et S7 H1/H3 la documentent ; maisonnee l'utilise
 (`?tache=`) sans écart de revue dans #146.
 
 ## Infinite scroll

@@ -46,7 +46,7 @@ dans `docs/agents/ui-references/ab-witness.md` : il ne justifie aucune règle de
 
 | Écart | Preuve | Règles |
 | :--- | :--- | :--- |
-| `axe` ne voit ni le focus trap, ni la restitution, ni `aria-live`, ni le roving `tabindex` ; maisonmee les a vérifiés par des assertions dédiées. | `maisonnee/e2e/catalogue.spec.ts:25-40,134,156-181` ; #144 | UI-01 à UI-04, UI-12 |
+| `axe` ne voit ni le focus trap, ni la restitution, ni `aria-live`, ni le roving `tabindex` ; maisonnee les a vérifiés par des assertions dédiées. | `maisonnee/e2e/catalogue.spec.ts:25-40,134,156-181` ; #144 | UI-01 à UI-04, UI-12 |
 | Revue de #38 (maisonnee) : tâche absente rendue en squelette, erreur de chargement sans « Réessayer », refus serveur générique. | `maisonnee` `f80b962` (`e2e/task-form.spec.ts:154,164,176`) | UI-10, UI-11 |
 | Aucune règle par défaut pour le rollback optimiste ; le ticket #146 le donne en exemple canonique. | Ticket #146 ; S7 H1/H9 | UI-09 |
 | `axe` ne voit pas la couleur seule (1.4.1), le reflow (1.4.4, 1.4.10), `forced-colors`, le mouvement réduit (2.3.3), la persistance du label (3.3.2). | #144 ; S1 ; S8 | UI-05 à UI-08, UI-13 |
@@ -60,7 +60,7 @@ dans `docs/agents/ui-references/ab-witness.md` : il ne justifie aucune règle de
 recouvre le rectangle du focus ; sonde `/verify` `press Tab` puis capture.
 **Règle** : jamais `outline: none` sans remplacement `:focus-visible` ; le focus reste visible au scroll.
 **Pièges** : `:focus` au lieu de `:focus-visible`, `overflow: hidden` qui rogne l'anneau, offset négatif.
-**Écart** : axe ne teste pas 2.4.11 ; maisonmee `catalogue.spec.ts:25-40`. **Sources** : S1, S4 §Focus States.
+**Écart** : axe ne teste pas 2.4.11 ; maisonnee `catalogue.spec.ts:25-40`. **Sources** : S1, S4 §Focus States.
 
 ### UI-02 — Dialogue modal : focus trap, restitution, Échap
 **Autorité** : norme hors axe — WCAG 2.2 SC 2.1.2, 2.4.3 ; APG Dialog. **Sévérité max** : `blocker`.
@@ -68,7 +68,7 @@ recouvre le rectangle du focus ; sonde `/verify` `press Tab` puis capture.
 accessible et `aria-modal="true"` ; sonde `/verify` `press Tab` puis `press Escape`.
 **Règle** : piège et restitue le focus, focus initial utile, arrière-plan ni tabbable ni cliquable.
 **Pièges** : focus dans la barre du navigateur, fermeture par fond qui perd le focus, dialogues empilés.
-**Écart** : axe ne teste ni piège ni restitution ; maisonmee `catalogue.spec.ts:25-40`. **Sources** : S1, S2.
+**Écart** : axe ne teste ni piège ni restitution ; maisonnee `catalogue.spec.ts:25-40`. **Sources** : S1, S2.
 
 ### UI-03 — Widgets composites : modèle clavier APG
 **Autorité** : norme hors axe — WCAG 2.2 SC 2.1.1 ; APG Tabs, Menu, Combobox, Grid. **Sévérité max** : `blocker`.
@@ -76,7 +76,7 @@ accessible et `aria-modal="true"` ; sonde `/verify` `press Tab` puis `press Esca
 sonde `/verify` `press ArrowRight`, `press Home`, `press End`.
 **Règle** : suivre le modèle du pattern choisi, sans hybride inventé ; un seul arrêt de tabulation.
 **Pièges** : tous les éléments tabbables, flèches qui font défiler la page, `aria-activedescendant` absent.
-**Écart** : axe ne teste pas le modèle ; maisonmee `catalogue.spec.ts:156-181`. **Sources** : S1, S2.
+**Écart** : axe ne teste pas le modèle ; maisonnee `catalogue.spec.ts:156-181`. **Sources** : S1, S2.
 
 ### UI-04 — Lien d'évitement et ordre des landmarks
 **Autorité** : norme hors axe — WCAG 2.2 SC 2.4.1. **Sévérité max** : `blocker`.
@@ -92,7 +92,7 @@ entre dans le contenu ; sonde `/verify` `press Tab`, `press Enter`.
 libellée, une forme ou un soulignement ; test en gris et `forced-colors` ; sonde `/verify` `run-code "async page => { await page.emulateMedia({ forcedColors: 'active' }); }"`.
 **Règle** : chaque information colorée est doublée d'un signal non coloré.
 **Pièges** : rouge/vert seuls, icône `aria-hidden` sans texte, variante sombre qui change le sens.
-**Écart** : axe ne teste pas 1.4.1 ; maisonmee `Badge.tsx:11` « jamais une couleur seule ». **Sources** : S1.
+**Écart** : axe ne teste pas 1.4.1 ; maisonnee `Badge.tsx:11` « jamais une couleur seule ». **Sources** : S1.
 
 ### UI-06 — Texte redimensionnable et reflow
 **Autorité** : norme hors axe — WCAG 2.2 SC 1.4.4, 1.4.10. **Sévérité max** : `blocker`.
@@ -112,13 +112,15 @@ icônes visibles, focus visible ; sonde `/verify` `run-code "async page => { awa
 **Écart** : axe ne teste pas le mode contraste forcé. **Sources** : S8.
 
 ### UI-08 — Mouvement réduit
-**Autorité** : norme hors axe — WCAG 2.2 SC 2.3.3, 2.2.2. **Sévérité max** : `blocker`.
+**Autorité** : norme hors axe — WCAG 2.2 SC 2.2.2 (niveau A). **Sévérité max** : `blocker` pour un
+contenu animé de plus de 5 s sans contrôle (2.2.2) ; `warning` pour le reste du mouvement réduit
+(SC 2.3.3, niveau AAA, hors cible du template).
 **Preuve** : e2e — sous `prefers-reduced-motion: reduce`, `getAnimations()` vide ou opacité seule, pas de
 boucle, pas de translation au scroll ; sonde `/verify` `run-code "async page => { await page.emulateMedia({ reducedMotion: 'reduce' }); }"`.
 **Règle** : remplacer les translations par un fondu ou un état instantané ; arrêter les boucles ; garder
 les changements d'état essentiels.
 **Pièges** : `motion-reduce` sur quelques éléments seulement, animations JS non couvertes, vidéo > 5 s sans contrôle.
-**Écart** : axe ne teste pas 2.3.3. **Sources** : S1 ; S3 ; S6.
+**Écart** : axe ne teste ni 2.2.2 ni 2.3.3. **Sources** : S1 ; S3 ; S6.
 
 ### UI-09 — Optimistic update : rollback visible, jamais silencieux
 **Autorité** : consensus — NN/g H1, H9. **Sévérité max** : `warning`.
@@ -136,7 +138,7 @@ file ou fusionnée.
 pas un squelette éternel ; sonde `/verify` requête interrompue.
 **Règle** : machine à états finis, chaque état visible, erreur avec reprise, vide avec suite.
 **Pièges** : booléen `isLoading` seul, squelette sur erreur, vide indistinguable du chargement, données périmées.
-**Écart** : revue #38 (maisonnee), `f80b962`. **Sources** : S7 ; S4 ; maisonmee `f80b962`.
+**Écart** : revue #38 (maisonnee), `f80b962`. **Sources** : S7 ; S4 ; maisonnee `f80b962`.
 
 ### UI-11 — Messages d'erreur : cause, action, focus sur la première erreur
 **Autorité** : consensus — NN/g H9, Error-Message Guidelines. **Sévérité max** : `warning`.
@@ -153,7 +155,7 @@ survenue ». La qualité de la copie est `jugement` ; sonde `/verify` soumission
 message après ; toasts dans une région persistante ; sonde `/verify` toast puis DOM.
 **Règle** : région live avant le message, polie par défaut, pas de focus déplacé, pas de doublon.
 **Pièges** : région créée avec le message, `aria-live` sur un élément caché, `assertive` partout.
-**Écart** : axe ne teste pas 4.1.3 ; maisonmee `catalogue.spec.ts:134`. **Sources** : S1 ; S4.
+**Écart** : axe ne teste pas 4.1.3 ; maisonnee `catalogue.spec.ts:134`. **Sources** : S1 ; S4.
 
 ### UI-13 — Label visible, placeholder jamais label
 **Autorité** : norme hors axe — WCAG 2.2 SC 3.3.2. **Sévérité max** : `blocker`.
