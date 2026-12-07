@@ -202,7 +202,7 @@ export default workflow(
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
           head = yield* green(`verify-human/${label}/${blocked}`);
-          tried = { fixed: true, reverified: false };
+          tried = { ...tried, reverified: false }; // une correction déjà faite le reste ; sinon un vrai défaut y a droit
         }
       });
     let proof = yield* proven("implement");

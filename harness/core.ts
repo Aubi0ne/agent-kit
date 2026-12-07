@@ -821,7 +821,11 @@ export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TI
   const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
   const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
   const out = await exec("bash", ["-c", 'timeout -k 30 "$2" just verify >"$1" 2>&1', "run-verify", log, seconds], { cwd: wt.path, env, timeoutMs: timeoutMs + 120_000 });
-  const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+  let text = existsSync(log) ? readFileSync(log, "utf8") : "";
+  if (text.trim() === "") {
+    text = `[runVerify] just verify → code ${out.code} (sortie vide)\n`; // un journal vide n'est pas une preuve
+    writeFileSync(log, text);
+  }
   const outcome: MachineOutcome = out.code === 0 ? "pass" : INTERRUPTED_CODES.includes(out.code) ? "interrupted" : "fail";
   const tailText = tail(`${text}${out.stderr.trim() === "" ? "" : `\n${out.stderr}`}`, 6_000);
   return { outcome, code: out.code, log, tail: tailText, sha };
@@ -882,7 +886,11 @@ export const postMergeIds = (ticket: string): ReadonlyArray<string> => [
   ),
 ];
 
-const nonEmptyFile = (a: string): boolean => isAbsolute(a) && existsSync(a) && statSync(a).size > 0;
+const isFileAt = (a: string): boolean => isAbsolute(a) && existsSync(a) && statSync(a).isFile();
+const nonEmptyFile = (a: string): boolean => isFileAt(a) && statSync(a).size > 0;
+
+/** Clé d'une entrée de `unprovenIds` : son AC-n (casse et annotation ignorées), sinon l'entrée elle-même. */
+const unprovenKey = (entry: string): string => entry.match(/\bAC-\d+\b/i)?.[0].toUpperCase() ?? entry.trim();
 
 /**
  * Contrôle mécanique d'une preuve /verify et reclassement du verdict :
@@ -900,7 +908,7 @@ export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: s
   if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
   const ids = ticket === undefined ? [] : acceptanceIds(ticket);
   if (ticket !== undefined) {
-    const plan = v.artifacts.find((a) => basename(a) === VERIFY_PLAN && isAbsolute(a) && existsSync(a));
+    const plan = v.artifacts.find((a) => basename(a) === VERIFY_PLAN && isFileAt(a));
     if (plan === undefined) problems.push(`${VERIFY_PLAN} absent des artefacts : le plan boîte noire s'écrit avant les sondes`);
     else {
       const text = readFileSync(plan, "utf8");
@@ -909,7 +917,8 @@ export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: s
     }
   }
   const postMerge = ticket === undefined ? [] : postMergeIds(ticket);
-  const unproven = (v.unprovenIds ?? []).filter((id) => ids.length === 0 || ids.includes(id));
+  // Fermé par défaut : toute entrée compte ; seule une entrée dont l'AC-n est [après merge] ne bloque pas.
+  const unproven = (v.unprovenIds ?? []).map(unprovenKey).filter((key) => key !== "");
   const blocking = unproven.filter((id) => !postMerge.includes(id));
   const machineOk = machineGreen(machine);
   let verdict: Verdict = VERDICTS.includes(v.verdict) ? v.verdict : "incomplete";
@@ -1065,18 +1074,18 @@ const explicitProofLevel = (level: ProofLevel | undefined): ProofLevel | undefin
 const deduceProofLevel = (p: Checked): ProofLevel => {
   const explicit = explicitProofLevel(p.proofLevel);
   if (explicit !== undefined) return explicit;
-  if (p.verdict === "incomplete" && p.problems.length === 0) return p.artifacts.some(nonEmptyFile) ? 3 : 2;
+  if (p.verdict === "incomplete" && p.problems.length === 0) return p.artifacts.length > 0 ? 3 : 2;
   if (!p.passed || p.problems.length > 0) return 1;
   if (p.artifacts.length === 0) return 2;
   return p.artifacts.some((a) => basename(a) === VERIFY_PLAN) ? 4 : 3;
 };
 
-const deducedUnproven = (p: Checked, level: ProofLevel): string =>
-  p.problems.length > 0
-    ? p.problems.join(" ; ")
-    : level < 4
-      ? "scénario de bout en bout non observé (niveau de preuve < 4)"
-      : "";
+const deducedUnproven = (p: Checked, level: ProofLevel): string => {
+  const ids = p.unprovenIds ?? [];
+  const parts = [...p.problems, ...(ids.length > 0 ? [`AC non observés : ${ids.join(", ")}`] : [])];
+  if (parts.length > 0) return parts.join(" ; ");
+  return level < 4 ? "scénario de bout en bout non observé (niveau de preuve < 4)" : "";
+};
 
 /** `Après` (sans la ligne « Non prouvé ») et `Non prouvé` : explicite, sinon extrait, sinon déduit. */
 const proofText = (p: Checked, level: ProofLevel): { after: string; unproven: string } => {

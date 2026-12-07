@@ -231,6 +231,12 @@ test("runVerify : `just verify` lancé par la machine — absent, vert, rouge, i
   assert.match(log, /RESULT: PASS/, "stdout et stderr dans le même journal");
 
   commit(repo, "justfile", 'verify:\n    @echo "check-cage rouge" >&2\n    @exit 3\n');
+  commit(repo, "justfile", "verify:\n    @true\n");
+  const quiet = await core.runVerify(wt, core.proofDir(wt, "quiet"));
+  assert.equal(quiet.outcome, "pass");
+  assert.match(readFileSync(quiet.log, "utf8"), /just verify → code 0 \(sortie vide\)/, "un journal vide ne serait pas une preuve : le harnais y consigne le code");
+
+  commit(repo, "justfile", 'verify:\n    @echo "check-cage rouge" >&2\n    @exit 3\n');
   const fail = await core.runVerify(wt, core.proofDir(wt, "fail"));
   assert.deepEqual([fail.outcome, fail.code], ["fail", 3]);
   assert.match(fail.tail, /check-cage rouge/);
@@ -275,40 +281,76 @@ test("checkProof : verdict typé reclassé par la machine ([après merge], défa
 
   const formal = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [join(dir, "ac1.log")] }, sha, ticket, "pass");
   assert.equal(formal.verdict, "incomplete", "plan.md manquant : la preuve est incomplète, pas un défaut du code");
+
+  // Fermé par défaut : une entrée annotée, en minuscules ou sans AC-n reste bloquante.
+  const annotated = await core.checkProof(wt, { ...base, verdict: "incomplete", unprovenIds: ["AC-2", "AC-1 (timeout)"] }, sha, ticket, "pass");
+  assert.equal(annotated.verdict, "incomplete", "« AC-1 (timeout) » n'est pas un critère [après merge]");
+  const lower = await core.checkProof(wt, { ...base, verdict: "pass", unprovenIds: ["ac-1"] }, sha, ticket, "pass");
+  assert.equal(lower.verdict, "incomplete", "la casse ne fait pas disparaître un AC non observé");
+  const free = await core.checkProof(wt, { ...base, verdict: "incomplete", unprovenIds: ["AC-3", "smoke"] }, sha, ticket, "pass");
+  assert.equal(free.verdict, "incomplete", "une entrée sans AC-n n'est jamais [après merge]");
+  const annotatedPostMerge = await core.checkProof(wt, { ...base, verdict: "incomplete", unprovenIds: ["ac-2 (après merge)"] }, sha, ticket, "pass");
+  assert.equal(annotatedPostMerge.verdict, "pass", "un AC [après merge] annoté reste reconnu");
+
+  const asDir = await core.checkProof(wt, { ...base, verdict: "defect", defects: [{ ac: "AC-1", artifact: dir, observed: "Bonsoir" }] }, sha, ticket, "pass");
+  assert.equal(asDir.verdict, "incomplete", "un dossier n'est pas un artefact qui montre un défaut");
+  const dirArtifact = await core.checkProof(wt, { ...base, verdict: "pass", artifacts: [...base.artifacts, dir] }, sha, ticket, "pass");
+  assert.match(dirArtifact.problems.join("\n"), /artefacts absents ou vides/, "un dossier listé n'est pas un artefact");
 });
 
-// Canary : les 13 verdicts `passed: false` des runs ticket-to-pr v5-v6 (5-7 déc. 2026), réduits à leur
-// forme. Aucun ne signalait un bug ; tous partaient en `verify-fix`. Aucun ne doit plus y partir.
-const REAL_FALSE_FAILURES: ReadonlyArray<{ readonly said: string; readonly proof: core.Checked }> = [
-  ...[
-    "`just check` n'a pas fini avant l'interruption — AC-4/AC-5 non prouvés",
-    "vérification inachevée, le `just verify` lancé en fond n'avait pas encore produit de preuve",
-    "preuve incomplète : la triple commande AC-6 et `just verify` tournaient encore",
-    "soumission forcée avant la fin de `just verify`",
-    "vérification incomplète, `just verify` encore en cours en fond",
-    "complétion verte de `just check` non observée (log tronqué)",
-    "AC-6 resté en file puis annulé, AC-7 sans remote à forcer",
-    "AC-6 resté en file puis annulé (resolve hors pool OK)",
-    "unités vertes, scénarios réels et `just verify` non prouvés",
-    "`just test` toujours en cours au moment de l'interruption",
-  ].map((said) => ({ said, proof: { verdict: "incomplete" as const, passed: false, proofSummary: said, artifacts: [], unprovenIds: ["AC-4"], problems: [], sha: "s", machine: "pass" as const } })),
-  ...[
-    "run ticket-to-pr live et restart serveur non observés (sync refusé depuis le worktree)",
-    "run ticket-to-pr live avec journal T3 non observé",
-    "preuve live (PR prête/brouillon) non observable avant merge",
-  ].map((said) => ({ said, proof: { verdict: "incomplete" as const, passed: false, proofSummary: said, artifacts: [], unprovenIds: ["AC-2"], problems: [], sha: "s", machine: "pass" as const } })),
+// Canary : les 13 verdicts `passed: false` des runs ticket-to-pr v5-v6 (5-7 déc. 2026). Aucun ne
+// signalait un bug ; tous partaient en `verify-fix`. Rejoués sous la forme qu'un vérificateur rend
+// aujourd'hui (verdict, unprovenIds, parfois un « defect » sans preuve), ils passent par `checkProof`
+// (reclassement mécanique) puis `verifyRoute` : aucun ne doit plus coûter une correction.
+type RawCase = { readonly said: string; readonly proof: Omit<core.Proof, "proofSummary" | "artifacts"> };
+const REAL_FALSE_FAILURES: ReadonlyArray<RawCase> = [
+  { said: "`just check` n'a pas fini avant l'interruption — AC-4/AC-5 non prouvés", proof: { verdict: "incomplete", unprovenIds: ["AC-4", "AC-5"] } },
+  { said: "vérification inachevée, le `just verify` lancé en fond n'avait pas encore produit de preuve", proof: { verdict: "defect" } },
+  { said: "preuve incomplète : la triple commande AC-6 et `just verify` tournaient encore", proof: { verdict: "incomplete", unprovenIds: ["AC-6 (coupé)"] } },
+  { said: "soumission forcée avant la fin de `just verify`", proof: { verdict: "defect", defects: [{ ac: "AC-1", artifact: "/nulle/part/verify.log", observed: "inachevé" }] } },
+  { said: "vérification incomplète, `just verify` encore en cours en fond", proof: { verdict: "incomplete", unprovenIds: ["just verify"] } },
+  { said: "complétion verte de `just check` non observée (log tronqué)", proof: { verdict: "pass", unprovenIds: ["ac-4"] } },
+  { said: "AC-6 resté en file puis annulé, AC-7 sans remote à forcer", proof: { verdict: "incomplete", unprovenIds: ["AC-6", "AC-7"] } },
+  { said: "AC-6 resté en file puis annulé (resolve hors pool OK)", proof: { verdict: "incomplete", unprovenIds: ["AC-6"] } },
+  { said: "unités vertes, scénarios réels et `just verify` non prouvés", proof: { verdict: "defect", defects: [] } },
+  { said: "`just test` toujours en cours au moment de l'interruption", proof: { verdict: "incomplete" } },
+  { said: "run ticket-to-pr live et restart serveur non observés (sync refusé depuis le worktree)", proof: { verdict: "incomplete", unprovenIds: ["AC-2"] } },
+  { said: "run ticket-to-pr live avec journal T3 non observé", proof: { verdict: "incomplete", unprovenIds: ["AC-2 (après merge)", "AC-3"] } },
+  { said: "preuve live (PR prête/brouillon) non observable avant merge", proof: { verdict: "pass", unprovenIds: ["AC-3"] } },
 ];
 
-test("verifyRoute : un faux échec ne coûte jamais de correction (canary des 13 cas réels)", () => {
+test("canary des 13 faux échecs réels : checkProof puis verifyRoute, jamais de correction", async () => {
   assert.equal(REAL_FALSE_FAILURES.length, 13);
+  const repo = join(root, "canary-false-failures");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "README.md", "x\n");
+  const sha = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: sha, artifacts: join(root, "canary-false-failures-artifacts") };
+  const dir = core.proofDir(wt, "implement/1");
+  const ticket = ["- [ ] AC-1 : salue", "- [ ] AC-2 [après merge] : le workflow ouvre la PR", "- [ ] AC-3 [après merge] : idem en brouillon", "- [ ] AC-4 : x", "- [ ] AC-5 : x", "- [ ] AC-6 : x", "- [ ] AC-7 : x"].join("\n");
+  writeFileSync(join(dir, "plan.md"), "AC-1 AC-2 AC-3 AC-4 AC-5 AC-6 AC-7\n");
+  writeFileSync(join(dir, "verify.log"), "RESULT: PASS\n");
+  const artifacts = [join(dir, "plan.md"), join(dir, "verify.log")];
   const fresh = { fixed: false, reverified: false };
+  const routes: Array<core.VerifyRoute> = [];
   for (const { said, proof } of REAL_FALSE_FAILURES) {
-    assert.notEqual(core.verifyRoute(proof, fresh), "fix", said);
-    assert.notEqual(core.verifyRoute(proof, { fixed: false, reverified: true }), "blocked", `${said} : just verify vert ⇒ PR avec raison, pas d'humain`);
+    const checked = await core.checkProof(wt, { ...proof, proofSummary: said, artifacts }, sha, ticket, "pass");
+    const first = core.verifyRoute(checked, fresh);
+    assert.notEqual(first, "fix", `${said} : aucun défaut prouvé, l'auteur n'a rien à corriger`);
+    if (first === "reverify") assert.equal(core.verifyRoute(checked, { fixed: false, reverified: true }), "accept", `${said} : just verify vert ⇒ PR avec raison, pas d'humain`);
+    routes.push(first);
   }
-  const incomplete = REAL_FALSE_FAILURES[0]!.proof;
-  assert.equal(core.verifyRoute(incomplete, fresh), "reverify", "incomplète : un vérificateur frais, une fois");
-  assert.equal(core.verifyRoute(incomplete, { fixed: false, reverified: true }), "accept");
+  assert.deepEqual(
+    routes,
+    ["reverify", "reverify", "reverify", "reverify", "reverify", "reverify", "reverify", "reverify", "reverify", "reverify", "accept", "accept", "accept"],
+    "les preuves live impossibles marquées [après merge] passent ; les autres sont re-vérifiées une fois",
+  );
+});
+
+test("verifyRoute : un vrai défaut va en correction une fois ; `just verify` jamais abouti va à l'humain", () => {
+  const fresh = { fixed: false, reverified: false };
+  const incomplete: core.Checked = { verdict: "incomplete", passed: false, proofSummary: "x", artifacts: [], problems: [], sha: "s", machine: "pass" };
   assert.equal(core.verifyRoute({ ...incomplete, machine: "interrupted" }, { fixed: false, reverified: true }), "blocked", "`just verify` jamais abouti : humain");
   const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha: "s" };
   assert.equal(core.verifyRoute(defect, fresh), "fix", "un vrai défaut renvoie l'auteur corriger");
@@ -341,6 +383,9 @@ test("prGateReasons : une preuve incomplète acceptée ouvre la PR en brouillon 
   assert.match(level, /Niveau de preuve : 2\/5/, "incomplète sans artefact : niveau 2, pas 1");
   const withProblem = core.prBody({ summary: "", ticket: "x.md", risk: "low", rounds: 0, ledger: [], allowGuardChanges: false, runRef: "r", proof: { verdict: "incomplete", passed: false, proofSummary: "x", artifacts: [], problems: ["plan.md absent"], sha: "12345678" } });
   assert.match(withProblem, /Niveau de preuve : 1\/5/, "un constat mécanique reste au niveau 1 (fermé par défaut)");
+  const replayed = core.prBody({ summary: "", ticket: "x.md", risk: "low", rounds: 0, ledger: [], allowGuardChanges: false, runRef: "r", proof: { verdict: "incomplete", passed: false, proofSummary: "journal lu", artifacts: ["/nettoyé/verify.log"], unprovenIds: ["AC-2", "AC-5"], problems: [], sha: "12345678" } });
+  assert.match(replayed, /Niveau de preuve : 3\/5/, "le niveau se lit sur la preuve vérifiée, pas sur un disque nettoyé depuis");
+  assert.match(replayed, /\*\*Non prouvé :\*\* .*AC-2, AC-5/, "les AC non observés restent dans le corps de la PR");
 });
 
 test("audit STD-034 : seul le diff des preuves existantes retouchées est audité", async () => {
