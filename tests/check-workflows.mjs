@@ -66,6 +66,44 @@ globalThis.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, A
 globalThis.Effect = { fn: (f) => f, gen: (f) => f, sync: (f) => f, suspend: (f) => f, tryPromise: (o) => o };
 globalThis.Option = { isNone: () => false };
 globalThis.Schedule = { exponential: stub };
+
+// ── Canary `io` : le moteur réel appelle `try()` puis `.then` dessus (`Effect.tryPromise` exige
+// une promesse). Une fonction synchrone passée à `io` doit donc rester valide, sinon l'étape meurt
+// sur `undefined.then` (panne des runs #153/#182/#187, issue #192). Le mock reproduit ce contrat.
+const strictThenable = (tryFn) => ({
+  then: (onOk, onErr) => {
+    try {
+      return tryFn().then(onOk, onErr);
+    } catch (error) {
+      return onErr === undefined ? Promise.reject(error) : onErr(error);
+    }
+  },
+});
+globalThis.Effect = { ...globalThis.Effect, tryPromise: (o) => strictThenable(o.try) };
+let ioCanaryError;
+let ioCanaryValue;
+try {
+  const schemas = await import(`${pathToFileURL(join(root, ".t3/workflows/lib/schemas.ts")).href}?io-canary`);
+  ioCanaryValue = await schemas.io(() => 42);
+  try {
+    await schemas.io(() => {
+      throw new Error("boom");
+    });
+    ioCanaryError = "un throw synchrone n'a pas fait échouer io";
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "boom") ioCanaryError = `throw mal propagé : ${String(error)}`;
+  }
+} catch (error) {
+  ioCanaryError = error instanceof Error ? error.message : String(error);
+} finally {
+  globalThis.Effect = { ...globalThis.Effect, tryPromise: (o) => o };
+}
+if (ioCanaryError === undefined && ioCanaryValue === 42) console.log("ok   canary io : une fonction synchrone passe (promesse forcée)");
+else {
+  failed++;
+  console.error(`FAIL canary io : io() doit envelopper une fonction synchrone dans une promesse (${ioCanaryError ?? `valeur ${String(ioCanaryValue)}`})`);
+}
+
 const loaded = [];
 globalThis.T3 = {
   workflow: (name, options, body) => {
