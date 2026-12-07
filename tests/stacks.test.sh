@@ -17,10 +17,8 @@ git() { command git -c user.email=t@t -c user.name=t "$@"; }
 p="$work/app"
 "$repo/scripts/compose.sh" "$stack" "$p" >"$work/out"
 if [ "$stack" = ts-web ]; then
-  if [ -f "$p/docs/agents/ui-rules.md" ] && grep -q 'docs/agents/ui-rules.md' "$p/AGENTS.md" \
-    && [ "$(grep -c '^### UI-' "$p/docs/agents/ui-rules.md")" -ge 1 ] \
-    && [ "$(grep -c '^### UI-' "$p/docs/agents/ui-rules.md")" -le 20 ]; then
-    ok "règles UI/UX : fichier posé, pointé dans AGENTS.md, au plus 20 règles"
+  if [ -f "$p/docs/agents/ui-rules.md" ] && grep -q 'docs/agents/ui-rules.md' "$p/AGENTS.md"; then
+    ok "règles UI/UX : fichier posé et pointé dans AGENTS.md"
   else ko "règles UI/UX"; fi
 fi
 cd "$p"

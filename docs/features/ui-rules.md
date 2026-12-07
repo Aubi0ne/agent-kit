@@ -11,7 +11,7 @@ posent pas : le bloc conditionnel `ui-rules` de `scripts/compose.sh` le retire.
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
 | Fichier, pointeur unique et absence de marqueurs pour `ts-web` ; fichier et pointeur en retrofit ; ni fichier ni pointeur pour `ts` | `./tests/ui-rules.test.sh` | `ui-rules : tous les cas passent` |
-| 13 règles, chacune avec autorité, preuve, règle, pièges et sources | `./tests/ui-rules.test.sh` | `ok   ui-rules : 13 règles…` |
+| 13 règles `UI-01`…`UI-13`, sévérité (`jugement`/consensus jamais `blocker`) et budgets `ui-references/` | `just check-guardrails` | `pass` sur les tests `ui-rules` et `ui-references` |
 | Le fichier n'est pas exclu du retrofit | `./tests/ui-rules.test.sh` | `ok   ui-rules : hors .example-files…` |
 | Profil complet de bout en bout (réseau) | `./tests/stacks.test.sh ts-web` | `stack ts-web : tous les cas passent` |
 | Retrofit de bout en bout (réseau) | `./tests/retrofit.test.sh ts-web` | `retrofit ts-web : tous les cas passent` |

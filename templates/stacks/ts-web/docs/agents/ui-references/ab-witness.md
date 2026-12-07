@@ -45,6 +45,7 @@ check() { if has "$1" "$2"; then printf 'present  %s\n' "$1"; else printf 'ABSEN
 check "focus-visible"             'focus-visible|outline-none'        # outline-none seul = rouge
 check "focus trap/restore"        'toBeFocused|:focus|aria-modal'
 check "roving tabindex"           'tabindex=.-1|aria-activedescendant'
+check "lien d'évitement"          'href="#main|skip-to|aller au contenu|evitement'
 check "couleur + signal"          'aria-label|role="img"|sr-only'
 check "reflow"                    'scrollWidth|setViewportSize|320'
 check "forced-colors"             'forced-colors|forcedColors'
@@ -57,6 +58,7 @@ check "aria-live"                 'aria-live|role="status"'
 check "label persistant"          '<label|htmlFor|aria-label'
 check "collage OTP"               'onPaste|paste|autocomplete'
 check "état occupé"               'disabled|spinner|busy|pending|Envoi'
+check "alternative au glisser"    'onPointerDown|drag|moveUp|agrandir'
 ```
 
 Deux marqueurs sont inversés : `outline-none` sans `focus-visible` et `transition: all` sont des
@@ -66,6 +68,6 @@ contient viole la règle.
 ## Ce que ce protocole ne prouve pas
 
 Il n'a pas été lancé, donc son tableau de résultats serait vide. Il ne remplace ni les sources primaires
-(S1–S8 de `ui-rules.md`), ni les écarts déjà observés : `maisonnee/e2e/catalogue.spec.ts:25-40,134,156-181`
-(axe ne voit pas le focus trap, la restitution, `aria-live` ni le roving `tabindex`) et la revue de #38
-(`maisonnee` `f80b962`, `e2e/task-form.spec.ts:154,164,176`). Aucun contenu des sources n'est vendorisé.
+(S1–S8 de `ui-rules.md`), ni les écarts déjà observés dans `maisonnee` : `#69`, `#72`–`#74`,
+`e2e/catalogue.spec.ts:25-40,51-58,134,156-181` et la revue de #38 (`f80b962`,
+`e2e/task-form.spec.ts:154,164,176`). Aucun contenu des sources n'est vendorisé.

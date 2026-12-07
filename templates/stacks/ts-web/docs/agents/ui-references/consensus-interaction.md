@@ -1,6 +1,6 @@
 # Références UI/UX non retenues comme règles — budget 120 lignes
 
-Ces thèmes viennent de sources primaires (S3–S7 de `ui-rules.md`), mais **aucun écart observé** dans le
+Ces thèmes viennent de sources primaires (S1, S3–S7 de `ui-rules.md`), mais **aucun écart observé** dans le
 périmètre #146 ne les justifie comme règles citables. Ils ne portent pas d'ID `UI-nn`, ne sont pas
 pointés par `AGENTS.md` et ne peuvent pas produire de `blocker`. À promouvoir via la règle de la 2e
 occurrence (#92) ou une démonstration outillée (#104), pas par anticipation.
@@ -41,8 +41,7 @@ irréversible (suppression définitive, révocation).
 mots de passe autorisés ; pas de test cognitif seul.
 **Preuve** : e2e — coller un code OTP ; statique — aucun blocage de collage.
 **Pièges** : champs OTP qui bloquent le collage, `autocomplete="off"` au login, CAPTCHA sans alternative.
-**Pourquoi non retenue** : S1 §3.3.8 et S4 §Forms la documentent ; aucun écart observé dans #146 (la
-règle reste une norme à vérifier par axe/review si un formulaire d'auth arrive).
+**Pourquoi non retenue** : S1 §3.3.8 et S4 §Forms la documentent ; aucun écart observé dans #146 (norme hors axe selon ADR 0005, à vérifier par e2e/review si un formulaire mot de passe/OTP arrive ; maisonnee utilise des passkeys, conformes par construction).
 
 ## Liens, URL et retour
 
@@ -70,7 +69,18 @@ après erreur bouton actif et saisie conservée ; jamais pré-désactivé parce 
 **Pourquoi non retenue** : S4 §Forms et S7 H5 la documentent ; le symptôme est cité par le ticket, mais
 aucun écart de revue ou de `just guardrail-mine` ne l'a encore constaté.
 
+## Optimistic update : rollback visible, jamais silencieux
+
+**Règle candidate** : une mutation se reflète immédiatement ; si le serveur refuse, l'état revient en
+arrière **et** une erreur visible le signale (jamais de retour en arrière silencieux) ; les mutations
+concurrentes sur un même élément sont mises en file ou fusionnées.
+**Preuve** : e2e — simuler une réponse 500, vérifier le retour à l'état initial et le message ; deux
+mutations rapides ne perdent pas la dernière.
+**Pièges** : rollback qui écrase une édition récente, toast disparu avant lecture, liste qui saute, 409.
+**Pourquoi non retenue** : S7 (H1, H9) et S4 la documentent et le ticket #146 la donne en exemple de
+format, mais aucun écart observé (`guardrail-mine` ou review `maisonnee`) ne l'a encore constatée.
+
 ## Sources
 
-S1 (WCAG 2.2), S3 (Apple WWDC 2018), S5 (Rauno Freiberg), S6 (Emil Kowalski), S7 (NN/g). Les identifiants
+S1 (WCAG 2.2), S3 (Apple WWDC 2018), S4 (Vercel Web Interface Guidelines), S5 (Rauno Freiberg), S6 (Emil Kowalski), S7 (NN/g). Les identifiants
 S1–S8 sont définis dans `docs/agents/ui-rules.md` §Sources primaires.
