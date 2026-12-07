@@ -20,6 +20,13 @@ pour chaque critère `AC-n` (identifiant cité), le cas nominal, au moins un cas
 comment l'observer depuis l'extérieur. Le harnais refuse une preuve sans `plan.md` couvrant chaque
 `AC-n` du ticket. Si démarrer l'app oblige à lire du code, le dire dans `proofSummary`.
 
+## `just verify` et le harnais
+Dans `ticket-to-pr`, le harnais lance lui-même `just verify` (s'il existe) avant le vérificateur, avec
+le journal dans `$VERIFY_ARTIFACTS_DIR/verify.log` : le lire, ne pas le relancer. Rouge, il vaut défaut
+sans vérificateur ; coupé par le délai, preuve incomplète. Les sondes ci-dessous complètent ce journal.
+Une sonde longue tourne avec sa sortie dans un fichier et on attend sa fin : jamais de soumission
+pendant qu'une commande tourne.
+
 ## 1. Démarrer
 [TODO: CUSTOMIZE] Commande exacte, port, variables d'env, données de démo, signal de disponibilité.
 Logs du service dans `$VERIFY_ARTIFACTS_DIR/`, démarrage en arrière-plan, attente active du signal (jamais un `sleep` fixe).
@@ -55,15 +62,22 @@ PR. Un changement non-bug n'a jamais besoin de `just prove`.
 - `$VERIFY_ARTIFACTS_DIR/scenario.log` : commandes jouées + réponses (codes, corps tronqués) ;
 - captures `<écran>-<thème>.png` pour toute UI touchée.
 
-## 4. Critères d'échec (n'importe lequel suffit)
-- L'app ne démarre pas, ou un critère d'acceptation n'est pas observé.
-- Erreur ou stack trace dans les logs pendant le scénario.
-- Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n`. Une commande
-  sans sortie attendue (ex. `rg` sans match) consigne sa commande et `exit=$?` : un fichier vide
-  n'est pas une preuve.
+## 4. Verdict
+- `defect` : un comportement **observé** contredit le ticket — l'app ne démarre pas, un critère donne
+  le mauvais résultat, erreur ou stack trace dans les logs pendant le scénario. `defects` donne
+  l'`AC-n`, un artefact non vide qui le montre et ce qui a été vu : sans artefact, le harnais reclasse
+  le verdict en `incomplete`.
+- `incomplete` : rien de faux observé, mais des `AC-n` n'ont pas pu être observés (sonde coupée,
+  environnement absent) : `unprovenIds`. L'auteur n'a rien à corriger ; le harnais re-vérifie.
+- `pass` : tout le plan est observé, hors critères `[après merge]` du ticket (prouvés par leur rejeu,
+  listés dans `unprovenIds` et « Non prouvé »).
+- Un artefact listé au §3 manque ou est vide, ou `plan.md` ne couvre pas chaque `AC-n` : la preuve
+  n'est pas `pass`. Une commande sans sortie attendue (ex. `rg` sans match) consigne sa commande et
+  `exit=$?` : un fichier vide n'est pas une preuve.
 - [TODO: CUSTOMIZE] critères propres au projet (perf, a11y…).
 
 ## 5. Arrêter et rendre compte
 Arrêter tout ce qui a été démarré. Rendre :
-`{ passed: boolean, proofSummary: string, artifacts: string[] }` — `proofSummary` cite ce qui a
-été observé (pas ce qui était attendu) ; `artifacts` = chemins absolus existants, `plan.md` compris.
+`{ verdict: "pass" | "defect" | "incomplete", proofSummary, artifacts, defects?, unprovenIds? }` —
+`proofSummary` cite ce qui a été observé (pas ce qui était attendu), avec une ligne « Non prouvé : … » ;
+`artifacts` = chemins absolus existants, `plan.md` et `verify.log` compris.

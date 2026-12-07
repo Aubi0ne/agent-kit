@@ -9,8 +9,12 @@
  *   resolveTicket → createWorktree → agent « implement » (TDD, dans le worktree)
  *   → runGate ; rouge ⇒ stderr seul à l'auteur, 3 corrections max, puis humain
  *   → runMutate (optionnel : `just mutate`) ; rouge ⇒ stderr seul à l'auteur, 3 corrections max
- *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/)
- *     → checkProof ; échec ⇒ 1 correction + gate + re-verify, puis humain
+ *   → runVerify : `just verify` lancé par le harnais (pas par un agent), journal dans le dossier de preuve
+ *     rouge ⇒ défaut sans agent ; interrompu ⇒ preuve incomplète
+ *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/), qui lit
+ *     le journal machine et rend un verdict typé (pass | defect | incomplete)
+ *     → checkProof (reclasse mécaniquement) → verifyRoute : defect ⇒ 1 correction + gate + re-verify,
+ *       puis humain ; incomplete ⇒ 1 re-vérification, puis PR avec raison si `just verify` est vert
  *   → review, 3 tours max : modifiedProofDiff non vide ⇒ agent « audit des preuves » (STD-034) ;
  *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
@@ -535,6 +539,8 @@ export interface PrGateFacts {
   readonly allowGuardChanges: boolean;
   /** La première preuve /verify a échoué et l'auteur a dû corriger. */
   readonly verifyRetried: boolean;
+  /** Preuve livrée incomplète : `just verify` vert, aucun défaut observé, mais des AC-n non observés. */
+  readonly proofIncomplete?: boolean;
   /** Rayon d'impact (`just risk`) ; seul `low` laisse `pr.gate: auto` ouvrir la PR prête. */
   readonly risk: BlastRisk;
 }
@@ -555,6 +561,9 @@ export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk>
   }
 };
 
+const PROOF_INCOMPLETE_REASON =
+  "preuve /verify incomplète : `just verify` vert ou absent, aucun défaut observé, des AC-n restent non observés (voir « Non prouvé »)";
+
 /** Raisons de ne pas ouvrir la PR prête ; vide = PR prête. En `human`, la question est posée ; en `auto`,
  *  une raison ouvre la PR en brouillon (ADR 0020). */
 export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): ReadonlyArray<string> => {
@@ -563,6 +572,7 @@ export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): Rea
   if (facts.openBlockers > 0) reasons.push(`${facts.openBlockers} blocker(s) de review encore ouvert(s)`);
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
+  if (facts.proofIncomplete === true) reasons.push(PROOF_INCOMPLETE_REASON);
   if (facts.risk !== "low") {
     reasons.push(`rayon d'impact ${facts.risk === "unknown" ? "inconnu (scripts/risk.mjs absent ou base invalide)" : facts.risk} : seul un rayon low s'ouvre prête (just risk)`);
   }
@@ -580,7 +590,10 @@ export interface PrGateDecision {
 /** Décision du gate PR : en `auto`, aucune question ; les raisons décident prête ou brouillon (ADR 0020). */
 export const prGateDecision = (gate: PrGate | undefined, facts: PrGateFacts): PrGateDecision => {
   const reasons = prGateReasons(gate, facts);
-  if ((gate ?? "human") === "human") return { ask: true, draft: false, reasons };
+  // Une preuve incomplète n'ouvre jamais une PR prête, même validée par un humain (ADR 0021).
+  if ((gate ?? "human") === "human") {
+    return facts.proofIncomplete === true ? { ask: true, draft: true, reasons: [...reasons, PROOF_INCOMPLETE_REASON] } : { ask: true, draft: false, reasons };
+  }
   return { ask: false, draft: reasons.length > 0, reasons };
 };
 
@@ -692,11 +705,16 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
   };
 };
 
+/** Recettes `just` du worktree ; justfile illisible ⇒ aucune. */
+const recipesOf = async (cwd: string): Promise<ReadonlyArray<string>> => {
+  const summary = await exec("just", ["--summary"], { cwd });
+  return summary.code === 0 ? summary.stdout.trim().split(/\s+/) : [];
+};
+
 /** Mutation testing incrémental (`just mutate`, optionnel) : absent ⇒ vert sans exécution. */
 export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
   const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
-  const summary = await exec("just", ["--summary"], { cwd: wt.path });
-  const recipes = summary.code === 0 ? summary.stdout.trim().split(/\s+/) : [];
+  const recipes = await recipesOf(wt.path);
   if (!recipes.includes("mutate")) return { ok: true, stderr: "", head };
   const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "" };
   const out = await exec("just", ["mutate"], { cwd: wt.path, env, timeoutMs: 15 * 60_000 });
@@ -721,10 +739,29 @@ export const restoreIfTouched = async (wt: Worktree, expected: string): Promise<
 /** Niveau de preuve 1→5, du plus faible (rien d'exécuté) au plus fort (scénario + cas limite sur le commit livré). */
 export type ProofLevel = 1 | 2 | 3 | 4 | 5;
 
+/**
+ * Verdict du vérificateur. `defect` : un comportement observé contredit le ticket, preuve à l'appui
+ * (seul cas qui renvoie l'auteur corriger). `incomplete` : rien de faux observé, mais des AC-n n'ont
+ * pas pu être observés (sonde coupée, environnement absent) : on re-vérifie, on ne corrige pas.
+ */
+export const VERDICTS = ["pass", "defect", "incomplete"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** Défaut observé : l'AC-n contredit (ou `just verify`), l'artefact qui le montre, ce qui a été vu. */
+export interface Defect {
+  readonly ac: string;
+  readonly artifact: string;
+  readonly observed: string;
+}
+
 export interface Proof {
-  readonly passed: boolean;
+  readonly verdict: Verdict;
   readonly proofSummary: string;
   readonly artifacts: ReadonlyArray<string>;
+  /** Obligatoire pour `defect` : sans artefact non vide qui montre le défaut, le verdict devient `incomplete`. */
+  readonly defects?: ReadonlyArray<Defect>;
+  /** AC-n du ticket non observés. Ceux marqués `[après merge]` dans le ticket ne font pas échouer la preuve. */
+  readonly unprovenIds?: ReadonlyArray<string>;
   /** Niveau observé ; absent ou invalide ⇒ `prBody` le déduit de `passed`, des constats et des artefacts. */
   readonly proofLevel?: ProofLevel;
   /** État observé avant le changement ; absent ⇒ ligne omise du corps de PR. */
@@ -735,9 +772,89 @@ export interface Proof {
   readonly unproven?: string;
 }
 export interface Checked extends Proof {
+  /** Verdict final === `pass` (le verdict est reclassé par `checkProof`). */
+  readonly passed: boolean;
   readonly problems: ReadonlyArray<string>; // constats mécaniques qui invalident la preuve
   readonly sha: string; // commit vérifié
+  /** Résultat de `just verify` lancé par le harnais ; absent = recette absente ou run antérieur. */
+  readonly machine?: MachineOutcome;
 }
+
+// ── `just verify` lancé par le harnais ─────────────────────────────────────────
+// Le vérificateur agentique coupait la commande longue (délai de son outil shell) puis soumettait
+// `passed: false` : 8 premiers verify sur 14 en échec sans aucun bug (runs du 5-7 déc. 2026). Le
+// déterministe passe donc par la machine, comme `runGate` ; l'agent lit le journal et ne garde que les
+// sondes boîte noire propres au ticket.
+
+export const MACHINE_OUTCOMES = ["pass", "fail", "interrupted", "absent"] as const;
+export type MachineOutcome = (typeof MACHINE_OUTCOMES)[number];
+
+/** `just verify` vert, ou sans objet (recette absente, run antérieur) : seul socle qui laisse passer une preuve. */
+export const machineGreen = (m: MachineOutcome | undefined): boolean => m === undefined || m === "pass" || m === "absent";
+
+export interface MachineVerify {
+  readonly outcome: MachineOutcome;
+  readonly code: number;
+  /** Chemin absolu du journal complet (stdout + stderr) ; vide si la recette est absente. */
+  readonly log: string;
+  /** Fin du journal, seule partie rendue à l'auteur en cas d'échec. */
+  readonly tail: string;
+  readonly sha: string;
+}
+
+export const VERIFY_LOG = "verify.log";
+export const VERIFY_TIMEOUT_MS = 45 * 60_000;
+/** Codes d'une commande coupée : `timeout` (124), SIGKILL (137), SIGTERM (143). */
+const INTERRUPTED_CODES: ReadonlyArray<number> = [124, 137, 143];
+
+/**
+ * Lance `just verify` (s'il existe) dans le worktree, VERIFY_ARTIFACTS_DIR = `dir`, journal complet
+ * dans `dir/verify.log`. `timeout` tue tout le groupe de processus : rien ne survit au délai.
+ * La levée du guard n'est JAMAIS transmise (ALLOW_GUARD_CHANGES vidé, même hérité) : une preuve
+ * peut vérifier que le guard mord (`just verify` du kit), comme le vérificateur agentique avant elle.
+ */
+export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
+  const sha = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+  if (!(await recipesOf(wt.path)).includes("verify")) return { outcome: "absent", code: 0, log: "", tail: "", sha };
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, VERIFY_LOG);
+  const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
+  const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
+  const out = await exec("bash", ["-c", 'timeout -k 30 "$2" just verify >"$1" 2>&1', "run-verify", log, seconds], { cwd: wt.path, env, timeoutMs: timeoutMs + 120_000 });
+  let text = existsSync(log) ? readFileSync(log, "utf8") : "";
+  if (text.trim() === "") {
+    text = `[runVerify] just verify → code ${out.code} (sortie vide)\n`; // un journal vide n'est pas une preuve
+    writeFileSync(log, text);
+  }
+  const outcome: MachineOutcome = out.code === 0 ? "pass" : INTERRUPTED_CODES.includes(out.code) ? "interrupted" : "fail";
+  const tailText = tail(`${text}${out.stderr.trim() === "" ? "" : `\n${out.stderr}`}`, 6_000);
+  return { outcome, code: out.code, log, tail: tailText, sha };
+};
+
+/** Preuve rendue sans agent quand `just verify` est rouge (défaut) ou interrompu (incomplète). */
+export const machineProof = (m: MachineVerify): Checked => {
+  if (m.outcome === "fail") {
+    return {
+      verdict: "defect",
+      passed: false,
+      proofSummary: `\`just verify\` rouge (code ${m.code}) sur ${m.sha.slice(0, 8)} : journal ${m.log}`,
+      artifacts: [m.log],
+      defects: [{ ac: "just verify", artifact: m.log, observed: m.tail }],
+      problems: [],
+      sha: m.sha,
+      machine: m.outcome,
+    };
+  }
+  return {
+    verdict: "incomplete",
+    passed: false,
+    proofSummary: `\`just verify\` interrompu (code ${m.code}) sur ${m.sha.slice(0, 8)}\nNon prouvé : \`just verify\` n'a pas fini`,
+    artifacts: m.log === "" ? [] : [m.log],
+    problems: [`just verify interrompu (code ${m.code} : délai dépassé ou processus tué) : relancer, ne pas corriger`],
+    sha: m.sha,
+    machine: m.outcome,
+  };
+};
 
 /** Dossier de preuves d'une vérification, créé avant de lancer l'agent. */
 export const proofDir = (wt: Worktree, label: string): string => {
@@ -752,26 +869,93 @@ export const VERIFY_PLAN = "plan.md";
 /** Identifiants `AC-n` d'un ticket, dans l'ordre d'apparition, sans doublon. */
 export const acceptanceIds = (ticket: string): ReadonlyArray<string> => [...new Set(ticket.match(/\bAC-\d+\b/g) ?? [])];
 
+/** Marqueur, sur la ligne d'un critère du ticket, d'un comportement observable seulement après le merge. */
+export const POST_MERGE_MARK = "[après merge]";
+
 /**
- * Contrôle mécanique d'une preuve /verify : worktree intact, artefacts absolus présents et non vides.
- * Avec le ticket : `plan.md` figure parmi les artefacts et cite chaque `AC-n` (le vérificateur a
- * décidé quoi sonder à partir du ticket, avant de regarder l'app — pas à partir du code).
+ * AC-n marqués `[après merge]` sur leur ligne du ticket (le changement porte sur le workflow qui
+ * exécute le run, un déploiement, une tâche planifiée) : leur preuve est le test qui les rejoue,
+ * exécuté par `just verify`, pas une observation en direct. C'est l'auteur du ticket qui décide.
  */
-export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string): Promise<Checked> => {
+export const postMergeIds = (ticket: string): ReadonlyArray<string> => [
+  ...new Set(
+    ticket
+      .split(/\r?\n/)
+      .filter((line) => line.toLowerCase().includes(POST_MERGE_MARK))
+      .flatMap((line) => line.match(/\bAC-\d+\b/g) ?? []),
+  ),
+];
+
+const isFileAt = (a: string): boolean => isAbsolute(a) && existsSync(a) && statSync(a).isFile();
+const nonEmptyFile = (a: string): boolean => isFileAt(a) && statSync(a).size > 0;
+
+/** Clé d'une entrée de `unprovenIds` : son AC-n (casse et annotation ignorées), sinon l'entrée elle-même. */
+const unprovenKey = (entry: string): string => entry.match(/\bAC-\d+\b/i)?.[0].toUpperCase() ?? entry.trim();
+
+/**
+ * Contrôle mécanique d'une preuve /verify et reclassement du verdict :
+ * - constats : worktree intact, artefacts absolus présents et non vides ; avec le ticket, `plan.md`
+ *   figure parmi les artefacts et cite chaque `AC-n` (plan décidé depuis le ticket, pas le code) ;
+ * - `defect` sans artefact non vide qui montre le défaut ⇒ `incomplete` (on ne fait pas corriger
+ *   l'auteur sur une affirmation) ;
+ * - `pass` avec un constat, ou un AC-n non observé hors `[après merge]` ⇒ `incomplete` ;
+ * - `incomplete` dont seuls des AC `[après merge]` manquent, sans constat, `just verify` vert ⇒ `pass`.
+ */
+export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string, machine?: MachineOutcome): Promise<Checked> => {
   const problems = await restoreIfTouched(wt, sha);
-  const missing = v.artifacts.filter((a) => !isAbsolute(a) || !existsSync(a) || statSync(a).size === 0);
+  const missing = v.artifacts.filter((a) => !nonEmptyFile(a));
   if (v.artifacts.length === 0) problems.push("aucun artefact rendu");
   if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
+  const ids = ticket === undefined ? [] : acceptanceIds(ticket);
   if (ticket !== undefined) {
-    const plan = v.artifacts.find((a) => basename(a) === VERIFY_PLAN && isAbsolute(a) && existsSync(a));
+    const plan = v.artifacts.find((a) => basename(a) === VERIFY_PLAN && isFileAt(a));
     if (plan === undefined) problems.push(`${VERIFY_PLAN} absent des artefacts : le plan boîte noire s'écrit avant les sondes`);
     else {
       const text = readFileSync(plan, "utf8");
-      const uncovered = acceptanceIds(ticket).filter((id) => !new RegExp(`\\b${id}\\b`).test(text));
+      const uncovered = ids.filter((id) => !new RegExp(`\\b${id}\\b`).test(text));
       if (uncovered.length > 0) problems.push(`${VERIFY_PLAN} ne couvre pas : ${uncovered.join(", ")}`);
     }
   }
-  return { ...v, passed: v.passed && problems.length === 0, problems, sha };
+  const postMerge = ticket === undefined ? [] : postMergeIds(ticket);
+  // Fermé par défaut : toute entrée compte ; seule une entrée dont l'AC-n est [après merge] ne bloque pas.
+  const unproven = (v.unprovenIds ?? []).map(unprovenKey).filter((key) => key !== "");
+  const blocking = unproven.filter((id) => !postMerge.includes(id));
+  const machineOk = machineGreen(machine);
+  let verdict: Verdict = VERDICTS.includes(v.verdict) ? v.verdict : "incomplete";
+  if (verdict === "defect") {
+    const shown = (v.defects ?? []).filter((d) => nonEmptyFile(d.artifact));
+    if (shown.length === 0) {
+      verdict = "incomplete";
+      problems.push("défaut déclaré sans artefact non vide qui le montre : reclassé incomplet");
+    }
+  } else if (verdict === "pass") {
+    if (problems.length > 0) verdict = "incomplete";
+    else if (blocking.length > 0) {
+      verdict = "incomplete";
+      problems.push(`AC non observés hors [après merge] : ${blocking.join(", ")}`);
+    }
+  } else if (problems.length === 0 && unproven.length > 0 && blocking.length === 0 && machineOk) {
+    verdict = "pass"; // seuls des AC [après merge] manquent : leur rejeu est dans `just verify`
+  }
+  if (!machineOk && verdict === "pass") verdict = "incomplete";
+  return { ...v, verdict, passed: verdict === "pass", problems, sha, ...(machine === undefined ? {} : { machine }) };
+};
+
+/** Suite à donner à une preuve. */
+export type VerifyRoute = "accept" | "reverify" | "fix" | "blocked";
+
+/**
+ * Routage déterministe d'une preuve vérifiée, pour qu'aucun faux échec ne coûte une correction :
+ * - `pass` ⇒ accept ;
+ * - `defect` ⇒ fix (une fois), puis blocked (humain) ;
+ * - `incomplete` ⇒ reverify (une fois, vérificateur frais), puis accept si `just verify` est vert ou
+ *   absent (PR avec la raison « preuve incomplète »), sinon blocked.
+ */
+export const verifyRoute = (c: Checked, tried: { readonly fixed: boolean; readonly reverified: boolean }): VerifyRoute => {
+  if (c.verdict === "pass" && c.passed) return "accept";
+  if (c.verdict === "defect") return tried.fixed ? "blocked" : "fix";
+  if (!tried.reverified) return "reverify";
+  return machineGreen(c.machine) ? "accept" : "blocked";
 };
 
 // ── Audit des preuves existantes (STD-034) ──────────────────────────────────────
@@ -885,21 +1069,23 @@ const RISK_DOORS: Readonly<Record<BlastRisk, string>> = {
 const explicitProofLevel = (level: ProofLevel | undefined): ProofLevel | undefined =>
   level === 1 || level === 2 || level === 3 || level === 4 || level === 5 ? level : undefined;
 
-/** Fermé par défaut : échec ou constat = 1 ; sans artefact = 2 ; plan.md (scénario) = 4 ; sinon 3. */
+/** Fermé par défaut : échec ou constat = 1 ; incomplète sans constat = 3 avec un artefact (journal
+ *  `just verify`), sinon 2 ; sans artefact = 2 ; plan.md (scénario) = 4 ; sinon 3. */
 const deduceProofLevel = (p: Checked): ProofLevel => {
   const explicit = explicitProofLevel(p.proofLevel);
   if (explicit !== undefined) return explicit;
+  if (p.verdict === "incomplete" && p.problems.length === 0) return p.artifacts.length > 0 ? 3 : 2;
   if (!p.passed || p.problems.length > 0) return 1;
   if (p.artifacts.length === 0) return 2;
   return p.artifacts.some((a) => basename(a) === VERIFY_PLAN) ? 4 : 3;
 };
 
-const deducedUnproven = (p: Checked, level: ProofLevel): string =>
-  p.problems.length > 0
-    ? p.problems.join(" ; ")
-    : level < 4
-      ? "scénario de bout en bout non observé (niveau de preuve < 4)"
-      : "";
+const deducedUnproven = (p: Checked, level: ProofLevel): string => {
+  const ids = p.unprovenIds ?? [];
+  const parts = [...p.problems, ...(ids.length > 0 ? [`AC non observés : ${ids.join(", ")}`] : [])];
+  if (parts.length > 0) return parts.join(" ; ");
+  return level < 4 ? "scénario de bout en bout non observé (niveau de preuve < 4)" : "";
+};
 
 /** `Après` (sans la ligne « Non prouvé ») et `Non prouvé` : explicite, sinon extrait, sinon déduit. */
 const proofText = (p: Checked, level: ProofLevel): { after: string; unproven: string } => {

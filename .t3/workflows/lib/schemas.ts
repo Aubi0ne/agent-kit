@@ -2,7 +2,7 @@
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
 import { PR_GATES } from "../../../harness/capabilities.ts";
-import { BUG_CLASSES, SEVERITIES } from "../../../harness/core.ts";
+import { BUG_CLASSES, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const findingFields = {
   id: Schema.String,
@@ -14,9 +14,12 @@ const findingFields = {
   summary: Schema.String,
 };
 const proofFields = {
-  passed: Schema.Boolean,
+  verdict: Schema.Literals(VERDICTS),
   proofSummary: Schema.String,
   artifacts: Schema.Array(Schema.String),
+  // `defect` exige un artefact non vide qui montre le défaut (`harness/core.ts` reclasse sinon).
+  defects: Schema.optional(Schema.Array(Schema.Struct({ ac: Schema.String, artifact: Schema.String, observed: Schema.String }))),
+  unprovenIds: Schema.optional(Schema.Array(Schema.String)),
   // Optionnels : `harness/core.ts` les déduit quand le vérificateur ne les fournit pas.
   proofLevel: Schema.optional(Schema.Literals([1, 2, 3, 4, 5])),
   before: Schema.optional(Schema.String),
@@ -68,7 +71,15 @@ export const Gate = Schema.Struct({
 });
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
 export const Proof = Schema.Struct(proofFields);
-export const Checked = Schema.Struct({ ...proofFields, problems: Schema.Array(Schema.String), sha: Schema.String });
+const MachineOutcome = Schema.Literals(MACHINE_OUTCOMES);
+export const Checked = Schema.Struct({
+  ...proofFields,
+  passed: Schema.Boolean,
+  problems: Schema.Array(Schema.String),
+  sha: Schema.String,
+  machine: Schema.optional(MachineOutcome),
+});
+export const MachineVerify = Schema.Struct({ outcome: MachineOutcome, code: Schema.Number, log: Schema.String, tail: Schema.String, sha: Schema.String });
 
 export const Proposal = Schema.Struct({
   id: Schema.String,

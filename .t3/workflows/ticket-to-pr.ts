@@ -26,7 +26,7 @@ import * as brief from "../../harness/briefs.ts";
 import { agentModel } from "./lib/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
-import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
+import { Checked, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
@@ -56,7 +56,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 7, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 8, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -159,34 +159,51 @@ export default workflow(
     head = yield* mutated("implement");
     let mutatedSha = head;
 
-    // 3. Preuve /verify par un vérificateur frais : 1 correction, puis humain.
+    // 3. Preuve /verify : `just verify` par la machine, puis un vérificateur frais qui lit son journal
+    //    et rend un verdict typé. Routage par le cœur (`core.verifyRoute`) : seul un défaut observé
+    //    renvoie l'auteur corriger (1 fois, puis humain) ; une preuve incomplète est re-vérifiée une
+    //    fois, puis acceptée avec une raison de PR si `just verify` est vert.
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
-        const v = yield* agentRetry(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
-        return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket)));
+        const machine = yield* step(`verify-machine/${label}`, { returns: MachineVerify }, io(() => core.runVerify(wt, dir)));
+        if (machine.outcome === "fail" || machine.outcome === "interrupted") {
+          return yield* step(`verify-check/${label}`, { returns: Checked }, Effect.sync(() => core.machineProof(machine)));
+        }
+        const v = yield* agentRetry(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine), returns: Proof, timeout: "1 hour" });
+        return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket, machine.outcome)));
       });
-    let verifyRetried = false; // une preuve corrigée suffit à redemander l'humain en pr.gate auto
+    let verifyRetried = false; // un défaut corrigé suffit à redemander l'humain en pr.gate auto
     const proven = (label: string) =>
       Effect.gen(function* () {
-        let v = yield* proveOnce(`${label}/1`, head);
-        if (v.passed) return v;
-        verifyRetried = true;
-        yield* agentRetry(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
-        head = yield* green(`verify-fix/${label}`);
-        v = yield* proveOnce(`${label}/2`, head);
-        for (let n = 1; !v.passed; n++) {
-          const answer = yield* ask(`verify-blocked/${label}/${n}`, {
+        let tried = { fixed: false, reverified: false };
+        let blocked = 0;
+        for (let attempt = 1; ; attempt++) {
+          const v = yield* proveOnce(`${label}/${attempt}`, head);
+          const route = core.verifyRoute(v, tried);
+          if (route === "accept") return v;
+          if (route === "reverify") {
+            tried = { ...tried, reverified: true };
+            continue;
+          }
+          if (route === "fix") {
+            verifyRetried = true;
+            tried = { fixed: true, reverified: false };
+            yield* agentRetry(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+            head = yield* green(`verify-fix/${label}`);
+            continue;
+          }
+          blocked++;
+          const answer = yield* ask(`verify-blocked/${label}/${blocked}`, {
             kind: "blocked",
-            title: `${r.name} : /verify échoue après correction`,
+            title: v.verdict === "defect" ? `${r.name} : /verify observe un défaut après correction` : `${r.name} : \`just verify\` n'aboutit pas`,
             data: { worktree: wt.path, proof: v },
-            choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+            choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree (ou l'environnement)" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
-          head = yield* green(`verify-human/${label}/${n}`);
-          v = yield* proveOnce(`${label}/human-${n}`, head);
+          head = yield* green(`verify-human/${label}/${blocked}`);
+          tried = { ...tried, reverified: false }; // une correction déjà faite le reste ; sinon un vrai défaut y a droit
         }
-        return v;
       });
     let proof = yield* proven("implement");
 
@@ -261,7 +278,7 @@ export default workflow(
     //    question : PR prête si aucune raison, sinon PR en brouillon avec `## À regarder` (ADR 0020).
     // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low s'ouvre prête.
     const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
-    const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
+    const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, proofIncomplete: proof.verdict === "incomplete", risk });
     if (prGate.ask) {
       const decision = yield* ask("open-pr", {
         kind: "gate",
