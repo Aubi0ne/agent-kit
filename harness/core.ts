@@ -712,9 +712,10 @@ export interface GuardSoft {
 }
 
 /**
- * Sonde le stderr de `just guard` : un échec dont TOUS les constats sont des fichiers protégés est
- * levable (`ALLOW_GUARD_CHANGES=1`), donc une décision humaine ; tout autre constat (test désactivé,
- * config lint, suppression inline, assertion retirée…) reste à corriger par l'auteur.
+ * Sonde le stderr de `just guard` : un échec dont TOUS les constats sont des fichiers protégés ou une
+ * note datée dans un ADR existant est levable (`ALLOW_GUARD_CHANGES=1`), donc une décision humaine ;
+ * tout autre constat (test désactivé, config lint, suppression inline, assertion retirée…) reste à
+ * corriger par l'auteur.
  */
 export const softGuardFailure = (stderr: string): GuardSoft | undefined => {
   const lines = stderr.split(/\r?\n/);
@@ -729,7 +730,9 @@ export const softGuardFailure = (stderr: string): GuardSoft | undefined => {
   if (findings.length === 0) return undefined;
   const files: Array<string> = [];
   for (const finding of findings) {
-    const match = /^fichier protégé (?:modifié|ajouté|supprimé|renommé) : (.+)$/.exec(finding);
+    const match =
+      /^fichier protégé (?:modifié|ajouté|supprimé|renommé) : (.+)$/.exec(finding) ??
+      /^ADR existante modifiée \(append-only[^)]*\) : (.+)$/.exec(finding);
     if (match === null) return undefined;
     files.push(match[1]);
   }
