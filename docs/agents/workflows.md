@@ -136,9 +136,10 @@ Sur un verdict `defect` qui persiste après la correction automatique, `verify-b
 une nouvelle vérification est lancée. Le renvoi est borné à `core.MAX_VERIFY_SENDS` (2) ; au-delà,
 seuls un « Re-vérifier » après un commit et « Abandonner » restent utiles.
 
-« Re-vérifier » sur le SHA de la preuve qui a bloqué ne relance ni gate ni vérificateur : le run
-repose la question en indiquant que rien n'a changé (`core.reverifyRoute`). Il faut un nouveau commit
-pour qu'une re-vérification ait quelque chose de neuf à observer.
+« Re-vérifier » sur un défaut de code stable (ni `env` ni `interrupted`), au SHA de la preuve qui a
+bloqué, ne relance ni gate ni vérificateur : le run repose la question en indiquant que rien n'a
+changé (`core.reverifyRoute`). Un nouveau commit est alors nécessaire. Un `env` rétabli, un
+`just verify` interrompu ou une preuve `incomplete` se rejouent sans commit.
 
 ## Gate PR : prête ou brouillon
 

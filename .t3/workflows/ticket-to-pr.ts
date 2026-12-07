@@ -419,8 +419,8 @@ export default workflow(
           }
           if (autoGate) return yield* failRun("verify", `verify/${label}/${attempt}`, describeProof(v));
           // Bloqué : question humaine. « Renvoyer à l'auteur » est proposé sur un défaut, borné par le
-          // cœur ; « Re-vérifier » sans nouveau commit repose la question sans relancer gate ni
-          // vérificateur (#187).
+          // cœur ; sur un défaut stable, « Re-vérifier » sans nouveau commit repose la question sans
+          // relancer gate ni vérificateur (#187).
           let unchangedNotice = false;
           for (;;) {
             blocked++;

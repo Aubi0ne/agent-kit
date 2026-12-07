@@ -15,8 +15,8 @@
  *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/), qui lit
  *     le journal machine et rend un verdict typé (pass | defect | incomplete)
  *     → checkProof (reclasse mécaniquement) → verifyRoute : defect ⇒ 1 correction + gate + re-verify,
- *       puis humain (renvoi à l'auteur borné, re-vérifier seulement après un commit) ; incomplete ⇒ 1
- *       re-vérification, puis PR avec raison si `just verify` est vert
+ *       puis humain (renvoi à l'auteur borné ; re-vérifier sans commit seulement pour un défaut
+ *       stable) ; incomplete ⇒ 1 re-vérification, puis PR avec raison si `just verify` est vert
  *   → review, 3 tours max : modifiedProofDiff non vide ⇒ agent « audit des preuves » (STD-034) ;
  *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
@@ -1233,11 +1233,15 @@ export const verifyBlocked = (c: Checked, tried: VerifyTried): VerifyBlocked => 
 });
 
 /**
- * Suite d'un « Re-vérifier » humain : `unchanged` quand HEAD est encore le commit de la preuve qui a
- * bloqué (#187 AC-2). L'adapter repose alors la question au lieu de relancer gate et vérificateur ;
- * `reverify` seulement après un commit, qui donne quelque chose de neuf à observer.
+ * Suite d'un « Re-vérifier » humain. Le court-circuit `unchanged` ne vaut que pour un défaut de code
+ * stable sur le même commit (#187 AC-2) : `env` (environnement rétabli, ADR 0023), `interrupted`
+ * (machine libérée) et `incomplete` (un autre verdict reste possible) se rejouent sans nouveau
+ * commit ; sinon `reverify` après un commit, qui donne quelque chose de neuf à observer.
  */
-export const reverifyRoute = (c: Checked, head: string): "unchanged" | "reverify" => (c.sha === head ? "unchanged" : "reverify");
+export const reverifyRoute = (c: Checked, head: string): "unchanged" | "reverify" => {
+  const stableDefect = c.verdict === "defect" && c.machine !== "env" && c.machine !== "interrupted";
+  return stableDefect && c.sha === head ? "unchanged" : "reverify";
+};
 
 /** Titre de la question `verify-blocked` ; `unchangedNotice` dit qu'un « Re-vérifier » vient de ne
  *  rien changer (#187 AC-2). */

@@ -602,12 +602,21 @@ test("verify-blocked (AC-1) : « Renvoyer à l'auteur » route vers verify-fix p
 });
 
 // #187 AC-2 : « Re-vérifier » sur le SHA de la preuve qui a bloqué ne relance pas le vérificateur ;
-// le run repose une question qui dit que rien n'a changé depuis le blocage.
+// le run repose une question qui dit que rien n'a changé depuis le blocage. Le court-circuit ne vaut
+// que pour un défaut de code stable : `env`, `interrupted` et `incomplete` se rejouent sans commit
+// (environnement rétabli, machine libérée, verdict différent à observer).
 test("verify-blocked (AC-2) : « Re-vérifier » sur le même SHA ne relance pas le vérificateur", () => {
   const sha = "abc1234567890abc1234567890abc1234567890a";
   const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha, machine: "pass" };
   assert.equal(core.reverifyRoute(defect, sha), "unchanged", "même commit : rien à re-vérifier");
   assert.equal(core.reverifyRoute(defect, "def4567890def4567890def4567890def4567890d"), "reverify", "un nouveau commit rouvre la vérification");
+  assert.equal(core.reverifyRoute({ ...defect, machine: "fail" }, sha), "unchanged", "`just verify` rouge sur ce commit : même défaut");
+  const env: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "env" };
+  assert.equal(core.reverifyRoute(env, sha), "reverify", "environnement rétabli : re-vérifier sans nouveau commit");
+  const interrupted: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "interrupted" };
+  assert.equal(core.reverifyRoute(interrupted, sha), "reverify", "`just verify` interrompu : re-vérifier sans nouveau commit");
+  const incomplete: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "pass" };
+  assert.equal(core.reverifyRoute(incomplete, sha), "reverify", "une preuve incomplète peut redonner un verdict");
   assert.match(core.verifyBlockedTitle(defect, true), /rien n'a changé depuis le blocage \(commit abc12345\)/);
   assert.doesNotMatch(core.verifyBlockedTitle(defect, false), /rien n'a changé/);
 });
