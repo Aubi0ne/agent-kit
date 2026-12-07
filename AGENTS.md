@@ -20,6 +20,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 ## Index
 | Où | Quoi |
 | :--- | :--- |
+| `docs/ARCHITECTURE.md` | Carte vivante : couches, composants, boucle d'un ticket, où ajouter X, prouvé vs chantier. |
 | `GLOSSARY.md` · `docs/adr/` | Langage du domaine et décisions d'architecture (append-only). |
 | `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
 | `.agents/skills/` | `new-project`, `init-project`, `verify`, `prune-context` + skills vendorisés (`.agents/vendored-skills.json`). |
