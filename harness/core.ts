@@ -25,7 +25,7 @@
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,50 @@ export const recordDispatch = (project: string, at: string): void => {
   const file = dispatchStateFile(project);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ at }));
+};
+
+/** Sentinelle de pause du dispatch : un fichier local, jamais un état T3 (le cœur reste indépendant).
+ *  Hors du dossier `dispatch/` : un projet nommé « pause » y aurait le même chemin que son état. */
+const dispatchPauseFile = (): string => join(stateDir(), "dispatch-pause.json");
+
+export interface DispatchPause {
+  /** Raison affichée par le workflow `dispatch` (jamais vide). */
+  readonly reason: string;
+  /** Date de pose (ISO), si la sentinelle la porte. */
+  readonly at?: string;
+}
+
+/** Met le dispatch en pause : plus aucun tick ne démarre de run jusqu'à `dispatchResume`. */
+export const dispatchPause = (reason: string): void => {
+  const trimmed = reason.trim();
+  if (trimmed === "") throw new Error("dispatchPause : raison requise (elle sera affichée au prochain tick)");
+  const file = dispatchPauseFile();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ reason: trimmed, at: new Date().toISOString() }));
+};
+
+/** Lève la pause du dispatch ; sans pause posée, ne fait rien. */
+export const dispatchResume = (): void => {
+  rmSync(dispatchPauseFile(), { force: true });
+};
+
+/**
+ * Pause posée, ou `undefined`. Une sentinelle illisible reste une pause (fermé par défaut) : mieux
+ * vaut un dispatch arrêté qu'un run de l'ancienne version démarré pendant une bascule.
+ */
+export const readDispatchPause = (): DispatchPause | undefined => {
+  const file = dispatchPauseFile();
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { reason?: unknown; at?: unknown };
+    const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
+    return {
+      reason: reason === "" ? "sentinelle illisible (pause maintenue)" : reason,
+      ...(typeof raw.at === "string" ? { at: raw.at } : {}),
+    };
+  } catch {
+    return { reason: "sentinelle illisible (pause maintenue)" };
+  }
 };
 
 export const tail = (text: string, max = 8_000): string =>

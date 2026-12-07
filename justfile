@@ -172,6 +172,48 @@ deploy-workflows:
     echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2
     exit 1
 
+# Pose la pause du dispatch : le workflow `dispatch` sort en skip avant tout démarrage de run.
+[positional-arguments]
+dispatch-pause reason:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" dispatch-pause "$@"
+
+# Lève la pause du dispatch posée par `dispatch-pause` ou `drain-workflows`.
+dispatch-resume:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" dispatch-resume
+
+# Déploiement drainé (#164) : pause du dispatch, attente des runs sortants, bascule, reprise.
+drain-workflows:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="{{ justfile_directory() }}"
+    cli="$dir/.t3/workflows/lib/t3-cli.ts"
+    versions="$dir/.t3/workflows/versions.json"
+    interval="${DRAIN_WORKFLOWS_INTERVAL:-5}"
+    attempts="${DRAIN_WORKFLOWS_ATTEMPTS:-360}"
+    node "$cli" dispatch-pause "drain-workflows : bascule des workflows en cours"
+    drained=0
+    for _ in $(seq 1 "$attempts"); do
+      status=0
+      node "$cli" drain-status "$versions" || status=$?
+      case "$status" in
+        0) drained=1; break ;;
+        2) exit 2 ;;
+        1) sleep "$interval" ;;
+        *) exit "$status" ;;
+      esac
+    done
+    if [ "$drained" != 1 ]; then
+      echo "refus : des runs sortants tournent encore après ${attempts} tentative(s) ; pause du dispatch conservée." >&2
+      echo "        vérifier : t3 workflow list --json, puis relancer : just drain-workflows" >&2
+      exit 1
+    fi
+    if ! just --justfile "$dir/justfile" --working-directory "$dir" deploy-workflows; then
+      echo "refus : deploy-workflows a échoué ; pause du dispatch conservée (just dispatch-resume pour la lever)." >&2
+      exit 1
+    fi
+    node "$cli" dispatch-resume
+    echo "✓ drain-workflows : runs sortants terminés, workflows déployés, dispatch repris"
+
 # Rend les skills du kit disponibles dans toutes les sessions (liens dans ~/.claude/skills et ~/.agents/skills).
 link-skills:
     ./scripts/link-skills.sh
@@ -267,6 +309,10 @@ check-executor:
 check-sync-workflows:
     bash tests/sync-workflows.test.sh
 
+# `just dispatch-pause` / `dispatch-resume` et `just drain-workflows` : pause, attente, bascule, reprise (#164).
+check-drain-workflows:
+    bash tests/drain-workflows.test.sh
+
 # harness/ + adapters : TypeScript effaçable uniquement (type stripping de Node), aucun import d'effect ;
 # définitions chargées avec les globals T3, options de workflow(...) contrôlées contre celles du moteur.
 check-workflows:
@@ -323,7 +369,7 @@ check-kit:
 # Runner silencieux (le même que le template) : « ✓ recette » puis RESULT: PASS, sortie complète
 # seulement en échec. /verify observe ainsi la fin du check sans être noyé par 500 lignes.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
 
 # Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
 # Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR

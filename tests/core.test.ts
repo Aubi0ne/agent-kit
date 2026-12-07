@@ -3142,6 +3142,81 @@ test("dispatch : l'état local retient la dernière passe", () => {
   assert.equal(core.lastDispatch("state-test"), "2026-11-28T12:00:00Z");
 });
 
+test("dispatch : la pause locale sort en skip avant le step, sans démarrer de run (AC-1)", async () => {
+  const state = join(root, "dispatch-pause-state");
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  const sentinel = join(state, "home-repo", "dispatch-pause.json");
+  let imports = 0;
+
+  /** Joue le workflow `dispatch` avec les globals T3 simulés : rend les appels aux steps. */
+  const runWorkflow = async () => {
+    const calls: Array<string> = [];
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: stub, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string) => {
+        calls.push(`step:${name}`);
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: (reason: string) => {
+        calls.push(`skip:${reason}`);
+        return complete();
+      },
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const url = `../.t3/workflows/dispatch.ts?pause-test=${String(imports)}`;
+      const definition = (await import(url)).default as { body: (tick: { scheduledAt: string }) => Generator };
+      const result = await definition.body({ scheduledAt: "2026-12-07T12:00:00Z" }).next();
+      return { calls, result };
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    assert.equal(core.readDispatchPause(), undefined);
+    core.dispatchPause("maintenance planifiée");
+    const posed = core.readDispatchPause();
+    assert.equal(posed?.reason, "maintenance planifiée");
+    assert.match(posed?.at ?? "", /^\d{4}-\d{2}-\d{2}T/, "la sentinelle date la pause");
+    assert.ok(existsSync(sentinel), "la sentinelle vit dans stateDir(), jamais dans T3");
+    const paused = await runWorkflow();
+    assert.deepEqual(paused.calls, ["skip:dispatch en pause : maintenance planifiée"], "aucun step : aucun run T3 démarré");
+    assert.equal(paused.result.done, true);
+
+    core.dispatchResume();
+    assert.equal(core.readDispatchPause(), undefined);
+    core.dispatchResume(); // idempotent
+    assert.throws(() => core.dispatchPause("   "), /raison requise/);
+
+    const resumed = await runWorkflow();
+    assert.deepEqual(resumed.calls, ["step:dispatch", "skip:aucun projet en dispatch"], "hors pause, le step de dispatch est atteint");
+
+    mkdirSync(dirname(sentinel), { recursive: true });
+    writeFileSync(sentinel, "{cassé");
+    assert.match(core.readDispatchPause()?.reason ?? "", /illisible/, "une sentinelle corrompue reste une pause (fermé par défaut)");
+  } finally {
+    core.dispatchResume();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
 test("dispatch : comptage des PR agent et runs T3, démarrage idempotent", async () => {
   const { home, repo } = fixture("dispatch-cli");
   const bin = join(root, "dispatch-cli", "bin");
