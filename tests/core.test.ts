@@ -1374,6 +1374,29 @@ test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, gl
   assert.match(prompt, /harness\/briefs\.ts/);
 });
 
+test("briefs : review exige le critère test-signal (STD-038)", async () => {
+  const { home } = fixture("briefs-test-signal");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const prompt = brief.review(r, 1, "main..HEAD", [], "");
+  assert.match(prompt, /test-signal/);
+  assert.match(prompt, /STD-038/);
+  assert.match(prompt, /0 nouveau test/);
+  assert.match(prompt, /tautologique/);
+  assert.match(prompt, /bug métier/);
+});
+
+test("briefs : blastRadius demande le fait unique, le barème 1→5 et les non-prouvés, sans écrire", async () => {
+  const { home } = fixture("briefs-blast");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const prompt = brief.blastRadius(r, "base..HEAD");
+  assert.match(prompt, /git diff base\.\.HEAD/);
+  assert.match(prompt, /fait unique/i);
+  assert.match(prompt, /1→5/);
+  assert.match(prompt, /Non prouvé/);
+  assert.match(prompt, /Lecture seule[^\n]*n'écris, ne modifie/i);
+  assert.match(prompt, /AC-1 : affiche Bonjour/);
+});
+
 test("resolveTicket : issue GitHub (#N), issue GitLab (#N) et tracker externe (just ticket)", async () => {
   const { home, repo } = fixture("trackers");
   writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
@@ -2145,6 +2168,13 @@ test("rayon d'impact lu par scripts/risk.mjs du projet ; script absent ou base i
   assert.equal(await core.blastRadius(repo, "nope"), "unknown");
   rmSync(join(repo, "scripts/risk.mjs"));
   assert.equal(await core.blastRadius(repo, base), "unknown");
+});
+
+test("blast-radius : seule une analyse de rayon high est déclenchée", () => {
+  assert.equal(core.needsBlastRadius("high"), true);
+  assert.equal(core.needsBlastRadius("medium"), false);
+  assert.equal(core.needsBlastRadius("low"), false);
+  assert.equal(core.needsBlastRadius("unknown"), false);
 });
 
 test("capacités : recettes complètes, labels fusionnés et dispatch validé", () => {
@@ -5584,6 +5614,29 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
   });
   assert.match(failed, /\*\*Niveau de preuve : 1\/5\*\* — aucune preuve exécutée/);
   assert.match(failed, /\*\*Non prouvé :\*\* artefact absent/);
+});
+
+test("prBody : le verdict blast-radius rend le fait unique, son niveau et les non-prouvés", () => {
+  const input = {
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    proof: { verdict: "pass" as const, passed: true, proofSummary: "ok", proofLevel: 5 as const, artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  };
+  const observed = core.prBody({ ...input, risk: "high", blastRadius: { fact: "la migration reste réversible", proofLevel: 4, unproven: "" } });
+  assert.match(observed, /## Rayon d'impact \(blast-radius\)\n\*\*Fait unique :\*\* la migration reste réversible/);
+  assert.match(observed, /\*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé/);
+  assert.doesNotMatch(observed, /\*\*Non prouvé :\*\*/, "un fait observé au niveau 4 n'a pas d'angle mort");
+
+  const partial = core.prBody({ ...input, risk: "high", blastRadius: { fact: "le rollback est testé", proofLevel: 3, unproven: "rollback sur données réelles non exercé" } });
+  assert.match(partial, /\*\*Niveau de preuve : 3\/5\*\* — artefact ciblé/);
+  assert.match(partial, /\*\*Non prouvé :\*\* rollback sur données réelles non exercé/);
+
+  const low = core.prBody({ ...input, risk: "low" });
+  assert.doesNotMatch(low, /## Rayon d'impact|blast-radius/, "low et medium ne portent pas de verdict");
 });
 
 // ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home, sans réseau.

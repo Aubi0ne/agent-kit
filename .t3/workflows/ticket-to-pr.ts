@@ -31,7 +31,7 @@ import type { T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
-import { Checked, FailureResult, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
+import { BlastVerdict, Checked, FailureResult, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
@@ -215,7 +215,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 13, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 14, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -551,6 +551,20 @@ export default workflow(
     //    question : PR prête si aucune raison, sinon PR en brouillon avec `## À regarder` (ADR 0020).
     // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low s'ouvre prête.
     const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
+    // Un rayon high ouvre une analyse dédiée, en contexte frais et en lecture seule : le fait unique
+    // qui rend le changement sûr, son niveau de preuve et ses angles morts. Jamais pour low/medium.
+    const analyzeBlast = core.needsBlastRadius(risk);
+    const blast = analyzeBlast
+      ? (yield* agentRetry("blast-radius-agent", { role: "review", project: r.name, where, worktree: wt }, {
+          title: `blast-radius · ${r.ticketTitle}`,
+          brief: brief.blastRadius(r, `${wt.baseSha}..${head}`),
+          returns: BlastVerdict,
+          timeout: "20 minutes",
+        })).value
+      : undefined;
+    if (analyzeBlast) {
+      yield* step("blast-radius-untouched", { returns: Schema.Array(Schema.String) }, io(() => core.restoreIfTouched(wt, head)));
+    }
     // La levée ne pèse sur la PR que si le dernier gate couvre encore des fichiers protégés :
     // la liste est recalculée à chaque gate, et un fichier revenu à la base sort de la levée.
     const guardLift = allow && guardFiles.length > 0;
@@ -569,6 +583,7 @@ export default workflow(
           review: { rounds, resolved: ledger.filter((f) => f.status === "resolved").length, openBlockers: stillOpen, nonBlocking: ledger.filter((f) => f.severity !== "blocker") },
           allowGuardChanges: guardLift,
           risk,
+          ...(blast === undefined ? {} : { blastRadius: blast }),
         },
         choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
       });
@@ -580,6 +595,7 @@ export default workflow(
       ticket: core.ticketRelative(r),
       ticketUrl: r.ticketUrl,
       risk,
+      ...(blast === undefined ? {} : { blastRadius: blast }),
       proof,
       rounds,
       ledger,

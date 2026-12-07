@@ -620,6 +620,18 @@ export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk>
   }
 };
 
+/** Analyse dédiée du rayon d'impact : seulement pour `high` (les PRs low et medium n'en lancent pas). */
+export const needsBlastRadius = (risk: BlastRisk): boolean => risk === "high";
+
+/** Verdict de l'analyse `blast-radius` : le fait unique qui rend le changement sûr, son niveau de
+ *  preuve (1→5) et ce qui reste non prouvé sous le niveau 4. */
+export interface BlastVerdict {
+  readonly fact: string;
+  readonly proofLevel: ProofLevel;
+  /** Angle mort du fait ; chaîne vide quand il est prouvé au niveau 4 ou 5. */
+  readonly unproven: string;
+}
+
 const PROOF_INCOMPLETE_REASON =
   "preuve /verify incomplète : `just verify` vert ou absent, aucun défaut observé, des AC-n restent non observés (voir « Non prouvé »)";
 
@@ -1439,6 +1451,8 @@ export interface PrBodyInput {
   readonly remote?: string;
   /** Rayon d'impact (`just risk`) du commit livré : porte à sens unique ou réversible. */
   readonly risk: BlastRisk;
+  /** Verdict de l'analyse `blast-radius` (rayon high uniquement) ; absent = section omise. */
+  readonly blastRadius?: BlastVerdict;
   readonly proof: Checked;
   readonly rounds: number;
   readonly ledger: ReadonlyArray<Tracked>;
@@ -1523,6 +1537,19 @@ const closingLine = (p: Pick<PrBodyInput, "ticket" | "ticketUrl" | "remote">): s
   return "";
 };
 
+/** Verdict dédié au rayon high : le fait unique, son niveau de preuve et ses angles morts. */
+const blastRadiusSection = (b: BlastVerdict | undefined): string => {
+  if (b === undefined) return "";
+  const unproven = b.unproven.trim();
+  return [
+    `## Rayon d'impact (blast-radius)\n**Fait unique :** ${b.fact.trim()}`,
+    `**Niveau de preuve : ${b.proofLevel}/5** — ${PROOF_LEVELS[b.proofLevel]}`,
+    unproven === "" ? "" : `**Non prouvé :** ${unproven}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+};
+
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const resolved = resolvedBlockers(p.ledger);
@@ -1557,6 +1584,7 @@ export const prBody = (p: PrBodyInput): string => {
     watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
     `## Ticket\n${ticketTarget}${closes}`,
     `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
+    blastRadiusSection(p.blastRadius),
     p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
     `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
     p.rounds > 0 || p.ledger.length > 0 ? review : "",
