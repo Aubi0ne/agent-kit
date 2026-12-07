@@ -612,3 +612,47 @@ test("ui-references : budget écrit en tête respecté et aucun ID UI-nn", () =>
     assert.doesNotMatch(content, /^### UI-/m, `${name} : aucun ID UI-nn autorisé`);
   }
 });
+
+// ── Permissions Claude Code : les commandes destructrices locales sont refusées ───────────────
+
+/** Motif d'une règle `Bash(...)` selon Claude Code : `*` couvre n'importe quel texte, et une
+ * étoile finale précédée d'une espace couvre aussi la commande sans argument. */
+const bashPattern = (rule) => {
+  const match = /^Bash\((.*)\)$/.exec(rule);
+  if (match === null) return undefined;
+  const body = match[1];
+  const trailing = body.endsWith(" *");
+  const core = trailing ? body.slice(0, -2) : body;
+  const literal = core
+    .split("*")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${literal}${trailing ? "(?: .*)?" : ""}$`);
+};
+const isDenied = (deny, command) => deny.some((rule) => bashPattern(rule)?.test(command) ?? false);
+
+test("les sessions interactives refusent git reset --hard, git clean -f* et docker system prune", () => {
+  const destructive = [
+    "git reset --hard",
+    "git reset --hard HEAD~1",
+    "git clean -f",
+    "git clean -fd",
+    "git clean -fdx",
+    "docker system prune",
+    "docker system prune -af",
+  ];
+  for (const file of ["templates/project-base/.claude/settings.json", ".claude/settings.json"]) {
+    const settings = JSON.parse(readFileSync(resolve(import.meta.dirname, "..", file), "utf8"));
+    const deny = settings.permissions?.deny ?? [];
+    for (const command of destructive) {
+      assert.ok(isDenied(deny, command), `${file} : « ${command} » n'est pas refusé`);
+    }
+    const rules = deny.filter((rule) => /git reset --hard|git clean|docker system prune/.test(rule));
+    assert.ok(rules.length <= 4, `${file} : ${rules.length} règles destructrices (max 4)`);
+    assert.doesNotMatch(
+      JSON.stringify(settings.hooks ?? {}),
+      /git reset|git clean|docker system prune/,
+      `${file} : hook regex destructeur (règle de la 2e occurrence)`,
+    );
+  }
+});
