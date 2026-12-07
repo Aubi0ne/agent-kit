@@ -111,14 +111,14 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
 
   const dir = core.proofDir(wt, "implement/1");
   assert.ok(existsSync(dir) && dir.startsWith(join(root, "state")), "preuves hors du dépôt, dossier créé d'avance");
-  const missing = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: ["/nulle/part.log"] }, gate.head);
+  const missing = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: ["/nulle/part.log"] }, gate.head);
   assert.equal(missing.passed, false, "un artefact absent invalide une preuve déclarée verte");
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
-  const good = await core.checkProof(wt, { passed: true, proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
+  const good = await core.checkProof(wt, { verdict: "pass", proofSummary: "Bonjour observé", artifacts: [join(dir, "scenario.log")] }, gate.head);
   assert.deepEqual([good.passed, good.problems, good.sha], [true, [], gate.head]);
 
   writeFileSync(join(dir, "empty.log"), "");
-  const empty = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [join(dir, "empty.log")] }, gate.head);
+  const empty = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [join(dir, "empty.log")] }, gate.head);
   assert.equal(empty.passed, false, "un artefact vide n'est pas une preuve");
   assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
@@ -176,17 +176,17 @@ test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", a
   writeFileSync(join(dir, "scenario.log"), "Bonjour\n");
   const log = join(dir, "scenario.log");
 
-  const noPlan = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log] }, sha, ticket);
+  const noPlan = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [log] }, sha, ticket);
   assert.equal(noPlan.passed, false);
   assert.match(noPlan.problems.join("\n"), /plan\.md absent/);
 
   writeFileSync(join(dir, "plan.md"), "AC-1 : nominal Ada ; limite : nom accentué\n");
-  const partial = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
+  const partial = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
   assert.equal(partial.passed, false);
   assert.match(partial.problems.join("\n"), /ne couvre pas : AC-2/);
 
   writeFileSync(join(dir, "plan.md"), "AC-1 : nominal Ada\nAC-2 : nom vide → erreur\n");
-  const full = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
+  const full = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, ticket);
   assert.deepEqual([full.passed, full.problems], [true, []]);
 
   // Une commande sans sortie (rg sans match) laissée en fichier vide n'est pas une preuve :
@@ -194,15 +194,141 @@ test("verify boîte noire : plan.md requis et couvrant chaque AC-n du ticket", a
   writeFileSync(join(dir, "rg-t3.log"), "");
   const empty = await core.checkProof(
     wt,
-    { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md"), join(dir, "rg-t3.log")] },
+    { verdict: "pass", proofSummary: "ok", artifacts: [log, join(dir, "plan.md"), join(dir, "rg-t3.log")] },
     sha,
     ticket,
   );
   assert.equal(empty.passed, false, "un artefact vide invalide la preuve");
   assert.match(empty.problems.join("\n"), /artefacts absents ou vides : .*rg-t3\.log/);
 
-  const noIds = await core.checkProof(wt, { passed: true, proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, "Ticket sans identifiants");
+  const noIds = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [log, join(dir, "plan.md")] }, sha, "Ticket sans identifiants");
   assert.equal(noIds.passed, true, "ticket sans AC-n : plan.md seul requis");
+});
+
+test("runVerify : `just verify` lancé par la machine — absent, vert, rouge, interrompu (groupe tué)", async () => {
+  const repo = join(root, "machine-verify");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "README.md", "x\n");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: git(repo, "rev-parse", "HEAD"), artifacts: join(root, "machine-verify-artifacts") };
+  const r = { base: "main" } as core.Resolved;
+
+  const absent = await core.runVerify(r, wt, core.proofDir(wt, "absent"), false);
+  assert.deepEqual([absent.outcome, absent.log], ["absent", ""], "sans recette verify, rien n'est lancé");
+
+  commit(repo, "justfile", 'verify:\n    @echo "dir=$VERIFY_ARTIFACTS_DIR allow=$ALLOW_GUARD_CHANGES"\n    @echo "RESULT: PASS" >&2\n');
+  const dir = core.proofDir(wt, "pass");
+  const pass = await core.runVerify(r, wt, dir, true);
+  assert.deepEqual([pass.outcome, pass.code, pass.log, pass.sha], ["pass", 0, join(dir, core.VERIFY_LOG), git(repo, "rev-parse", "HEAD")]);
+  const log = readFileSync(pass.log, "utf8");
+  assert.match(log, new RegExp(`dir=${dir} allow=1`), "VERIFY_ARTIFACTS_DIR et la levée sont transmis");
+  assert.match(log, /RESULT: PASS/, "stdout et stderr dans le même journal");
+
+  commit(repo, "justfile", 'verify:\n    @echo "check-cage rouge" >&2\n    @exit 3\n');
+  const fail = await core.runVerify(r, wt, core.proofDir(wt, "fail"), false);
+  assert.deepEqual([fail.outcome, fail.code], ["fail", 3]);
+  assert.match(fail.tail, /check-cage rouge/);
+
+  const pidFile = join(root, "machine-verify-child.pid");
+  commit(repo, "justfile", `verify:\n    @sleep 60 & echo $! > ${pidFile}; wait\n`);
+  const cut = await core.runVerify(r, wt, core.proofDir(wt, "cut"), false, 1_000);
+  assert.equal(cut.outcome, "interrupted", "le délai donne « interrompu », jamais « rouge »");
+  const child = Number(readFileSync(pidFile, "utf8").trim());
+  assert.throws(() => process.kill(child, 0), "le sous-processus de la recette est tué avec elle");
+});
+
+test("checkProof : verdict typé reclassé par la machine ([après merge], défaut sans preuve, just verify)", async () => {
+  const repo = join(root, "verdict");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "README.md", "x\n");
+  const sha = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: sha, artifacts: join(root, "verdict-artifacts") };
+  const dir = core.proofDir(wt, "implement/1");
+  const ticket = "- [ ] AC-1 : salue\n- [ ] AC-2 [après merge] : le workflow ouvre la PR prête\n- [ ] AC-3 [Après merge] : idem\n";
+  assert.deepEqual(core.postMergeIds(ticket), ["AC-2", "AC-3"], "marqueur lu sur la ligne du critère, casse ignorée");
+  assert.deepEqual(core.postMergeIds("- [ ] AC-1 : après merge sans crochets\n"), [], "seul le marqueur explicite compte");
+  writeFileSync(join(dir, "plan.md"), "AC-1 nominal\nAC-2 après merge : rejeu\nAC-3 après merge : rejeu\n");
+  writeFileSync(join(dir, "ac1.log"), "Bonsoir\n");
+  const base = { proofSummary: "ok", artifacts: [join(dir, "plan.md"), join(dir, "ac1.log")] };
+
+  const postMergeOnly = await core.checkProof(wt, { ...base, verdict: "incomplete", unprovenIds: ["AC-2", "AC-3"] }, sha, ticket, "pass");
+  assert.deepEqual([postMergeOnly.verdict, postMergeOnly.passed], ["pass", true], "seuls des AC [après merge] manquent : preuve acceptée");
+  const noMachine = await core.checkProof(wt, { ...base, verdict: "incomplete", unprovenIds: ["AC-2"] }, sha, ticket, "interrupted");
+  assert.equal(noMachine.verdict, "incomplete", "sans `just verify` vert, le rejeu n'est pas prouvé");
+
+  const overclaimed = await core.checkProof(wt, { ...base, verdict: "pass", unprovenIds: ["AC-1", "AC-2"] }, sha, ticket, "pass");
+  assert.deepEqual([overclaimed.verdict, overclaimed.passed], ["incomplete", false]);
+  assert.match(overclaimed.problems.join("\n"), /AC non observés hors \[après merge\] : AC-1/);
+
+  const claimed = await core.checkProof(wt, { ...base, verdict: "defect", defects: [{ ac: "AC-1", artifact: join(dir, "absent.log"), observed: "Bonsoir" }] }, sha, ticket, "pass");
+  assert.equal(claimed.verdict, "incomplete", "un défaut sans artefact non vide n'envoie pas l'auteur corriger");
+  assert.match(claimed.problems.join("\n"), /défaut déclaré sans artefact/);
+  const shown = await core.checkProof(wt, { ...base, verdict: "defect", defects: [{ ac: "AC-1", artifact: join(dir, "ac1.log"), observed: "Bonsoir" }] }, sha, ticket, "pass");
+  assert.deepEqual([shown.verdict, shown.passed, shown.machine], ["defect", false, "pass"]);
+
+  const formal = await core.checkProof(wt, { verdict: "pass", proofSummary: "ok", artifacts: [join(dir, "ac1.log")] }, sha, ticket, "pass");
+  assert.equal(formal.verdict, "incomplete", "plan.md manquant : la preuve est incomplète, pas un défaut du code");
+});
+
+// Canary : les 13 verdicts `passed: false` des runs ticket-to-pr v5-v6 (5-7 déc. 2026), réduits à leur
+// forme. Aucun ne signalait un bug ; tous partaient en `verify-fix`. Aucun ne doit plus y partir.
+const REAL_FALSE_FAILURES: ReadonlyArray<{ readonly said: string; readonly proof: core.Checked }> = [
+  ...[
+    "`just check` n'a pas fini avant l'interruption — AC-4/AC-5 non prouvés",
+    "vérification inachevée, le `just verify` lancé en fond n'avait pas encore produit de preuve",
+    "preuve incomplète : la triple commande AC-6 et `just verify` tournaient encore",
+    "soumission forcée avant la fin de `just verify`",
+    "vérification incomplète, `just verify` encore en cours en fond",
+    "complétion verte de `just check` non observée (log tronqué)",
+    "AC-6 resté en file puis annulé, AC-7 sans remote à forcer",
+    "AC-6 resté en file puis annulé (resolve hors pool OK)",
+    "unités vertes, scénarios réels et `just verify` non prouvés",
+    "`just test` toujours en cours au moment de l'interruption",
+  ].map((said) => ({ said, proof: { verdict: "incomplete" as const, passed: false, proofSummary: said, artifacts: [], unprovenIds: ["AC-4"], problems: [], sha: "s", machine: "pass" as const } })),
+  ...[
+    "run ticket-to-pr live et restart serveur non observés (sync refusé depuis le worktree)",
+    "run ticket-to-pr live avec journal T3 non observé",
+    "preuve live (PR prête/brouillon) non observable avant merge",
+  ].map((said) => ({ said, proof: { verdict: "incomplete" as const, passed: false, proofSummary: said, artifacts: [], unprovenIds: ["AC-2"], problems: [], sha: "s", machine: "pass" as const } })),
+];
+
+test("verifyRoute : un faux échec ne coûte jamais de correction (canary des 13 cas réels)", () => {
+  assert.equal(REAL_FALSE_FAILURES.length, 13);
+  const fresh = { fixed: false, reverified: false };
+  for (const { said, proof } of REAL_FALSE_FAILURES) {
+    assert.notEqual(core.verifyRoute(proof, fresh), "fix", said);
+    assert.notEqual(core.verifyRoute(proof, { fixed: false, reverified: true }), "blocked", `${said} : just verify vert ⇒ PR avec raison, pas d'humain`);
+  }
+  const incomplete = REAL_FALSE_FAILURES[0]!.proof;
+  assert.equal(core.verifyRoute(incomplete, fresh), "reverify", "incomplète : un vérificateur frais, une fois");
+  assert.equal(core.verifyRoute(incomplete, { fixed: false, reverified: true }), "accept");
+  assert.equal(core.verifyRoute({ ...incomplete, machine: "interrupted" }, { fixed: false, reverified: true }), "blocked", "`just verify` jamais abouti : humain");
+  const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha: "s" };
+  assert.equal(core.verifyRoute(defect, fresh), "fix", "un vrai défaut renvoie l'auteur corriger");
+  assert.equal(core.verifyRoute(defect, { fixed: true, reverified: false }), "blocked", "une seule correction, puis humain");
+  assert.equal(core.verifyRoute({ ...defect, verdict: "pass", passed: true }, fresh), "accept");
+});
+
+test("machineProof : `just verify` rouge = défaut sans agent ; interrompu = incomplète, jamais une correction", () => {
+  const red = core.machineProof({ outcome: "fail", code: 1, log: "/v/verify.log", tail: "RESULT: FAIL (check-cage)", sha: "1234567890" });
+  assert.deepEqual([red.verdict, red.passed, red.machine, red.defects?.[0]?.observed], ["defect", false, "fail", "RESULT: FAIL (check-cage)"]);
+  assert.equal(core.verifyRoute(red, { fixed: false, reverified: false }), "fix");
+  const cut = core.machineProof({ outcome: "interrupted", code: 124, log: "/v/verify.log", tail: "", sha: "1234567890" });
+  assert.deepEqual([cut.verdict, cut.machine], ["incomplete", "interrupted"]);
+  assert.match(cut.proofSummary, /Non prouvé : `just verify` n'a pas fini/);
+  assert.equal(core.verifyRoute(cut, { fixed: false, reverified: false }), "reverify");
+  assert.equal(core.verifyRoute(cut, { fixed: false, reverified: true }), "blocked");
+});
+
+test("prGateReasons : une preuve incomplète acceptée ouvre la PR en brouillon avec sa raison", () => {
+  const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: "low" as const };
+  assert.deepEqual(core.prGateReasons("auto", clean), []);
+  const reasons = core.prGateReasons("auto", { ...clean, proofIncomplete: true });
+  assert.match(reasons.join(" "), /preuve \/verify incomplète : `just verify` vert/);
+  assert.equal(core.prGateDecision("auto", { ...clean, proofIncomplete: true }).draft, true);
+  const level = core.prBody({ summary: "", ticket: "x.md", risk: "low", rounds: 0, ledger: [], allowGuardChanges: false, runRef: "r", proof: { verdict: "incomplete", passed: false, proofSummary: "Non prouvé : AC-2", artifacts: [], problems: [], sha: "12345678" } });
+  assert.match(level, /Niveau de preuve : 2\/5/, "incomplète sans artefact : niveau 2, pas 1");
 });
 
 test("audit STD-034 : seul le diff des preuves existantes retouchées est audité", async () => {
@@ -513,7 +639,7 @@ esac\n`);
     assert.equal(readyRisk, "low");
     const readyDecision = core.prGateDecision(ready.prGate, { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: readyRisk });
     assert.deepEqual(readyDecision, { ask: false, draft: false, reasons: [] });
-    const baseBody = { summary: "ok", ticket: core.ticketRelative(ready), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: readyGate.head }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "run rejoué" };
+    const baseBody = { summary: "ok", ticket: core.ticketRelative(ready), proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: readyGate.head }, rounds: 1, ledger: [], allowGuardChanges: false, runRef: "run rejoué" };
     await core.openPullRequest(ready, readyWt, "feat(hello): saluer", core.prBody(baseBody), { draft: readyDecision.draft });
 
     // Run 2 : fichier protégé (levée soft), rayon high → brouillon, levée listée et label posé.
@@ -847,8 +973,32 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.match(verifyBrief, /2>&1/);
   assert.match(verifyBrief, /exit=/, "une commande sans sortie consigne son code de sortie");
   assert.match(verifyBrief, /après merge/, "un comportement observable seulement après le merge se marque comme tel");
-  assert.match(verifyBrief, /passed = true seulement si tout le plan est observé, hors lignes « après merge »/);
-  assert.match(verifyBrief, /`just verify` d'abord/, "la commande du skill passe avant toute sonde longue");
+  assert.match(verifyBrief, /verdict = "pass" : tout le plan est observé \(hors critères \[après merge\]\)/);
+  assert.match(verifyBrief, /verdict = "defect" : un comportement OBSERVÉ contredit le ticket/);
+  assert.match(verifyBrief, /verdict = "incomplete"[\s\S]*personne ne lui demandera de corriger/);
+  assert.match(verifyBrief, /pas de recette `just verify`/, "sans résultat machine, le brief le dit");
+  assert.match(verifyBrief, /ne soumets jamais pendant qu'une sonde tourne/);
+  const machine: core.MachineVerify = { outcome: "pass", code: 0, log: "/tmp/v/verify.log", tail: "RESULT: PASS", sha: "abc" };
+  const withMachine = brief.verify({ ...r, ticket: "- [ ] AC-1 : salue\n- [ ] AC-2 [après merge] : le workflow ouvre la PR\n" }, "/tmp/v", machine);
+  assert.match(withMachine, /a DÉJÀ lancé `just verify`[\s\S]*\/tmp\/v\/verify\.log/, "le vérificateur lit le journal machine");
+  assert.match(withMachine, /Ne relance pas `just verify` ni `just check`/);
+  assert.match(withMachine, /Critères marqués \[après merge\] par le ticket : AC-2\./, "les critères après merge viennent du ticket, pas du vérificateur");
+  assert.doesNotMatch(withMachine, /`just verify` d'abord/, "le vérificateur ne lance plus la commande longue");
+});
+
+test("briefs : verifyFix ne transmet que les défauts observés, preuve à l'appui", () => {
+  const fix = brief.verifyFix({
+    verdict: "defect",
+    passed: false,
+    proofSummary: "résumé",
+    artifacts: ["/tmp/v/ac1.log"],
+    defects: [{ ac: "AC-1", artifact: "/tmp/v/ac1.log", observed: "affiche Bonsoir au lieu de Bonjour" }],
+    problems: [],
+    sha: "1234567890",
+  });
+  assert.match(fix, /observé un défaut sur 12345678/);
+  assert.match(fix, /- AC-1 : affiche Bonsoir au lieu de Bonjour \(preuve : \/tmp\/v\/ac1\.log\)/);
+  assert.match(fix, /vient de l'environnement[\s\S]*ne change rien et dis-le/);
 });
 
 test("skill verify : un artefact vide n'est pas une preuve, la commande consigne son code", () => {
@@ -856,6 +1006,14 @@ test("skill verify : un artefact vide n'est pas une preuve, la commande consigne
   assert.match(skill, /artefact.*vide/i);
   assert.match(skill, /exit=\$\?/);
   assert.match(skill, /## Après merge/, "un changement du workflow lui-même se prouve par rejeu, pas en direct");
+  assert.match(skill, /le harnais l'a déjà lancé[\s\S]*Ne le relance pas/, "dans ticket-to-pr, le journal machine remplace la commande longue");
+  assert.match(skill, /## Verdict[\s\S]*`defect`[\s\S]*`incomplete`/);
+  assert.doesNotMatch(skill, /coupé par le délai est un échec/, "une sonde coupée est incomplète, pas un défaut");
+  const template = readFileSync(join(core.KIT_ROOT, "templates/project-base/.agents/skills/verify/SKILL.md"), "utf8");
+  assert.match(template, /verdict: "pass" \| "defect" \| "incomplete"/, "le skill du socle rend le même verdict typé");
+  assert.doesNotMatch(template, /passed: boolean/);
+  const ticketTemplate = readFileSync(join(core.KIT_ROOT, "templates/project-base/docs/tickets/_TEMPLATE.md"), "utf8");
+  assert.deepEqual(core.postMergeIds(ticketTemplate), ["AC-2"], "le gabarit de ticket montre le marqueur [après merge]");
 });
 
 test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, global/AGENTS.md et briefs.ts", () => {
@@ -893,7 +1051,7 @@ esac\n`);
     assert.match(gh.ticket, /AC-1 : login/);
     const wt = await core.createWorktree(gh, "run_gh0006");
     assert.match(wt.branch, /^agent\/issue-6-feat-auth-connexion-/);
-    const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, risk: "low", rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
+    const body = core.prBody({ summary: "ok", ticket: core.ticketRelative(gh), proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" }, risk: "low", rounds: 1, ledger: [], allowGuardChanges: false, runRef: "test" });
     assert.match(body, /Closes #6/);
 
     writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
@@ -960,7 +1118,7 @@ else exit 1; fi
       summary: "ok",
       ticket: core.ticketRelative(gh),
       ticketUrl: gh.ticketUrl,
-      proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+      proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
       risk: "medium",
       rounds: 1,
       ledger: [],
@@ -1567,7 +1725,7 @@ test("prBody : brouillon commençant par ## À regarder, levée du guard avec la
     summary: "ok",
     ticket: "docs/tickets/x.md",
     risk: "high",
-    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
     rounds: 0,
     ledger: [],
     allowGuardChanges: true,
@@ -1584,7 +1742,7 @@ test("prBody : brouillon commençant par ## À regarder, levée du guard avec la
     summary: "ok",
     ticket: "docs/tickets/x.md",
     risk: "low",
-    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
     rounds: 0,
     ledger: [],
     allowGuardChanges: false,
@@ -4167,7 +4325,7 @@ test("guardrail-mine compte les blockers du corps de PR, résolus compris", asyn
   const body = core.prBody({
     summary: "ok",
     ticket: "docs/tickets/x.md",
-    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
     risk: "high",
     rounds: 2,
     ledger: [finding("R1-1", "blocker", "resolved", 3), finding("R1-2", "blocker", "open", 9), finding("R1-3", "warning", "open", 12)],
@@ -4196,7 +4354,7 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
   const body = core.prBody({
     summary: "ok",
     ticket: "docs/tickets/x.md",
-    proof: { passed: true, proofSummary: "ok", artifacts: ["/tmp/verify/scenario.log"], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: ["/tmp/verify/scenario.log"], problems: [], sha: "12345678" },
     risk: "low",
     rounds: 2,
     ledger: [tracked("R1-1", "blocker", "resolved"), tracked("R1-2", "warning", "resolved")],
@@ -4314,6 +4472,7 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     ticket: "docs/tickets/x.md",
     risk: "high",
     proof: {
+      verdict: "pass",
       passed: true,
       proofSummary: "scénario rejoué : code 0",
       before: "test rouge : attendait 2",
@@ -4340,7 +4499,7 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     summary: "",
     ticket: "docs/tickets/x.md",
     risk: "low",
-    proof: { passed: true, proofSummary: "Non prouvé : rien\nsortie ok", artifacts: [], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "Non prouvé : rien\nsortie ok", artifacts: [], problems: [], sha: "12345678" },
     rounds: 0,
     ledger: [],
     allowGuardChanges: false,
@@ -4357,7 +4516,7 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     summary: "Preuve déduite du plan boîte noire.",
     ticket: "docs/tickets/x.md",
     risk: "medium",
-    proof: { passed: true, proofSummary: "AC-1 observé", artifacts: ["/tmp/verify/plan.md", "/tmp/verify/log"], problems: [], sha: "12345678" },
+    proof: { verdict: "pass", passed: true, proofSummary: "AC-1 observé", artifacts: ["/tmp/verify/plan.md", "/tmp/verify/log"], problems: [], sha: "12345678" },
     rounds: 1,
     ledger: [],
     allowGuardChanges: false,
@@ -4370,7 +4529,7 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     summary: "Preuve rouge.",
     ticket: "docs/tickets/x.md",
     risk: "unknown",
-    proof: { passed: false, proofSummary: "échec", artifacts: [], problems: ["artefact absent"], sha: "12345678" },
+    proof: { verdict: "defect", passed: false, proofSummary: "échec", artifacts: [], problems: ["artefact absent"], sha: "12345678" },
     rounds: 1,
     ledger: [],
     allowGuardChanges: false,

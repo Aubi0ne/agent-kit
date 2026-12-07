@@ -8,11 +8,14 @@ description: Preuve comportementale d'un changement du kit lui-même (guard du t
 Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dépôt.
 
 ## Scénario
-1. `just verify > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1` — doit finir par `RESULT: PASS`.
-   **Attends la fin de la commande avant de soumettre** : elle enchaîne `just check` (sortie bornée,
-   journal complet dans `check-tests.log`), le guard du template (rouge puis levé,
+1. `just verify` doit finir par `RESULT: PASS`. Il enchaîne `just check` (sortie bornée, journal
+   complet dans `check-tests.log`), le guard du template (rouge puis levé,
    `scratch-guard-1.log`/`scratch-guard-2.log`), `just check-cage` (Docker requis, ADR 0019) et
    `just check-executor` (cages Docker, `executor.log` ; `npm ci` dans `executors/sandcastle/`).
+   - **Dans `ticket-to-pr`, le harnais l'a déjà lancé** (`core.runVerify`, ADR 0021) : le journal est
+     `$VERIFY_ARTIFACTS_DIR/verify.log`. Ne le relance pas : lis-le.
+   - **Hors workflow**, lance-le toi-même :
+     `just verify > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1`, en attendant sa fin.
 2. Lis `check.log` et `check-tests.log` : `RESULT: PASS` et les tests des AC (par exemple
    `Canary : mode namespace`, le refus `<ip>.nip.io`, `proxy : connexions simultanées`, les tests
    `executor` de version épinglée et de récolte piégée). Lis `cage.log` : vert puis rouge avec
@@ -24,24 +27,32 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
    sans « workflow definitions file was not loaded »). Si `harness/core.ts` ou un module importé par un
    workflow a changé, **redémarrer le serveur avant** (`systemctl --user restart t3code`) : le rechargement
    à chaud ne rafraîchit pas les imports du cœur ; un run qui échoue sur « `<fonction> is not a function` »
-   le révèle. Moteur absent : le dire dans `proofSummary`.
+   le révèle. Moteur absent : le dire dans `proofSummary`. Depuis un worktree de ticket, `sync-workflows`
+   refuse : c'est un critère `[après merge]`.
 4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
 
 ## Après merge
 Un ticket qui change le workflow qui l'exécute (gate PR, dispatch, questions de `ticket-to-pr`) ne peut
-pas s'observer en direct : le moteur tourne sur `main` jusqu'au merge. Ces critères se marquent
-« après merge » dans `plan.md` et se prouvent par leur test de rejeu (`node --test tests/core.test.ts`,
-sortie capturée) ; ils vont dans « Non prouvé » sans faire échouer `passed`. Ne pas lancer de run réel
-pour les observer.
+pas s'observer en direct : le moteur tourne sur `main` jusqu'au merge. Le ticket marque ces critères
+`[après merge]` sur leur ligne (`- [ ] AC-3 [après merge] : …`) ; `core.postMergeIds` les lit. Leur
+preuve est leur test de rejeu, exécuté par `just verify`. Ils vont dans `unprovenIds` et « Non prouvé »
+sans faire échouer la preuve. Ne pas lancer de run réel pour les observer.
 
 ## Budget
 Le scénario ci-dessus passe d'abord. Pas de protocole long (A/B à sous-agents, installation de
-navigateur) si le ticket ne le demande pas : un `just verify` coupé par le délai est un échec.
+navigateur) si le ticket ne le demande pas. Une sonde longue tourne avec sa sortie dans un fichier et
+tu attends sa fin : ne jamais soumettre pendant qu'une commande tourne. Une sonde coupée n'est pas un
+défaut : c'est un verdict `incomplete`.
 
-## Échec si
-`verify.log` ne finit pas par `RESULT: PASS`, `engine-load.log` signale un fichier non chargé, un run
-échoue sur « `<fonction> is not a function` », ou un artefact listé manque ou est vide.
+## Verdict
+- `pass` : tout le plan est observé (hors critères `[après merge]`).
+- `defect` : un comportement **observé** contredit le ticket. `defects` donne l'AC-n, un artefact non
+  vide qui le montre et ce qui a été vu. Exemples : `verify.log` sans `RESULT: PASS`, `engine-load.log`
+  qui signale un fichier non chargé, un run qui échoue sur « `<fonction> is not a function` ».
+- `incomplete` : rien de faux observé, mais des AC-n non observés (`unprovenIds`). Personne ne demande à
+  l'auteur de corriger : le harnais re-vérifie une fois, puis ouvre la PR avec cette raison si
+  `just verify` est vert.
 
 ## Preuves sans sortie
 Un `rg` sans match, un `git diff` vide ou une commande silencieuse produisent une sortie vide :
@@ -49,6 +60,7 @@ un fichier vide n'est pas une preuve. Consigner la commande et son code de sorti
 `{ rg -n '"t3"' harness/; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/rg-t3.log" 2>&1`.
 
 ## Rendre
-`{ passed, proofSummary, artifacts }` : `proofSummary` cite les codes de sortie observés ; `artifacts` =
-chemins absolus des `.log` non vides écrits. Un artefact vide n'est pas une preuve et invalide tout le
-retour : capturer stdout et stderr (`2>&1`) ou ne pas lister le fichier.
+`{ verdict, proofSummary, artifacts, defects?, unprovenIds? }` : `proofSummary` cite les codes de sortie
+observés ; `artifacts` = chemins absolus des `.log` non vides écrits, `verify.log` compris.
+Un artefact vide n'est pas une preuve et invalide tout le retour : capturer stdout et stderr (`2>&1`)
+ou ne pas lister le fichier.

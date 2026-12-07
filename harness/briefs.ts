@@ -1,7 +1,21 @@
 // Briefs des étapes agentiques, indépendants du moteur. Un agent ne voit que son brief et son projet :
 // chaque brief est donc autosuffisant et borné (rôle, périmètre, interdits, forme de la sortie).
 import { join } from "node:path";
-import { KIT_ROOT, VERIFY_PLAN, agentHome, projectsFile, ticketRelative, type Checked, type Resolved, type RetroFacts, type Tracked, type Worktree } from "./core.ts";
+import {
+  KIT_ROOT,
+  POST_MERGE_MARK,
+  VERIFY_PLAN,
+  agentHome,
+  postMergeIds,
+  projectsFile,
+  ticketRelative,
+  type Checked,
+  type MachineVerify,
+  type Resolved,
+  type RetroFacts,
+  type Tracked,
+  type Worktree,
+} from "./core.ts";
 
 export const STANDARDS = join(KIT_ROOT, "standards/CODING_STANDARDS.md");
 
@@ -30,21 +44,38 @@ Corrige la cause dans le code, jamais en contournant la vérification.
 ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
 
-export const verify = (r: Resolved, dir: string): string => `Tu es le vérificateur indépendant d'un changement que tu n'as pas écrit (worktree courant). Tu vérifies en boîte noire : ce que l'utilisateur observe, pas ce que le code dit faire.
-1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, docs/features/ et .agents/skills/verify/SKILL.md. Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits). Un comportement observable seulement après le merge (le changement porte sur le workflow qui exécute ce run, un déploiement, une tâche planifiée) se marque « après merge » : sa preuve est le test qui le rejoue, pas une observation en direct.
-2. Sondes : \`just verify\` d'abord s'il existe, et attends sa fin avant toute sonde longue ; puis démarre l'app comme le décrit le skill /verify, joue le plan et la section « Preuve /verify attendue » du ticket. Toutes les sondes tournent avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Capture stdout et stderr (\`2>&1\`) : un artefact vide n'est pas une preuve et invalide tout le retour. Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
+const machineLine = (m: MachineVerify | undefined): string =>
+  m === undefined || m.outcome === "absent"
+    ? "Le projet n'a pas de recette `just verify` : le harnais n'a rien lancé pour toi."
+    : `Le harnais a DÉJÀ lancé \`just verify\` sur ce commit (vert, code 0) : journal complet ${m.log}. Lis-le (et les journaux qu'il cite, dans le même dossier) au lieu de le relancer, et liste-le dans artifacts.`;
+
+export const verify = (r: Resolved, dir: string, machine?: MachineVerify): string => {
+  const postMerge = postMergeIds(r.ticket);
+  return `Tu es le vérificateur indépendant d'un changement que tu n'as pas écrit (worktree courant). Tu vérifies en boîte noire : ce que l'utilisateur observe, pas ce que le code dit faire.
+${machineLine(machine)}
+1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, docs/features/ et .agents/skills/verify/SKILL.md. Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits).${postMerge.length > 0 ? ` Critères marqués ${POST_MERGE_MARK} par le ticket : ${postMerge.join(", ")}. Ils ne s'observent pas en direct (le moteur tourne sur la base jusqu'au merge) : leur preuve est le test qui les rejoue, dans le journal de \`just verify\`. Ne lance pas de run réel pour eux.` : ""}
+2. Sondes : joue le plan et la section « Preuve /verify attendue » du ticket, en complément du journal machine. Ne relance pas \`just verify\` ni \`just check\`. Toutes les sondes tournent avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Capture stdout et stderr (\`2>&1\`) : un artefact vide n'est pas une preuve et invalide tout le retour. Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
 - N'écris, ne modifie et ne commite rien dans le worktree : il serait restauré et ta preuve invalidée.
 - Chaque artefact listé doit exister et être non vide : une commande sans sortie attendue (ex. \`rg\` sans match) consigne sa commande et son code de sortie (\`{ rg ...; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/x.log" 2>&1\`).
-- passed = true seulement si tout le plan est observé, hors lignes « après merge » (prouvées par leur rejeu et listées dans « Non prouvé ») ; proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu, avec une ligne explicite « Non prouvé : … » (ou « Non prouvé : rien ») pour ce qui n'a pas été observé ; artifacts = chemins absolus des preuves non vides écrites dans ${dir}, ${VERIFY_PLAN} compris.
+- Une sonde longue tourne en arrière-plan avec sa sortie dans un fichier, et tu attends sa fin (\`wait\`, ou relis le fichier) : ne soumets jamais pendant qu'une sonde tourne.
+Rends un verdict, pas un booléen :
+- verdict = "pass" : tout le plan est observé (hors critères ${POST_MERGE_MARK}).
+- verdict = "defect" : un comportement OBSERVÉ contredit le ticket. defects = [{ ac, artifact, observed }] avec l'AC-n contredit, le chemin absolu d'un artefact non vide qui le montre et ce que tu as vu. Sans artefact, ce n'est pas un défaut : le harnais le reclasse « incomplete ».
+- verdict = "incomplete" : rien de faux observé, mais des critères n'ont pas pu être observés (sonde coupée, environnement absent). unprovenIds = ces AC-n. Ce n'est pas un échec de l'auteur : personne ne lui demandera de corriger.
+proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu, avec une ligne explicite « Non prouvé : … » (ou « Non prouvé : rien ») ; unprovenIds = AC-n non observés, critères ${POST_MERGE_MARK} compris ; artifacts = chemins absolus des preuves non vides écrites dans ${dir}, ${VERIFY_PLAN} compris.
 
 --- TICKET ---
 ${r.ticket}`;
+};
 
-export const verifyFix = (v: Checked): string => `La vérification comportementale (/verify) a échoué sur ${v.sha.slice(0, 8)}.
-Observé : ${v.proofSummary}
-${v.problems.length > 0 ? `Constats mécaniques : ${v.problems.join(" ; ")}\n` : ""}Corrige le comportement (test de régression d'abord).
+export const verifyFix = (v: Checked): string => {
+  const defects = (v.defects ?? []).map((d) => `- ${d.ac} : ${d.observed} (preuve : ${d.artifact})`).join("\n");
+  return `La vérification comportementale (/verify) a observé un défaut sur ${v.sha.slice(0, 8)}.
+${defects === "" ? `Observé : ${v.proofSummary}` : `Défauts observés :\n${defects}`}
+${v.problems.length > 0 ? `Constats mécaniques : ${v.problems.join(" ; ")}\n` : ""}Corrige le comportement (test de régression d'abord). Si le défaut vient de l'environnement (Docker, réseau, outil absent) et non du code, ne change rien et dis-le : l'humain tranchera.
 ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
+};
 
 export const review = (r: Resolved, round: number, range: string, ledger: ReadonlyArray<Tracked>, authorNote: string): string =>
   `Tu es reviewer, en contexte vierge, d'un changement que tu n'as pas écrit. Lecture seule : n'écris, ne modifie et ne commite rien.
