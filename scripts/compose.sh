@@ -14,8 +14,10 @@
 #   --delivery   kit (défaut, ADR 0002 du socle : artefact unique, deploy/promote/release) ou external :
 #                livraison faite hors du dépôt (outil de CD, GitOps…) ; ni deploy.just, ni scripts
 #                deploy/promote/release, ni workflows promote/release, et l'ADR 0002 « livraison externe ».
-# Blocs « livraison-kit » / « livraison-externe » (lignes « >>> » et « <<< ») des fichiers posés : le bloc
-# de l'autre mode est retiré, les marqueurs aussi. Un fichier déjà présent n'est jamais modifié.
+# Blocs conditionnels (lignes « >>> nom » et « <<< nom ») des fichiers posés : « livraison-kit » /
+# « livraison-externe » (le bloc de l'autre mode est retiré) et « ui-rules » (retiré si aucun profil
+# de la chaîne ne pose docs/agents/ui-rules.md, ex. ts-web). Les marqueurs partent avec. Un fichier
+# déjà présent n'est jamais modifié.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -69,6 +71,16 @@ if [ "$forge" != github ]; then layers+=("$repo/templates/forges/$forge"); exclu
 layers+=("$repo/templates/project-base")
 excludes+=("$forge_exclude")
 
+# Bloc conditionnel « ui-rules » : gardé seulement si un profil de la chaîne pose le fichier.
+ui_rules=0
+for layer in "${layers[@]}"; do
+  [ ! -f "$layer/docs/agents/ui-rules.md" ] || ui_rules=1
+done
+drop_blocks=$drop
+[ "$ui_rules" = 1 ] || drop_blocks="$drop
+ui-rules"
+drop_re=$(printf '%s\n' $drop_blocks | paste -sd '|' -)
+
 files() { (cd "$1" && find . \( -type f -o -type l \) ! -path './.git/*' | sed 's|^\./||' | sort); }
 mkdir -p "$target"
 before=$(files "$target")
@@ -97,12 +109,13 @@ for i in "${!layers[@]}"; do
 $(files "$layer" | grep -Ev '^\.(example-files|extends)$' || true)
 EOF
 done
-# Blocs de livraison des seuls fichiers posés ici (texte, liens exclus).
+# Blocs conditionnels des seuls fichiers posés ici (texte, liens exclus) : livraison (ADR 0013) et
+# ui-rules (profil qui pose docs/agents/ui-rules.md, ex. ts-web).
 while IFS= read -r f; do
   [ -n "$f" ] && [ -f "$target/$f" ] && [ ! -L "$target/$f" ] || continue
-  grep -q '>>> livraison-' "$target/$f" || continue
+  grep -Eq '>>> (livraison-|ui-rules)' "$target/$f" || continue
   # sed portable (pas de -i) ; cat > préserve les droits du fichier.
-  sed -E -e "/>>> $drop( |\$)/,/<<< $drop( |\$)/d" -e '/(>>>|<<<) livraison-(kit|externe)( |$)/d' "$target/$f" >"$target/$f.compose"
+  sed -E -e "/>>> ($drop_re)( |\$)/,/<<< ($drop_re)( |\$)/d" -e '/(>>>|<<<) (livraison-(kit|externe)|ui-rules)( |$)/d' "$target/$f" >"$target/$f.compose"
   cat "$target/$f.compose" >"$target/$f" && rm "$target/$f.compose"
 done <<EOF
 $posed

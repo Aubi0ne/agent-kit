@@ -50,7 +50,7 @@ export const review = (r: Resolved, round: number, range: string, ledger: Readon
   `Tu es reviewer, en contexte vierge, d'un changement que tu n'as pas écrit. Lecture seule : n'écris, ne modifie et ne commite rien.
 Périmètre : \`git diff ${range}\`${round > 1 ? " — uniquement le NOUVEAU diff (corrections depuis la review précédente)" : ""}.
 Deux axes, deux listes :
-- standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…) ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding.
+- standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
 Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases) — définitions dans ${STANDARDS}.
 Vérifie chaque finding dans le code avant de le rendre ; 3 findings vrais valent mieux que 10 plausibles.

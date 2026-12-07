@@ -49,6 +49,9 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 - Contrat d'architecture pour les agents, échelle de correction : `docs/architecture-contract.md`.
 - Tests : une logique pure à invariant se prouve par propriété (skill `property-testing`, STD-039) ; un service externe a un seul fake, vérifié par une suite de contrat rejouée contre le réel par `just integration-live` (STD-037).
 - Preuves exécutables par capacité : `docs/features/`. Preuve comportementale : `.agents/skills/verify/SKILL.md`. Exceptions de lint : `docs/lint-opt-outs.md`.
+<!-- >>> ui-rules -->
+- Règles UI/UX (`UI-nn`, projets `ts-web`) : `docs/agents/ui-rules.md` — autorité, preuve, pièges ; seule une preuve norme ou mesure peut bloquer.
+<!-- <<< ui-rules -->
 
 ## Règles locales
 [TODO: CUSTOMIZE] Uniquement ce qu'aucun outil ne vérifie, une règle par ligne, citable `AGENTS.md#<mot-clé>`.

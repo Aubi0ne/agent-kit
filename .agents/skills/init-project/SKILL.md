@@ -73,6 +73,11 @@ Verrouiller les dépendances : `uv lock` (python), `pnpm install` (ts, ts-web, t
 Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant :
 - Avec un profil : `stack.just`, configs, frontières et canaries sont prêts ; adapter le nom du projet,
   la recette `verify` et le squelette d'exemple (`greeting`) au vrai domaine.
+- Profil `ts-web` : `docs/agents/ui-rules.md` (`UI-nn`, autorité + preuve + pièges) est posé par
+  `compose.sh` ; le pointeur d'une ligne dans `## Pointeurs` suit le même mécanisme de bloc
+  conditionnel que la livraison. Si `AGENTS.md` est en `CONFLIT` (retrofit), ajouter cette ligne au
+  `## Pointeurs` existant. Pas de skill UI/UX : `scripts/link-skills.sh` chargerait sa description
+  dans toutes les sessions, backend compris.
 - Adapter T3 Code : si le dépôt cible a `.t3/workflows/` **et** oxlint, ajouter une règle custom
   `t3-workflow-options` (options littérales de `workflow(...)`) générée depuis
   `$KIT_ROOT/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le

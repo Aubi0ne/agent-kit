@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -542,4 +542,73 @@ test("--json expose le risque pour le harness", () => {
   const parsed = JSON.parse(out);
   assert.equal(parsed.risk, "low");
   assert.equal(parsed.autoMerge, true);
+});
+
+// ── Règles UI/UX du profil ts-web : source unique du format, de la sévérité et des budgets ──
+const uiRules = readFileSync(
+  resolve(import.meta.dirname, "../templates/stacks/ts-web/docs/agents/ui-rules.md"),
+  "utf8",
+);
+const uiSections = uiRules.split(/^### /m).slice(1);
+
+test("ui-rules : 13 règles UI-01…UI-13 (≤ 20), titre aligné, tous les champs présents", () => {
+  assert.ok(uiSections.length >= 1 && uiSections.length <= 20, "entre 1 et 20 règles (AC-2)");
+  assert.equal(uiSections.length, 13, "le fichier doit garder exactement 13 règles");
+  const lastId = String(uiSections.length).padStart(2, "0");
+  assert.match(uiRules.split("\n")[0] ?? "", new RegExp(`UI-01\`…\`UI-${lastId}`));
+  assert.deepEqual(
+    uiSections.map((section) => /^UI-(\d{2})/.exec(section)?.[1]),
+    Array.from({ length: uiSections.length }, (_, i) => String(i + 1).padStart(2, "0")),
+  );
+  for (const section of uiSections) {
+    for (const field of [
+      "**Autorité**",
+      "**Sévérité max**",
+      "**Preuve**",
+      "**Règle**",
+      "**Pièges**",
+      "**Écart**",
+      "**Sources**",
+    ]) {
+      assert.ok(section.includes(field), `${section.slice(0, 12)} : ${field} absent`);
+    }
+  }
+});
+
+test("ui-rules : sévérité alignée sur l'autorité (jugement/consensus jamais blocker)", () => {
+  for (const section of uiSections) {
+    const isConsensus = /\*\*Autorité\*\*\s*:\s*consensus\b/.test(section);
+    const hasJudgment = /\*\*Preuve\*\*[^\n]*jugement/.test(section);
+    if (isConsensus || hasJudgment) {
+      assert.match(section, /\*\*Sévérité max\*\* : `warning`/, `${section.slice(0, 12)} : severity`);
+      assert.doesNotMatch(
+        section,
+        /\*\*Sévérité max\*\* : `blocker`/,
+        `${section.slice(0, 12)} : ne doit pas bloquer`,
+      );
+    }
+    if (/\*\*Sévérité max\*\* : `blocker`/.test(section)) {
+      assert.match(
+        section,
+        /\*\*Autorité\*\* : (norme hors axe|mesure navigateur)/,
+        `${section.slice(0, 12)} : un blocker exige norme hors axe ou mesure navigateur`,
+      );
+    }
+  }
+});
+
+test("ui-references : budget écrit en tête respecté et aucun ID UI-nn", () => {
+  const refsDir = resolve(import.meta.dirname, "../templates/stacks/ts-web/docs/agents/ui-references");
+  const files = readdirSync(refsDir).filter((name) => name.endsWith(".md")).sort();
+  assert.deepEqual(files, ["ab-witness.md", "consensus-interaction.md"]);
+  for (const name of files) {
+    const content = readFileSync(join(refsDir, name), "utf8");
+    const firstLine = content.split("\n")[0] ?? "";
+    const match = /^# .*budget (\d+) lignes/.exec(firstLine);
+    assert.ok(match, `${name} : budget de lignes absent du titre`);
+    const budget = Number(match[1]);
+    const lines = content.trimEnd().split("\n").length;
+    assert.ok(lines <= budget, `${name} : ${lines} lignes > budget ${budget}`);
+    assert.doesNotMatch(content, /^### UI-/m, `${name} : aucun ID UI-nn autorisé`);
+  }
 });

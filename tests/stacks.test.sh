@@ -16,6 +16,11 @@ git() { command git -c user.email=t@t -c user.name=t "$@"; }
 
 p="$work/app"
 "$repo/scripts/compose.sh" "$stack" "$p" >"$work/out"
+if [ "$stack" = ts-web ]; then
+  if [ -f "$p/docs/agents/ui-rules.md" ] && grep -q 'docs/agents/ui-rules.md' "$p/AGENTS.md"; then
+    ok "règles UI/UX : fichier posé et pointé dans AGENTS.md"
+  else ko "règles UI/UX"; fi
+fi
 cd "$p"
 git init -q -b main
 case $stack in

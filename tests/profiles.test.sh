@@ -11,6 +11,9 @@ failures=0
 ok() { printf 'ok   profils : %s\n' "$1"; }
 ko() { printf 'FAIL profils : %s\n' "$1"; sed 's/^/     /' "$work/out" | tail -n 15; failures=$((failures + 1)); }
 
+# Règles UI/UX du profil ts-web : preuve rapide de composition, sans réseau (fichier, pointeur, retrofit).
+"$repo/tests/ui-rules.test.sh"
+
 # ── Composition réelle : ts-web étend ts ──
 "$repo/scripts/compose.sh" ts-web "$work/web" >"$work/out" 2>&1
 if [ -f "$work/web/index.html" ] && [ -d "$work/web/canaries/boundary" ] && [ -d "$work/web/canaries/a11y" ] \
