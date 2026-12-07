@@ -12,6 +12,9 @@ cd executors/sandcastle
 npm ci --ignore-scripts
 ```
 
+Le harnais le fait lui-même dans chaque worktree de run : `core.createWorktree` lance `just ci-setup`,
+qui exécute cette commande. Sans elle, `just verify` échoue sur `check-executor` (« Sandcastle absent »).
+
 Le paquet `@ai-hero/sandcastle` est épinglé à la version exacte (`0.19.0`, sans `^`, `~` ni `*`) :
 `package-lock.json` est versionné. Un test de `just check` échoue si la version flotte, si le verrou
 manque ou si un `package.json` de dépendances apparaît à la racine du kit. Les images par profil et

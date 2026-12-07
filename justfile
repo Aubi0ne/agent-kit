@@ -250,6 +250,11 @@ check-core:
 check-cage:
     node harness/check-cage.ts
 
+# Préparation d'un worktree neuf, lancée par le harnais à sa création (`core.createWorktree`) :
+# `just verify` exige Sandcastle installé (`check-executor`). Versions épinglées, sans script npm.
+ci-setup:
+    cd executors/sandcastle && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+
 # Exécuteur Sandcastle : logique pure (sans Docker, sans npm install), version épinglée comprise.
 check-executor-unit:
     node --test executors/sandcastle/test/*.test.mjs
