@@ -706,6 +706,8 @@ export interface Gate {
   readonly soft?: GuardSoft;
   /** Constats « fichier protégé » couverts par la levée bornée du gate (gate vert). */
   readonly lifted?: GuardSoft;
+  /** Le guard du projet ne comprend pas `ALLOW_GUARD_CHANGES=protected` : mise à jour requise. */
+  readonly outdatedGuard?: boolean;
 }
 
 export interface GuardSoft {
@@ -782,6 +784,10 @@ export const guardLiftCheck = (
   return { files: lifted, pending };
 };
 
+/** Le guard du projet doit être mis à jour : il ignore le mode borné et ne lèvera jamais rien. */
+export const OUTDATED_GUARD_MESSAGE =
+  "le guard du projet ne comprend pas ALLOW_GUARD_CHANGES=protected : mettre à jour scripts/agent-guard.sh depuis le template";
+
 /** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au
  *  guard en mode borné (`protected`) : seuls les fichiers protégés sont levés, à chaque gate. */
 export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
@@ -808,12 +814,18 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
     soft = undefined;
     lifted = undefined;
   }
+  // Un échec soft persiste alors que la levée bornée est active : ce guard ignore `protected`
+  // (copie antérieure du template) et ne lèvera jamais rien. Le harnais s'arrête avec la consigne
+  // de mise à jour, au lieu de rejouer un échec que la question humaine ne peut pas résoudre.
+  const outdatedGuard = allowGuardChanges && soft !== undefined;
+  if (outdatedGuard) errors.push(OUTDATED_GUARD_MESSAGE);
   return {
     ok: errors.length === 0,
     stderr: tail(errors.join("\n\n")),
     head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }),
     ...(soft === undefined ? {} : { soft }),
     ...(lifted === undefined ? {} : { lifted }),
+    ...(outdatedGuard ? { outdatedGuard: true } : {}),
   };
 };
 

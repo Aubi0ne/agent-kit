@@ -193,6 +193,11 @@ Un échec des règles 1-2 du guard (test désactivé, config lint/types sans opt
 levable : il reste à corriger par l'auteur. De même, un `just check` rouge ou un arbre non propre
 n'est jamais « soft » : `runGate` efface cette classification tant que ces constats existent.
 
+Un guard de projet antérieur à `protected` (copie du template non mise à jour) est détecté quand un
+échec soft persiste malgré la levée : le run s'arrête avec « mettre à jour scripts/agent-guard.sh
+depuis le template », sans rejouer la question ni ouvrir de PR. Il ne retombe jamais sur `=1`, qui
+lèverait aussi les constats non protégés.
+
 ### Preuves mécaniques des chemins
 
 | Chemin | Test de `tests/core.test.ts` |
@@ -201,7 +206,7 @@ n'est jamais « soft » : `runGate` efface cette classification tant que ces con
 | Label d'issue | `startTicketRun(..., true)` transmet `allowGuardChanges`, `listReady` conserve les labels — « dispatch : comptage des PR agent et runs T3, démarrage idempotent » et « tickets github : commandes construites… » |
 | `gate-blocked` soft (`human`) | `runGate` rend `soft` sur un vrai dépôt ; `prGateDecision` demande — « worktree + gate + restauration + preuve… », « guard soft : … », « gate PR : … » |
 | Levée soft (`auto`) | `core.autoLiftsSoftGuard` et `softGuardFailure` (échec dur jamais levé) ; `prBody` rend `## Levée de guard` — « gate PR auto : un échec soft… », « prBody : brouillon… » |
-| Levée bornée | `runGate(..., true)` passe `ALLOW_GUARD_CHANGES=protected` ; `liftedGuardFindings` et `guardLiftCheck` — « levée bornée : seuls les fichiers protégés… », « levée bornée : un fichier protégé nouveau… », « levée bornée : le gate suivant refuse une assertion retirée… » |
+| Levée bornée | `runGate(..., true)` passe `ALLOW_GUARD_CHANGES=protected` ; `liftedGuardFindings` et `guardLiftCheck` — « levée bornée : seuls les fichiers protégés… », « levée bornée : un fichier protégé nouveau… », « levée bornée : le gate suivant refuse une assertion retirée… », « levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement » |
 | Liste recalculée dans la PR | `runGate` rend `lifted` sur le diff courant ; `prBody` liste le dernier gate — « levée bornée : le gate suivant refuse une assertion retirée et la liste suit le diff courant » |
 | PR en brouillon | `core.prGateDecision` distingue question, prête et brouillon ; `openPullRequest` envoie `--draft` / `Draft:` et pose le label — « gate PR en auto… », « forge GitHub : PR en brouillon… », « GitLab : faits de rétro… » |
 

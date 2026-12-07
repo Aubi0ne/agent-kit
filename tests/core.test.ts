@@ -242,6 +242,37 @@ test("levée bornée : le gate suivant refuse une assertion retirée et la liste
   assert.match(red.stderr, /assertions nettes retirées : tests\/math\.test\.js/);
 });
 
+test("levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement", async () => {
+  const { home, repo } = fixture("outdated-guard");
+  // Copie antérieure du template : seul ALLOW_GUARD_CHANGES=1 lève, `protected` est ignoré.
+  commit(
+    repo,
+    "scripts/agent-guard.sh",
+    [
+      "#!/usr/bin/env bash",
+      'if [ "${ALLOW_GUARD_CHANGES:-}" = 1 ]; then exit 0; fi',
+      'echo "agent-guard: ÉCHEC (base main @ 1234567)" >&2',
+      'echo "fichier protégé modifié : justfile" >&2',
+      'echo "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine." >&2',
+      "exit 1",
+      "",
+    ].join("\n"),
+  );
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_outdated");
+  commit(wt.path, "FIXED", "1\n");
+
+  const outdated = await core.runGate(r, wt, true);
+  assert.equal(outdated.ok, false);
+  assert.equal(outdated.outdatedGuard, true, "un guard qui ignore `protected` est détecté");
+  assert.ok(outdated.soft !== undefined, "l'échec reste classé soft pour la décision");
+  assert.match(outdated.stderr, /mettre à jour scripts\/agent-guard\.sh/, "le message nomme le script à mettre à jour");
+
+  const plain = await core.runGate(r, wt, false);
+  assert.equal(plain.outdatedGuard, undefined, "sans levée, la question humaine habituelle s'applique");
+  assert.deepEqual(plain.soft?.files, ["justfile"]);
+});
+
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
   const { home } = fixture("mutate");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);

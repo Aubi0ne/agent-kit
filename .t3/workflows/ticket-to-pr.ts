@@ -209,7 +209,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 9, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 10, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -296,6 +296,7 @@ export default workflow(
             continue;
           }
           if (gate.soft !== undefined) {
+            if (gate.outdatedGuard === true) return yield* stop(`gate ${label} : ${core.OUTDATED_GUARD_MESSAGE}`);
             return yield* stop(`gate ${label} : échec levable persistant malgré la levée bornée (${gate.soft.files.join(", ")})`);
           }
           if (attempt < MAX_GATE_FIXES) {
