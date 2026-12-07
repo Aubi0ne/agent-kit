@@ -792,7 +792,14 @@ export const saveRunFailure = async (
   let commit: string | undefined;
   if (dirty !== "") {
     await sh("git", ["add", "-A"], { cwd: wt.path });
-    await sh("git", ["commit", "--quiet", "-m", failureCommitMessage(runId, failure.reason)], { cwd: wt.path });
+    // Commit de sauvegarde : les hooks du projet ne doivent pas le refuser ni le réécrire. Un run en
+    // échec a par définition `just guard`/`just lint` rouges (pre-commit) et `wip:` n'est pas un
+    // Conventional Commit (commit-msg) : le snapshot doit passer tel quel, sans toucher à la config.
+    await sh(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", failureCommitMessage(runId, failure.reason)],
+      { cwd: wt.path },
+    );
     commit = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   }
   await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });

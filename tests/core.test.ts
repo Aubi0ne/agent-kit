@@ -3038,6 +3038,65 @@ test("run en échec : commit de sauvegarde, push et lien compare, même sans com
   assert.equal(core.compareUrl("/chemin/local", "main", "agent/echec"), undefined, "forge inconnue : pas de lien inventé");
 });
 
+test("run en échec : le commit de sauvegarde ignore les hooks du projet (AC-5a)", async () => {
+  const dir = join(root, "failure-hooks");
+  const origin = join(dir, "origin.git");
+  const repo = join(dir, "app");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  git(dir, "init", "--bare", "-q", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  commit(repo, "src/app.js", "const x = 1;\n");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  git(repo, "checkout", "-q", "-b", "agent/hooks");
+
+  // Hooks du template tels que `just setup` les active : commit-msg refuse `wip:` et pre-commit
+  // lance `just guard`/`just lint`, rouges par construction sur un run en échec.
+  cpSync(join(core.KIT_ROOT, "templates/project-base/.githooks"), join(repo, ".githooks"), { recursive: true });
+  cpSync(join(core.KIT_ROOT, "templates/project-base/scripts/conventional.sh"), join(repo, "scripts/conventional.sh"));
+  cpSync(join(core.KIT_ROOT, "templates/project-base/scripts/legacy-hooks.sh"), join(repo, "scripts/legacy-hooks.sh"));
+  chmodSync(join(repo, ".githooks/commit-msg"), 0o755);
+  chmodSync(join(repo, ".githooks/pre-commit"), 0o755);
+  chmodSync(join(repo, "scripts/conventional.sh"), 0o755);
+  chmodSync(join(repo, "scripts/legacy-hooks.sh"), 0o755);
+  git(repo, "config", "core.hooksPath", ".githooks");
+
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticket: "#153",
+    ticketTitle: "ticket en échec",
+  };
+  const wt: core.Worktree = {
+    path: repo,
+    branch: "agent/hooks",
+    baseSha: git(repo, "rev-parse", "main"),
+    artifacts: join(dir, "artifacts"),
+  };
+  writeFileSync(join(repo, "src/wip.js"), "// sauvé sans hooks\n");
+
+  const result = await core.saveRunFailure(
+    r,
+    wt,
+    { reason: "gate", step: "gate/implement/3", detail: "just guard → code 1" },
+    "run_hooks",
+  );
+
+  assert.equal(result.compare, "https://github.com/o/app/compare/main...agent/hooks");
+  assert.equal(
+    git(repo, "log", "-1", "--format=%s"),
+    "wip: sauvegarde du run run_hooks (échec : gate)",
+    "le commit de sauvegarde passe malgré commit-msg",
+  );
+  assert.equal(git(repo, "status", "--porcelain"), "", "les hooks n'ont pas laissé de modifications");
+  assert.equal(git(origin, "rev-parse", "agent/hooks"), result.commit, "la branche est poussée malgré les hooks");
+});
+
 test("run en échec : l'issue github reçoit commentaire, labels et lien compare (AC-5c, AC-5d)", async () => {
   const dir = join(root, "failure-ticket-github");
   const origin = join(dir, "origin.git");
