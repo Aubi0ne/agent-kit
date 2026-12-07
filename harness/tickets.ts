@@ -6,6 +6,11 @@
  * - `github` : commandes `gh` construites, runner injectable pour les tests (aucun réseau ici) ;
  * - `recipe` : commandes déclarées dans `harness.json`, sortie JSON dans `{out}`.
  *
+ * `listReady` n'expose jamais un ticket dont la PR est ouverte : labels `inProgress` / `prOpen` /
+ * `failed` (github, recipe qui fournit `labels`) ou ligne `**PR:**` non vide (files). `linkPr`
+ * pose `prOpen` et retire `ready` / `in-progress` (github), ou le statut prêt (files) : un run
+ * lancé sans `claim` ne reste pas prêt.
+ *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
 import { execFile } from "node:child_process";
@@ -68,15 +73,23 @@ export const commandRunner: CommandRunner = (command, args, cwd) =>
 // ── files ─────────────────────────────────────────────────────────────────────
 
 const TICKETS_DIR = "docs/tickets";
-const STATUS_LINE = /^\*\*Status:\*\*\s*(.*)$/m;
-const PR_LINE = /^\*\*PR:\*\*\s*(.*)$/m;
+const STATUS_LINE = /^\*\*Status:\*\*[ \t]*(.*)$/m;
+const PR_LINE = /^\*\*PR:\*\*[ \t]*(.*)$/m;
 const DONE_STATUSES = new Set(["done", "closed", "terminé"]);
-const NO_BLOCKER = /^(none|aucun)\b/i;
+const NO_VALUE = /^(none|aucune?)(?:$|\s|\()/i;
+
+const isEmptyField = (value: string): boolean =>
+  value === "" || value === "—" || value === "-" || NO_VALUE.test(value);
 
 const titleOf = (body: string, fallback: string): string =>
   /^#\s+(.+)$/m.exec(body)?.[1]?.trim() ?? fallback;
 
 const statusOf = (body: string): string => STATUS_LINE.exec(body)?.[1]?.trim() ?? "";
+
+const prOf = (body: string): string => {
+  const raw = PR_LINE.exec(body)?.[1]?.trim() ?? "";
+  return isEmptyField(raw) ? "" : raw;
+};
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -86,7 +99,7 @@ const blockedLine = (marker: string): RegExp =>
 
 const blockedByOf = (body: string, marker: string): ReadonlyArray<string> => {
   const raw = blockedLine(marker).exec(body)?.[1]?.trim() ?? "";
-  if (raw === "" || raw === "—" || raw === "-" || NO_BLOCKER.test(raw)) return [];
+  if (isEmptyField(raw)) return [];
   return raw
     .split(",")
     .map((value) => value.trim())
@@ -116,13 +129,13 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
     if (!ticket.file) throw new Error(`ticket ${ticket.ref} sans fichier local`);
     return ticket.file;
   };
+  const withStatus = (body: string, status: string): string =>
+    STATUS_LINE.test(body)
+      ? body.replace(STATUS_LINE, () => `**Status:** ${status}`)
+      : `**Status:** ${status}\n\n${body}`;
   const setStatus = (ticket: Ticket, status: string): void => {
     if (ticket.status === status) return;
-    const file = fileOf(ticket);
-    const next = STATUS_LINE.test(ticket.body)
-      ? ticket.body.replace(STATUS_LINE, `**Status:** ${status}`)
-      : `**Status:** ${status}\n\n${ticket.body}`;
-    writeFileSync(file, next);
+    writeFileSync(fileOf(ticket), withStatus(ticket.body, status));
   };
   return {
     kind: "files",
@@ -133,7 +146,12 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
         .filter((name) => name.endsWith(".md"))
         .sort()
         .map((name) => read(repo, join(TICKETS_DIR, name)))
-        .filter((ticket) => ticket.status === capabilities.label && ticket.blockedBy.length === 0)
+        .filter(
+          (ticket) =>
+            ticket.status === capabilities.label &&
+            ticket.blockedBy.length === 0 &&
+            prOf(ticket.body) === "",
+        )
         .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
     },
     async fetch(repo, ref) {
@@ -149,15 +167,30 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       setStatus(ticket, capabilities.label);
     },
     async linkPr(_repo, ticket, url) {
-      if (PR_LINE.exec(ticket.body)?.[1]?.trim() === url) return;
-      const file = fileOf(ticket);
-      const next = PR_LINE.test(ticket.body)
-        ? ticket.body.replace(PR_LINE, `**PR:** ${url}`)
-        : `${ticket.body.trimEnd()}\n\n**PR:** ${url}\n`;
-      writeFileSync(file, next);
+      const withPr =
+        prOf(ticket.body) === url
+          ? ticket.body
+          : PR_LINE.test(ticket.body)
+            ? ticket.body.replace(PR_LINE, () => `**PR:** ${url}`)
+            : `${ticket.body.trimEnd()}\n\n**PR:** ${url}\n`;
+      // Équivalent fichier du label `prOpen` : la PR ouverte sort le ticket de la file, même sans claim.
+      // Un ticket déjà terminé garde son statut (la PR ne le rouvre pas).
+      const movesToPrOpen =
+        ticket.status === capabilities.label || ticket.status === capabilities.labels.inProgress;
+      const next = movesToPrOpen ? withStatus(withPr, capabilities.labels.prOpen) : withPr;
+      if (next === ticket.body) return;
+      writeFileSync(fileOf(ticket), next);
     },
   };
 };
+
+const hasBlockingLifecycleLabel = (
+  labels: ReadonlyArray<string>,
+  lifecycle: TicketsCapabilities["labels"],
+): boolean =>
+  labels.includes(lifecycle.inProgress) ||
+  labels.includes(lifecycle.prOpen) ||
+  labels.includes(lifecycle.failed);
 
 // ── github ────────────────────────────────────────────────────────────────────
 
@@ -237,11 +270,7 @@ export const githubTicketPort = (
             labels,
           };
         })
-        .filter(
-          (issue) =>
-            !issue.labels.includes(capabilities.labels.inProgress) &&
-            !issue.labels.includes(capabilities.labels.failed),
-        )
+        .filter((issue) => !hasBlockingLifecycleLabel(issue.labels, capabilities.labels))
         .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
       return (await Promise.all(candidates))
         .filter((issue) => issue.blockedBy.length === 0)
@@ -298,6 +327,10 @@ export const githubTicketPort = (
         options.slug,
         "--add-label",
         capabilities.labels.prOpen,
+        "--remove-label",
+        capabilities.labels.inProgress,
+        "--remove-label",
+        capabilities.label,
       ]);
       await gh(repo, [
         "issue",
@@ -354,6 +387,56 @@ const withTempDir = async <T>(
   }
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const parseStringArray = (
+  value: unknown,
+  field: string,
+  index: number,
+): ReadonlyArray<string> => {
+  if (!Array.isArray(value)) {
+    throw new Error(`recette ticket (list) : élément #${index} "${field}" doit être un tableau de chaînes`);
+  }
+  const out: Array<string> = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      throw new Error(`recette ticket (list) : élément #${index} "${field}" doit être un tableau de chaînes`);
+    }
+    out.push(entry);
+  }
+  return out;
+};
+
+/** Valide la sortie JSON de `recipe.list` au point d'entrée (STD-011). */
+const parseRecipeTicketList = (raw: unknown): ReadonlyArray<TicketRef> => {
+  if (!Array.isArray(raw)) {
+    throw new Error("recette ticket (list) : tableau JSON attendu");
+  }
+  return raw.map((item, index) => {
+    if (!isRecord(item)) {
+      throw new Error(`recette ticket (list) : élément #${index} doit être un objet`);
+    }
+    if (typeof item.ref !== "string" || item.ref.trim() === "") {
+      throw new Error(`recette ticket (list) : élément #${index} "ref" doit être une chaîne non vide`);
+    }
+    if (typeof item.title !== "string") {
+      throw new Error(`recette ticket (list) : élément #${index} "title" doit être une chaîne`);
+    }
+    const blockedBy =
+      item.blockedBy === undefined ? [] : parseStringArray(item.blockedBy, "blockedBy", index);
+    if (item.labels === undefined) {
+      return { ref: item.ref, title: item.title, blockedBy };
+    }
+    return {
+      ref: item.ref,
+      title: item.title,
+      blockedBy,
+      labels: parseStringArray(item.labels, "labels", index),
+    };
+  });
+};
+
 export const recipeTicketPort = (
   capabilities: TicketsCapabilities,
   options: RecipeTicketOptions = {},
@@ -384,14 +467,10 @@ export const recipeTicketPort = (
   return {
     kind: "recipe",
     async listReady(repo) {
-      const raw = await readJson<
-        ReadonlyArray<{ ref: string; title: string; blockedBy?: ReadonlyArray<string> }>
-      >(repo, recipe.list, {});
-      return raw.map((item) => ({
-        ref: item.ref,
-        title: item.title,
-        blockedBy: item.blockedBy ?? [],
-      }));
+      const raw = await readJson<unknown>(repo, recipe.list, {});
+      return parseRecipeTicketList(raw).filter(
+        (item) => !hasBlockingLifecycleLabel(item.labels ?? [], capabilities.labels),
+      );
     },
     async fetch(repo, ref) {
       const raw = await readJson<{ title: string; body: string; url?: string }>(

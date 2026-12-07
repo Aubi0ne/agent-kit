@@ -7,7 +7,10 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
 
 - Un fichier par ticket : `docs/tickets/<NN>-<slug>.md`, numérotés à partir de `01` dans l'ordre des
   dépendances, au format de `docs/tickets/_TEMPLATE.md` ; jamais un fichier de tickets combiné.
-- Lignes en tête de ticket : `**Status:**` (rôles de `triage-labels.md`) et `**Blocked by:**`.
+- Lignes en tête de ticket : `**Status:**` (rôles de `triage-labels.md`), `**Blocked by:**` et,
+  une fois une PR ouverte par `linkPr`, `**PR:**` (`**Status:**` passe à `agent:pr-open`).
+- Remise en file manuelle (ex. PR fermée à relancer) : repasser `**Status:** ready-for-agent` et
+  retirer ou vider la ligne `**PR:**` (`None`, `aucun`/`aucune`, `—`, `-` ou vide sont ignorés).
 - Les échanges s'ajoutent en bas du fichier sous `## Comments`.
 
 ## When a skill says "publish to the issue tracker"

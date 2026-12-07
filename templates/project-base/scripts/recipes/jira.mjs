@@ -538,7 +538,7 @@ const commands = {
   async list([out], env) {
     requireOut(out);
     const ready = labels(env);
-    const skipped = new Set([ready.inProgress, ready.failed]);
+    const skipped = new Set([ready.inProgress, ready.failed, ready.prOpen]);
     const tickets = (await search(env))
       .filter((ticket) => !ticket.done)
       .filter((ticket) => !ticket.labels.some((label) => skipped.has(label)))
@@ -586,7 +586,8 @@ const commands = {
   async linkPr([ref, url], env) {
     const key = issueKey(ref);
     if (!/^https?:\/\/\S+$/.test(text(url))) fail("usage", `URL de PR invalide : ${text(url)}`);
-    const next = await updateLabels(env, key, [labels(env).prOpen], []);
+    const names = labels(env);
+    const next = await updateLabels(env, key, [names.prOpen], [names.inProgress, names.ready]);
     await comment(env, key, `PR : ${text(url)}`);
     console.log(`jira : linkPr ${key} (labels : ${next.join(", ")})`);
   },

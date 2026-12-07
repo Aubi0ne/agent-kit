@@ -2102,11 +2102,17 @@ test("tickets files : listReady, fetch, claim/release et linkPr idempotents", as
     join(repo, "docs/tickets/0003-c.md"),
     "# feat(c): c\n\n**Status:** done\n**Blocked by:** None\n",
   );
+  // Run lancé sans claim : la PR est déjà ouverte, le statut est resté « prêt ».
+  writeFileSync(
+    join(repo, "docs/tickets/0004-d.md"),
+    "# feat(d): d\n\n**Status:** ready-for-agent\n**Blocked by:** None\n**PR:** https://github.com/o/r/pull/4\n",
+  );
   const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
 
   assert.deepEqual(
     (await port.listReady(repo)).map((ticket) => [ticket.ref, ticket.title, ticket.blockedBy]),
     [["docs/tickets/0001-a.md", "feat(a): a", []]],
+    "0004 porte déjà une PR : il n'est plus prêt (AC-3)",
   );
 
   const a = await port.fetch(repo, "docs/tickets/0001-a.md");
@@ -2129,11 +2135,66 @@ test("tickets files : listReady, fetch, claim/release et linkPr idempotents", as
   await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), url);
   const linked = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
   assert.match(linked, new RegExp(`\\*\\*PR:\\*\\* ${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(linked, /\*\*Status:\*\* agent:pr-open/, "l'équivalent fichier du label prOpen");
+  assert.deepEqual(await port.listReady(repo), [], "un ticket dont la PR est ouverte n'est plus prêt (AC-3)");
   await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), url);
   assert.equal(readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8"), linked);
 
+  await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0003-c.md"), "https://github.com/o/r/pull/3");
+  assert.match(
+    readFileSync(join(repo, "docs/tickets/0003-c.md"), "utf8"),
+    /\*\*Status:\*\* done/,
+    "une PR rattachée à un ticket terminé ne le rouvre pas",
+  );
+
   assert.equal(await port.isDone(repo, await port.fetch(repo, "docs/tickets/0003-c.md")), true);
   assert.equal(await port.isDone(repo, await port.fetch(repo, "docs/tickets/0001-a.md")), false);
+});
+
+test("tickets files : ligne PR vide ou None/— remise en file, sans manger la ligne suivante (AC-3)", async () => {
+  const repo = join(root, "tickets-files-requeue");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(
+    join(repo, "docs/tickets/0001-none.md"),
+    "# feat(a): none\n\n**Status:** ready-for-agent\n**PR:** None\n**Blocked by:** None\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0002-dash.md"),
+    "# feat(b): dash\n\n**Status:** ready-for-agent\n**PR:** —\n**Blocked by:** None\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0003-aucune.md"),
+    "# feat(c): aucune\n\n**Status:** ready-for-agent\n**PR:** aucune\n**Blocked by:** None\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0004-empty.md"),
+    "# feat(d): vide\n\n**Status:** ready-for-agent\n**PR:** \n**Blocked by:** None\n\n## Contexte\nDétail conservé.\n",
+  );
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+
+  assert.deepEqual(
+    (await port.listReady(repo)).map((ticket) => ticket.ref),
+    [
+      "docs/tickets/0001-none.md",
+      "docs/tickets/0002-dash.md",
+      "docs/tickets/0003-aucune.md",
+      "docs/tickets/0004-empty.md",
+    ],
+    "une ligne PR vide ou None/—/aucune n'exclut pas un ticket remis en file",
+  );
+
+  const empty = await port.fetch(repo, "docs/tickets/0004-empty.md");
+  await port.linkPr(repo, empty, "https://github.com/o/r/pull/12");
+  const linkedEmpty = readFileSync(join(repo, "docs/tickets/0004-empty.md"), "utf8");
+  assert.match(linkedEmpty, /\*\*PR:\*\* https:\/\/github\.com\/o\/r\/pull\/12/);
+  assert.match(linkedEmpty, /\*\*Status:\*\* agent:pr-open/);
+  assert.match(linkedEmpty, /\*\*Blocked by:\*\* None/, "linkPr sur une ligne PR vide ne détruit pas la ligne suivante");
+  assert.match(linkedEmpty, /## Contexte\nDétail conservé\./);
+
+  const claimed = await port.fetch(repo, "docs/tickets/0001-none.md");
+  await port.claim(repo, claimed);
+  await port.linkPr(repo, await port.fetch(repo, "docs/tickets/0001-none.md"), "https://github.com/o/r/pull/13");
+  assert.match(readFileSync(join(repo, "docs/tickets/0001-none.md"), "utf8"), /\*\*Status:\*\* agent:pr-open/);
 });
 
 test("tickets github : commandes construites, blockers filtrés, aucun réseau", async () => {
@@ -2249,12 +2310,126 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
           "ready-for-agent",
         ],
       ],
-      ["gh", ["issue", "edit", "1", "--repo", "o/r", "--add-label", "agent:pr-open"]],
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "1",
+          "--repo",
+          "o/r",
+          "--add-label",
+          "agent:pr-open",
+          "--remove-label",
+          "agent:in-progress",
+          "--remove-label",
+          "ready-for-agent",
+        ],
+      ],
       [
         "gh",
         ["issue", "comment", "1", "--repo", "o/r", "--body", "PR : https://github.com/o/r/pull/9"],
       ],
     ],
+  );
+});
+
+test("tickets github : une issue prête dont la PR est ouverte n'est ni listée ni dispatchée (AC-1)", async () => {
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          {
+            number: 91,
+            title: "déjà livré",
+            url: "u91",
+            body: "**Blocked by:** None",
+            labels: [{ name: "ready-for-agent" }, { name: "agent:pr-open" }],
+          },
+          {
+            number: 97,
+            title: "prêt",
+            url: "u97",
+            body: "**Blocked by:** None",
+            labels: [{ name: "ready-for-agent" }],
+          },
+        ]),
+      };
+    }
+    return { code: 0, stderr: "", stdout: JSON.stringify({ state: "OPEN" }) };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  const ready = await port.listReady("/repo");
+  assert.deepEqual(
+    ready.map((ticket) => ticket.ref),
+    ["#97"],
+    "agent:pr-open écarte l'issue de la file, même quand le run n'a pas posé claim",
+  );
+
+  // Preuve attendue par le ticket : le dispatch rejoué à sec ne relance pas l'issue déjà livrée.
+  const plan = dispatch.planDispatch(
+    { every: "2 minutes", wip: 2 },
+    ready,
+    { activeRuns: 0, openAgentPrs: 0, running: [] },
+  );
+  assert.deepEqual(
+    plan.actions.map((action) => [action.type, action.ticket.ref]),
+    [
+      ["claim", "#97"],
+      ["start", "#97"],
+    ],
+    "seul #97 démarre ; #91 (ready-for-agent + agent:pr-open) est absent des candidats",
+  );
+  assert.equal(plan.actions.some((action) => action.ticket.ref === "#91"), false);
+});
+
+test("tickets github : linkPr pose agent:pr-open et retire in-progress et ready, même sans claim (AC-2)", async () => {
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+  const ticket: tickets.Ticket = {
+    ref: "#91",
+    title: "déjà livré",
+    body: "",
+    status: "OPEN",
+    blockedBy: [],
+  };
+
+  await port.linkPr("/repo", ticket, "https://github.com/o/r/pull/149");
+
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, [...args]]),
+    [
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "91",
+          "--repo",
+          "o/r",
+          "--add-label",
+          "agent:pr-open",
+          "--remove-label",
+          "agent:in-progress",
+          "--remove-label",
+          "ready-for-agent",
+        ],
+      ],
+      [
+        "gh",
+        ["issue", "comment", "91", "--repo", "o/r", "--body", "PR : https://github.com/o/r/pull/149"],
+      ],
+    ],
+    "un run lancé sans claim ne laisse ni agent:in-progress ni ready-for-agent derrière lui",
   );
 });
 
@@ -2332,7 +2507,7 @@ set -eu
 mode=$1
 shift
 case "$mode" in
-  list) printf '%s\\n' '[{"ref":"PROJ-1","title":"un","blockedBy":[]},{"ref":"PROJ-2","title":"deux","blockedBy":["PROJ-1"]}]' > "$1" ;;
+  list) printf '%s\\n' '[{"ref":"PROJ-1","title":"un","blockedBy":[],"labels":["ready-for-agent"]},{"ref":"PROJ-2","title":"deux","blockedBy":["PROJ-1"],"labels":["ready-for-agent"]},{"ref":"PROJ-3","title":"livré","blockedBy":[],"labels":["ready-for-agent","agent:pr-open"]}]' > "$1" ;;
   fetch) printf '%s\\n' '{"title":"un","body":"**Blocked by:** None","url":"https://forge/PROJ-1"}' > "$1" ;;
   isDone) printf '%s\\n' '{"done":true}' > "$1" ;;
   claim) printf 'claim %s\\n' "$1" >> "$LOG" ;;
@@ -2365,6 +2540,12 @@ esac
       ["PROJ-1", []],
       ["PROJ-2", ["PROJ-1"]],
     ],
+    "PROJ-3 porte agent:pr-open : il n'est plus prêt (AC-3)",
+  );
+  assert.deepEqual(
+    (await port.listReady(repo))[1]?.labels,
+    ["ready-for-agent"],
+    "les labels de la recette suivent le ticket",
   );
   const ticket = await port.fetch(repo, "PROJ-1");
   assert.deepEqual([ticket.title, ticket.url, ticket.blockedBy], [
@@ -2382,6 +2563,64 @@ esac
     "release PROJ-1 raison",
     "linkPr PROJ-1 https://forge/PROJ-1/pr/9",
   ]);
+});
+
+test("tickets recipe : listReady valide le JSON et écarte inProgress, prOpen et failed (STD-011)", async () => {
+  const repo = join(root, "tickets-recipe-validate");
+  const tmpRoot = join(repo, "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const payloadFile = join(repo, "payload.json");
+  const script = join(repo, "recipe.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+set -eu
+case "$1" in
+  list) cp "${payloadFile}" "$2" ;;
+  *) exit 2 ;;
+esac
+`,
+  );
+  chmodSync(script, 0o755);
+  const caps = {
+    ...capabilities.DEFAULT_CAPABILITIES.tickets,
+    kind: "recipe" as const,
+    recipe: {
+      list: `sh ${script} list {out}`,
+      fetch: `sh ${script} fetch {ref} {out}`,
+      isDone: `sh ${script} isDone {ref} {out}`,
+      claim: `sh ${script} claim {ref}`,
+      release: `sh ${script} release {ref} {reasonFile}`,
+      linkPr: `sh ${script} linkPr {ref} {url}`,
+    },
+  };
+  const port = tickets.recipeTicketPort(caps, { tmpRoot });
+
+  writeFileSync(
+    payloadFile,
+    JSON.stringify([
+      { ref: "PROJ-1", title: "prêt sans labels", blockedBy: [] },
+      { ref: "PROJ-2", title: "prêt avec label", blockedBy: [], labels: ["ready-for-agent"] },
+      { ref: "PROJ-3", title: "en cours", blockedBy: [], labels: ["ready-for-agent", "agent:in-progress"] },
+      { ref: "PROJ-4", title: "pr ouverte", blockedBy: [], labels: ["ready-for-agent", "agent:pr-open"] },
+      { ref: "PROJ-5", title: "en échec", blockedBy: [], labels: ["ready-for-agent", "agent:failed"] },
+    ]),
+  );
+  assert.deepEqual(
+    (await port.listReady(repo)).map((ticket) => ticket.ref),
+    ["PROJ-1", "PROJ-2"],
+  );
+
+  for (const [payload, pattern] of [
+    [{ ref: "PROJ-1" }, /tableau JSON/i],
+    [[{ ref: "PROJ-1", title: "bad", labels: "agent:pr-open" }], /labels.*tableau/i],
+    [[{ ref: "PROJ-1", title: "bad", labels: [123] }], /labels.*tableau/i],
+    [[{ ref: "PROJ-1", title: "bad", labels: null }], /labels.*tableau/i],
+    [[{ ref: "PROJ-1", title: "bad", blockedBy: "PROJ-0" }], /blockedBy.*tableau/i],
+  ] as const) {
+    writeFileSync(payloadFile, JSON.stringify(payload));
+    await assert.rejects(port.listReady(repo), pattern);
+  }
 });
 
 test("tickets : chaque kind du contrat a un adaptateur (canary)", () => {
@@ -3967,6 +4206,106 @@ test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker r�
   assert.doesNotMatch(body, /\n\n\n/);
   assert.match(body, /Blockers résolus : 1 · ouverts : 0/);
   assert.equal(body.split("`R1-2`").length - 1, 1);
+});
+
+test("prBody : Closes #N sur une PR d'issue GitHub, y compris ticket passé en #N (AC-4)", () => {
+  const input = {
+    summary: "ok",
+    risk: "low" as const,
+    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  };
+
+  // Cas de #133 et #135 : l'issue est passée en #N, avec ou sans URL.
+  const numbered = core.prBody({
+    ...input,
+    ticket: "#133",
+    ticketUrl: "https://github.com/Aubi0ne/agent-kit/issues/133",
+  });
+  assert.match(numbered, /^Closes #133$/m);
+  const bare = core.prBody({ ...input, ticket: "#135" });
+  assert.match(bare, /^Closes #135$/m);
+
+  // Une URL d'issue seule ferme aussi l'issue (#128, corps de PR sans Closes à l'époque).
+  const fromUrl = core.prBody({
+    ...input,
+    ticket: "https://github.com/Aubi0ne/agent-kit/issues/128",
+    remote: "https://github.com/Aubi0ne/agent-kit.git",
+  });
+  assert.match(fromUrl, /^Closes #128$/m);
+
+  // Un ticket fichier n'a pas d'issue à fermer : aucun Closes inventé.
+  const local = core.prBody({ ...input, ticket: "docs/tickets/x.md" });
+  assert.doesNotMatch(local, /Closes #/);
+});
+
+test("prBody : Closes depuis une URL vérifie l'hôte GitHub et le dépôt de la PR (AC-4)", () => {
+  const input = {
+    summary: "ok",
+    risk: "low" as const,
+    proof: { passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  };
+
+  // Même dépôt (casse différente, remote SSH, query/fragment sur l'URL) → Closes #N.
+  const sameRepo = core.prBody({
+    ...input,
+    ticket: "https://github.com/Aubi0ne/agent-kit/issues/128?foo=1#issuecomment-2",
+    remote: "git@github.com:aubi0ne/agent-kit.git",
+  });
+  assert.match(sameRepo, /^Closes #128$/m);
+
+  // Autre dépôt GitHub avec remote connu → Closes <URL complète>, jamais Closes #N.
+  const otherRepo = core.prBody({
+    ...input,
+    ticket: "https://github.com/autre/depot/issues/42",
+    remote: "https://github.com/Aubi0ne/agent-kit.git",
+  });
+  assert.match(otherRepo, /^Closes https:\/\/github\.com\/autre\/depot\/issues\/42$/m);
+  assert.doesNotMatch(otherRepo, /^Closes #42$/m);
+
+  // URL GitHub seule sans remote : impossible de vérifier le dépôt → URL complète.
+  const urlWithoutRemote = core.prBody({
+    ...input,
+    ticket: "https://github.com/Aubi0ne/agent-kit/issues/128",
+  });
+  assert.match(urlWithoutRemote, /^Closes https:\/\/github\.com\/Aubi0ne\/agent-kit\/issues\/128$/m);
+  assert.doesNotMatch(urlWithoutRemote, /^Closes #128$/m);
+
+  // #N accompagné d'une URL pointant un autre dépôt GitHub → URL complète (cross-repo).
+  const crossFromBare = core.prBody({
+    ...input,
+    ticket: "#133",
+    ticketUrl: "https://github.com/autre/depot/issues/133",
+    remote: "https://github.com/Aubi0ne/agent-kit.git",
+  });
+  assert.match(crossFromBare, /^Closes https:\/\/github\.com\/autre\/depot\/issues\/133$/m);
+  assert.doesNotMatch(crossFromBare, /^Closes #133$/m);
+
+  // URL non-GitHub (Redmine, GitLab) ou chemin local contenant /issues/N → aucun Closes.
+  for (const caseInput of [
+    { ...input, ticket: "https://redmine.example/issues/42", remote: "https://github.com/Aubi0ne/agent-kit.git" },
+    { ...input, ticket: "PROJ-42", ticketUrl: "https://gitlab.example/grp/app/-/issues/42", remote: "https://github.com/Aubi0ne/agent-kit.git" },
+    { ...input, ticket: "#42", ticketUrl: "https://redmine.example/issues/42", remote: "https://github.com/Aubi0ne/agent-kit.git" },
+    { ...input, ticket: "docs/tickets/issues/42", remote: "https://github.com/Aubi0ne/agent-kit.git" },
+    { ...input, ticket: "https://github.com/Aubi0ne/agent-kit/issues/128", remote: "https://gitlab.example/grp/app.git" },
+  ]) {
+    assert.doesNotMatch(core.prBody(caseInput), /Closes/);
+  }
+
+  // #42 sur un remote GitLab sans ticketUrl → Closes #42 (syntaxe native GitLab).
+  const gitlabBare = core.prBody({
+    ...input,
+    ticket: "#42",
+    remote: "https://gitlab.example/grp/app.git",
+  });
+  assert.match(gitlabBare, /^Closes #42$/m);
 });
 
 test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non prouvé) et sections vides omises", () => {

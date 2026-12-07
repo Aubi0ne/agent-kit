@@ -43,8 +43,8 @@ du dépôt.
 | `JIRA_JQL` | non | voir ci-dessous | Sélection complète des tickets prêts ; remplace `JIRA_PROJECT`. |
 | `JIRA_PROJECT` | si `JIRA_JQL` absent | — | Clé du projet (ex. `PROJ`). |
 | `JIRA_LABEL_READY` | non | `ready-for-agent` | Label des tickets prêts ; doit correspondre à `tickets.label` du contrat. |
-| `JIRA_LABEL_IN_PROGRESS` | non | `agent:in-progress` | Label posé par `claim`, retiré par `release`. |
-| `JIRA_LABEL_PR_OPEN` | non | `agent:pr-open` | Label posé par `linkPr`. |
+| `JIRA_LABEL_IN_PROGRESS` | non | `agent:in-progress` | Label posé par `claim`, retiré par `release` et `linkPr`. |
+| `JIRA_LABEL_PR_OPEN` | non | `agent:pr-open` | Label posé par `linkPr` (qui retire `ready` et `inProgress`) et ignoré par `list` (ticket écarté). |
 | `JIRA_LABEL_FAILED` | non | `agent:failed` | Label ignoré par `list` (ticket écarté). |
 | `JIRA_TRANSITION_IN_PROGRESS` | non | — | Nom de transition jouée par `claim` (ex. `In Progress`). |
 | `JIRA_TRANSITION_RELEASE` | non | — | Nom de transition jouée par `release` (ex. `To Do`). |
@@ -57,8 +57,8 @@ Sans `JIRA_JQL`, la sélection est :
 project = PROJ AND labels = "ready-for-agent" AND statusCategory != Done ORDER BY created ASC
 ```
 
-`list` écarte en plus les tickets déjà terminés et ceux qui portent le label en cours ou en échec,
-pour ne jamais relancer un ticket réservé.
+`list` écarte en plus les tickets déjà terminés et ceux qui portent le label en cours, en échec ou
+PR ouverte, pour ne jamais relancer un ticket réservé ou déjà livré.
 
 ## Comportement des commandes
 
@@ -72,7 +72,7 @@ pour ne jamais relancer un ticket réservé.
   configurée.
 - `release` → retire le label en cours, repose le label prêt, joue la transition de libération si
   elle est configurée, et commente la raison (fichier `{reasonFile}`).
-- `linkPr` → pose le label PR ouverte et commente l'URL de la PR.
+- `linkPr` → retire les labels prêt et en cours, pose le label PR ouverte et commente l'URL de la PR.
 
 ## Limites
 
