@@ -33,7 +33,7 @@ propagation() {
   printf '#!/usr/bin/env bash\n[ "${ALLOW_GUARD_CHANGES:-}" = 1 ]\n' > "$dir/templates/project-base/scripts/agent-guard.sh"
   chmod +x "$dir/templates/project-base/scripts/agent-guard.sh"
   local status
-  if (cd "$dir" && VERIFY_ARTIFACTS_DIR="$dir/artifacts" just verify >"$dir/verify.log" 2>&1); then status=0; else status=$?; fi
+  if (cd "$dir" && ALLOW_GUARD_CHANGES= VERIFY_ARTIFACTS_DIR="$dir/artifacts" just verify >"$dir/verify.log" 2>&1); then status=0; else status=$?; fi
   check "just verify propage $expected ($name)" '[ "$status" = '"$expected"' ] && grep -q "RESULT: FAIL (check-" "$dir/verify.log"'
 }
 propagation env-cage 69 0 69
