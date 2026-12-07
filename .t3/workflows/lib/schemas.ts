@@ -2,7 +2,7 @@
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
 import { PR_GATES } from "../../../harness/capabilities.ts";
-import { BUG_CLASSES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
+import { BUG_CLASSES, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const findingFields = {
   id: Schema.String,
@@ -71,7 +71,7 @@ export const Gate = Schema.Struct({
 });
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
 export const Proof = Schema.Struct(proofFields);
-const MachineOutcome = Schema.Literals(["pass", "fail", "interrupted", "absent"]);
+const MachineOutcome = Schema.Literals(MACHINE_OUTCOMES);
 export const Checked = Schema.Struct({
   ...proofFields,
   passed: Schema.Boolean,

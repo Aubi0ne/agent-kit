@@ -24,7 +24,8 @@ pas observer, et son verdict dit pourquoi il échoue.
 
 1. **`core.runVerify`** : le harnais lance `just verify` (s'il existe) avant le vérificateur, avec
    un délai de 45 min, dans `timeout`, qui tue tout le groupe de processus. Le journal complet va dans
-   `<dossier de preuve>/verify.log`. Rouge : défaut, sans agent. Coupé : preuve incomplète, sans
+   `<dossier de preuve>/verify.log`. La levée du guard n'est jamais transmise (`ALLOW_GUARD_CHANGES`
+   est vidé) : la preuve du kit vérifie justement que le guard mord. Rouge : défaut, sans agent. Coupé : preuve incomplète, sans
    agent. Vert : le vérificateur lit le journal et ne relance pas la commande.
 2. **Verdict typé** : `pass`, `defect` ou `incomplete`. `defect` exige un artefact non vide qui
    montre le défaut ; sinon, `checkProof` le reclasse `incomplete`. Un `pass` avec un constat
@@ -38,7 +39,7 @@ pas observer, et son verdict dit pourquoi il échoue.
      (en brouillon en `pr.gate: auto`), si `just verify` est vert ou absent ; sinon l'humain.
 
 Une PR veut toujours dire « gate vert et `just verify` vert ». Une preuve incomplète ne l'ouvre
-jamais prête.
+jamais prête, en `pr.gate: human` comme en `auto`, et sa raison figure dans `## À regarder`.
 
 Status: accepted
 

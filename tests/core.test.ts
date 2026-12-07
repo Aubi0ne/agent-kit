@@ -218,9 +218,13 @@ test("runVerify : `just verify` lancé par la machine — absent, vert, rouge, i
   const dir = core.proofDir(wt, "pass");
   const inherited = process.env.ALLOW_GUARD_CHANGES;
   process.env.ALLOW_GUARD_CHANGES = "1"; // levée présente dans l'environnement du serveur
-  const pass = await core.runVerify(wt, dir);
-  if (inherited === undefined) delete process.env.ALLOW_GUARD_CHANGES;
-  else process.env.ALLOW_GUARD_CHANGES = inherited;
+  let pass: core.MachineVerify;
+  try {
+    pass = await core.runVerify(wt, dir);
+  } finally {
+    if (inherited === undefined) delete process.env.ALLOW_GUARD_CHANGES;
+    else process.env.ALLOW_GUARD_CHANGES = inherited;
+  }
   assert.deepEqual([pass.outcome, pass.code, pass.log, pass.sha], ["pass", 0, join(dir, core.VERIFY_LOG), git(repo, "rev-parse", "HEAD")]);
   const log = readFileSync(pass.log, "utf8");
   assert.match(log, new RegExp(`dir=${dir} allow=$`, "m"), "VERIFY_ARTIFACTS_DIR transmis ; la levée du guard jamais (la preuve du kit vérifie que le guard mord)");
@@ -327,10 +331,16 @@ test("prGateReasons : une preuve incomplète acceptée ouvre la PR en brouillon 
   const clean = { openBlockers: 0, allowGuardChanges: false, verifyRetried: false, risk: "low" as const };
   assert.deepEqual(core.prGateReasons("auto", clean), []);
   const reasons = core.prGateReasons("auto", { ...clean, proofIncomplete: true });
-  assert.match(reasons.join(" "), /preuve \/verify incomplète : `just verify` vert/);
+  assert.match(reasons.join(" "), /preuve \/verify incomplète : `just verify` vert ou absent/);
   assert.equal(core.prGateDecision("auto", { ...clean, proofIncomplete: true }).draft, true);
+  const human = core.prGateDecision("human", { ...clean, proofIncomplete: true });
+  assert.deepEqual([human.ask, human.draft], [true, true], "en human aussi, une preuve incomplète n'ouvre jamais une PR prête");
+  assert.match(human.reasons.join(" "), /preuve \/verify incomplète/, "la raison reste dans le corps de la PR");
+  assert.deepEqual(core.prGateDecision("human", clean).draft, false);
   const level = core.prBody({ summary: "", ticket: "x.md", risk: "low", rounds: 0, ledger: [], allowGuardChanges: false, runRef: "r", proof: { verdict: "incomplete", passed: false, proofSummary: "Non prouvé : AC-2", artifacts: [], problems: [], sha: "12345678" } });
   assert.match(level, /Niveau de preuve : 2\/5/, "incomplète sans artefact : niveau 2, pas 1");
+  const withProblem = core.prBody({ summary: "", ticket: "x.md", risk: "low", rounds: 0, ledger: [], allowGuardChanges: false, runRef: "r", proof: { verdict: "incomplete", passed: false, proofSummary: "x", artifacts: [], problems: ["plan.md absent"], sha: "12345678" } });
+  assert.match(withProblem, /Niveau de preuve : 1\/5/, "un constat mécanique reste au niveau 1 (fermé par défaut)");
 });
 
 test("audit STD-034 : seul le diff des preuves existantes retouchées est audité", async () => {

@@ -561,6 +561,9 @@ export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk>
   }
 };
 
+const PROOF_INCOMPLETE_REASON =
+  "preuve /verify incomplète : `just verify` vert ou absent, aucun défaut observé, des AC-n restent non observés (voir « Non prouvé »)";
+
 /** Raisons de ne pas ouvrir la PR prête ; vide = PR prête. En `human`, la question est posée ; en `auto`,
  *  une raison ouvre la PR en brouillon (ADR 0020). */
 export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): ReadonlyArray<string> => {
@@ -569,7 +572,7 @@ export const prGateReasons = (gate: PrGate | undefined, facts: PrGateFacts): Rea
   if (facts.openBlockers > 0) reasons.push(`${facts.openBlockers} blocker(s) de review encore ouvert(s)`);
   if (facts.allowGuardChanges) reasons.push("levée du guard (allowGuardChanges) : fichiers protégés modifiés");
   if (facts.verifyRetried) reasons.push("/verify a échoué une première fois puis a été corrigé");
-  if (facts.proofIncomplete === true) reasons.push("preuve /verify incomplète : `just verify` vert, aucun défaut observé, des AC-n restent non observés (voir « Non prouvé »)");
+  if (facts.proofIncomplete === true) reasons.push(PROOF_INCOMPLETE_REASON);
   if (facts.risk !== "low") {
     reasons.push(`rayon d'impact ${facts.risk === "unknown" ? "inconnu (scripts/risk.mjs absent ou base invalide)" : facts.risk} : seul un rayon low s'ouvre prête (just risk)`);
   }
@@ -587,7 +590,10 @@ export interface PrGateDecision {
 /** Décision du gate PR : en `auto`, aucune question ; les raisons décident prête ou brouillon (ADR 0020). */
 export const prGateDecision = (gate: PrGate | undefined, facts: PrGateFacts): PrGateDecision => {
   const reasons = prGateReasons(gate, facts);
-  if ((gate ?? "human") === "human") return { ask: true, draft: false, reasons };
+  // Une preuve incomplète n'ouvre jamais une PR prête, même validée par un humain (ADR 0021).
+  if ((gate ?? "human") === "human") {
+    return facts.proofIncomplete === true ? { ask: true, draft: true, reasons: [...reasons, PROOF_INCOMPLETE_REASON] } : { ask: true, draft: false, reasons };
+  }
   return { ask: false, draft: reasons.length > 0, reasons };
 };
 
@@ -780,7 +786,11 @@ export interface Checked extends Proof {
 // déterministe passe donc par la machine, comme `runGate` ; l'agent lit le journal et ne garde que les
 // sondes boîte noire propres au ticket.
 
-export type MachineOutcome = "pass" | "fail" | "interrupted" | "absent";
+export const MACHINE_OUTCOMES = ["pass", "fail", "interrupted", "absent"] as const;
+export type MachineOutcome = (typeof MACHINE_OUTCOMES)[number];
+
+/** `just verify` vert, ou sans objet (recette absente, run antérieur) : seul socle qui laisse passer une preuve. */
+export const machineGreen = (m: MachineOutcome | undefined): boolean => m === undefined || m === "pass" || m === "absent";
 
 export interface MachineVerify {
   readonly outcome: MachineOutcome;
@@ -901,7 +911,7 @@ export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: s
   const postMerge = ticket === undefined ? [] : postMergeIds(ticket);
   const unproven = (v.unprovenIds ?? []).filter((id) => ids.length === 0 || ids.includes(id));
   const blocking = unproven.filter((id) => !postMerge.includes(id));
-  const machineOk = machine === undefined || machine === "pass" || machine === "absent";
+  const machineOk = machineGreen(machine);
   let verdict: Verdict = VERDICTS.includes(v.verdict) ? v.verdict : "incomplete";
   if (verdict === "defect") {
     const shown = (v.defects ?? []).filter((d) => nonEmptyFile(d.artifact));
@@ -936,8 +946,7 @@ export const verifyRoute = (c: Checked, tried: { readonly fixed: boolean; readon
   if (c.verdict === "pass" && c.passed) return "accept";
   if (c.verdict === "defect") return tried.fixed ? "blocked" : "fix";
   if (!tried.reverified) return "reverify";
-  const machineOk = c.machine === undefined || c.machine === "pass" || c.machine === "absent";
-  return machineOk ? "accept" : "blocked";
+  return machineGreen(c.machine) ? "accept" : "blocked";
 };
 
 // ── Audit des preuves existantes (STD-034) ──────────────────────────────────────
@@ -1051,12 +1060,12 @@ const RISK_DOORS: Readonly<Record<BlastRisk, string>> = {
 const explicitProofLevel = (level: ProofLevel | undefined): ProofLevel | undefined =>
   level === 1 || level === 2 || level === 3 || level === 4 || level === 5 ? level : undefined;
 
-/** Fermé par défaut : incomplète = 3 avec un artefact (journal `just verify`), sinon 2 ; échec ou
- *  constat = 1 ; sans artefact = 2 ; plan.md (scénario) = 4 ; sinon 3. */
+/** Fermé par défaut : échec ou constat = 1 ; incomplète sans constat = 3 avec un artefact (journal
+ *  `just verify`), sinon 2 ; sans artefact = 2 ; plan.md (scénario) = 4 ; sinon 3. */
 const deduceProofLevel = (p: Checked): ProofLevel => {
   const explicit = explicitProofLevel(p.proofLevel);
   if (explicit !== undefined) return explicit;
-  if (p.verdict === "incomplete") return p.artifacts.some(nonEmptyFile) ? 3 : 2;
+  if (p.verdict === "incomplete" && p.problems.length === 0) return p.artifacts.some(nonEmptyFile) ? 3 : 2;
   if (!p.passed || p.problems.length > 0) return 1;
   if (p.artifacts.length === 0) return 2;
   return p.artifacts.some((a) => basename(a) === VERIFY_PLAN) ? 4 : 3;
