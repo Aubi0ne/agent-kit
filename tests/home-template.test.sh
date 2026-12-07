@@ -33,9 +33,19 @@ printf '\n- Règle globale perso\n' >> "$home/global/AGENTS.md"
 git -C "$home" init -q -b main
 git -C "$home" add -A && git -C "$home" commit -qm "chore: init home-perso"
 
-# 3. Cibles utilisateur isolées dans $work (avec un service.env pré-rempli).
-mkdir -p "$work/t3/workflows" "$work/skills/claude" "$work/skills/agents"
+# 3. Cibles utilisateur isolées dans $work (avec un service.env pré-rempli) et un faux `t3`.
+mkdir -p "$work/t3/workflows" "$work/skills/claude" "$work/skills/agents" "$work/bin"
 printf 'T3CODE_LAN=1\n' > "$work/t3/service.env"
+cat > "$work/bin/t3" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "workflow list") printf '[]\n' ;;
+  "workflow questions") printf '[]\n' ;;
+  *) echo "faux t3 : commande inattendue : $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/t3"
+export PATH="$work/bin:$PATH"
 
 export AGENT_KIT_DIR="$work/agent-kit"
 export T3CODE_WORKFLOWS="$work/t3/workflows"
@@ -48,7 +58,7 @@ if just setup >"$work/setup1.out" 2>&1; then check "just setup initial passe" tr
 check "kit checkouté sur le tag v0.1.0" '[ "$(git -C "$work/agent-kit" rev-parse HEAD)" = "$(git -C "$work/agent-kit" rev-parse "v0.1.0^{commit}")" ]'
 check "skill du home et skills du kit liés" '[ -L "$work/skills/claude/perso-note" ] && [ -L "$work/skills/claude/init-project" ]'
 check "règles globales liées" '[ "$(readlink "$work/rules/claude/CLAUDE.md")" = "$(realpath "$home/global/AGENTS.md")" ] && [ -L "$work/rules/codex/AGENTS.md" ]'
-check "workflows T3 liés vers le kit" '[ "$(readlink "$work/t3/workflows/ticket-to-pr.ts")" = "$work/agent-kit/.t3/workflows/ticket-to-pr.ts" ]'
+check "workflows T3 liés vers un snapshot immuable du kit" '[ "$(readlink -f "$work/t3/workflows/ticket-to-pr.ts")" = "$work/t3/workflow-releases/$(git -C "$work/agent-kit" rev-parse HEAD)/.t3/workflows/ticket-to-pr.ts" ]'
 check "service.env préserve T3CODE_LAN et fixe AGENT_HOME" 'grep -qx "T3CODE_LAN=1" "$T3CODE_SERVICE_ENV" && grep -qx "AGENT_HOME=$home" "$T3CODE_SERVICE_ENV"'
 
 # 4. Montée de tag du kit : v0.2.0 sans fusion git, contenu du home intact.

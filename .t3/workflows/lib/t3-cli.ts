@@ -3,9 +3,13 @@
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
  * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool` et `startTicketRun` lisent
- * ou démarrent les runs ; `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et reste fermée tant que
- * l'Exécuteur n'est pas livré (#142).
+ * ou démarrent les runs ; `unfinishedRuns` / `outgoingRuns` gardent la bascule de snapshot de
+ * `just sync-workflows` et `lastRegistration` vérifie ce que T3 a chargé au redémarrage.
+ * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et reste fermée tant que l'Exécuteur n'est pas
+ * livré (#142).
  */
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { agentHome, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
@@ -13,6 +17,8 @@ export type RunStatus = "running" | "paused" | "waiting";
 export interface RunSummary {
   readonly runId: string;
   readonly workflow?: string;
+  /** Version du workflow enregistrée pour ce run (`name@version`). */
+  readonly version?: number;
   readonly tags?: ReadonlyArray<string>;
   readonly title?: string;
 }
@@ -62,6 +68,118 @@ export const waitsOnHuman = async (runId: string): Promise<boolean> => {
 export const queuedRun = async (runId: string): Promise<boolean> => {
   const shown = await showRun(runId);
   return (shown.steps ?? []).some((step) => step.kind === "queue" && step.status === "running");
+};
+
+export interface RunQuestion {
+  readonly runId: string;
+  /** Nom de la question, celui que `t3 workflow signal` attend. */
+  readonly name?: string;
+  readonly request?: { readonly title?: string; readonly choices?: ReadonlyArray<string> };
+}
+
+/** Questions ouvertes : un run `waiting` qui en porte une attend une réponse humaine (`ask`). */
+export const openQuestions = async (): Promise<ReadonlyArray<RunQuestion>> =>
+  JSON.parse(
+    await sh("t3", ["workflow", "questions", "--json"], { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS }),
+  ) as ReadonlyArray<RunQuestion>;
+
+export interface UnfinishedRun {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly version: number;
+  readonly status: RunStatus;
+  /** `ask` : le run est arrêté sur une question ; `actif` : il tourne ou attend un agent/file. */
+  readonly state: "actif" | "ask";
+  readonly title?: string;
+  readonly question?: string;
+}
+
+/**
+ * Runs non terminés (`running`, `paused`, `waiting`) avec leur `workflow@version`. La version
+ * vient de la liste T3 ; une version illisible est notée `-1`, donc jamais couverte par
+ * `versions.json` : un run qu'on ne sait pas dater bloque la bascule.
+ */
+export const unfinishedRuns = async (): Promise<ReadonlyArray<UnfinishedRun>> => {
+  const questions = new Map<string, RunQuestion>();
+  for (const question of await openQuestions()) questions.set(String(question.runId), question);
+  const runs: Array<UnfinishedRun> = [];
+  for (const status of STATUSES) {
+    for (const run of await listRuns(status)) {
+      if (!run.workflow) continue;
+      const runId = String(run.runId);
+      const question = questions.get(runId);
+      runs.push({
+        runId,
+        workflow: String(run.workflow),
+        version: typeof run.version === "number" ? run.version : -1,
+        status,
+        state: question ? "ask" : "actif",
+        ...(run.title ? { title: String(run.title) } : {}),
+        ...(question?.name ? { question: String(question.name) } : {}),
+      });
+    }
+  }
+  return runs;
+};
+
+export interface WorkflowVersions {
+  readonly [name: string]: { readonly version?: number };
+}
+
+/** `name@version` attendus d'après `versions.json`, triés. */
+export const expectedWorkflows = (versions: WorkflowVersions): ReadonlyArray<string> =>
+  Object.entries(versions)
+    .map(([name, entry]) => `${name}@${String(entry.version)}`)
+    .sort();
+
+/**
+ * Runs non terminés dont la `workflow@version` sort de `versions.json` (version bumpée ou workflow
+ * supprimé). Les autres continuent sur le nouveau snapshot : leur contrat, lui, ne change pas.
+ */
+export const outgoingRuns = async (versionsFile: string): Promise<ReadonlyArray<UnfinishedRun>> => {
+  const versions = JSON.parse(readFileSync(versionsFile, "utf8")) as WorkflowVersions;
+  const known = new Set(expectedWorkflows(versions));
+  return (await unfinishedRuns()).filter((run) => !known.has(`${run.workflow}@${String(run.version)}`));
+};
+
+export interface Registration {
+  readonly directory?: string;
+  readonly workflows: ReadonlyArray<string>;
+}
+
+/**
+ * Dernier bloc « Workflows registered » du journal de démarrage T3 (format pino, champs `directory`
+ * et `workflows`). C'est la seule observation publique des `name@version` que le serveur a chargés.
+ */
+export const lastRegistration = (journal: Buffer, fromByte = 0): Registration | undefined => {
+  const tail = journal.subarray(Math.max(0, fromByte)).toString("utf8");
+  const marker = "Workflows registered";
+  const at = tail.lastIndexOf(marker);
+  if (at < 0) return undefined;
+  const block = tail.slice(at + marker.length);
+  const list = block.match(/workflows:\s*\[([^\]]*)\]/s);
+  if (!list) return undefined;
+  const directory = block.match(/directory:\s*'([^']*)'/);
+  return {
+    ...(directory?.[1] ? { directory: directory[1] } : {}),
+    workflows: [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]),
+  };
+};
+
+export interface RegistrationCheck {
+  readonly ok: boolean;
+  readonly registered: ReadonlyArray<string>;
+  readonly missing: ReadonlyArray<string>;
+  readonly extra: ReadonlyArray<string>;
+}
+
+export const checkRegistration = (
+  expected: ReadonlyArray<string>,
+  registered: ReadonlyArray<string>,
+): RegistrationCheck => {
+  const missing = expected.filter((workflow) => !registered.includes(workflow));
+  const extra = registered.filter((workflow) => !expected.includes(workflow));
+  return { ok: missing.length === 0 && extra.length === 0, registered, missing, extra };
 };
 
 /** Un run du projet : tagué par lui, ou ticket-to-pr encore en file (pas encore de tags, titre `ticket-to-pr <projet>/<ref>`). */
@@ -162,3 +280,85 @@ export const sandboxAvailable = async (): Promise<SandboxAvailability> => ({
   ok: false,
   detail: "aucun Exécuteur installé (ADR 0019 : Sandcastle arrive avec le ticket #142)",
 });
+
+// ── Entrée CLI de `just sync-workflows` / `just deploy-workflows` ────────────────
+// Le justfile ne parle jamais à T3 lui-même (ADR 0001) : il délègue ici la lecture des runs et du
+// journal de démarrage, et ne manipule que des fichiers.
+
+const outgoingMessage = (runs: ReadonlyArray<UnfinishedRun>): string => {
+  const lines = [
+    `refus : ${runs.length} run(s) non terminé(s) dépendent d'une workflow@version absente de versions.json ; bascule annulée, liens inchangés.`,
+    "",
+  ];
+  for (const run of runs) {
+    const title = run.title ? `  « ${run.title} »` : "";
+    lines.push(`  run ${run.runId}  ${run.workflow}@${String(run.version)}  ${run.state}${title}`);
+    lines.push("      attendre : just drain-workflows");
+    if (run.state === "ask") {
+      lines.push(
+        `      répondre : t3 workflow signal --run ${run.runId} --wait ${run.question ?? "<question>"} '{"choice": "<choix>"}'`,
+      );
+    }
+    lines.push(`      annuler  : t3 workflow cancel ${run.runId}`, "");
+  }
+  lines.push("Termine ou sors ces runs, puis relance : just deploy-workflows");
+  return lines.join("\n");
+};
+
+const invokedDirectly = (): boolean => {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+
+const readJournal = (file: string): Buffer | undefined => {
+  try {
+    return readFileSync(file);
+  } catch {
+    return undefined;
+  }
+};
+
+if (invokedDirectly()) {
+  const [command, versionsFile, journalFile, offset] = process.argv.slice(2);
+  try {
+    if (command === "outgoing-runs" && versionsFile) {
+      const runs = await outgoingRuns(versionsFile);
+      if (runs.length > 0) {
+        console.error(outgoingMessage(runs));
+        process.exit(1);
+      }
+    } else if (command === "check-registration" && versionsFile && journalFile) {
+      const journal = readJournal(journalFile);
+      const registration = journal ? lastRegistration(journal, Number(offset ?? 0)) : undefined;
+      if (!registration) {
+        console.error(`T3 n'a pas encore journalisé « Workflows registered » dans ${journalFile}`);
+        process.exit(3);
+      }
+      const expected = expectedWorkflows(JSON.parse(readFileSync(versionsFile, "utf8")) as WorkflowVersions);
+      const check = checkRegistration(expected, registration.workflows);
+      if (!check.ok) {
+        const details = [
+          ...check.missing.map((workflow) => `manquant : ${workflow}`),
+          ...check.extra.map((workflow) => `en trop   : ${workflow}`),
+        ];
+        console.error(
+          `T3 a enregistré ${registration.workflows.join(", ") || "(aucun)"} ; attendu ${expected.join(", ")}\n` +
+            details.map((line) => `  ${line}`).join("\n"),
+        );
+        process.exit(1);
+      }
+      console.log(`T3 a enregistré : ${registration.workflows.join(", ")}`);
+    } else {
+      console.error("usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset]");
+      process.exit(2);
+    }
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+}
