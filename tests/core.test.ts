@@ -211,27 +211,29 @@ test("runVerify : `just verify` lancé par la machine — absent, vert, rouge, i
   git(repo, "init", "-q", "-b", "main");
   commit(repo, "README.md", "x\n");
   const wt: core.Worktree = { path: repo, branch: "main", baseSha: git(repo, "rev-parse", "HEAD"), artifacts: join(root, "machine-verify-artifacts") };
-  const r = { base: "main" } as core.Resolved;
-
-  const absent = await core.runVerify(r, wt, core.proofDir(wt, "absent"), false);
+  const absent = await core.runVerify(wt, core.proofDir(wt, "absent"));
   assert.deepEqual([absent.outcome, absent.log], ["absent", ""], "sans recette verify, rien n'est lancé");
 
   commit(repo, "justfile", 'verify:\n    @echo "dir=$VERIFY_ARTIFACTS_DIR allow=$ALLOW_GUARD_CHANGES"\n    @echo "RESULT: PASS" >&2\n');
   const dir = core.proofDir(wt, "pass");
-  const pass = await core.runVerify(r, wt, dir, true);
+  const inherited = process.env.ALLOW_GUARD_CHANGES;
+  process.env.ALLOW_GUARD_CHANGES = "1"; // levée présente dans l'environnement du serveur
+  const pass = await core.runVerify(wt, dir);
+  if (inherited === undefined) delete process.env.ALLOW_GUARD_CHANGES;
+  else process.env.ALLOW_GUARD_CHANGES = inherited;
   assert.deepEqual([pass.outcome, pass.code, pass.log, pass.sha], ["pass", 0, join(dir, core.VERIFY_LOG), git(repo, "rev-parse", "HEAD")]);
   const log = readFileSync(pass.log, "utf8");
-  assert.match(log, new RegExp(`dir=${dir} allow=1`), "VERIFY_ARTIFACTS_DIR et la levée sont transmis");
+  assert.match(log, new RegExp(`dir=${dir} allow=$`, "m"), "VERIFY_ARTIFACTS_DIR transmis ; la levée du guard jamais (la preuve du kit vérifie que le guard mord)");
   assert.match(log, /RESULT: PASS/, "stdout et stderr dans le même journal");
 
   commit(repo, "justfile", 'verify:\n    @echo "check-cage rouge" >&2\n    @exit 3\n');
-  const fail = await core.runVerify(r, wt, core.proofDir(wt, "fail"), false);
+  const fail = await core.runVerify(wt, core.proofDir(wt, "fail"));
   assert.deepEqual([fail.outcome, fail.code], ["fail", 3]);
   assert.match(fail.tail, /check-cage rouge/);
 
   const pidFile = join(root, "machine-verify-child.pid");
   commit(repo, "justfile", `verify:\n    @sleep 60 & echo $! > ${pidFile}; wait\n`);
-  const cut = await core.runVerify(r, wt, core.proofDir(wt, "cut"), false, 1_000);
+  const cut = await core.runVerify(wt, core.proofDir(wt, "cut"), 1_000);
   assert.equal(cut.outcome, "interrupted", "le délai donne « interrompu », jamais « rouge »");
   const child = Number(readFileSync(pidFile, "utf8").trim());
   assert.throws(() => process.kill(child, 0), "le sous-processus de la recette est tué avec elle");

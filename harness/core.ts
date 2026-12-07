@@ -800,13 +800,15 @@ const INTERRUPTED_CODES: ReadonlyArray<number> = [124, 137, 143];
 /**
  * Lance `just verify` (s'il existe) dans le worktree, VERIFY_ARTIFACTS_DIR = `dir`, journal complet
  * dans `dir/verify.log`. `timeout` tue tout le groupe de processus : rien ne survit au délai.
+ * La levée du guard n'est JAMAIS transmise (ALLOW_GUARD_CHANGES vidé, même hérité) : une preuve
+ * peut vérifier que le guard mord (`just verify` du kit), comme le vérificateur agentique avant elle.
  */
-export const runVerify = async (r: Resolved, wt: Worktree, dir: string, allowGuardChanges: boolean, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
+export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
   const sha = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   if (!(await recipesOf(wt.path)).includes("verify")) return { outcome: "absent", code: 0, log: "", tail: "", sha };
   mkdirSync(dir, { recursive: true });
   const log = join(dir, VERIFY_LOG);
-  const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "1" : "", VERIFY_ARTIFACTS_DIR: dir };
+  const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
   const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
   const out = await exec("bash", ["-c", 'timeout -k 30 "$2" just verify >"$1" 2>&1', "run-verify", log, seconds], { cwd: wt.path, env, timeoutMs: timeoutMs + 120_000 });
   const text = existsSync(log) ? readFileSync(log, "utf8") : "";

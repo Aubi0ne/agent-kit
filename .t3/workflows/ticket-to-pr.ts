@@ -166,7 +166,7 @@ export default workflow(
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
-        const machine = yield* step(`verify-machine/${label}`, { returns: MachineVerify }, io(() => core.runVerify(r, wt, dir, allow)));
+        const machine = yield* step(`verify-machine/${label}`, { returns: MachineVerify }, io(() => core.runVerify(wt, dir)));
         if (machine.outcome === "fail" || machine.outcome === "interrupted") {
           return yield* step(`verify-check/${label}`, { returns: Checked }, Effect.sync(() => core.machineProof(machine)));
         }
