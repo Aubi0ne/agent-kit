@@ -2,9 +2,11 @@
  * ticket-to-pr — adapter T3 Code. Un ticket clair → une PR ; l'humain n'intervient qu'au gate final
  * (`pr.gate: human` de harness.json, défaut) ou sur escalade ; en `auto`, aucune question : la PR
  * s'ouvre prête, ou en brouillon avec une section `## À regarder` quand `core.prGateReasons` en
- * liste (ADR 0020). L'humain garde le merge. Séquence et verdicts : harness/core.ts (indépendant de
- * T3). Ce fichier n'ajoute que la durabilité T3 : étapes journalisées, threads d'agents, questions,
- * store.
+ * liste (ADR 0020). Un run qui n'aboutit pas en `auto` n'ouvre aucune PR : commit de sauvegarde,
+ * branche poussée, issue commentée avec le lien `compare`, label `agent:failed`, résultat
+ * `{ failed, branch, compare }`. L'humain garde le merge. Séquence et verdicts : harness/core.ts
+ * (indépendant de T3). Ce fichier n'ajoute que la durabilité T3 : étapes journalisées, threads
+ * d'agents, questions, store.
  *
  * Versionnage : T3 identifie la définition par `name@version`. Toute modification de ce fichier
  * exige un bump de `version` et la mise à jour de `.t3/workflows/versions.json`
@@ -29,12 +31,16 @@ import type { T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
-import { Checked, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
+import { Checked, FailureResult, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
 const MAX_GATE_FIXES = 3;
 const MAX_REVIEW_ROUNDS = 3;
+
+/** Un helper du run rend soit son résultat normal, soit la sortie d'échec en `pr.gate: auto`. */
+const isFailure = (value: unknown): value is core.FailureResult =>
+  typeof value === "object" && value !== null && "failed" in value;
 
 /**
  * Un tour d'agent qui meurt sur une erreur transitoire est relancé une fois, dans le même run et la
@@ -209,7 +215,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 11, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 12, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -229,6 +235,28 @@ export default workflow(
       workspace: { type: "existing_worktree", worktreePath: wt.path, branch: wt.branch },
       runtimeMode: "full-access",
     };
+
+    // En `pr.gate: auto`, un run qui n'aboutit pas ne pose plus de question (ADR 0020) : sauvegarde,
+    // branche poussée, issue commentée, `agent:failed`, et le run rend `{ failed, branch, compare }`.
+    const autoGate = core.autoFailsRun(r.prGate);
+    const failRun = (reason: core.FailureReason, failingStep: string, detail: string) =>
+      step(
+        `save-failure/${failingStep}`,
+        { returns: FailureResult },
+        io(() => core.saveRunFailure(r, wt, { reason, step: failingStep, detail }, run.id)),
+      );
+    const describeProof = (v: Checked): string =>
+      [
+        v.proofSummary,
+        ...v.problems,
+        ...(v.defects ?? []).map((d) => `${d.ac} (${d.artifact}) : ${d.observed}`),
+      ]
+        .filter((line) => line.trim() !== "")
+        .join("\n");
+    const describeBlockers = (blockers: ReadonlyArray<core.Tracked>): string =>
+      blockers
+        .map((f) => `${f.id} ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`)
+        .join("\n");
 
     // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
     const impl = yield* agentRetry("implement", { role: "implement", project: r.name, where, worktree: wt }, { title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
@@ -305,6 +333,7 @@ export default workflow(
             authorModel = fixed.model ?? authorModel;
             continue;
           }
+          if (autoGate) return yield* failRun("gate", `gate/${label}/${attempt}`, gate.stderr);
           const answer = yield* ask(`gate-blocked/${label}/${attempt}`, {
             kind: "blocked",
             title: `${r.name} : guard/check rouges après ${MAX_GATE_FIXES} corrections`,
@@ -314,7 +343,9 @@ export default workflow(
           if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`gate ${label} abandonné`);
         }
       });
-    let head = yield* green("implement");
+    const implemented = yield* green("implement");
+    if (isFailure(implemented)) return implemented;
+    let head = implemented;
 
     // 2b. Mutation testing incrémental (`just mutate`, optionnel) : MAX_GATE_FIXES corrections, puis humain.
     const mutated = (label: string) =>
@@ -326,9 +357,11 @@ export default workflow(
             const fixed = yield* agentRetry(`mutate-fix/${label}/${attempt + 1}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
             author = fixed.thread;
             authorModel = fixed.model ?? authorModel;
-            yield* green(`mutate-fix/${label}/${attempt + 1}`);
+            const fixedHead = yield* green(`mutate-fix/${label}/${attempt + 1}`);
+            if (isFailure(fixedHead)) return fixedHead;
             continue;
           }
+          if (autoGate) return yield* failRun("mutate", `mutate/${label}/${attempt}`, m.stderr);
           const answer = yield* ask(`mutate-blocked/${label}/${attempt}`, {
             kind: "blocked",
             title: `${r.name} : just mutate rouge après ${MAX_GATE_FIXES} corrections`,
@@ -336,10 +369,13 @@ export default workflow(
             choices: [{ value: "Re-tester", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`mutate ${label} abandonné`);
-          yield* green(`mutate-human/${label}/${attempt}`);
+          const retested = yield* green(`mutate-human/${label}/${attempt}`);
+          if (isFailure(retested)) return retested;
         }
       });
-    head = yield* mutated("implement");
+    const mutatedHead = yield* mutated("implement");
+    if (isFailure(mutatedHead)) return mutatedHead;
+    head = mutatedHead;
     let mutatedSha = head;
 
     // 3. Preuve /verify : `just verify` par la machine, puis un vérificateur frais qui lit son journal
@@ -375,9 +411,12 @@ export default workflow(
             const fixed = yield* agentRetry(`verify-fix/${label}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
             author = fixed.thread;
             authorModel = fixed.model ?? authorModel;
-            head = yield* green(`verify-fix/${label}`);
+            const fixedHead = yield* green(`verify-fix/${label}`);
+            if (isFailure(fixedHead)) return fixedHead;
+            head = fixedHead;
             continue;
           }
+          if (autoGate) return yield* failRun("verify", `verify/${label}/${attempt}`, describeProof(v));
           blocked++;
           const answer = yield* ask(`verify-blocked/${label}/${blocked}`, {
             kind: "blocked",
@@ -386,11 +425,15 @@ export default workflow(
             choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree (ou l'environnement)" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
-          head = yield* green(`verify-human/${label}/${blocked}`);
+          const retested = yield* green(`verify-human/${label}/${blocked}`);
+          if (isFailure(retested)) return retested;
+          head = retested;
           tried = { ...tried, reverified: false }; // une correction déjà faite le reste ; sinon un vrai défaut y a droit
         }
       });
-    let proof = yield* proven("implement");
+    const implementedProof = yield* proven("implement");
+    if (isFailure(implementedProof)) return implementedProof;
+    let proof = implementedProof;
 
     // 4. Review : reviewers frais, plafond dur ; registre tenu par le cœur. Les preuves existantes
     //    retouchées (tests, cartes de feature) passent en plus par un audit STD-034 dédié.
@@ -406,7 +449,9 @@ export default workflow(
         author = fix.thread;
         authorModel = fix.model ?? authorModel;
         authorNote = String(fix.value);
-        head = yield* green(`review-fix/${round}`);
+        const fixedHead = yield* green(`review-fix/${round}`);
+        if (isFailure(fixedHead)) return fixedHead;
+        head = fixedHead;
       }
       const range = `${lastReviewedSha}..${head}`;
       const proofDiff = yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => core.modifiedProofDiff(wt, lastReviewedSha, head)));
@@ -432,6 +477,7 @@ export default workflow(
     }
     const stillOpen = core.openBlockers(ledger);
     if (stillOpen.length > 0) {
+      if (autoGate) return yield* failRun("review", "review", describeBlockers(stillOpen));
       const answer = yield* ask("review-blocked", {
         kind: "blocked",
         title: `${r.name} : ${MAX_REVIEW_ROUNDS} passes échouées — approche à revoir`,
@@ -440,8 +486,16 @@ export default workflow(
       });
       if (Option.isNone(answer) || answer.value.choice !== "Continuer vers le gate PR") return yield* stop("review non convergente");
     }
-    if (mutatedSha !== head) head = yield* mutated("final");
-    if (proof.sha !== head) proof = yield* proven("final"); // la preuve porte sur le commit livré
+    if (mutatedSha !== head) {
+      const finalMutated = yield* mutated("final");
+      if (isFailure(finalMutated)) return finalMutated;
+      head = finalMutated;
+    }
+    if (proof.sha !== head) {
+      const finalProof = yield* proven("final"); // la preuve porte sur le commit livré
+      if (isFailure(finalProof)) return finalProof;
+      proof = finalProof;
+    }
 
     yield* step(
       "record-findings",

@@ -57,7 +57,8 @@ export interface TicketLabels {
   readonly allowGuardChanges?: string;
 }
 
-/** Commandes de la recette ticket : chacune écrit un JSON dans `{out}` (protocole `recipe`). */
+/** Commandes de la recette ticket : chacune écrit un JSON dans `{out}` (protocole `recipe`).
+ *  `fail` est optionnelle : absente, un run en échec est journalisé sans être signalé au tracker. */
 export interface TicketRecipe {
   readonly list: string;
   readonly fetch: string;
@@ -65,6 +66,7 @@ export interface TicketRecipe {
   readonly claim: string;
   readonly release: string;
   readonly linkPr: string;
+  readonly fail?: string;
 }
 
 interface TicketBase {
@@ -194,7 +196,12 @@ const parseTicketRecipe = (value: Record<string, unknown>, errors: Array<string>
       `harness.json : "tickets.kind": "recipe" exige les commandes ${TICKET_RECIPE_COMMANDS.join(", ")} (manquantes : ${missing.join(", ")})`,
     );
   }
-  return recipe;
+  // `fail` est optionnelle (AC-6) : une recette antérieure reste valide, l'échec est journalisé.
+  const fail = text(value.fail);
+  if (value.fail !== undefined && fail === undefined) {
+    errors.push('harness.json : "tickets.fail" doit être une chaîne non vide');
+  }
+  return { ...recipe, ...(fail === undefined ? {} : { fail }) };
 };
 
 const parseTickets = (value: unknown, errors: Array<string>): TicketsCapabilities => {
@@ -558,6 +565,10 @@ const collectNeededRecipes = (caps: Capabilities, errors: Array<string>): Array<
     for (const key of TICKET_RECIPE_COMMANDS) {
       const recipe = justRecipeName(caps.tickets.recipe[key]);
       if (recipe !== undefined) refs.push({ field: `tickets.${key}`, recipe });
+    }
+    if (caps.tickets.recipe.fail !== undefined) {
+      const recipe = justRecipeName(caps.tickets.recipe.fail);
+      if (recipe !== undefined) refs.push({ field: "tickets.fail", recipe });
     }
   }
   return refs;

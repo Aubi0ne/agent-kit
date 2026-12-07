@@ -20,6 +20,9 @@
  *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
  *   → re-verify si HEAD a bougé → humain (gate PR) → openPullRequest
+ *     échec en `pr.gate: auto` (`/verify`, review, gate, mutation) : aucune PR, commit de sauvegarde,
+ *     branche poussée, issue commentée avec le lien compare et `agent:failed` → résultat
+ *     `{ failed, branch, compare }` (ADR 0020)
  * weekly-retro
  *   collectRetroFacts → agent « analyse » en lecture seule → humain → writeRetroTicket → ticket-to-pr
  *
@@ -34,7 +37,7 @@ import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validat
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
-import { ticketPort } from "./tickets.ts";
+import { ticketPort, type CommandRunner } from "./tickets.ts";
 
 export { VERIFY_ENV_EXIT_CODE };
 
@@ -483,7 +486,11 @@ const loadTicket = async (
 };
 
 /** Port ticket du contrat ; `github` exige un remote GitHub (le slug vient du remote). */
-const contractPort = (remote: string, tickets: TicketsCapabilities) => {
+const contractPort = (
+  remote: string,
+  tickets: TicketsCapabilities,
+  run?: CommandRunner,
+) => {
   let slug: string | undefined;
   if (tickets.kind === "github") {
     const forge = forgeOf(remote);
@@ -494,7 +501,10 @@ const contractPort = (remote: string, tickets: TicketsCapabilities) => {
     }
     slug = forge.slug;
   }
-  return ticketPort(tickets, slug === undefined ? {} : { slug });
+  return ticketPort(tickets, {
+    ...(slug === undefined ? {} : { slug }),
+    ...(run === undefined ? {} : { run }),
+  });
 };
 
 /** Ticket lu par le port du contrat (`harness.json`) : `ticketFile` est la référence stable du port. */
@@ -648,6 +658,10 @@ export const prGateDecision = (gate: PrGate | undefined, facts: PrGateFacts): Pr
 /** En `pr.gate: auto`, un échec soft du guard vaut délégation écrite : le run lève et continue (ADR 0020). */
 export const autoLiftsSoftGuard = (gate: PrGate | undefined): boolean => (gate ?? "human") === "auto";
 
+/** En `pr.gate: auto`, un run qui n'aboutit pas ne pose plus de question : il sauvegarde et signale
+ *  (commit de sauvegarde, branche poussée, issue commentée, `agent:failed` ; ADR 0020). */
+export const autoFailsRun = (gate: PrGate | undefined): boolean => (gate ?? "human") === "auto";
+
 /** Rattache la PR au ticket par le port du contrat (label prOpen, lien) ; sans harness.json, rien à faire. */
 export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
   if (!existsSync(join(r.repo, "harness.json")) || r.ticketFile === undefined) return;
@@ -699,6 +713,102 @@ export const MAX_RESUME_DIFF = 20_000;
 export const worktreeDiff = async (wt: Worktree): Promise<string> => {
   const diff = await sh("git", ["diff", "--no-ext-diff", wt.baseSha], { cwd: wt.path });
   return diff.length > MAX_RESUME_DIFF ? `${diff.slice(0, MAX_RESUME_DIFF)}\n… (diff tronqué)` : diff;
+};
+
+// ── Run en échec : sauvegarde et signalement (ADR 0020) ────────────────────────
+
+/** Raisons d'un run qui n'aboutit pas en `pr.gate: auto` : aucune PR, branche poussée, issue signalée. */
+export const FAILURE_REASONS = ["verify", "review", "gate", "mutate"] as const;
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
+const FAILURE_TITLES: Readonly<Record<FailureReason, string>> = {
+  verify: "/verify n'aboutit pas après la correction de l'auteur",
+  review: "review non convergente après le dernier tour",
+  gate: "guard/check rouges après les corrections",
+  mutate: "mutation rouge après correction",
+};
+
+/** Ce qui a fait échouer le run : raison, étape du workflow, résumé de preuve ou blockers. */
+export interface RunFailure {
+  readonly reason: FailureReason;
+  readonly step: string;
+  readonly detail: string;
+}
+
+/** Résultat d'un run en échec : ce que `t3 workflow show --json` doit porter (AC-5e). */
+export interface FailureResult {
+  readonly failed: FailureReason;
+  readonly branch: string;
+  readonly compare: string;
+  /** Commit de sauvegarde créé ; absent si l'arbre était déjà propre. */
+  readonly commit?: string;
+}
+
+/** Lien de comparaison base...branche, GitHub ou GitLab ; `undefined` pour une forge inconnue. */
+export const compareUrl = (remote: string, base: string, branch: string): string | undefined => {
+  const forge = forgeOf(remote);
+  if (forge?.kind === "github") return `https://github.com/${forge.slug}/compare/${base}...${branch}`;
+  if (forge?.kind === "gitlab") return `https://${forge.host}/${forge.path}/-/compare/${base}...${branch}`;
+  return undefined;
+};
+
+/** Message du commit de sauvegarde (AC-5a), sur une seule ligne. */
+export const failureCommitMessage = (runId: string, reason: FailureReason): string =>
+  `wip: sauvegarde du run ${runId} (échec : ${reason})`;
+
+/** Commentaire d'issue (AC-5c) : raison, étape, preuve ou blockers, lien compare. */
+export const failureNote = (failure: RunFailure, branch: string, compare: string): string => {
+  const detail = failure.detail.trim();
+  return [
+    `Échec du run : ${FAILURE_TITLES[failure.reason]}`,
+    `Étape : ${failure.step}`,
+    detail === "" ? "" : tail(detail, 6_000),
+    `Branche : \`${branch}\``,
+    compare === "" ? "" : `Comparaison : ${compare}`,
+  ]
+    .filter((line) => line !== "")
+    .join("\n\n");
+};
+
+export interface SaveFailureOptions {
+  /** Runner `gh` injecté (tests) ; par défaut le CLI de la forge. */
+  readonly run?: CommandRunner;
+}
+
+/**
+ * Sortie d'échec d'un run `pr.gate: auto` (ADR 0020) : commit de sauvegarde des changements non
+ * commités, push de la branche même sans commit propre, puis signalement du ticket (commentaire et
+ * label `failed`). Aucune PR. Rend ce que le run doit porter : `{ failed, branch, compare }`.
+ */
+export const saveRunFailure = async (
+  r: Resolved,
+  wt: Worktree,
+  failure: RunFailure,
+  runId: string,
+  options: SaveFailureOptions = {},
+): Promise<FailureResult> => {
+  const compare = compareUrl(r.remote, r.base, wt.branch) ?? "";
+  const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
+  let commit: string | undefined;
+  if (dirty !== "") {
+    await sh("git", ["add", "-A"], { cwd: wt.path });
+    await sh("git", ["commit", "--quiet", "-m", failureCommitMessage(runId, failure.reason)], { cwd: wt.path });
+    commit = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+  }
+  await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  if (existsSync(join(r.repo, "harness.json")) && r.ticketFile !== undefined) {
+    const contract = readCapabilities(r.repo);
+    if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
+    const port = contractPort(r.remote, contract.capabilities.tickets, options.run);
+    const ticket = await port.fetch(r.repo, r.ticketFile);
+    await port.fail(r.repo, ticket, failureNote(failure, wt.branch, compare));
+  }
+  return {
+    failed: failure.reason,
+    branch: wt.branch,
+    compare,
+    ...(commit === undefined ? {} : { commit }),
+  };
 };
 
 

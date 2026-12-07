@@ -96,6 +96,10 @@ Mécanisation : en `pr.gate: auto`, `core.prGateReasons` n'ouvre la PR prête qu
 `low` et qu'aucune autre raison n'est signalée ; toute raison l'ouvre en brouillon (`## À regarder`),
 sans question (script absent ou illisible = inconnu = brouillon). Un échec soft du guard **limité à
 des fichiers protégés** vaut levée déléguée, bornée à ces fichiers (`## Levée de guard`, label
-`allow-guard-changes` posé sur la PR) ; un autre constat soft reste à corriger. Le merge reste humain.
+`allow-guard-changes` posé sur la PR) ; un autre constat soft reste à corriger. Un run qui
+n'aboutit pas (`/verify` rouge après correction, review encore bloquée, `just check` rouge, mutation
+rouge) n'ouvre **aucune PR** : commit de sauvegarde, branche `agent/*` poussée, issue commentée avec
+la raison et le lien `compare`, label `agent:failed` ; le ticket n'est jamais remis prêt. En
+`human`, ces échecs posent leur question avant tout push. Le merge reste humain.
 
 Status: accepted (ADR 0015, précisée par ADR 0016, 0017 et 0020)
