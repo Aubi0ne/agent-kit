@@ -33,10 +33,11 @@ force pas de bump, tout changement de contrat si.
 
 ## Source : un snapshot immuable du commit mergé
 
-`just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/` et tout ce
-qu'ils importent) dans `~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux fichiers
-de ce snapshot. T3 ne lit donc jamais le checkout : un commit ou un `git pull` sur `main` après la
-synchro ne change pas la cible servie.
+`just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/`, `standards/`
+lu via `KIT_ROOT` par les briefs, et tout ce qu'ils importent) dans
+`~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux fichiers de ce snapshot. T3 ne
+lit donc jamais le checkout : un commit ou un `git pull` sur `main` après la synchro ne change pas la
+cible servie.
 
 Pour que le harnais de prod n'exécute que du code mergé, la recette refuse aussi :
 

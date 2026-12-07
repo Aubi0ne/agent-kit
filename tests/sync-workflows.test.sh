@@ -95,6 +95,8 @@ cp "$root/justfile" "$main/justfile"
 mkdir -p "$main/.t3/workflows"
 cp -a "$root/.t3/workflows/lib" "$main/.t3/workflows/lib"
 cp -a "$root/harness" "$main/harness"
+mkdir -p "$main/standards"
+printf '# Standards\n' > "$main/standards/CODING_STANDARDS.md"
 printf 'export const ping = "pong";\n' > "$main/.t3/workflows/ping.ts"
 printf '{\n  "ping": { "version": 1, "sha256": "x" }\n}\n' > "$main/.t3/workflows/versions.json"
 git -C "$main" add -A
@@ -114,6 +116,9 @@ served=$(readlink -f "$home_ok/workflows/ping.ts" 2>/dev/null || true)
   && ok "AC-1 : le workflow est lié au snapshot du commit" \
   || ko "AC-1 : le workflow est lié au snapshot du commit (cible : ${served:-aucune})"
 [ -f "$snap_a/harness/core.ts" ] && ok "AC-1 : harness/ importé est extrait dans le snapshot" || ko "AC-1 : harness/ importé est extrait dans le snapshot"
+[ "$(cat "$snap_a/standards/CODING_STANDARDS.md" 2>/dev/null || true)" = "# Standards" ] \
+  && ok "AC-1 : standards/ lu via KIT_ROOT est extrait dans le snapshot" \
+  || ko "AC-1 : standards/ lu via KIT_ROOT est extrait dans le snapshot"
 case "$served" in "$main"/*) ko "AC-1 : le lien ne pointe plus vers le checkout" ;; *) ok "AC-1 : le lien ne pointe plus vers le checkout" ;; esac
 
 # Un commit sur main après la synchro ne déplace pas la cible servie (pas de git pull lu par T3).

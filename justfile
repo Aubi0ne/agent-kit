@@ -8,7 +8,7 @@ guard_script := "templates/project-base/scripts/agent-guard.sh"
 default:
     @just --list
 
-# Extrait le commit mergé en snapshot immuable et lie T3 dessus, sans run orphelin (#107, #163).
+# Extrait `.t3/`, `harness/`, `standards/` en snapshot immuable et lie T3 dessus (#107, #163).
 sync-workflows:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -80,14 +80,16 @@ sync-workflows:
       exit 1
     fi
     rm -f "$versions"
-    # Snapshot immuable du commit : liens résolus par Node vers .t3/ et harness/ de ce même arbre.
+    # Snapshot immuable du commit : liens et KIT_ROOT résolus vers .t3/, harness/ et standards/.
     snapshot="$releases/$head"
     if [ ! -d "$snapshot" ]; then
       mkdir -p "$releases"
       tmp=$(mktemp -d "$releases/.tmp.XXXXXX")
       trap 'rm -rf "$tmp"' EXIT
       paths=(.t3)
-      if git -C "$dir" cat-file -e "$head:harness" 2>/dev/null; then paths+=(harness); fi
+      for extra in harness standards; do
+        if git -C "$dir" cat-file -e "$head:$extra" 2>/dev/null; then paths+=("$extra"); fi
+      done
       git -C "$dir" archive --format=tar "$head" -- "${paths[@]}" | tar -xf - -C "$tmp"
       mv "$tmp" "$snapshot"
       trap - EXIT

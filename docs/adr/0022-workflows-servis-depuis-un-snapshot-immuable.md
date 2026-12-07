@@ -8,10 +8,11 @@ vN en parallèle ne suffit pas : elle importerait le `harness/` de la vN+1.
 
 Décision :
 
-1. `just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/` et tout ce
-   qu'ils importent) dans `~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux
-   fichiers de ce snapshot. T3 ne lit jamais un checkout git mutable ; un commit ou un `git pull`
-   après la synchro ne change pas la cible servie.
+1. `just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/`,
+   `standards/` lu via `KIT_ROOT` par les briefs, et tout ce qu'ils importent) dans
+   `~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux fichiers de ce snapshot. T3
+   ne lit jamais un checkout git mutable ; un commit ou un `git pull` après la synchro ne change pas
+   la cible servie.
 2. Avant toute bascule, la recette lit les runs non terminés (`running`, `paused`, `waiting`) et leur
    `workflow@version` via l'adapter (`.t3/workflows/lib/t3-cli.ts`, ADR 0001). Si un run dépend d'une
    version absente du nouveau `versions.json` (bump ou workflow supprimé), la bascule échoue sans
