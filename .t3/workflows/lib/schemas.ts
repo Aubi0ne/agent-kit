@@ -1,7 +1,7 @@
 // Schémas Effect de l'adapter T3 : la validation que T3 applique aux sorties d'agents et au journal.
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
-import { PR_GATES } from "../../../harness/capabilities.ts";
+import { PR_GATES, SANDBOX_NETWORKS } from "../../../harness/capabilities.ts";
 import { BUG_CLASSES, SEVERITIES } from "../../../harness/core.ts";
 
 const findingFields = {
@@ -55,6 +55,13 @@ export const Resolved = Schema.Struct({
   ticketTitle: Schema.String,
   prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
   allowGuardLabel: Schema.optional(Schema.String), // label du contrat (défaut allow-guard-changes)
+  sandbox: Schema.optional(
+    Schema.Struct({
+      required: Schema.Boolean,
+      network: Schema.Literals(SANDBOX_NETWORKS),
+      profile: Schema.optional(Schema.String),
+    }),
+  ), // absent des runs journalisés avant le bloc = run non sandboxé
 });
 export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
 export const Gate = Schema.Struct({
@@ -69,6 +76,14 @@ export const Gate = Schema.Struct({
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
 export const Proof = Schema.Struct(proofFields);
 export const Checked = Schema.Struct({ ...proofFields, problems: Schema.Array(Schema.String), sha: Schema.String });
+
+// Réponses de la Cage : l'Exécuteur rend le HEAD importé, la session à reprendre et l'objet
+// `<result>` validé par le même schéma que l'étape hôte (ADR 0019).
+const cageEnvelope = { head: Schema.String, sessionId: Schema.optional(Schema.String) };
+export const CageImplementation = Schema.Struct({ ...cageEnvelope, output: Implementation });
+export const CageProof = Schema.Struct({ ...cageEnvelope, output: Proof });
+export const CageReview = Schema.Struct({ ...cageEnvelope, output: Review });
+export const CageFix = Schema.Struct({ ...cageEnvelope, output: Schema.Struct({ summary: Schema.optional(Schema.String) }) });
 
 export const Proposal = Schema.Struct({
   id: Schema.String,

@@ -5,6 +5,13 @@ import { KIT_ROOT, VERIFY_PLAN, agentHome, projectsFile, ticketRelative, type Ch
 
 export const STANDARDS = join(KIT_ROOT, "standards/CODING_STANDARDS.md");
 
+/**
+ * Une Cage ne rend pas un thread T3 mais la balise `<result>` du dernier tour (ADR 0019). Le brief
+ * garde son texte ; on ajoute seulement la forme de sortie attendue par l'Exécuteur.
+ */
+export const withResult = (prompt: string, fields: string): string =>
+  `${prompt}\n\nTermine ta réponse par une seule ligne \`<result>{...}</result>\` contenant un objet JSON valide, sans texte après. Champs attendus : ${fields}.`;
+
 const RULES = `Règles non négociables :
 - L'AGENTS.md du dépôt prime sur tout le reste.
 - Interdits, vérifiés mécaniquement par \`just guard\` : désactiver, isoler ou supprimer un test ; ajouter une suppression inline de lint/types ; modifier CI, justfile, scripts/agent-guard.sh ou une config lint/format/types/tests. Ne définis jamais ALLOW_GUARD_CHANGES.

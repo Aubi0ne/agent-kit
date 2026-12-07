@@ -78,6 +78,27 @@ plus aucune question (ADR 0020) : sans raison, la PR s'ouvre prête ; avec au mo
 et son corps commence par `## À regarder`, qui liste ces raisons. **Seul un rayon `low` s'ouvre
 prête** ; toute autre raison ouvre une PR en brouillon, et le merge reste humain.
 
+## Mode Cage (`sandbox.required: true`)
+
+Depuis `ticket-to-pr@8`, quand `harness.json` déclare `sandbox: { required: true, network:
+"allowlist" }`, les steps `implement`, `gate`, `gate-fix`, `mutate` et `verify` passent par
+l'Exécuteur (ADR 0019) :
+
+- les steps d'agent Cage renvoient `head` (commit importé) et `sessionId` ; le `ask` suivant ne
+  laisse aucune Cage vivante, et le step d'après reprend la session (`resume`) sur le même clone ;
+- le gate reçoit `AGENT_GUARD_BASE=<SHA de base figé>` ; `blastRadius` relit le
+  `scripts/risk.mjs` du commit de base (`git show <base>:scripts/risk.mjs`), jamais celui de
+  l'agent, sur un worktree détaché au HEAD importé ; `restoreIfTouched` et `modifiedProofDiff` ne
+  lisent plus l'arbre de l'agent sur l'hôte ;
+- un crash de T3 rejoue le step : l'Exécuteur balaie le conteneur orphelin du même `(run, step)`
+  avant d'en créer un autre, et le clone marqué reprend ;
+- la PR pousse le commit importé (`refs/agent-kit/<run>/<branche>`) depuis le dépôt hôte, puis
+  `cleanup` supprime le run.
+
+Configuration d'hôte : `AGENT_KIT_EXECUTOR_IMAGE`, `AGENT_KIT_EXECUTOR_AUTH_FILE`,
+`AGENT_KIT_EXECUTOR_POLICY_FILE` (voir `docs/agents/executors.md`). Sans elle, le préflight refuse
+le run avant tout clone ou worktree.
+
 Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers protégés et origine) et le
 harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
 `--draft`, GitLab avec le préfixe `Draft:` ; une PR/MR déjà ouverte est réutilisée et repasse en

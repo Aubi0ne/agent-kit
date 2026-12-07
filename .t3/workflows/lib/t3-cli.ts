@@ -3,10 +3,15 @@
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
  * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool` et `startTicketRun` lisent
- * ou démarrent les runs ; `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et reste fermée tant que
- * l'Exécuteur n'est pas livré (#142).
+ * ou démarrent les runs ; `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et `cageFor` construit
+ * son client. La configuration d'hôte (image, auth dédié, politique d'egress) vient de
+ * l'environnement du service T3, jamais d'un fichier du dépôt cible.
  */
-import { agentHome, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { agentHome, exec, execInput, KIT_ROOT, sh, tail, type Resolved, type SandboxAvailability, type Worktree } from "../../../harness/core.ts";
+import { CageRun, type CageTransport } from "../../../harness/cage.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
 
@@ -154,11 +159,122 @@ export const startTicketRun = async (
 };
 
 /**
- * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Aucun Exécuteur n'est
- * livré par ce ticket : la sonde reste fermée et le préflight refuse `sandbox.required: true`.
- * Le ticket #143 la branchera sur `executors/sandcastle/`.
+ * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Fermée par défaut :
+ * sans runner, dépendances Sandcastle, Docker et configuration d'hôte, un run `sandbox.required`
+ * est refusé avant tout clone ou worktree.
  */
-export const sandboxAvailable = async (): Promise<SandboxAvailability> => ({
-  ok: false,
-  detail: "aucun Exécuteur installé (ADR 0019 : Sandcastle arrive avec le ticket #142)",
+export interface ExecutorConfig {
+  readonly runner: string;
+  readonly image: string;
+  readonly authFile: string;
+  readonly policyFile: string;
+}
+
+export type ExecutorConfigCheck =
+  | { readonly ok: true; readonly config: ExecutorConfig }
+  | { readonly ok: false; readonly detail: string };
+
+const expandHome = (path: string): string => (path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
+
+/** Configuration d'hôte de l'Exécuteur, lue dans l'environnement du service T3 (ADR 0019). */
+export const readExecutorConfig = (
+  home?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ExecutorConfigCheck => {
+  const runner = expandHome(env.AGENT_KIT_EXECUTOR_RUNNER?.trim() || join(KIT_ROOT, "executors/sandcastle/runner.mjs"));
+  const image = env.AGENT_KIT_EXECUTOR_IMAGE?.trim();
+  const homeDir = (() => {
+    try {
+      return agentHome(home);
+    } catch {
+      return join(homedir(), ".config/agent-kit");
+    }
+  })();
+  const authFile = expandHome(env.AGENT_KIT_EXECUTOR_AUTH_FILE?.trim() || join(homedir(), ".config/agent-kit/auth.json"));
+  const policyFile = expandHome(env.AGENT_KIT_EXECUTOR_POLICY_FILE?.trim() || join(homeDir, "egress-policy.json"));
+  if (image === undefined || image === "") {
+    return {
+      ok: false,
+      detail:
+        "AGENT_KIT_EXECUTOR_IMAGE absent : le Home fournit l'image de la Cage (ADR 0019). Fixer AGENT_KIT_EXECUTOR_IMAGE dans ~/.t3/service.env, puis redémarrer T3.",
+    };
+  }
+  if (!existsSync(runner)) {
+    return { ok: false, detail: `runner de l'Exécuteur introuvable : ${runner} (attendu : ${join(KIT_ROOT, "executors/sandcastle/runner.mjs")})` };
+  }
+  if (!existsSync(authFile)) {
+    return { ok: false, detail: `fichier d'authentification dédié absent : ${authFile} (AGENT_KIT_EXECUTOR_AUTH_FILE)` };
+  }
+  if (!existsSync(policyFile)) {
+    return {
+      ok: false,
+      detail: `politique d'egress absente : ${policyFile} (AGENT_KIT_EXECUTOR_POLICY_FILE, ou egress-policy.json du Home)`,
+    };
+  }
+  return { ok: true, config: { runner, image, authFile, policyFile } };
+};
+
+/** Docker répond-il ? Séparé pour que les tests n'exigent pas le démon. */
+export const dockerAvailable = async (): Promise<boolean> =>
+  (await exec("docker", ["info"], { cwd: KIT_ROOT, timeoutMs: 15_000 })).code === 0;
+
+export const sandboxAvailable = async (
+  check: ExecutorConfigCheck = readExecutorConfig(),
+  dockerProbe: () => Promise<boolean> = dockerAvailable,
+): Promise<SandboxAvailability> => {
+  if (!check.ok) return { ok: false, detail: check.detail };
+  const sandcastle = join(dirname(check.config.runner), "node_modules/@ai-hero/sandcastle");
+  if (!existsSync(sandcastle)) {
+    return {
+      ok: false,
+      detail: `dépendances Sandcastle absentes : cd ${dirname(check.config.runner)} && npm ci --ignore-scripts (ADR 0019)`,
+    };
+  }
+  if (!(await dockerProbe().catch(() => false))) {
+    return { ok: false, detail: "Docker indisponible pour l'Exécuteur (ADR 0019) : la Cage ne peut pas démarrer" };
+  }
+  return { ok: true, detail: `Exécuteur prêt (${check.config.runner}, image ${check.config.image})` };
+};
+
+/** Transport réel du contrat JSON : runner.mjs sur stdin, dernière ligne JSON de stdout. */
+export const createCageTransport = (runner: string): CageTransport => ({
+  async call(request) {
+    const out = await execInput(process.execPath, [runner], JSON.stringify(request), {
+      cwd: KIT_ROOT,
+      timeoutMs: 24 * 60 * 60_000,
+    });
+    const line = out.stdout
+      .split("\n")
+      .map((candidate) => candidate.trim())
+      .filter((candidate) => candidate.startsWith("{"))
+      .pop();
+    if (line === undefined) {
+      throw new Error(`Exécuteur : aucune réponse JSON (code ${out.code})\n${tail(out.stderr, 2_000)}`);
+    }
+    if (out.code === 124) throw new Error("Exécuteur : timeout de la Cage (24 h)");
+    return JSON.parse(line) as Record<string, unknown>;
+  },
 });
+
+/**
+ * Client de Cage pour un run sandboxé. `model` est le `provider/modèle#variante` du rôle ; le
+ * workflow le choisit par étape (`withModel`), car l'adapter ne connaît pas les rôles.
+ */
+export const cageFor = (r: Resolved, wt: Worktree, runId: string, model: string): CageRun => {
+  const check = readExecutorConfig();
+  if (!check.ok) throw new Error(check.detail);
+  const safeRunId = runId.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64).replace(/^[^A-Za-z0-9]+/, "") || "run";
+  return new CageRun({
+    repo: r.repo,
+    runId: safeRunId,
+    runDir: wt.path,
+    branch: wt.branch,
+    baseSha: wt.baseSha,
+    artifacts: wt.artifacts,
+    image: check.config.image,
+    model,
+    authFile: check.config.authFile,
+    policyFile: check.config.policyFile,
+    transport: createCageTransport(check.config.runner),
+  });
+};

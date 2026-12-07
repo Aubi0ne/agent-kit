@@ -12,6 +12,10 @@
   "pr": {
     "gate": "human"
   },
+  "sandbox": {
+    "required": true,
+    "network": "allowlist"
+  },
   "dispatch": {
     "every": "2 minutes",
     "wip": 1

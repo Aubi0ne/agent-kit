@@ -268,3 +268,89 @@ test("runner : une requête de récolte refuse un clone absent", async () => {
     /clone/,
   );
 });
+
+test("runner : une Cage sans commit ne fabrique pas de bundle et rend le HEAD de la base", async () => {
+  const { dir: source, base } = repo("runner-empty-bundle");
+  const runDir = join(scratch, "run-empty-bundle");
+  const proof = join(scratch, "empty-proof");
+  const commands = [];
+  const sandbox = {
+    async run() {
+      return { stdout: banner("review"), sessionId: "sess-review" };
+    },
+    async exec(command) {
+      commands.push(command);
+      if (command.startsWith("git bundle")) {
+        return { exitCode: 128, stdout: "", stderr: "fatal: Refusing to create empty bundle." };
+      }
+      if (command === "git rev-parse HEAD") return { exitCode: 0, stdout: `${base}\n`, stderr: "" };
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+    async close() {},
+  };
+  const { bundleInCage } = await import("../lib/harvest.mjs");
+  const baseWorld = world();
+  const result = await runRequest(
+    request({ repo: source, runDir, base, retain: true, evidenceOut: proof, maxAttempts: 1 }),
+    {
+      ...baseWorld.deps,
+      createSandbox: async () => sandbox,
+      bundleInCage,
+      importBundle: () => {
+        throw new Error("aucun import ne doit suivre une plage vide");
+      },
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.head, base);
+  assert.equal(result.bundle.empty, true);
+  assert.equal(result.cloneKept, true);
+  assert.equal(existsSync(join(proof, "run.bundle")), false);
+  assert.ok(commands.some((command) => command.includes("git bundle")));
+});
+
+test("runner : cleanup supprime un run marqué et laisse intact un dossier inconnu", async () => {
+  const marked = join(scratch, "run-cleanup");
+  mkdirSync(marked, { recursive: true });
+  writeFileSync(join(marked, ".agent-kit-run.json"), `${JSON.stringify({ runId: "run-42", status: "success" })}\n`);
+  const unknown = join(scratch, "not-a-run");
+  mkdirSync(unknown, { recursive: true });
+  writeFileSync(join(unknown, "keep.txt"), "garde\n");
+
+  const removed = await runRequest({ op: "cleanup", runId: "run-42", step: "cleanup", runDir: marked });
+  assert.deepEqual(removed, { ok: true, runId: "run-42", step: "cleanup", removed: true });
+  assert.equal(existsSync(marked), false);
+
+  const kept = await runRequest({ op: "cleanup", runId: "run-42", step: "cleanup", runDir: unknown });
+  assert.equal(kept.removed, false);
+  assert.equal(existsSync(join(unknown, "keep.txt")), true);
+});
+
+test("runner : bundle:false (vérificateur) ne fabrique ni n'importe de bundle", async () => {
+  const { dir: source, base } = repo("runner-readonly");
+  const runDir = join(scratch, "run-readonly");
+  const baseWorld = world({ gates: [{ exitCode: 0, stderr: "" }] });
+  const sandbox = {
+    ...baseWorld.sandbox,
+    async exec(command) {
+      if (command === "git rev-parse HEAD") return { exitCode: 0, stdout: `${base}\n`, stderr: "" };
+      return baseWorld.sandbox.exec(command);
+    },
+  };
+  const result = await runRequest(
+    request({ repo: source, runDir, base, retain: true, bundle: false, gateCommand: "true", maxAttempts: 1 }),
+    {
+      ...baseWorld.deps,
+      createSandbox: async () => sandbox,
+      bundleInCage: () => {
+        throw new Error("un vérificateur ne doit pas créer de bundle");
+      },
+      importBundle: () => {
+        throw new Error("un vérificateur ne doit pas importer de bundle");
+      },
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.head, base);
+  assert.equal(result.bundle.empty, true);
+});

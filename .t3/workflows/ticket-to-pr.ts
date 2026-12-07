@@ -6,9 +6,15 @@
  * T3). Ce fichier n'ajoute que la durabilité T3 : étapes journalisées, threads d'agents, questions,
  * store.
  *
+ * Mode Cage (ADR 0019) : quand `harness.json` déclare `sandbox.required: true`, `implement`,
+ * `gate`, `gate-fix`, `mutate` et `verify` passent par l'Exécuteur. Les agents de review restent des
+ * threads T3 dans un clone de lecture jetable : ils ne lisent que le diff importé et n'exécutent
+ * aucun code du Projet sur l'hôte. Une Cage est fermée avant chaque `ask` ; le clone et la session
+ * sont journalisés dans le résultat de l'étape et repris par la Cage suivante.
+ *
  * Versionnage : T3 identifie la définition par `name@version`. Toute modification de ce fichier
  * exige un bump de `version` et la mise à jour de `.t3/workflows/versions.json`
- * (voir `docs/agents/workflows.md`).
+ * (voir docs/agents/workflows.md).
  *
  * Lancer : t3 workflow start ticket-to-pr --key <projet>/<ticket> \
  *            --input '{"repoPath":"<projet>","ticketPath":"docs/tickets/<ticket>.md"}'
@@ -23,10 +29,24 @@
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
-import { agentModel } from "./lib/models.ts";
+import { CAGE_PROOF_ROOT, mapCageProof, type CageRun } from "../../harness/cage.ts";
+import { agentModel, cageModel } from "./lib/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
-import { Checked, Gate, Implementation, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
+import {
+  CageFix,
+  CageImplementation,
+  CageProof,
+  Checked,
+  Gate,
+  Implementation,
+  Proof,
+  Resolved,
+  Review,
+  ReviewRecord,
+  Worktree,
+  io,
+} from "./lib/schemas.ts";
 
 const { workflow, step, agent, ask, stop, title, tags, subject, store } = T3;
 
@@ -56,13 +76,13 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 7, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 8, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
     let guardOrigin: core.GuardOverride["origin"] = input.allowGuardChanges === true ? "input" : "human";
 
-    // 0. Contrat du projet + worktree isolé.
+    // 0. Contrat du projet + worktree isolé (ou clone de Cage).
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxAvailable)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
     const r = resolved.value;
@@ -70,7 +90,12 @@ export default workflow(
     yield* tags(["ticket-to-pr", r.name]);
     const ticketSubject = core.webUrl(r.ticketUrl);
     if (ticketSubject !== undefined) yield* subject(ticketSubject);
-    const wt = yield* step("worktree", { returns: Worktree, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createWorktree(r, run.id)));
+    const sandboxed = r.sandbox?.required === true;
+    const wt = sandboxed
+      ? yield* step("sandbox", { returns: Worktree, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createSandbox(r, run.id)))
+      : yield* step("worktree", { returns: Worktree, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createWorktree(r, run.id)));
+    // Le préflight a déjà vérifié la configuration de l'Exécuteur : une erreur ici est un bug d'hôte.
+    const cage: CageRun | undefined = sandboxed ? t3cli.cageFor(r, wt, run.id, cageModel("implement", r.name)) : undefined;
     const where = {
       project: r.repo,
       workspace: { type: "existing_worktree", worktreePath: wt.path, branch: wt.branch },
@@ -78,16 +103,49 @@ export default workflow(
     };
 
     // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
-    const impl = yield* agentRetry("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
-    const author = impl.thread;
+    let authorThread: unknown;
+    let authorSession: string | undefined;
+    let head = "";
+    let implValue: { summary: string; prTitle: string };
+    if (cage === undefined) {
+      const impl = yield* agentRetry("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
+      authorThread = impl.thread;
+      implValue = impl.value;
+    } else {
+      const impl = yield* step.try(
+        "implement",
+        { returns: CageImplementation },
+        io(() =>
+          cage
+            .withModel(cageModel("implement", r.name))
+            .agent("implement", brief.withResult(brief.implement(r, wt), "summary (string), prTitle (string)")),
+        ),
+      );
+      if (impl.outcome === "failed") return yield* stop(`implémentation dans la Cage impossible : ${impl.reason}`);
+      authorSession = impl.value.sessionId;
+      head = impl.value.head;
+      implValue = impl.value.output;
+    }
 
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
     //    des fichiers protégés ne se corrige pas : en `pr.gate: auto`, le contrat vaut délégation
     //    écrite (levée sans question, ADR 0020) ; en `human`, la levée est proposée tout de suite.
+    const gateStep = (label: string) => (cage === undefined ? core.runGate(r, wt, allow) : cage.gate(label, allow));
+    const fixAgent = (name: string, prompt: string) =>
+      Effect.gen(function* () {
+        if (cage === undefined) {
+          const fix = yield* agentRetry(name, { thread: authorThread as string, brief: prompt, timeout: "1 hour" });
+          return String(fix.value ?? "");
+        }
+        const fix = yield* step(name, { returns: CageFix }, io(() => cage.withModel(cageModel("implement", r.name)).agent(name, brief.withResult(prompt, "summary (string)"), { sessionId: authorSession })));
+        authorSession = fix.value.sessionId ?? authorSession;
+        if (fix.value.head !== "") head = fix.value.head;
+        return String(fix.value.output.summary ?? "");
+      });
     const green = (label: string) =>
       Effect.gen(function* () {
         for (let attempt = 0; ; attempt++) {
-          const gate = yield* step(`gate/${label}/${attempt}`, { returns: Gate }, io(() => core.runGate(r, wt, allow)));
+          const gate = yield* step(`gate/${label}/${attempt}`, { returns: Gate }, io(() => gateStep(label)));
           if (gate.ok) return gate.head;
           if (gate.soft !== undefined && !allow) {
             const files = gate.soft.files.join(", ") || "fichiers protégés";
@@ -121,28 +179,28 @@ export default workflow(
             return yield* stop(`gate ${label} : échec levable persistant malgré ALLOW_GUARD_CHANGES (${gate.soft.files.join(", ")})`);
           }
           if (attempt < MAX_GATE_FIXES) {
-            yield* agentRetry(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
+            yield* fixAgent(`gate-fix/${label}/${attempt + 1}`, brief.gateFix(gate.stderr));
             continue;
           }
           const answer = yield* ask(`gate-blocked/${label}/${attempt}`, {
             kind: "blocked",
             title: `${r.name} : guard/check rouges après ${MAX_GATE_FIXES} corrections`,
             data: { worktree: wt.path, branch: wt.branch, stderr: gate.stderr },
-            choices: [{ value: "Re-tester", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+            choices: [{ value: "Re-tester", description: cage === undefined ? "J'ai corrigé à la main dans le worktree" : "J'ai corrigé et commité la branche du run sur l'hôte" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`gate ${label} abandonné`);
         }
       });
-    let head = yield* green("implement");
+    head = yield* green("implement");
 
     // 2b. Mutation testing incrémental (`just mutate`, optionnel) : MAX_GATE_FIXES corrections, puis humain.
     const mutated = (label: string) =>
       Effect.gen(function* () {
         for (let attempt = 0; ; attempt++) {
-          const m = yield* step(`mutate/${label}/${attempt}`, { returns: Gate }, io(() => core.runMutate(r, wt, allow)));
+          const m = yield* step(`mutate/${label}/${attempt}`, { returns: Gate }, io(() => (cage === undefined ? core.runMutate(r, wt, allow) : cage.mutate(`mutate/${label}/${attempt}`, allow))));
           if (m.ok) return m.head;
           if (attempt < MAX_GATE_FIXES) {
-            yield* agentRetry(`mutate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
+            yield* fixAgent(`mutate-fix/${label}/${attempt + 1}`, brief.gateFix(m.stderr));
             yield* green(`mutate-fix/${label}/${attempt + 1}`);
             continue;
           }
@@ -150,7 +208,7 @@ export default workflow(
             kind: "blocked",
             title: `${r.name} : just mutate rouge après ${MAX_GATE_FIXES} corrections`,
             data: { worktree: wt.path, branch: wt.branch, stderr: m.stderr },
-            choices: [{ value: "Re-tester", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+            choices: [{ value: "Re-tester", description: cage === undefined ? "J'ai corrigé à la main dans le worktree" : "J'ai corrigé et commité la branche du run sur l'hôte" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`mutate ${label} abandonné`);
           yield* green(`mutate-human/${label}/${attempt}`);
@@ -162,6 +220,20 @@ export default workflow(
     // 3. Preuve /verify par un vérificateur frais : 1 correction, puis humain.
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
+        if (cage !== undefined) {
+          const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => cage.proofDir(label)));
+          const v = yield* step(
+            `verify/${label}`,
+            { returns: CageProof },
+            io(() =>
+              cage
+                .withModel(cageModel("verify", r.name))
+                .agent(`verify/${label}`, brief.withResult(brief.verify(r, CAGE_PROOF_ROOT), "passed (bool), proofSummary (string), artifacts (chemins absolus sous /run/evidence), proofLevel?, before?, after?, unproven?"), { expectedHead: sha, evidenceOut: dir, bundle: false }),
+            ),
+          );
+          const proof = mapCageProof(v.output, dir);
+          return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, proof, sha, r.ticket, { restore: (expected) => cage.restore(`verify-check/${label}`, expected) })));
+        }
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
         const v = yield* agentRetry(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir), returns: Proof, timeout: "1 hour" });
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket)));
@@ -172,7 +244,7 @@ export default workflow(
         let v = yield* proveOnce(`${label}/1`, head);
         if (v.passed) return v;
         verifyRetried = true;
-        yield* agentRetry(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+        yield* fixAgent(`verify-fix/${label}`, brief.verifyFix(v));
         head = yield* green(`verify-fix/${label}`);
         v = yield* proveOnce(`${label}/2`, head);
         for (let n = 1; !v.passed; n++) {
@@ -180,7 +252,7 @@ export default workflow(
             kind: "blocked",
             title: `${r.name} : /verify échoue après correction`,
             data: { worktree: wt.path, proof: v },
-            choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree" }, { value: "Abandonner", requireReason: true }],
+            choices: [{ value: "Re-vérifier", description: cage === undefined ? "J'ai corrigé à la main dans le worktree" : "J'ai corrigé et commité la branche du run sur l'hôte" }, { value: "Abandonner", requireReason: true }],
           });
           if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
           head = yield* green(`verify-human/${label}/${n}`);
@@ -192,6 +264,8 @@ export default workflow(
 
     // 4. Review : reviewers frais, plafond dur ; registre tenu par le cœur. Les preuves existantes
     //    retouchées (tests, cartes de feature) passent en plus par un audit STD-034 dédié.
+    //    En Cage, les reviewers lisent un clone jetable : aucun worktree du dépôt principal, et
+    //    aucun code du Projet exécuté sur l'hôte.
     let ledger: ReadonlyArray<core.Tracked> = [];
     let lastReviewedSha = wt.baseSha;
     let authorNote = "";
@@ -200,17 +274,27 @@ export default workflow(
       if (round > 1) {
         const blockers = core.openBlockers(ledger);
         if (blockers.length === 0) break;
-        const fix = yield* agentRetry(`review-fix/${round}`, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
-        authorNote = String(fix.value);
+        authorNote = yield* fixAgent(`review-fix/${round}`, brief.reviewFix(blockers));
         head = yield* green(`review-fix/${round}`);
       }
+      const reviewDir =
+        cage === undefined
+          ? undefined
+          : yield* step(`review-clone/${round}`, { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("10 seconds") } }, io(() => core.createReviewClone(r, cage.options.runId, wt.branch, wt.artifacts)));
+      const reviewWhere =
+        reviewDir === undefined
+          ? where
+          : { project: r.repo, workspace: { type: "existing_worktree", worktreePath: reviewDir, branch: "review" }, runtimeMode: "full-access" };
       const range = `${lastReviewedSha}..${head}`;
-      const proofDiff = yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => core.modifiedProofDiff(wt, lastReviewedSha, head)));
+      const proofDiff =
+        cage === undefined
+          ? yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => core.modifiedProofDiff(wt, lastReviewedSha, head)))
+          : yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => cage.proofDiff(lastReviewedSha, head)));
       const audit =
         proofDiff === ""
           ? undefined
           : yield* agentRetry(`proof-audit/${round}`, {
-              ...where,
+              ...reviewWhere,
               ...agentModel("review", r.name),
               title: `audit des preuves ${round} · ${r.ticketTitle}`,
               brief: brief.testAudit(r, proofDiff),
@@ -218,14 +302,21 @@ export default workflow(
               timeout: "20 minutes",
             });
       const review = yield* agentRetry(`review/${round}`, {
-        ...where,
+        ...reviewWhere,
         ...agentModel("review", r.name),
         title: `review ${round} · ${r.ticketTitle}`,
         brief: brief.review(r, round, range, ledger, authorNote),
         returns: Review,
         timeout: "45 minutes",
       });
-      yield* step(`review-untouched/${round}`, { returns: Schema.Array(Schema.String) }, io(() => core.restoreIfTouched(wt, head)));
+      if (cage === undefined) {
+        yield* step(`review-untouched/${round}`, { returns: Schema.Array(Schema.String) }, io(() => core.restoreIfTouched(wt, head)));
+      } else {
+        yield* step(`review-untouched/${round}`, { returns: Schema.Array(Schema.String) }, Effect.sync(() => {
+          core.discardReviewClone(reviewDir as string);
+          return [];
+        }));
+      }
       ledger = core.mergeReview(ledger, audit === undefined ? review.value : core.combineReviews(review.value, audit.value), round);
       lastReviewedSha = head;
       rounds = round;
@@ -259,17 +350,22 @@ export default workflow(
 
     // 5. Gate avant tout effet externe. En `pr.gate: human`, l'humain valide. En `auto`, aucune
     //    question : PR prête si aucune raison, sinon PR en brouillon avec `## À regarder` (ADR 0020).
-    // Rayon d'impact du commit livré (scripts/risk.mjs du projet) : seul un rayon low s'ouvre prête.
-    const risk = yield* step("blast-radius", { returns: Schema.Literals(["low", "medium", "high", "unknown"]) }, io(() => core.blastRadius(wt.path, wt.baseSha)));
+    // Rayon d'impact du commit livré : en Cage, recalculé par le risk.mjs du commit de base sur
+    // l'hôte, après import du bundle (AC-2) ; sinon par le script du worktree.
+    const risk = yield* step(
+      "blast-radius",
+      { returns: Schema.Literals(["low", "medium", "high", "unknown"]) },
+      io(() => (cage === undefined ? core.blastRadius(wt.path, wt.baseSha) : cage.blastRadius("blast-radius", head))),
+    );
     const prGate = core.prGateDecision(r.prGate, { openBlockers: stillOpen.length, allowGuardChanges: allow, verifyRetried, risk });
     if (prGate.ask) {
       const decision = yield* ask("open-pr", {
         kind: "gate",
-        title: `Ouvrir la PR « ${impl.value.prTitle} » sur ${r.name} ?`,
+        title: `Ouvrir la PR « ${implValue.prTitle} » sur ${r.name} ?`,
         data: {
           reasons: prGate.reasons,
           ticket: { file: core.ticketRelative(r), title: r.ticketTitle, excerpt: r.ticket.slice(0, 1_500) },
-          summary: impl.value.summary,
+          summary: implValue.summary,
           branch: wt.branch,
           head,
           verify: proof,
@@ -283,7 +379,7 @@ export default workflow(
     }
 
     const body = core.prBody({
-      summary: impl.value.summary,
+      summary: implValue.summary,
       ticket: core.ticketRelative(r),
       ticketUrl: r.ticketUrl,
       risk,
@@ -296,11 +392,23 @@ export default workflow(
       runRef: `Run T3 \`${run.id}\``,
     });
     const labels = allow ? [r.allowGuardLabel ?? "allow-guard-changes"] : [];
-    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, impl.value.prTitle, body, { draft: prGate.draft, labels })));
+    const pr = yield* step(
+      "push-and-pr",
+      { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } },
+      io(() =>
+        cage === undefined
+          ? core.openPullRequest(r, wt, implValue.prTitle, body, { draft: prGate.draft, labels })
+          : core.openPullRequestFromRef(r, cage.pullRequestSource(head), implValue.prTitle, body, { draft: prGate.draft, labels }),
+      ),
+    );
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);
     // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.
     const linked = yield* step.try("link-ticket", { returns: Schema.Void }, io(() => core.linkTicketPr(r, pr)));
+    // Un clone de run ne survit pas à une PR ouverte : la purge du Home reste le filet d'un échec.
+    if (cage !== undefined) {
+      yield* step.try("cage-cleanup", { returns: Schema.Void }, io(() => cage.cleanup("cage-cleanup")));
+    }
     return { pr, branch: wt.branch, head, ticketLinked: linked.outcome !== "failed" };
   }),
 );

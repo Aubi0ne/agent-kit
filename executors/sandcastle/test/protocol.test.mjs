@@ -10,8 +10,8 @@ import {
 } from "../lib/protocol.mjs";
 import { PINNED_SHA } from "./fixtures.mjs";
 
-test("protocole : les quatre opérations sont déclarées", () => {
-  assert.deepEqual(EXECUTOR_OPS, ["loop", "resume", "exec", "harvest"]);
+test("protocole : les cinq opérations sont déclarées", () => {
+  assert.deepEqual(EXECUTOR_OPS, ["loop", "resume", "exec", "harvest", "cleanup"]);
 });
 
 test("protocole : une requête loop minimale est acceptée", () => {
@@ -107,6 +107,15 @@ test("protocole : la dernière ligne JSON gagne sur les bannières", () => {
 
 test("protocole : sans ligne JSON, la réponse est illisible", () => {
   assert.throws(() => parseResponseLine("[Agent] Started\nrien"), /JSON/);
+});
+
+test("protocole : cleanup n'exige que runDir et garde les étiquettes contrôlées", () => {
+  const request = parseRequest(JSON.stringify({ op: "cleanup", runId: "run-42", step: "cage-cleanup", runDir: "/runs/run-42" }));
+  assert.equal(request.op, "cleanup");
+  assert.throws(
+    () => parseRequest(JSON.stringify({ op: "cleanup", runId: "run-42", step: "cage-cleanup" })),
+    (error) => error instanceof ProtocolError && error.code === "EFIELD" && /runDir/.test(error.message),
+  );
 });
 
 test("protocole : une erreur est rendue en JSON, jamais par le seul code de sortie", () => {

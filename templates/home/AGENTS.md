@@ -53,6 +53,14 @@ suffixe (`*.exemple.interne`, qui n'inclut pas `exemple.interne`). Ajouter le re
 de la stack (miroir interne, ou public si l'instance l'assume). Le proxy refuse de démarrer sans
 `--policy`.
 
+## Exécuteur (Cages)
+Quand un Projet déclare `sandbox.required: true`, `ticket-to-pr` exécute `implement`, `gate`,
+`gate-fix`, `mutate` et `verify` dans une Cage (ADR 0019). Le service T3 reçoit l'image et les
+fichiers de l'instance par `AGENT_KIT_EXECUTOR_IMAGE`, `AGENT_KIT_EXECUTOR_AUTH_FILE` et
+`AGENT_KIT_EXECUTOR_POLICY_FILE` (défauts dans `docs/agents/executors.md` du kit) ; sans eux, le
+préflight refuse le run avant tout clone. Les runs vivent sous `~/.local/state/home-repo/cage` et
+se purgent avec `executors/sandcastle/sweep.mjs --older-than 7d`.
+
 ## Projets
 Pointeurs texte (pas de submodules), une ligne par dépôt. Chemin relatif à ce home (ou absolu, ou
 `~/…`) ; Remote `—` si aucun ; Statut `actif` | `en pause` | `archivé` (`weekly-retro` ne lit que `actif`).

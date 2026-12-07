@@ -91,6 +91,9 @@ const prepareRun = (request, deps) => {
 const specFor = (request, run, deps) => {
   const paths = runSocketPaths({ runId: request.runId, env: deps.env });
   const staging = join(run.runDir, "evidence");
+  // Le staging est recréé à chaque phase : une preuve d'une Cage précédente ne se recolle pas à la
+  // suivante, et la récolte vers un dossier fourni (jamais effacé) reste déterministe.
+  rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   mkdirSync(paths.dir, { recursive: true });
   return {
@@ -129,6 +132,7 @@ const runCageLoop = async (request, deps, options = {}) => {
   let bundleError;
   let harvestError;
   let bundle;
+  let bundleResult;
   let proof;
 
   try {
@@ -150,7 +154,13 @@ const runCageLoop = async (request, deps, options = {}) => {
       initialSession: options.initialSession,
     });
     try {
-      await deps.bundleInCage({ sandbox, base: request.base, out: "/run/evidence/run.bundle" });
+      if (request.bundle === false) {
+        const head = await sandbox.exec("git rev-parse HEAD");
+        if (head.exitCode !== 0) throw new RunnerError("EBUNDLE", `git rev-parse HEAD a échoué (${head.exitCode})`);
+        bundleResult = { exitCode: 0, head: String(head.stdout ?? "").trim(), empty: true };
+      } else {
+        bundleResult = await deps.bundleInCage({ sandbox, base: request.base, out: "/run/evidence/run.bundle" });
+      }
     } catch (error) {
       bundleError = error.message;
     }
@@ -180,12 +190,17 @@ const runCageLoop = async (request, deps, options = {}) => {
         maxFiles: request.evidence?.maxFiles,
         maxBytes: request.evidence?.maxBytes,
       });
-      bundle = deps.importBundle({
-        bundle: join(proofDir, "run.bundle"),
-        hostRepo: request.hostRepo ?? request.repo,
-        branch: request.branch,
-        runId: request.runId,
-      });
+      if (bundleResult?.empty === true) {
+        // Plage vide (vérificateur, reviewer) : rien à importer, le HEAD du clone reste la référence.
+        bundle = { ref: undefined, head: bundleResult.head, empty: true };
+      } else {
+        bundle = deps.importBundle({
+          bundle: join(proofDir, "run.bundle"),
+          hostRepo: request.hostRepo ?? request.repo,
+          branch: request.branch,
+          runId: request.runId,
+        });
+      }
     } catch (error) {
       harvestError = error.message;
     }
@@ -249,8 +264,24 @@ const runExec = async (request, deps) => {
   }
 };
 
-const runHarvest = async (request, deps) => {
-  const run = prepareRun(request, deps);
+/**
+ * Ferme un run dont le workflow n'a plus besoin (PR ouverte) : seuls les dossiers marqués par
+ * l'Exécuteur sont supprimés. Un dossier absent ou non marqué est laissé intact.
+ */
+const runCleanup = async (request, deps) => {
+  if (typeof request.runDir !== "string" || !request.runDir.startsWith("/")) {
+    throw new RunnerError("ERUNDIR", "runDir doit être un chemin absolu");
+  }
+  try {
+    deps.readMarker(request.runDir);
+  } catch {
+    return { ok: true, runId: request.runId, step: request.step, removed: false };
+  }
+  rmSync(request.runDir, { recursive: true, force: true });
+  return { ok: true, runId: request.runId, step: request.step, removed: true };
+};
+
+const runHarvest = async (request, deps) => {  const run = prepareRun(request, deps);
   const { spec, staging } = specFor(request, run, deps);
   let sandbox;
   try {
@@ -292,6 +323,8 @@ export const runRequest = async (request, injected = {}) => {
       return runExec(request, deps);
     case "harvest":
       return runHarvest(request, deps);
+    case "cleanup":
+      return runCleanup(request, deps);
     default:
       throw new RunnerError("EOP", `opération inconnue : ${request.op}`);
   }

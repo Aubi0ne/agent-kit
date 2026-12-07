@@ -20,8 +20,8 @@
  *
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,6 +94,40 @@ export const exec = (cmd: string, args: ReadonlyArray<string>, opts: ExecOptions
       if (error.killed) return done({ code: 124, stdout, stderr: `${stderr}\n[timeout après ${timeout / 1000}s]` });
       fail(new Error(`${cmd} : ${error.message}`));
     });
+  });
+
+/**
+ * Comme `exec`, mais écrit `input` sur stdin : le contrat JSON de l'Exécuteur lit sa requête sur
+ * stdin (ADR 0019). `execFile` ne sait pas l'alimenter.
+ */
+export const execInput = (cmd: string, args: ReadonlyArray<string>, input: string, opts: ExecOptions): Promise<Exec> =>
+  new Promise((done, fail) => {
+    const timeout = opts.timeoutMs ?? 30 * 60_000;
+    const child = spawn(cmd, [...args], { cwd: opts.cwd, env: { ...process.env, ...opts.env } });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+      if (stdout.length > 64 * 1024 * 1024) child.kill("SIGKILL");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeout);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      fail(new Error(`${cmd} : ${error.message}`));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) return done({ code: 124, stdout, stderr: `${stderr}\n[timeout après ${timeout / 1000}s]` });
+      done({ code: code ?? 1, stdout, stderr });
+    });
+    child.stdin.end(input);
   });
 
 /** Comme `exec`, mais rejette si le code ≠ 0 ; rend stdout sans espaces de bord. */
@@ -393,6 +427,8 @@ export interface Resolved {
   readonly prGate?: PrGate;
   /** Label de levée du guard du contrat (`tickets.labels.allowGuardChanges`, défaut `allow-guard-changes`). */
   readonly allowGuardLabel?: string;
+  /** Exigence d'isolation du contrat (`harness.json`) : absente des runs journalisés avant son ajout. */
+  readonly sandbox?: SandboxCapabilities;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -500,6 +536,28 @@ const sandboxPreflight = async (
   );
 };
 
+/**
+ * Clone de lecture pour les reviewers (ADR 0019) : un clone jetable, jamais un worktree du dépôt
+ * principal. Le fetch ramène la branche importée par bundle ; le reviewer peut lire et faire
+ * `git diff`, et le clone est jeté sans toucher au run.
+ */
+export const createReviewClone = async (r: Resolved, runId: string, branch: string, artifacts: string): Promise<string> => {
+  const dir = join(artifacts, "review");
+  rmSync(dir, { recursive: true, force: true });
+  await sh("git", ["clone", "--no-hardlinks", "--quiet", "--no-checkout", r.repo, dir], { cwd: r.repo, timeoutMs: 120_000 });
+  await sh("git", ["-C", dir, "fetch", "--quiet", "--no-tags", r.repo, `+refs/agent-kit/${runId}/${branch}:refs/heads/review`], {
+    cwd: dir,
+    timeoutMs: 120_000,
+  });
+  await sh("git", ["-C", dir, "checkout", "--quiet", "review"], { cwd: dir });
+  return dir;
+};
+
+/** Jette le clone de lecture d'un tour de review ; les artefacts du run restent. */
+export const discardReviewClone = (dir: string): void => {
+  rmSync(dir, { recursive: true, force: true });
+};
+
 /** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
 export const resolveTicket = async (
   repoPath: string,
@@ -527,7 +585,7 @@ export const resolveTicket = async (
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
-  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes", ...loaded };
+  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes", sandbox: contract.capabilities.sandbox, ...loaded };
 };
 
 export interface PrGateFacts {
@@ -608,14 +666,25 @@ export interface Worktree {
   readonly artifacts: string;
 }
 
-/** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
-export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
+/** Identité déterministe d'un run : branche, chemin du worktree ou dossier du clone, artefacts. */
+const runIdentity = (r: Resolved, runId: string): { id: string; branch: string; path: string; artifacts: string } => {
   const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
   const ref = r.ticketFile ?? r.ticketUrl ?? r.ticketTitle;
   const rawSlug = /^#\d+$/.test(ref) ? `issue-${ref.slice(1)}-${r.ticketTitle}` : basename(ref, ".md");
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-  const branch = `agent/${slug}-${id}`;
-  const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
+  return {
+    id,
+    branch: `agent/${slug}-${id}`,
+    path: join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`),
+    artifacts: join(stateDir(), "runs", id),
+  };
+};
+
+/** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
+export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
+  const identity = runIdentity(r, runId);
+  const branch = identity.branch;
+  const path = identity.path;
   const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
   if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
   const start = hasOrigin ? `origin/${r.base}` : r.base;
@@ -623,9 +692,24 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   if (!listed.split("\n").includes(`worktree ${path}`)) await sh("git", ["worktree", "add", "-b", branch, path, start], { cwd: r.repo });
   const recipes = (await sh("just", ["--summary"], { cwd: path })).split(/\s+/);
   if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
-  const artifacts = join(stateDir(), "runs", id);
+  const artifacts = identity.artifacts;
   mkdirSync(artifacts, { recursive: true });
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
+};
+
+/**
+ * Identité d'un run sandboxé (ADR 0019) : aucun worktree du dépôt principal, un clone jetable que
+ * l'Exécuteur crée à la première Cage. Le SHA de base est figé ici, sur l'hôte, avant tout agent ;
+ * le dossier `cage/` vit à côté des artefacts du run, que la purge du Home peut balayer.
+ */
+export const createSandbox = async (r: Resolved, runId: string): Promise<Worktree> => {
+  const identity = runIdentity(r, runId);
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
+  if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
+  const start = hasOrigin ? `origin/${r.base}` : r.base;
+  const baseSha = await sh("git", ["rev-parse", start], { cwd: r.repo });
+  mkdirSync(identity.artifacts, { recursive: true });
+  return { path: join(stateDir(), "cage", identity.id), branch: identity.branch, baseSha, artifacts: identity.artifacts };
 };
 
 export interface Gate {
@@ -752,13 +836,20 @@ export const VERIFY_PLAN = "plan.md";
 /** Identifiants `AC-n` d'un ticket, dans l'ordre d'apparition, sans doublon. */
 export const acceptanceIds = (ticket: string): ReadonlyArray<string> => [...new Set(ticket.match(/\bAC-\d+\b/g) ?? [])];
 
+export interface CheckProofOptions {
+  /** Restaure le clone de la Cage quand le vérificateur l'a touché (ADR 0019) ; défaut : worktree hôte. */
+  readonly restore?: (sha: string) => Promise<ReadonlyArray<string>>;
+}
+
 /**
  * Contrôle mécanique d'une preuve /verify : worktree intact, artefacts absolus présents et non vides.
  * Avec le ticket : `plan.md` figure parmi les artefacts et cite chaque `AC-n` (le vérificateur a
  * décidé quoi sonder à partir du ticket, avant de regarder l'app — pas à partir du code).
+ * En mode Cage, `options.restore` remplace `restoreIfTouched` : aucun git ne lit l'arbre de l'agent
+ * sur l'hôte ; le clone est restauré dans une Cage.
  */
-export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string): Promise<Checked> => {
-  const problems = await restoreIfTouched(wt, sha);
+export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string, options: CheckProofOptions = {}): Promise<Checked> => {
+  const problems = options.restore === undefined ? await restoreIfTouched(wt, sha) : [...(await options.restore(sha))];
   const missing = v.artifacts.filter((a) => !isAbsolute(a) || !existsSync(a) || statSync(a).size === 0);
   if (v.artifacts.length === 0) problems.push("aucun artefact rendu");
   if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
@@ -785,16 +876,20 @@ const MAX_AUDIT_DIFF = 60_000;
  * Diff des preuves EXISTANTES (tests, cartes de feature) dont des lignes sont retirées ou réécrites
  * entre `from` et `to`. Vide ⇒ rien à affaiblir, l'audit n'est pas lancé (coût nul). Une preuve
  * ajoutée n'y est pas ; une preuve supprimée est déjà refusée par le guard (règle 3).
+ *
+ * `tree` est un worktree, ou le dépôt hôte quand les deux SHA ont été importés par bundle : dans
+ * une cage, aucune commande ne doit lire l'arbre de l'agent (ADR 0019, AC-1).
  */
-export const modifiedProofDiff = async (wt: Worktree, from: string, to: string): Promise<string> => {
-  const numstat = await sh("git", ["diff", "--numstat", "--no-renames", "--diff-filter=M", `${from}..${to}`], { cwd: wt.path });
+export const modifiedProofDiff = async (tree: Worktree | string, from: string, to: string): Promise<string> => {
+  const cwd = typeof tree === "string" ? tree : tree.path;
+  const numstat = await sh("git", ["diff", "--numstat", "--no-renames", "--diff-filter=M", `${from}..${to}`], { cwd });
   const files = numstat
     .split("\n")
     .map((l) => l.split("\t"))
     .filter(([, deleted, path]) => path !== undefined && deleted !== "0" && PROOF_FILE.test(path))
     .map(([, , path]) => path as string);
   if (files.length === 0) return "";
-  const diff = await sh("git", ["diff", "--no-renames", `${from}..${to}`, "--", ...files], { cwd: wt.path });
+  const diff = await sh("git", ["diff", "--no-renames", `${from}..${to}`, "--", ...files], { cwd });
   return diff.length > MAX_AUDIT_DIFF ? `${diff.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : diff;
 };
 
@@ -1085,20 +1180,35 @@ const addPullRequestLabels = async (
   await sh("gh", ["pr", "edit", target.url, ...labels.flatMap((label) => ["--add-label", label])], { cwd, timeoutMs: 60_000 });
 };
 
+/** Où pousser et créer la PR : un worktree du dépôt, ou le dépôt hôte après import d'un bundle. */
+export interface PullRequestSource {
+  /** Dossier où `git` et `gh` sont lancés : worktree du run, ou dépôt hôte. */
+  readonly cwd: string;
+  readonly branch: string;
+  /** Commit importé à pousser (mode Cage) ; absent = la branche courante du worktree. */
+  readonly head?: string;
+  /** Dossier des artefacts du run (corps de PR écrit ici). */
+  readonly artifacts: string;
+}
+
 /** Push + PR (GitHub) ou MR (GitLab), idempotent : une PR/MR ouverte pour la branche est réutilisée
  *  (et repasse en brouillon si demandé). Rend l'URL. */
-export const openPullRequest = async (
+const openPullRequestAt = async (
   r: Resolved,
-  wt: Worktree,
+  source: PullRequestSource,
   title: string,
   body: string,
   options: PullRequestOptions = {},
 ): Promise<string> => {
   const forge = forgeOrFail(r.remote);
   const labels = options.labels ?? [];
-  await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  const push =
+    source.head === undefined
+      ? ["push", "--quiet", "-u", "origin", source.branch]
+      : ["push", "--quiet", "origin", `${source.head}:refs/heads/${source.branch}`];
+  await sh("git", push, { cwd: source.cwd, timeoutMs: 120_000 });
   if (forge.kind === "gitlab") {
-    const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
+    const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(source.branch)}`);
     if (open.length > 0) {
       const fields: Record<string, string> = {};
       if (options.draft === true && open[0].draft !== true) fields.title = draftMrTitle(title);
@@ -1108,25 +1218,46 @@ export const openPullRequest = async (
       }
       return String(open[0].web_url);
     }
-    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(title) : title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
-    await addPullRequestLabels(forge, wt.path, { iid: mr.iid }, labels);
+    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: source.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(title) : title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
+    await addPullRequestLabels(forge, source.cwd, { iid: mr.iid }, labels);
     return String(mr.web_url);
   }
-  const existing = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
+  const existing = await exec("gh", ["pr", "view", source.branch, "--json", "url", "--jq", ".url"], { cwd: source.cwd });
   if (existing.code === 0 && existing.stdout.trim() !== "") {
     const url = existing.stdout.trim();
-    if (options.draft === true) await ensureDraftGithubPullRequest(url, wt.path);
-    await addPullRequestLabels(forge, wt.path, { url }, labels);
+    if (options.draft === true) await ensureDraftGithubPullRequest(url, source.cwd);
+    await addPullRequestLabels(forge, source.cwd, { url }, labels);
     return url;
   }
-  const bodyFile = join(wt.artifacts, "pr-body.md");
+  const bodyFile = join(source.artifacts, "pr-body.md");
   writeFileSync(bodyFile, body);
-  const args = ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", title, "--body-file", bodyFile];
+  const args = ["pr", "create", "--base", r.base, "--head", source.branch, "--title", title, "--body-file", bodyFile];
   if (options.draft === true) args.push("--draft");
-  const url = await sh("gh", args, { cwd: wt.path });
-  await addPullRequestLabels(forge, wt.path, { url }, labels);
+  const url = await sh("gh", args, { cwd: source.cwd });
+  await addPullRequestLabels(forge, source.cwd, { url }, labels);
   return url;
 };
+
+/** Push + PR depuis un worktree du run (comportement historique). */
+export const openPullRequest = async (
+  r: Resolved,
+  wt: Worktree,
+  title: string,
+  body: string,
+  options: PullRequestOptions = {},
+): Promise<string> => openPullRequestAt(r, { cwd: wt.path, branch: wt.branch, artifacts: wt.artifacts }, title, body, options);
+
+/**
+ * Push + PR depuis le dépôt hôte, en poussant le commit importé du bundle (ADR 0019) : l'hôte ne
+ * reçoit que des données, la branche n'est jamais un worktree de l'agent.
+ */
+export const openPullRequestFromRef = async (
+  r: Resolved,
+  source: PullRequestSource,
+  title: string,
+  body: string,
+  options: PullRequestOptions = {},
+): Promise<string> => openPullRequestAt(r, source, title, body, options);
 
 const clip = (text: unknown, max = 600) => tail(String(text ?? ""), max);
 

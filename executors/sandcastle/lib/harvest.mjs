@@ -125,13 +125,19 @@ export const bundleCommand = (base, out) => {
 export const bundleInCage = async ({ sandbox, base, out }) => {
   const command = bundleCommand(base, out);
   const result = await sandbox.exec(command);
-  if (result.exitCode !== 0) {
-    throw new HarvestError(
-      "EBUNDLE",
-      `git bundle a échoué (${result.exitCode}) : ${(result.stderr || result.stdout || "").trim()}`,
-    );
+  if (result.exitCode === 0) return result;
+  const stderr = `${result.stderr ?? ""}${result.stdout ?? ""}`;
+  // Un vérificateur ou un reviewer ne commite pas : `git bundle` refuse une plage vide. Ce n'est
+  // pas un échec de récolte, et le HEAD reste celui du clone (AC-3, AC-4).
+  if (/Refusing to create empty bundle/.test(stderr)) {
+    const head = await sandbox.exec("git rev-parse HEAD");
+    const sha = head.exitCode === 0 ? String(head.stdout ?? "").trim() : "";
+    if (sha !== "" && sha === base) return { exitCode: 0, stdout: "", stderr: "", empty: true, head: sha };
   }
-  return result;
+  throw new HarvestError(
+    "EBUNDLE",
+    `git bundle a échoué (${result.exitCode}) : ${(result.stderr || result.stdout || "").trim()}`,
+  );
 };
 
 const git = (cwd, args) =>

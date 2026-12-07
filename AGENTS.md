@@ -15,6 +15,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 - **Interactif** (arbitrages produit) : `grill-me` → `to-spec` (`docs/specs/`) → `to-tickets` (issues GitHub). Un agent n'arbitre pas le produit. Specs : `docs/agents/specs.md` (prime sur `to-spec`, jamais d'issue chapeau).
 - **Autonome** (`ticket-to-pr`, séquence de référence dans `harness/core.ts`) : TDD → `just guard && just check` → `/verify` → `code-review` → gate humain → PR (`pr.gate: auto` : PR directe sauf raison, ADR 0012).
 - **Terminé** = `just guard && just check` verts + preuve `/verify` sur le même commit + review sans blocker + validation humaine avant PR (ou au merge en `pr.gate: auto`). Seul un humain merge.
+- **Mode Cage** (`sandbox.required: true`) : `implement`, `gate`, `gate-fix`, `mutate` et `verify` passent par l'Exécuteur (ADR 0019) ; l'hôte ne reçoit que données, bundle et preuves. Configuration : `docs/agents/executors.md`.
 - Ne jamais lancer `just fix` (le pre-commit corrige), ni `--no-verify`. Bloqué ? S'arrêter et le dire.
 
 ## Index

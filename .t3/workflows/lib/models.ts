@@ -57,3 +57,14 @@ export const agentModels = (role: WorkflowRole, project?: string, home?: string)
 /** Liste T3 ordonnée des fallbacks d'un rôle (sans le principal). */
 export const agentFallbackModels = (role: WorkflowRole, project?: string, home?: string): ReadonlyArray<T3Model> =>
   agentModels(role, project, home).fallback;
+
+/**
+ * Modèle de la Cage (`provider/modèle#variante`) pour un rôle. L'Exécuteur ne parle qu'à OpenCode :
+ * un rôle routé vers Claude Code ou Antigravity n'a pas de modèle de Cage et doit rester sur T3.
+ */
+export const cageModel = (role: WorkflowRole, project?: string, home?: string): string => {
+  const spec = resolveWorkflowModel(role, project, home);
+  if (spec === undefined) throw new Error(`models.json : aucun modèle pour le rôle « ${role} » (la Cage exige provider/modèle#variante)`);
+  const variant = spec.options?.variant;
+  return typeof variant === "string" && variant !== "" ? `${spec.model}#${variant}` : spec.model;
+};

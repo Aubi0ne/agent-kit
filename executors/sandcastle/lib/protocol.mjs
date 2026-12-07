@@ -5,7 +5,7 @@
  */
 import { assertPinnedSha } from "./cage.mjs";
 
-export const EXECUTOR_OPS = ["loop", "resume", "exec", "harvest"];
+export const EXECUTOR_OPS = ["loop", "resume", "exec", "harvest", "cleanup"];
 
 export class ProtocolError extends Error {
   constructor(code, message) {
@@ -21,6 +21,7 @@ const REQUIRED = {
   resume: ["runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "authFile", "policyFile"],
   exec: ["runDir", "image", "command"],
   harvest: ["runDir", "branch", "base", "hostRepo"],
+  cleanup: ["runDir"],
 };
 
 const field = (request, name) => {
