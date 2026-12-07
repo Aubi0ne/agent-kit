@@ -31,17 +31,35 @@ même une correction de logique) exige, **dans le même commit** :
 L'empreinte est un SHA-256 du fichier **sans ses lignes de commentaire** : un commentaire seul ne
 force pas de bump, tout changement de contrat si.
 
-## Source : le checkout principal mergé
+## Source : un snapshot immuable du commit mergé
 
-`just sync-workflows` lie `.t3/workflows/*.ts` dans le dossier surveillé par T3. Pour que le harnais
-de prod n'exécute que du code mergé, la recette refuse :
+`just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/`, `standards/`
+lu via `KIT_ROOT` par les briefs, et tout ce qu'ils importent) dans
+`~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux fichiers de ce snapshot. T3 ne
+lit donc jamais le checkout : un commit ou un `git pull` sur `main` après la synchro ne change pas la
+cible servie.
+
+Pour que le harnais de prod n'exécute que du code mergé, la recette refuse aussi :
 
 - un worktree lié (`git rev-parse --git-dir` ≠ `git rev-parse --git-common-dir`) ou un chemin sous
   `.worktrees/` : relancer depuis le checkout principal, jamais depuis le worktree d'un ticket ;
 - un `HEAD` différent de `origin/<branche par défaut>` après `git fetch` (l'écart est affiché).
 
 `SYNC_WORKFLOWS_ALLOW_UNMERGED=1` ne lève que le second refus, jamais celui d'un worktree de ticket.
-La preuve des trois cas est `tests/sync-workflows.test.sh`, exécutée par `just check`.
+
+### Garde-fou anti-runs-orphelins
+
+Avant toute bascule, la recette lit les runs non terminés (`running`, `paused`, `waiting`) et leur
+`workflow@version` — via `.t3/workflows/lib/t3-cli.ts`, seul module qui parle à T3 (ADR 0001). Si un
+run dépend d'une `workflow@version` absente du nouveau `versions.json` (version bumpée ou workflow
+supprimé), elle sort en code 1 **sans toucher aux liens** et liste, pour chaque run bloquant :
+`runId`, statut (`actif`, ou `ask` quand `t3 workflow questions --json` montre une question ouverte)
+et les sorties (`just drain-workflows`, réponse à la question, `t3 workflow cancel <id>`). Un run
+d'une version conservée continue sur le nouveau snapshot : son contrat, lui, ne change pas.
+
+Seuls le snapshot courant et le précédent restent dans `~/.t3/workflow-releases/` ; le précédent
+permet un retour arrière manuel. La preuve de ces cas (immuabilité, refus, purge) est
+`tests/sync-workflows.test.sh`, exécutée par `just check`.
 
 ## Procédure
 
@@ -57,17 +75,23 @@ just check-workflows
 `just check` exécute ce contrôle. Un canary prouve que l'écart d'empreinte à version constante est
 refusé (et qu'un alignement passe).
 
-## Redémarrage
+## Déploiement
 
-Le serveur garde les définitions en mémoire : après merge d'un changement de workflow,
+Après merge d'un changement de workflow, depuis le checkout principal :
 
 ```bash
-systemctl --user restart t3code
+just deploy-workflows
 ```
 
-ou redémarrer T3 depuis l'application. Sans redémarrage, le nouveau `name@version` peut ne pas être
-enregistré. Le redémarrage coupe les sessions en cours ; un run reprend à sa dernière étape
-journalisée.
+La recette enchaîne la synchro gardée, le redémarrage du service T3 et une vérification
+post-démarrage : T3 doit avoir journalisé exactement les `name@version` de `versions.json` (journal
+`~/.t3/userdata/logs/boot-service.log`). Un run sortant bloque la synchro avant le redémarrage ;
+un enregistrement différent bloque avec l'écart affiché. Aucun redémarrage direct ne doit
+court-circuiter cette garde.
+
+Le serveur garde les définitions en mémoire : sans redémarrage, le nouveau `name@version` n'est pas
+servi. Un run ne reprend jamais contre une définition qui a changé — la bascule attend qu'il soit
+terminé ou sorti.
 
 ## Gate PR : prête ou brouillon
 

@@ -23,12 +23,14 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
    `executor.log` : chaque `✓` (gate rouge → vert, reprise, SSRF, SIGKILL, Canary), la ligne
    `boucle JSON` avec `attempts[].gate.exitCode` rouge puis vert, et `RESULT: PASS`.
 3. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
-   réel (T3 Code : `just sync-workflows` puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
-   sans « workflow definitions file was not loaded »). Si `harness/core.ts` ou un module importé par un
-   workflow a changé, **redémarrer le serveur avant** (`systemctl --user restart t3code`) : le rechargement
-   à chaud ne rafraîchit pas les imports du cœur ; un run qui échoue sur « `<fonction> is not a function` »
-   le révèle. Moteur absent : le dire dans `proofSummary`. Depuis un worktree de ticket, `sync-workflows`
-   refuse : c'est un critère `[après merge]`.
+   réel (T3 Code : `just deploy-workflows`, puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
+   sans « workflow definitions file was not loaded »). `deploy-workflows` synchronise le snapshot
+   immuable, redémarre T3 et vérifie que les `name@version` de `versions.json` sont enregistrés ; il
+   refuse tant qu'un run non terminé dépend d'une version sortante. Si `harness/core.ts` ou un module
+   importé par un workflow a changé, ce redémarrage est obligatoire : le rechargement à chaud ne
+   rafraîchit pas les imports du cœur ; un run qui échoue sur « `<fonction> is not a function` » le
+   révèle. Moteur absent : le dire dans `proofSummary`. Depuis un worktree de ticket,
+   `sync-workflows` et `deploy-workflows` refusent : c'est un critère `[après merge]`.
 4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
 

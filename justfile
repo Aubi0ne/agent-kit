@@ -8,14 +8,14 @@ guard_script := "templates/project-base/scripts/agent-guard.sh"
 default:
     @just --list
 
-# Lie .t3/workflows/*.ts dans le dossier surveillé par T3 Code (rechargé à chaud) ; retire nos liens
-# morts. Refuse un worktree de ticket ou un HEAD non mergé : le harnais de prod ne charge que du code
-# mergé (issue #107).
+# Extrait `.t3/`, `harness/`, `standards/` en snapshot immuable et lie T3 dessus (#107, #163).
 sync-workflows:
     #!/usr/bin/env bash
     set -euo pipefail
-    dir="{{ justfile_directory() }}" dest="{{ t3_workflows }}"
+    dir="{{ justfile_directory() }}"
+    dest=$(realpath -m "{{ t3_workflows }}")
     src="$dir/.t3/workflows"
+    releases="$(dirname "$dest")/workflow-releases"
     resolve() { case "$1" in /*) realpath -m "$1" ;; *) realpath -m "$dir/$1" ;; esac; }
     git_dir=$(git -C "$dir" rev-parse --git-dir 2>/dev/null) || {
       echo "refus : $dir n'est pas un dépôt git ; lance depuis le checkout principal :" >&2
@@ -56,17 +56,121 @@ sync-workflows:
         exit 1
       fi
     fi
-    if [ "$(realpath -m "$dest")" = "$(realpath "$src")" ]; then echo "T3 lit déjà $src : rien à lier"; exit 0; fi
-    mkdir -p "$dest"
-    for f in "$src"/*.ts; do
+    if [ "$(realpath -m "$dest")" = "$(realpath "$src")" ]; then
+      echo "refus : T3 lit le checkout ($src) ; son dossier surveillé doit être dédié." >&2
+      echo "        pointe T3CODE_WORKFLOWS vers ~/.t3/workflows, puis relance : just sync-workflows" >&2
+      exit 1
+    fi
+    # Aucune bascule tant qu'un run non terminé dépend d'une version sortante. T3 gèlerait le run
+    # (« <workflow>@<version> is no longer defined ») ; la lecture des runs passe par l'adapter.
+    if ! command -v t3 >/dev/null 2>&1; then
+      echo "refus : t3 introuvable ; impossible de prouver qu'aucun run non terminé ne dépend d'une version sortante." >&2
+      echo "        lance la recette sur l'hôte de T3 Code, pas depuis un shell sans T3." >&2
+      exit 1
+    fi
+    versions=$(mktemp)
+    if ! git -C "$dir" show "$head:.t3/workflows/versions.json" > "$versions" 2>/dev/null; then
+      rm -f "$versions"
+      echo "refus : .t3/workflows/versions.json absent du commit $head ; rien ne dit quelles versions sont servies." >&2
+      exit 1
+    fi
+    if ! node "$dir/.t3/workflows/lib/t3-cli.ts" outgoing-runs "$versions"; then
+      rm -f "$versions"
+      echo "        liens inchangés : $dest" >&2
+      exit 1
+    fi
+    rm -f "$versions"
+    # Snapshot immuable du commit : liens et KIT_ROOT résolus vers .t3/, harness/ et standards/.
+    snapshot="$releases/$head"
+    if [ ! -d "$snapshot" ]; then
+      mkdir -p "$releases"
+      tmp=$(mktemp -d "$releases/.tmp.XXXXXX")
+      trap 'rm -rf "$tmp"' EXIT
+      paths=(.t3)
+      for extra in harness standards; do
+        if git -C "$dir" cat-file -e "$head:$extra" 2>/dev/null; then paths+=("$extra"); fi
+      done
+      git -C "$dir" archive --format=tar "$head" -- "${paths[@]}" | tar -xf - -C "$tmp"
+      mv "$tmp" "$snapshot"
+      trap - EXIT
+      echo "extrait $snapshot"
+    fi
+    for f in "$snapshot/.t3/workflows"/*.ts; do
+      [ -e "$f" ] || continue
       link="$dest/$(basename "$f")"
       if [ -e "$link" ] && [ ! -L "$link" ]; then echo "refus : $link est un vrai fichier (à déplacer à la main)" >&2; exit 1; fi
+    done
+    # Snapshot servie avant la bascule : c'est le « précédent » gardé pour revenir en arrière.
+    previous=""
+    for link in "$dest"/*.ts; do
+      [ -L "$link" ] || continue
+      target=$(readlink -f "$link" 2>/dev/null || true)
+      case "$target" in "$releases"/*/*)
+        rest=${target#"$releases/"}
+        previous=${rest%%/*}
+        break ;;
+      esac
+    done
+    mkdir -p "$dest"
+    for f in "$snapshot/.t3/workflows"/*.ts; do
+      [ -e "$f" ] || continue
+      link="$dest/$(basename "$f")"
       ln -sfn "$f" "$link" && echo "lié     $link -> $f"
     done
     for link in "$dest"/*.ts; do
-      [ -L "$link" ] && [ ! -e "$link" ] || continue
-      case "$(readlink "$link")" in "$src"/*) rm "$link" && echo "retiré  $link (lien mort)" ;; esac
+      [ -L "$link" ] || continue
+      name=$(basename "$link")
+      [ -e "$snapshot/.t3/workflows/$name" ] && continue
+      case "$(readlink "$link")" in
+        "$releases"/*|"$dir"/*) rm -f "$link" && echo "retiré  $link (workflow absent du snapshot)" ;;
+      esac
     done
+    # Deux snapshots suffisent : le courant et le précédent (retour arrière manuel).
+    for d in "$releases"/*/; do
+      [ -d "$d" ] || continue
+      name=$(basename "$d")
+      case "$name" in
+        .tmp.*) rm -rf "$d" ;;
+        "$head"|"${previous:-.}") ;;
+        *) rm -rf "$d" && echo "purgé   $d (snapshot hors courant/précédent)" ;;
+      esac
+    done
+
+# Bascule complète : synchro gardée, redémarrage T3 et preuve des name@version enregistrés (#163).
+deploy-workflows:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="{{ justfile_directory() }}"
+    dest=$(realpath -m "{{ t3_workflows }}")
+    home=$(realpath -m "${T3CODE_HOME:-$(dirname "$dest")}")
+    log="$home/userdata/logs/boot-service.log"
+    versions="$dir/.t3/workflows/versions.json"
+    cli="$dir/.t3/workflows/lib/t3-cli.ts"
+    just --justfile "$dir/justfile" --working-directory "$dir" sync-workflows
+    offset=0
+    [ -f "$log" ] && offset=$(stat -c %s "$log")
+    echo "redémarrage : systemctl --user restart t3code"
+    systemctl --user restart t3code
+    err=$(mktemp)
+    trap 'rm -f "$err"' EXIT
+    attempts="${DEPLOY_WORKFLOWS_ATTEMPTS:-240}"
+    for _ in $(seq 1 "$attempts"); do
+      if out=$(node "$cli" check-registration "$versions" "$log" "$offset" 2>"$err"); then
+        echo "✓ workflows : $out"
+        exit 0
+      else
+        code=$?
+      fi
+      if [ "$code" != 3 ]; then
+        cat "$err" >&2
+        echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
+        exit 1
+      fi
+      sleep 0.5
+    done
+    cat "$err" >&2 || true
+    echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2
+    exit 1
 
 # Rend les skills du kit disponibles dans toutes les sessions (liens dans ~/.claude/skills et ~/.agents/skills).
 link-skills:
@@ -154,7 +258,7 @@ check-executor-unit:
 check-executor:
     node executors/sandcastle/scripts/check-executor.mjs
 
-# `just sync-workflows` ne lie que des workflows mergés depuis le checkout principal (issue #107).
+# `just sync-workflows` sert un snapshot immuable et refuse les runs orphelins (issues #107, #163).
 check-sync-workflows:
     bash tests/sync-workflows.test.sh
 
