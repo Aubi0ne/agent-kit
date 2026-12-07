@@ -43,12 +43,3 @@ Considered Options:
 - Faire hériter les fallbacks entre niveaux de résolution : plus de magie, des surcharges projet
   ambiguës ; la spec gagnante reste la seule à porter ses secours.
 - Garder le rendu dans le Home Repo : chaque home réimplémenterait le format et sa vérification.
-
-## Note 2026-12-07 — le fallback est armé (#166)
-
-Les renvois à #130 ci-dessus datent : #130 a livré le pool de runs et la relance sur place, pas la
-bascule de modèle. C'est #166 qui consomme `agentModels` : classification `usage_limit` /
-`transient` / `other`, bascule ordonnée sur les fallbacks dans le même run, refroidissement par
-compartiment de quota partagé dans `core.stateDir()`, relais des étapes `thread: author` avec le
-diff courant, et pause explicite (`quotas épuisés : …`) quand tout est épuisé. La décision de cet
-ADR — une matrice unique, des fallbacks ordonnés portés par la spec gagnante — ne change pas.

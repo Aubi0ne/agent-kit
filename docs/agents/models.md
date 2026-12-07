@@ -8,7 +8,7 @@ harnais.
 
 Schéma : `harness/models.ts` (version courante : **2**). Rendu : `renderModelsMarkdown` dans
 `harness/models.ts`, script `scripts/render-models.mjs`, recettes `just models` / `just check-models`.
-Décision : ADR 0018 (qui étend l'ADR 0014).
+Décision : ADR 0018 (qui étend l'ADR 0014) pour la matrice, ADR 0022 pour l'exécution du fallback.
 
 ## Schéma version 2
 
