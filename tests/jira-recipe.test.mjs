@@ -415,7 +415,7 @@ test("claim, release et linkPr : labels du contrat, commentaires et transitions 
   assert.equal(link.code, 0, link.stderr);
   assert.deepEqual(jira.calls.labels.at(-1), {
     key: "PROJ-1",
-    labels: ["ready-for-agent", "agent:pr-open"],
+    labels: ["agent:pr-open"],
   });
   assert.match(jira.calls.comments.at(-1).body, /https:\/\/forge\.example\/PROJ-1\/pr\/9/);
 
@@ -699,7 +699,7 @@ test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bo
     assert.deepEqual(jira.calls.labels.at(-1).labels, ["ready-for-agent"]);
     assert.match(jira.calls.comments.at(-1).body, /raison du port/);
     await port.linkPr(repo, ticket, "https://forge.example/PROJ-1/pr/9");
-    assert.deepEqual(jira.calls.labels.at(-1).labels, ["ready-for-agent", "agent:pr-open"]);
+    assert.deepEqual(jira.calls.labels.at(-1).labels, ["agent:pr-open"]);
   } finally {
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key];
@@ -724,4 +724,39 @@ test("AC-5 : l'exemple documenté de harness.json passe just check-contract sur 
   const just = await runProcess("just", ["check-contract", repo], { cwd: kit });
   assert.equal(just.code, 0, just.stderr);
   assert.match(just.stdout, /ok\s+contract/);
+});
+
+test("linkPr : retire agent:in-progress et ready-for-agent en posant agent:pr-open, même sans claim (AC-3)", async (t) => {
+  const issue = (key, labels) => ({
+    key,
+    fields: {
+      summary: key,
+      description: "",
+      created: "2026-11-01T09:00:00.000+0000",
+      labels,
+      status: { name: "To Do", statusCategory: { key: "new" } },
+      issuelinks: [],
+    },
+  });
+  const jira = await startJira(t, {
+    issues: [
+      issue("PROJ-1", ["ready-for-agent", "backend"]),
+      issue("PROJ-2", ["agent:in-progress", "backend"]),
+    ],
+  });
+  const env = jiraEnv(jira.url);
+
+  const withoutClaim = await runRecipe(["linkPr", "PROJ-1", "https://forge.example/PROJ-1/pr/1"], env);
+  assert.equal(withoutClaim.code, 0, withoutClaim.stderr);
+  assert.deepEqual(jira.calls.labels.at(-1), {
+    key: "PROJ-1",
+    labels: ["backend", "agent:pr-open"],
+  });
+
+  const afterClaim = await runRecipe(["linkPr", "PROJ-2", "https://forge.example/PROJ-2/pr/2"], env);
+  assert.equal(afterClaim.code, 0, afterClaim.stderr);
+  assert.deepEqual(jira.calls.labels.at(-1), {
+    key: "PROJ-2",
+    labels: ["backend", "agent:pr-open"],
+  });
 });

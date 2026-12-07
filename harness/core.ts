@@ -929,6 +929,8 @@ export interface PrBodyInput {
   readonly summary: string;
   readonly ticket: string;
   readonly ticketUrl?: string;
+  /** Remote git du dépôt cible : permet de n'abréger une URL d'issue GitHub en Closes #N que pour le même dépôt. */
+  readonly remote?: string;
   /** Rayon d'impact (`just risk`) du commit livré : porte à sens unique ou réversible. */
   readonly risk: BlastRisk;
   readonly proof: Checked;
@@ -957,13 +959,62 @@ const guardOverrideSection = (p: PrBodyInput): string => {
   return `## Levée de guard\n\`ALLOW_GUARD_CHANGES=1\` — ${origin}.${listed}\n\nLabel \`${label}\` posé sur la PR.`;
 };
 
-const ISSUE_REF = /^#(\d+)$/;
-const ISSUE_URL_REF = /\/issues\/(\d+)\/?(?:[?#].*)?$/;
+const ISSUE_REF = /^#([1-9]\d*)$/;
+const GITHUB_ISSUE_PATH = /^\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/issues\/([1-9]\d*)\/?$/;
 
-/** Numéro d'issue derrière `#N` ou une URL `/issues/N` : la PR ferme l'issue quelle que soit la forme. */
-const closingNumber = (ref: string | undefined): string | undefined => {
+/** Analyse une URL d'issue GitHub canonique ; rejette tout autre hôte, port ou chemin. */
+const parseGithubIssueUrl = (
+  ref: string | undefined,
+): { readonly slug: string; readonly number: string; readonly url: string } | undefined => {
   const value = ref?.trim() ?? "";
-  return ISSUE_REF.exec(value)?.[1] ?? ISSUE_URL_REF.exec(value)?.[1];
+  if (!/^https?:\/\//i.test(value)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.hostname.toLowerCase() !== "github.com" ||
+    parsed.port !== ""
+  ) {
+    return undefined;
+  }
+  const match = GITHUB_ISSUE_PATH.exec(parsed.pathname);
+  if (match === null) return undefined;
+  const [, slug, number] = match;
+  if (slug === undefined || number === undefined) return undefined;
+  return { slug, number, url: `https://github.com/${slug}/issues/${number}` };
+};
+
+/**
+ * Ligne `Closes` de la PR :
+ * - `#N` seul ferme `#N` sur GitHub/GitLab ; si `ticketUrl` est présente sur GitHub, elle fait foi ;
+ * - une URL GitHub ferme `#N` uniquement si elle appartient au dépôt de la PR, sinon `Closes <URL>` ;
+ * - toute URL non-GitHub (Redmine, GitLab avec `/issues/N`, etc.) n'invente jamais `Closes #N`.
+ */
+const closingLine = (p: Pick<PrBodyInput, "ticket" | "ticketUrl" | "remote">): string => {
+  const prForge = p.remote === undefined ? undefined : forgeOf(p.remote);
+  const prGithubSlug = prForge?.kind === "github" ? prForge.slug.toLowerCase() : undefined;
+  const urlIssue = parseGithubIssueUrl(p.ticket) ?? parseGithubIssueUrl(p.ticketUrl);
+  const bare = ISSUE_REF.exec(p.ticket.trim())?.[1];
+  const hasTicketUrl = (p.ticketUrl?.trim() ?? "") !== "";
+  if (urlIssue !== undefined) {
+    if (prForge !== undefined && prForge.kind !== "github") return "";
+    if (prGithubSlug !== undefined && urlIssue.slug.toLowerCase() === prGithubSlug) {
+      return `\nCloses #${urlIssue.number}`;
+    }
+    if (bare !== undefined && prGithubSlug === undefined && bare === urlIssue.number) {
+      return `\nCloses #${bare}`;
+    }
+    return `\nCloses ${urlIssue.url}`;
+  }
+  if (bare !== undefined) {
+    if (prForge?.kind === "github" && hasTicketUrl) return "";
+    return `\nCloses #${bare}`;
+  }
+  return "";
 };
 
 export const prBody = (p: PrBodyInput): string => {
@@ -979,8 +1030,7 @@ export const prBody = (p: PrBodyInput): string => {
     .filter(Boolean)
     .join("\n\n");
   const ticketTarget = p.ticketUrl ?? `\`${p.ticket}\``;
-  const closing = closingNumber(p.ticket) ?? closingNumber(p.ticketUrl);
-  const closes = closing === undefined ? "" : `\nCloses #${closing}`;
+  const closes = closingLine(p);
   const risk = p.risk ?? "unknown";
   const level = deduceProofLevel(p.proof);
   const deduced = explicitProofLevel(p.proof.proofLevel) === undefined ? " (déduit)" : "";

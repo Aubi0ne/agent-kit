@@ -56,7 +56,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 7, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 8, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -286,6 +286,7 @@ export default workflow(
       summary: impl.value.summary,
       ticket: core.ticketRelative(r),
       ticketUrl: r.ticketUrl,
+      remote: r.remote,
       risk,
       proof,
       rounds,

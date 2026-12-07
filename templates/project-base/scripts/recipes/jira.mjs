@@ -586,7 +586,8 @@ const commands = {
   async linkPr([ref, url], env) {
     const key = issueKey(ref);
     if (!/^https?:\/\/\S+$/.test(text(url))) fail("usage", `URL de PR invalide : ${text(url)}`);
-    const next = await updateLabels(env, key, [labels(env).prOpen], []);
+    const names = labels(env);
+    const next = await updateLabels(env, key, [names.prOpen], [names.inProgress, names.ready]);
     await comment(env, key, `PR : ${text(url)}`);
     console.log(`jira : linkPr ${key} (labels : ${next.join(", ")})`);
   },
