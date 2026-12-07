@@ -77,17 +77,42 @@ refusé (et qu'un alignement passe).
 
 ## Déploiement
 
-Après merge d'un changement de workflow, depuis le checkout principal :
+Après merge d'un changement de workflow, depuis le checkout principal.
 
-```bash
-just deploy-workflows
-```
+**Rien ne tourne** : `just deploy-workflows` enchaîne la synchro gardée, le redémarrage du service
+T3 et une vérification post-démarrage : T3 doit avoir journalisé exactement les `name@version` de
+`versions.json` (journal `~/.t3/userdata/logs/boot-service.log`). Un run sortant bloque la synchro
+avant le redémarrage ; un enregistrement différent bloque avec l'écart affiché. Aucun redémarrage
+direct ne doit court-circuiter cette garde.
 
-La recette enchaîne la synchro gardée, le redémarrage du service T3 et une vérification
-post-démarrage : T3 doit avoir journalisé exactement les `name@version` de `versions.json` (journal
-`~/.t3/userdata/logs/boot-service.log`). Un run sortant bloque la synchro avant le redémarrage ;
-un enregistrement différent bloque avec l'écart affiché. Aucun redémarrage direct ne doit
-court-circuiter cette garde.
+**Des runs tournent** : sans pause, le dispatch peut démarrer de nouveaux runs de l'ancienne version
+pendant l'attente, et le garde-fou anti-runs-orphelins refuse indéfiniment la bascule. `just
+drain-workflows` ferme cette course :
+
+1. `just dispatch-pause "<raison>"` pose une sentinelle locale
+   (`~/.local/state/home-repo/dispatch-pause.json`, jamais un état T3). Le workflow `dispatch` lit
+   `core.readDispatchPause()` en tête de tick et sort en `skip("dispatch en pause : <raison>")`
+   avant toute lecture T3 ou tout démarrage de run. `just dispatch-resume` lève la pause (sans
+   pause, la recette ne fait rien).
+2. `just drain-workflows` pose la pause, puis attend que les runs non terminés d'une
+   `workflow@version` sortante passent à `completed` (relecture toutes les
+   `DRAIN_WORKFLOWS_INTERVAL` secondes, `DRAIN_WORKFLOWS_ATTEMPTS` tentatives ; défauts 5 s et
+   30 min), lance `just deploy-workflows`, puis lève la pause.
+3. Un run sortant arrêté sur une question humaine (`ask`) n'est **jamais annulé** : le drainage sort
+   en code 2, **garde la pause** et liste chaque question (`t3 workflow questions --json`) avec la
+   commande pour y répondre (`t3 workflow signal --run … --wait … '{"choice": "<choix>"}'`) ou
+   annuler (`t3 workflow cancel <runId>`). Réponds ou annule ces runs, puis relance
+   `just drain-workflows`.
+4. Échec de `deploy-workflows` ou délai dépassé : la pause reste posée (dispatch arrêté, fermé par
+   défaut). Traiter la cause puis `just dispatch-resume`, ou relancer `just drain-workflows`.
+
+La pause n'est honorée qu'à partir de `dispatch@6` : la **première** bascule qui l'introduit se fait
+donc quand le dispatch est au repos, ou accepte que le `dispatch@5` encore servi démarre des runs
+pendant l'attente (le drainage les attend, puis le garde-fou bloque la bascule s'ils tournent
+encore).
+
+La preuve de ces cas (pause écrite sans T3, attente d'un run qui finit, bascule et reprise, code 2
+sans `t3 workflow cancel`) est `tests/drain-workflows.test.sh`, exécutée par `just check`.
 
 Le serveur garde les définitions en mémoire : sans redémarrage, le nouveau `name@version` n'est pas
 servi. Un run ne reprend jamais contre une définition qui a changé — la bascule attend qu'il soit

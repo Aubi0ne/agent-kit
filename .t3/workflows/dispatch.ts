@@ -29,8 +29,12 @@ const Report = Schema.Array(ProjectReport);
 
 export default workflow(
   "dispatch",
-  { version: 5, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 6, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
+    // Pause posée (drainage, maintenance) : aucun run ne démarre, aucune lecture T3 n'est faite.
+    const pause = core.readDispatchPause();
+    if (pause !== undefined) return yield* skip(`dispatch en pause : ${pause.reason}`);
+
     yield* title(`Dispatch ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
     const report = yield* step(

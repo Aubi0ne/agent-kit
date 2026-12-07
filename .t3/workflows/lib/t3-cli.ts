@@ -3,14 +3,15 @@
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
  * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool` et `startTicketRun` lisent
- * ou démarrent les runs ; `unfinishedRuns` / `outgoingRuns` gardent la bascule de snapshot de
- * `just sync-workflows` et `lastRegistration` vérifie ce que T3 a chargé au redémarrage.
+ * ou démarrent les runs ; `unfinishedRuns` / `outgoingRuns` / `drainStatus` gardent la bascule de
+ * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
+ * a chargé au redémarrage.
  * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et reste fermée tant que l'Exécuteur n'est pas
  * livré (#142).
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { agentHome, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
+import { agentHome, dispatchPause, dispatchResume, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
 
@@ -92,6 +93,7 @@ export interface UnfinishedRun {
   readonly state: "actif" | "ask";
   readonly title?: string;
   readonly question?: string;
+  readonly questionTitle?: string;
 }
 
 /**
@@ -116,6 +118,7 @@ export const unfinishedRuns = async (): Promise<ReadonlyArray<UnfinishedRun>> =>
         state: question ? "ask" : "actif",
         ...(run.title ? { title: String(run.title) } : {}),
         ...(question?.name ? { question: String(question.name) } : {}),
+        ...(question?.request?.title ? { questionTitle: String(question.request.title) } : {}),
       });
     }
   }
@@ -140,6 +143,51 @@ export const outgoingRuns = async (versionsFile: string): Promise<ReadonlyArray<
   const versions = JSON.parse(readFileSync(versionsFile, "utf8")) as WorkflowVersions;
   const known = new Set(expectedWorkflows(versions));
   return (await unfinishedRuns()).filter((run) => !known.has(`${run.workflow}@${String(run.version)}`));
+};
+
+export interface DrainStatus {
+  /** 0 = aucun run sortant ; 1 = des runs sortants tournent encore ; 2 = seuls des `ask` restent. */
+  readonly code: 0 | 1 | 2;
+  readonly message: string;
+}
+
+/**
+ * Décision du drainage : on attend les runs sortants actifs ; un run arrêté sur une question
+ * humaine (`ask`) n'est jamais annulé, il rend la main à l'humain avec la commande de réponse.
+ */
+export const drainStatus = (runs: ReadonlyArray<UnfinishedRun>): DrainStatus => {
+  if (runs.length === 0) return { code: 0, message: "" };
+  const asks = runs.filter((run) => run.state === "ask");
+  if (asks.length === runs.length) {
+    const lines = [
+      `pause du dispatch conservée : ${asks.length} run(s) sortant(s) arrêté(s) sur une question humaine.`,
+      "",
+    ];
+    for (const run of asks) {
+      const title = run.title ? `  « ${run.title} »` : "";
+      lines.push(`  run ${run.runId}  ${run.workflow}@${String(run.version)}${title}`);
+      if (run.question) {
+        const question = run.questionTitle ? ` — ${run.questionTitle}` : "";
+        lines.push(`      question : ${run.question}${question}`);
+        lines.push(`      répondre : t3 workflow signal --run ${run.runId} --wait ${run.question} '{"choice": "<choix>"}'`);
+      } else {
+        lines.push("      répondre : voir t3 workflow questions --json");
+      }
+      lines.push(`      annuler  : t3 workflow cancel ${run.runId}`, "");
+    }
+    lines.push("Réponds ou annule ces runs, puis relance : just drain-workflows");
+    return { code: 2, message: lines.join("\n") };
+  }
+  const active = runs.filter((run) => run.state !== "ask");
+  const lines = [
+    `attente : ${active.length} run(s) sortant(s) encore actif(s) (pause du dispatch tenue)…`,
+    "",
+  ];
+  for (const run of runs) {
+    const title = run.title ? `  « ${run.title} »` : "";
+    lines.push(`  run ${run.runId}  ${run.workflow}@${String(run.version)}  ${run.state}${title}`);
+  }
+  return { code: 1, message: lines.join("\n") };
 };
 
 export interface Registration {
@@ -353,8 +401,28 @@ if (invokedDirectly()) {
         process.exit(1);
       }
       console.log(`T3 a enregistré : ${registration.workflows.join(", ")}`);
+    } else if (command === "dispatch-pause") {
+      const reason = process.argv.slice(3).join(" ").trim();
+      dispatchPause(reason);
+      console.log(`dispatch en pause : ${reason}`);
+    } else if (command === "dispatch-resume") {
+      dispatchResume();
+      console.log("dispatch repris");
+    } else if (command === "drain-status" && versionsFile) {
+      let status: DrainStatus;
+      try {
+        status = drainStatus(await outgoingRuns(versionsFile));
+      } catch (error) {
+        // T3 injoignable ou sortie illisible : ni « fini » ni « question », le drainage garde la pause.
+        console.error(`drain-status : ${(error as Error).message}`);
+        process.exit(3);
+      }
+      if (status.message !== "") console.error(status.message);
+      process.exit(status.code);
     } else {
-      console.error("usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset]");
+      console.error(
+        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
+      );
       process.exit(2);
     }
   } catch (error) {
