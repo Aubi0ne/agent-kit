@@ -10,7 +10,8 @@
  *   → runGate ; rouge ⇒ stderr seul à l'auteur, 3 corrections max, puis humain
  *   → runMutate (optionnel : `just mutate`) ; rouge ⇒ stderr seul à l'auteur, 3 corrections max
  *   → runVerify : `just verify` lancé par le harnais (pas par un agent), journal dans le dossier de preuve
- *     rouge ⇒ défaut sans agent ; interrompu ⇒ preuve incomplète
+ *     rouge ⇒ défaut sans agent ; interrompu ⇒ preuve incomplète ; code 69 (prérequis
+ *     d'environnement absent) ⇒ humain direct, sans correction ni re-vérification
  *   → agent « verify » frais, boîte noire (plan.md par AC-n avant les sondes, sans lire src/), qui lit
  *     le journal machine et rend un verdict typé (pass | defect | incomplete)
  *     → checkProof (reclasse mécaniquement) → verifyRoute : defect ⇒ 1 correction + gate + re-verify,
@@ -30,9 +31,12 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
+import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort } from "./tickets.ts";
+
+export { VERIFY_ENV_EXIT_CODE };
 
 /** Racine du kit : le parent de `harness/` (chemin réel, liens résolus). */
 export const KIT_ROOT: string = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
@@ -910,10 +914,11 @@ export interface Checked extends Proof {
 // déterministe passe donc par la machine, comme `runGate` ; l'agent lit le journal et ne garde que les
 // sondes boîte noire propres au ticket.
 
-export const MACHINE_OUTCOMES = ["pass", "fail", "interrupted", "absent"] as const;
+export const MACHINE_OUTCOMES = ["pass", "fail", "interrupted", "env", "absent"] as const;
 export type MachineOutcome = (typeof MACHINE_OUTCOMES)[number];
 
-/** `just verify` vert, ou sans objet (recette absente, run antérieur) : seul socle qui laisse passer une preuve. */
+/** `just verify` vert, ou sans objet (recette absente, run antérieur) : seul socle qui laisse passer une preuve.
+ *  Fermé : `env` (prérequis absent) et `interrupted` ne sont jamais verts. */
 export const machineGreen = (m: MachineOutcome | undefined): boolean => m === undefined || m === "pass" || m === "absent";
 
 export interface MachineVerify {
@@ -950,12 +955,14 @@ export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TI
     text = `[runVerify] just verify → code ${out.code} (sortie vide)\n`; // un journal vide n'est pas une preuve
     writeFileSync(log, text);
   }
-  const outcome: MachineOutcome = out.code === 0 ? "pass" : INTERRUPTED_CODES.includes(out.code) ? "interrupted" : "fail";
+  const outcome: MachineOutcome =
+    out.code === 0 ? "pass" : out.code === VERIFY_ENV_EXIT_CODE ? "env" : INTERRUPTED_CODES.includes(out.code) ? "interrupted" : "fail";
   const tailText = tail(`${text}${out.stderr.trim() === "" ? "" : `\n${out.stderr}`}`, 6_000);
   return { outcome, code: out.code, log, tail: tailText, sha };
 };
 
-/** Preuve rendue sans agent quand `just verify` est rouge (défaut) ou interrompu (incomplète). */
+/** Preuve rendue sans agent quand `just verify` est rouge (défaut), interrompu ou bloqué par
+ *  l'environnement (incomplète dans les deux derniers cas, jamais un défaut). */
 export const machineProof = (m: MachineVerify): Checked => {
   if (m.outcome === "fail") {
     return {
@@ -965,6 +972,17 @@ export const machineProof = (m: MachineVerify): Checked => {
       artifacts: [m.log],
       defects: [{ ac: "just verify", artifact: m.log, observed: m.tail }],
       problems: [],
+      sha: m.sha,
+      machine: m.outcome,
+    };
+  }
+  if (m.outcome === "env") {
+    return {
+      verdict: "incomplete",
+      passed: false,
+      proofSummary: `\`just verify\` n'a pas abouti (code ${m.code}) sur ${m.sha.slice(0, 8)} : prérequis d'environnement absent\nNon prouvé : prérequis d'environnement absent`,
+      artifacts: m.log === "" ? [] : [m.log],
+      problems: [`prérequis d'environnement absent, ne pas corriger le code (code ${m.code} : Docker, Sandcastle ou navigateur manquant) : rétablir l'environnement puis relancer`],
       sha: m.sha,
       machine: m.outcome,
     };
@@ -1070,12 +1088,14 @@ export type VerifyRoute = "accept" | "reverify" | "fix" | "blocked";
 
 /**
  * Routage déterministe d'une preuve vérifiée, pour qu'aucun faux échec ne coûte une correction :
+ * - `env` (prérequis d'environnement absent) ⇒ blocked direct : ni correction ni re-vérification ;
  * - `pass` ⇒ accept ;
  * - `defect` ⇒ fix (une fois), puis blocked (humain) ;
  * - `incomplete` ⇒ reverify (une fois, vérificateur frais), puis accept si `just verify` est vert ou
  *   absent (PR avec la raison « preuve incomplète »), sinon blocked.
  */
 export const verifyRoute = (c: Checked, tried: { readonly fixed: boolean; readonly reverified: boolean }): VerifyRoute => {
+  if (c.machine === "env") return "blocked";
   if (c.verdict === "pass" && c.passed) return "accept";
   if (c.verdict === "defect") return tried.fixed ? "blocked" : "fix";
   if (!tried.reverified) return "reverify";

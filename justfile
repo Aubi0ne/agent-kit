@@ -373,7 +373,8 @@ check:
 
 # Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
 # Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR
-# (défaut /tmp/verify).
+# (défaut /tmp/verify). Un prérequis absent sort avec le code réservé 69 (VERIFY_ENV_EXIT_CODE), que
+# `just verify` propage : le harnais le classe « env », jamais « defect ».
 verify:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -406,17 +407,21 @@ verify:
     )
     echo "✓ scratch-guard" >&2
     echo "verify: check-cage..." >&2
-    if ! just check-cage >"$dir/cage.log" 2>&1; then
+    cage=0
+    just check-cage >"$dir/cage.log" 2>&1 || cage=$?
+    if [ "$cage" -ne 0 ]; then
       cat "$dir/cage.log" >&2
       echo "RESULT: FAIL (check-cage)" >&2
-      exit 1
+      exit "$cage"
     fi
     head -n 3 "$dir/cage.log" >&2
     echo "verify: check-executor..." >&2
-    if ! just check-executor >"$dir/executor.log" 2>&1; then
+    executor=0
+    just check-executor >"$dir/executor.log" 2>&1 || executor=$?
+    if [ "$executor" -ne 0 ]; then
       cat "$dir/executor.log" >&2
       echo "RESULT: FAIL (check-executor)" >&2
-      exit 1
+      exit "$executor"
     fi
     grep -E '^(✓|  boucle JSON|check-executor|RESULT)' "$dir/executor.log" >&2
     echo "RESULT: PASS" >&2

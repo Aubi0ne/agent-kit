@@ -13,6 +13,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CANARY_SCRIPT, evaluateCanary, hostAddresses, readCanary } from "./sandbox.ts";
+import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const IMAGE = "python:3.13-slim";
@@ -20,6 +21,17 @@ const PROBE_AUTH = "/probe/auth.json";
 const PROBE_CACHE = "/probe/ms-playwright";
 
 class CheckCageError extends Error {}
+/** Prérequis d'environnement absent : code réservé 69, jamais un rouge de la Cage (ADR 0023). */
+class CheckCageEnvError extends Error {}
+
+/** Docker injoignable n'est pas une Cage rouge : c'est une panne d'environnement, à ne pas corriger. */
+const requireDocker = (): void => {
+  try {
+    execFileSync("docker", ["info"], { stdio: "ignore" });
+  } catch {
+    throw new CheckCageEnvError("prérequis d'environnement absent : Docker (daemon injoignable)");
+  }
+};
 
 const fail = (message: string): never => {
   throw new CheckCageError(message);
@@ -82,6 +94,7 @@ const dockerArgs = (cage: Cage, env: Record<string, string>): Array<string> => [
 ];
 
 const main = async (): Promise<void> => {
+  requireDocker();
   const user = sh("id", ["-un"], "identité").trim();
   const uid = sh("id", ["-u"], "identité").trim();
   const addresses = hostAddresses();
@@ -184,5 +197,5 @@ try {
   await main();
 } catch (error) {
   console.error(`check-cage: ${(error as Error).message}`);
-  process.exit(1);
+  process.exit(error instanceof CheckCageEnvError ? VERIFY_ENV_EXIT_CODE : 1);
 }
