@@ -104,6 +104,11 @@ export const RetroFacts = Schema.Struct({
   skipped: Schema.Array(Schema.String),
 });
 
-/** Promesse du cœur → Effect T3 ; un rejet fait échouer l'étape (pause, ou `outcome: failed` en `.try`). */
-export const io = <A>(f: () => Promise<A>) =>
-  Effect.tryPromise({ try: f, catch: (e) => (e instanceof Error ? e : new Error(String(e))) });
+/**
+ * Travail du cœur → Effect T3 ; un rejet ou un `throw` fait échouer l'étape (pause, ou
+ * `outcome: failed` en `.try`). `f` peut être synchrone : `Effect.tryPromise` exige une promesse et
+ * échoue sur `undefined.then` si on lui passe une fonction synchrone — le wrapper async ferme ce
+ * piège pour tous les appelants.
+ */
+export const io = <A>(f: () => A | Promise<A>) =>
+  Effect.tryPromise({ try: async () => f(), catch: (e) => (e instanceof Error ? e : new Error(String(e))) });
