@@ -18,6 +18,28 @@ verify=$(cd "$repo" && just --show verify)
 check "just verify enchaîne check et check-cage" 'grep -q "just check" <<<"$verify" && grep -q "just check-cage" <<<"$verify"'
 check "just verify garde le journal complet de check" 'grep -q "CHECK_TEE" <<<"$verify"'
 
+# 1b. Prérequis absent : `just verify` propage le code réservé 69 (EX_UNAVAILABLE), jamais 1 ;
+#     un échec réel reste 1. Le corps testé est celui de la vraie recette (`just --show verify`).
+propagation() {
+  local name=$1 cage=$2 executor=$3 expected=$4
+  local dir="$work/$name"
+  mkdir -p "$dir/templates/project-base/scripts"
+  {
+    printf '%s\n\n' "$verify"
+    printf 'check:\n    @echo "RESULT: PASS"\n\n'
+    printf 'check-cage:\n    @echo "prérequis : Docker absent" >&2\n    @exit %s\n\n' "$cage"
+    printf 'check-executor:\n    @echo "prérequis : Sandcastle absent" >&2\n    @exit %s\n' "$executor"
+  } > "$dir/justfile"
+  printf '#!/usr/bin/env bash\n[ "${ALLOW_GUARD_CHANGES:-}" = 1 ]\n' > "$dir/templates/project-base/scripts/agent-guard.sh"
+  chmod +x "$dir/templates/project-base/scripts/agent-guard.sh"
+  local status
+  if (cd "$dir" && ALLOW_GUARD_CHANGES= VERIFY_ARTIFACTS_DIR="$dir/artifacts" just verify >"$dir/verify.log" 2>&1); then status=0; else status=$?; fi
+  check "just verify propage $expected ($name)" '[ "$status" = '"$expected"' ] && grep -q "RESULT: FAIL (check-" "$dir/verify.log"'
+}
+propagation env-cage 69 0 69
+propagation env-executor 0 69 69
+propagation fail-real 1 1 1
+
 # 2. Comportement du runner sur des recettes factices : silence si vert, complet si rouge, VERBOSE.
 cp "$repo/templates/project-base/scripts/check.sh" "$work/check.sh"
 chmod +x "$work/check.sh"

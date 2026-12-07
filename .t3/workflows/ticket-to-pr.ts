@@ -209,7 +209,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 10, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 11, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -350,7 +350,7 @@ export default workflow(
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
         const machine = yield* step(`verify-machine/${label}`, { returns: MachineVerify }, io(() => core.runVerify(wt, dir)));
-        if (machine.outcome === "fail" || machine.outcome === "interrupted") {
+        if (!core.machineGreen(machine.outcome)) {
           return yield* step(`verify-check/${label}`, { returns: Checked }, Effect.sync(() => core.machineProof(machine)));
         }
         const v = yield* agentRetry(`verify/${label}`, { role: "verify", project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine), returns: Proof, timeout: "1 hour" });

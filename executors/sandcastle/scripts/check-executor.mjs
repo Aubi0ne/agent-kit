@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { CANARY_SCRIPT, evaluateCanary } from "../../../harness/sandbox.ts";
+import { VERIFY_ENV_EXIT_CODE } from "../../../harness/exit-codes.ts";
 import { shellQuote } from "../lib/cage.mjs";
 import { checkRunId, suiteToken } from "../lib/check-suite.mjs";
 import { createRunClone, readMarker, sweepOrphans } from "../lib/lifecycle.mjs";
@@ -34,6 +35,9 @@ const REPO = resolve(ROOT, "../..");
 const IMAGE = "agent-kit-executor-check:local";
 const MODEL = "opencode-go/deepseek-v4.1-flash";
 const VARIANT = "max";
+
+/** Prérequis d'environnement absent : code réservé 69, jamais un échec de scénario (ADR 0023). */
+class EnvMissingError extends Error {}
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -172,12 +176,12 @@ const cleanupLegacyChecks = () => {
 
 const main = async () => {
   if (!existsSync(join(ROOT, "node_modules/@ai-hero/sandcastle"))) {
-    throw new Error(`Sandcastle absent : cd ${ROOT} && npm ci --ignore-scripts`);
+    throw new EnvMissingError(`prérequis d'environnement absent : Sandcastle absent (cd ${ROOT} && npm ci --ignore-scripts)`);
   }
   try {
     docker(["info"]);
   } catch {
-    throw new Error("Docker requis pour just check-executor");
+    throw new EnvMissingError("prérequis d'environnement absent : Docker requis pour just check-executor (daemon injoignable)");
   }
   const token = suiteToken({ nonce: randomUUID() });
   const ids = {
@@ -457,5 +461,5 @@ try {
   await main();
 } catch (error) {
   process.stderr.write(`check-executor: ÉCHEC : ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
-  process.exit(1);
+  process.exit(error instanceof EnvMissingError ? VERIFY_ENV_EXIT_CODE : 1);
 }

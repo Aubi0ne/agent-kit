@@ -445,12 +445,30 @@ test("runVerify : `just verify` lancé par la machine — absent, vert, rouge, i
   assert.deepEqual([fail.outcome, fail.code], ["fail", 3]);
   assert.match(fail.tail, /check-cage rouge/);
 
+  commit(repo, "justfile", 'verify:\n    @echo "prérequis d’environnement absent : Sandcastle" >&2\n    @exit 69\n');
+  const env = await core.runVerify(wt, core.proofDir(wt, "env"));
+  assert.deepEqual([env.outcome, env.code], ["env", core.VERIFY_ENV_EXIT_CODE], "69 = prérequis d'environnement, jamais un défaut");
+  assert.match(env.tail, /Sandcastle/);
+
   const pidFile = join(root, "machine-verify-child.pid");
   commit(repo, "justfile", `verify:\n    @sleep 60 & echo $! > ${pidFile}; wait\n`);
   const cut = await core.runVerify(wt, core.proofDir(wt, "cut"), 1_000);
   assert.equal(cut.outcome, "interrupted", "le délai donne « interrompu », jamais « rouge »");
   const child = Number(readFileSync(pidFile, "utf8").trim());
   assert.throws(() => process.kill(child, 0), "le sous-processus de la recette est tué avec elle");
+});
+
+test("check-cage : Docker absent rend le code réservé 69, jamais 1", () => {
+  const bin = join(root, "fake-docker-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "docker"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+  const run = spawnSync(process.execPath, [join(core.KIT_ROOT, "harness/check-cage.ts")], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` },
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.equal(run.status, core.VERIFY_ENV_EXIT_CODE, run.stderr);
+  assert.match(run.stderr, /prérequis d'environnement absent : Docker/);
 });
 
 test("checkProof : verdict typé reclassé par la machine ([après merge], défaut sans preuve, just verify)", async () => {
@@ -571,6 +589,19 @@ test("machineProof : `just verify` rouge = défaut sans agent ; interrompu = inc
   assert.match(cut.proofSummary, /Non prouvé : `just verify` n'a pas fini/);
   assert.equal(core.verifyRoute(cut, { fixed: false, reverified: false }), "reverify");
   assert.equal(core.verifyRoute(cut, { fixed: false, reverified: true }), "blocked");
+});
+
+test("prérequis d'environnement absent : code 69 → « env », preuve incomplète, routage humain direct", () => {
+  assert.equal(core.VERIFY_ENV_EXIT_CODE, 69, "EX_UNAVAILABLE réservé");
+  assert.ok(core.MACHINE_OUTCOMES.includes("env"), "« env » est un résultat machine de premier rang");
+  assert.equal(core.machineGreen("env"), false, "« env » n'est jamais vert");
+  const missing = core.machineProof({ outcome: "env", code: core.VERIFY_ENV_EXIT_CODE, log: "/v/verify.log", tail: "Sandcastle absent", sha: "1234567890" });
+  assert.deepEqual([missing.verdict, missing.passed, missing.machine], ["incomplete", false, "env"], "jamais un défaut");
+  assert.equal(missing.defects, undefined, "aucun défaut : rien à corriger dans le code");
+  assert.match(missing.problems.join("\n"), /prérequis d'environnement absent, ne pas corriger le code/);
+  assert.match(missing.proofSummary, /prérequis d'environnement absent/);
+  assert.equal(core.verifyRoute(missing, { fixed: false, reverified: false }), "blocked", "sans verify-fix ni re-vérification");
+  assert.equal(core.verifyRoute(missing, { fixed: true, reverified: true }), "blocked");
 });
 
 test("prGateReasons : une preuve incomplète acceptée ouvre la PR en brouillon avec sa raison", () => {
