@@ -112,6 +112,7 @@ fresh; mkdir -p docs/adr && printf '# A\n' > docs/adr/0001-a.md && git add -A &&
 printf '# A modifiée\n' > docs/adr/0001-a.md
 expect 1 "ADR existante modifiée (append-only)"
 expect 0 "ADR modifiée : levée humaine" ALLOW_GUARD_CHANGES=1
+expect 1 "ADR modifiée : refusée en levée bornée" ALLOW_GUARD_CHANGES=protected
 
 fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
 printf '{}\n' > .eslintrc.json

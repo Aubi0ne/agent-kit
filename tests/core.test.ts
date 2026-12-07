@@ -124,7 +124,7 @@ test("worktree + gate + restauration + preuve, sur un vrai dépôt", async () =>
   assert.match(empty.problems.join("\n"), /artefacts absents ou vides.*empty\.log/);
 });
 
-test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont levables", () => {
+test("guard soft : seuls les constats de fichiers protégés sont levables", () => {
   const stderr = [
     "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
     "fichier protégé modifié : justfile",
@@ -143,25 +143,18 @@ test("guard soft : fichiers protégés et note d'ADR exigée par le ticket sont 
   );
   assert.equal(core.softGuardFailure(hard), undefined, "une règle 1-2 n'est jamais levable");
 
-  // Une note datée dans un ADR existant est demandée par certains tickets (append-only) : le guard
-  // la classe levable, comme un fichier protégé, pas comme une correction d'auteur.
+  // Un ADR existant reste append-only : la levée bornée (`protected`) ne le lève pas, donc le harnais
+  // ne le classe pas levable (sinon le gate resterait rouge après « Lever le guard »). On écrit un
+  // nouvel ADR qui remplace l'ancien.
   const adr = [
     "agent-guard: ÉCHEC (base origin/main @ 4a572e4)",
     "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
     "agent-guard: corrige le code ; ne contourne pas le guard. Levée (hors règles 1-2) : décision humaine.",
   ].join("\n");
-  assert.deepEqual(core.softGuardFailure(adr), {
-    findings: [
-      "ADR existante modifiée (append-only : en écrire une nouvelle qui la remplace) : docs/adr/0018-matrice-modeles-unique.md",
-    ],
-    files: ["docs/adr/0018-matrice-modeles-unique.md"],
-  });
+  assert.equal(core.softGuardFailure(adr), undefined, "une ADR modifiée est à corriger par l'auteur");
   const adrAndProtected = adr
     .replace("agent-guard: corrige", "fichier protégé modifié : harness/core.ts\nagent-guard: corrige");
-  assert.deepEqual(core.softGuardFailure(adrAndProtected)?.files, [
-    "docs/adr/0018-matrice-modeles-unique.md",
-    "harness/core.ts",
-  ]);
+  assert.equal(core.softGuardFailure(adrAndProtected), undefined, "une ADR modifiée rend l'échec non levable");
   const adrAndHard = adr.replace(
     "agent-guard: corrige",
     "test désactivé/isolé ajouté :\n tests/x.test.ts:+it." + "skip('x', () => {});\nagent-guard: corrige",
