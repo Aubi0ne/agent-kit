@@ -23,7 +23,10 @@
  */
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
-import { agentModel } from "./lib/models.ts";
+import * as quota from "../../harness/quota.ts";
+import { agentModels } from "./lib/models.ts";
+import type { T3Model } from "./lib/models.ts";
+import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { Checked, Gate, Implementation, MachineVerify, Proof, Resolved, Review, ReviewRecord, Worktree, io } from "./lib/schemas.ts";
@@ -38,13 +41,163 @@ const MAX_REVIEW_ROUNDS = 3;
  * même place du pool : `agent.try` rend l'échec sans mettre le run en pause, un court backoff laisse
  * passer l'incident, puis le chemin normal reprend (second échec = pause, comportement inchangé).
  * Un `stop` métier ne passe jamais par ici.
+ *
+ * `usage_limit` bascule sur le premier fallback disponible du rôle, dans l'ordre déclaré, sans
+ * passer par le dispatch : même run, même place. Le compartiment de quota du modèle est refroidi
+ * dans `core.stateDir()` ; si tout est refroidi, une étape `quota-wait` met le run en pause avec
+ * « quotas épuisés : … » et ne le relance qu'une fois un compartiment réellement libéré. Les étapes
+ * `thread: author` relaient le travail à un agent neuf, sur le fallback, avec le diff courant.
  */
-const agentRetry = (name: string, options: Parameters<typeof agent>[1]) =>
+type AgentOptions = Parameters<typeof agent>[1];
+
+interface AgentRoute {
+  readonly role: WorkflowRole;
+  readonly project?: string;
+  readonly where: Readonly<Record<string, unknown>>;
+  readonly worktree: Worktree;
+  /** Modèle du thread repris (`options.thread`), pour savoir quel compartiment refroidir. */
+  readonly threadModel?: T3Model;
+}
+
+const modelSpec = (model: T3Model) => ({ provider: model.instanceId, model: model.model });
+const modelKey = (model: T3Model): string => `${model.instanceId}\u0000${model.model}`;
+
+const uniqueModels = (models: ReadonlyArray<T3Model | undefined>): ReadonlyArray<T3Model> => {
+  const seen = new Set<string>();
+  const out: Array<T3Model> = [];
+  for (const model of models) {
+    if (model === undefined || seen.has(modelKey(model))) continue;
+    seen.add(modelKey(model));
+    out.push(model);
+  }
+  return out;
+};
+
+const agentRetry = (name: string, route: AgentRoute, options: AgentOptions) =>
   Effect.gen(function* () {
-    const first = yield* agent.try(`${name}/try`, options);
-    if (first.outcome === "done") return first;
-    yield* Effect.sleep("15 seconds");
-    return yield* agent(name, options);
+    const configured = agentModels(route.role, route.project);
+    const ordered = uniqueModels([configured.model, ...configured.fallback]);
+    const attempted = new Map<string, T3Model>();
+    let thread = options.thread;
+    let threadModel = route.threadModel ?? configured.model;
+    const relay = options.thread !== undefined;
+
+    const coolingSet = (stepName: string) =>
+      Effect.gen(function* () {
+        const state = yield* step.try(stepName, { returns: Schema.Array(Schema.String) }, io(() => quota.activeQuotaCooldowns()));
+        return new Set<string>(state.outcome === "done" ? state.value : []);
+      });
+
+    const isCooling = (model: T3Model | undefined, cooling: ReadonlySet<string>): boolean =>
+      model !== undefined && quota.isQuotaCooling(modelSpec(model), cooling);
+
+    const cold = (stepName: string, model: T3Model | undefined) =>
+      model === undefined
+        ? Effect.sync(() => undefined)
+        : step(stepName, { returns: Schema.Void }, io(() => quota.markQuotaExhausted(modelSpec(model))));
+
+    const warm = (stepName: string, model: T3Model | undefined) =>
+      model === undefined
+        ? Effect.sync(() => undefined)
+        : step(stepName, { returns: Schema.Void }, io(() => quota.clearQuotaCooldown(modelSpec(model))));
+
+    const prepared = (attemptName: string, model: T3Model | undefined, continueThread: boolean, resume: boolean) =>
+      Effect.gen(function* () {
+        if (continueThread) return { options: { ...options }, model: model ?? threadModel };
+        const base = { ...options } as Record<string, unknown>;
+        delete base.thread;
+        delete base.model;
+        let text = typeof base.brief === "string" ? base.brief : "";
+        if (resume) {
+          const diff = yield* step.try(`${attemptName}/diff`, { returns: Schema.String }, io(() => core.worktreeDiff(route.worktree)));
+          text = brief.resumeAfterQuota(diff.outcome === "done" ? diff.value : "(diff indisponible)", text);
+        }
+        return {
+          options: { ...route.where, ...base, ...(model === undefined ? {} : { model }), brief: text },
+          model: model ?? threadModel,
+        };
+      });
+
+    const attempt = (attemptName: string, model: T3Model | undefined, continueThread: boolean, resume: boolean) =>
+      Effect.gen(function* () {
+        const call = yield* prepared(attemptName, model, continueThread, resume);
+        const first = yield* agent.try(attemptName, call.options);
+        if (first.outcome === "done") {
+          yield* warm(`${attemptName}/warm`, call.model);
+          return { outcome: "done" as const, value: first.value, thread: first.thread, model: call.model };
+        }
+        let detail = "";
+        if (first.thread !== undefined) {
+          const probed = yield* step.try(`${attemptName}/thread-error`, { returns: Schema.String }, io(() => t3cli.threadError(first.thread.threadId)));
+          if (probed.outcome === "done") detail = probed.value;
+        }
+        const failure = quota.classifyAgentFailure({ reason: first.reason, detail });
+        // Un usage_limit sans compartiment (gratuit, ou projet sans models.json) ne peut pas refroidir :
+        // il suit la relance sur place actuelle.
+        const compartment = call.model === undefined ? undefined : quota.quotaCompartment(modelSpec(call.model));
+        if (failure === "usage_limit" && compartment !== undefined) {
+          yield* cold(`${attemptName}/cold`, call.model);
+          return { outcome: "usage_limit" as const, model: call.model };
+        }
+        yield* Effect.sleep("15 seconds");
+        const second = yield* agent(`${attemptName}/again`, call.options);
+        yield* warm(`${attemptName}/warm`, call.model);
+        return { outcome: "done" as const, value: second.value, thread: second.thread, model: call.model };
+      });
+
+    const initialCooling = yield* coolingSet(`${name}/quota-state/initial`);
+    const continueThread = thread !== undefined && (threadModel === undefined || !isCooling(threadModel, initialCooling));
+    if (continueThread) {
+      const first = yield* attempt(`${name}/try`, undefined, true, false);
+      if (first.outcome === "done") return first;
+      if (threadModel !== undefined) attempted.set(modelKey(threadModel), threadModel);
+      thread = undefined;
+    } else if (ordered.length === 0) {
+      thread = undefined; // aucun routage : le projet garde son modèle par défaut
+      const first = yield* attempt(`${name}/try`, undefined, false, false);
+      if (first.outcome === "done") return first;
+    } else {
+      const next = ordered.find((model) => !isCooling(model, initialCooling) && !attempted.has(modelKey(model)));
+      if (next !== undefined) {
+        const first = yield* attempt(`${name}/try`, next, false, relay);
+        if (first.outcome === "done") return first;
+        attempted.set(modelKey(next), next);
+      }
+    }
+
+    for (let round = 1; ; round++) {
+      const cooling = yield* coolingSet(`${name}/quota-state/${round}`);
+      const next = ordered.find((model) => !isCooling(model, cooling) && !attempted.has(modelKey(model)));
+      if (next !== undefined) {
+        const result = yield* attempt(`${name}/try/${round}`, next, false, relay);
+        if (result.outcome === "done") return result;
+        attempted.set(modelKey(next), next);
+        continue;
+      }
+      const paused = new Set<string>();
+      // Les modèles déjà tentés ont tous échoué en usage_limit (sinon on aurait rendu ou pausé) :
+      // leurs compartiments comptent, y compris celui que `cold` vient de marquer et que `cooling`,
+      // lu avant la tentative, ne connaît pas encore.
+      for (const model of attempted.values()) {
+        const compartment = quota.quotaCompartment(modelSpec(model));
+        if (compartment !== undefined) paused.add(compartment);
+      }
+      for (const model of ordered) {
+        const compartment = quota.quotaCompartment(modelSpec(model));
+        if (compartment !== undefined && isCooling(model, cooling)) paused.add(compartment);
+      }
+      // Pause explicite : l'étape échoue et rejoue sur resume, où elle relit l'état partagé. Elle ne
+      // réussit que si un compartiment refroidi s'est réellement libéré, jamais pour reboucler.
+      yield* step(`${name}/quota-wait/${round}`, { returns: Schema.Boolean }, Effect.gen(function* () {
+        const fresh = new Set<string>(yield* io(() => quota.activeQuotaCooldowns()));
+        const recovered = [...paused].some((compartment) => !fresh.has(compartment));
+        if (!recovered) {
+          return yield* Effect.fail(new Error(quota.quotaExhaustedReason([...attempted.values(), ...ordered.filter((model) => isCooling(model, fresh))])));
+        }
+        return true;
+      }));
+      attempted.clear();
+    }
   });
 
 const Payload = Schema.Struct({
@@ -56,7 +209,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 8, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 9, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -78,8 +231,9 @@ export default workflow(
     };
 
     // 1. Implémentation TDD ; le thread de l'auteur est repris pour toutes les corrections.
-    const impl = yield* agentRetry("implement", { ...where, ...agentModel("implement", r.name), title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
-    const author = impl.thread;
+    const impl = yield* agentRetry("implement", { role: "implement", project: r.name, where, worktree: wt }, { title: `implement · ${r.ticketTitle}`, brief: brief.implement(r, wt), returns: Implementation, timeout: "3 hours" });
+    let author = impl.thread;
+    let authorModel = impl.model;
 
     // 2. Barrière mécanique : MAX_GATE_FIXES corrections, puis humain. Un échec du guard limité à
     //    des fichiers protégés ne se corrige pas : en `pr.gate: auto`, le contrat vaut délégation
@@ -121,7 +275,9 @@ export default workflow(
             return yield* stop(`gate ${label} : échec levable persistant malgré ALLOW_GUARD_CHANGES (${gate.soft.files.join(", ")})`);
           }
           if (attempt < MAX_GATE_FIXES) {
-            yield* agentRetry(`gate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
+            const fixed = yield* agentRetry(`gate-fix/${label}/${attempt + 1}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.gateFix(gate.stderr), timeout: "1 hour" });
+            author = fixed.thread;
+            authorModel = fixed.model ?? authorModel;
             continue;
           }
           const answer = yield* ask(`gate-blocked/${label}/${attempt}`, {
@@ -142,7 +298,9 @@ export default workflow(
           const m = yield* step(`mutate/${label}/${attempt}`, { returns: Gate }, io(() => core.runMutate(r, wt, allow)));
           if (m.ok) return m.head;
           if (attempt < MAX_GATE_FIXES) {
-            yield* agentRetry(`mutate-fix/${label}/${attempt + 1}`, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
+            const fixed = yield* agentRetry(`mutate-fix/${label}/${attempt + 1}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.gateFix(m.stderr), timeout: "1 hour" });
+            author = fixed.thread;
+            authorModel = fixed.model ?? authorModel;
             yield* green(`mutate-fix/${label}/${attempt + 1}`);
             continue;
           }
@@ -170,7 +328,7 @@ export default workflow(
         if (machine.outcome === "fail" || machine.outcome === "interrupted") {
           return yield* step(`verify-check/${label}`, { returns: Checked }, Effect.sync(() => core.machineProof(machine)));
         }
-        const v = yield* agentRetry(`verify/${label}`, { ...where, ...agentModel("verify", r.name), title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine), returns: Proof, timeout: "1 hour" });
+        const v = yield* agentRetry(`verify/${label}`, { role: "verify", project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine), returns: Proof, timeout: "1 hour" });
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, v.value, sha, r.ticket, machine.outcome)));
       });
     let verifyRetried = false; // un défaut corrigé suffit à redemander l'humain en pr.gate auto
@@ -189,7 +347,9 @@ export default workflow(
           if (route === "fix") {
             verifyRetried = true;
             tried = { fixed: true, reverified: false };
-            yield* agentRetry(`verify-fix/${label}`, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+            const fixed = yield* agentRetry(`verify-fix/${label}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
+            author = fixed.thread;
+            authorModel = fixed.model ?? authorModel;
             head = yield* green(`verify-fix/${label}`);
             continue;
           }
@@ -217,7 +377,9 @@ export default workflow(
       if (round > 1) {
         const blockers = core.openBlockers(ledger);
         if (blockers.length === 0) break;
-        const fix = yield* agentRetry(`review-fix/${round}`, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
+        const fix = yield* agentRetry(`review-fix/${round}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.reviewFix(blockers), timeout: "2 hours" });
+        author = fix.thread;
+        authorModel = fix.model ?? authorModel;
         authorNote = String(fix.value);
         head = yield* green(`review-fix/${round}`);
       }
@@ -226,17 +388,13 @@ export default workflow(
       const audit =
         proofDiff === ""
           ? undefined
-          : yield* agentRetry(`proof-audit/${round}`, {
-              ...where,
-              ...agentModel("review", r.name),
+          : yield* agentRetry(`proof-audit/${round}`, { role: "review", project: r.name, where, worktree: wt }, {
               title: `audit des preuves ${round} · ${r.ticketTitle}`,
               brief: brief.testAudit(r, proofDiff),
               returns: Review,
               timeout: "20 minutes",
             });
-      const review = yield* agentRetry(`review/${round}`, {
-        ...where,
-        ...agentModel("review", r.name),
+      const review = yield* agentRetry(`review/${round}`, { role: "review", project: r.name, where, worktree: wt }, {
         title: `review ${round} · ${r.ticketTitle}`,
         brief: brief.review(r, round, range, ledger, authorNote),
         returns: Review,

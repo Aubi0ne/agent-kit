@@ -685,6 +685,19 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
 };
 
+/** Borne du diff de reprise : un brief doit rester lisible par l'agent qui reprend. */
+export const MAX_RESUME_DIFF = 20_000;
+
+/**
+ * Diff du travail courant (base..arbre de travail) pour un brief de reprise après quota : il porte
+ * aussi les modifications non commitées de l'agent interrompu. Tronqué, jamais vide en cas d'erreur.
+ */
+export const worktreeDiff = async (wt: Worktree): Promise<string> => {
+  const diff = await sh("git", ["diff", "--no-ext-diff", wt.baseSha], { cwd: wt.path });
+  return diff.length > MAX_RESUME_DIFF ? `${diff.slice(0, MAX_RESUME_DIFF)}\n… (diff tronqué)` : diff;
+};
+
+
 export interface Gate {
   readonly ok: boolean;
   readonly stderr: string; // seul retour fait à l'agent auteur

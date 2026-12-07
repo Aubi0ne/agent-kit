@@ -115,7 +115,31 @@ const agent = agentModels("review", "app");
 ```
 
 `resolveWorkflowModel` et `agentModel` restent les API principales historiques : elles ne changent
-pas de comportement. L'usage du fallback sur une erreur `usage_limit` est le ticket #130.
+pas de comportement. L'usage du fallback sur une erreur `usage_limit` est le ticket #166.
+
+## Fallback à l'exécution (#166)
+
+`ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle :
+
+1. **Classification** (`harness/quota.ts`, `classifyAgentFailure`) : `agent.try` rend un `reason` ;
+   quand un thread existe, l'adapter lit aussi son erreur (`t3 thread show`) pour récupérer la classe
+   et le message du provider. Le résultat est `usage_limit`, `transient` ou `other`. `transient`
+   garde la relance sur place actuelle (15 s puis une seconde tentative) ; `other` aussi.
+2. **Bascule** : sur `usage_limit`, l'étape repart sur le premier fallback disponible du rôle, dans
+   l'ordre déclaré, dans le **même run** et la même place du pool (aucun `queue ticket-to-pr`).
+3. **Compartiments** : un compartiment regroupe les modèles qui consomment le même quota. OpenCode
+   Go = un pot commun pour tous les modèles payants (les gratuits n'en ont pas) ; Antigravity =
+   Gemini et Claude séparés ; Claude Code = un compartiment. Les autres providers = un compartiment
+   par provider. Un modèle dont le compartiment est refroidi n'est pas retenté.
+4. **Refroidissement** : `markQuotaExhausted` écrit une borne de 5 h dans
+   `core.stateDir()/quota-cooldowns.jsonl`. Le journal est partagé entre runs ; une réussite sur le
+   même pot le lève (`clearQuotaCooldown`). Un run qui retape l'état relit les compartiments actifs.
+5. **Threads repris** : les étapes `thread: author` (`gate-fix`, `mutate-fix`, `verify-fix`,
+   `review-fix`) qui tombent en `usage_limit` démarrent un agent neuf sur le fallback avec
+   `brief.resumeAfterQuota` : diff courant (`core.worktreeDiff`, borné) + consigne d'origine.
+6. **Épuisement** : si le principal et tous les fallbacks sont refroidis, une étape `quota-wait`
+   échoue avec « quotas épuisés : … ». Le run est en pause, sans boucle ; il ne repart qu'au reset
+   d'un compartiment ou sur `resume`.
 
 ## Versions
 
