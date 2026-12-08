@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findDuplicateErrors, parseAdr, renderIndex } from "../scripts/adr-index.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findDuplicateErrors, parseAdr, readAdrs, renderIndex } from "../scripts/adr-index.mjs";
 
 test("parseAdr lit numéro, titre et statut", () => {
   const adr = parseAdr("0001-a.md", "# Une décision\n\nStatus: accepted\n");
@@ -20,6 +23,19 @@ test("renderIndex trie et échappe les cellules", () => {
   assert.match(text, /\| 0001 \| \[A\]\(0001-a\.md\) \| accepted \| 2026-01-01 \|/);
   assert.match(text, /\| 0002 \| \[B \\\| C\]\(0002-b\.md\) \| — \| 2026-01-02 \|/);
   assert.ok(text.indexOf("0001") < text.indexOf("0002"));
+});
+
+test("readAdrs reprend la date de l'index quand git ne peut pas la donner", () => {
+  const root = mkdtempSync(join(tmpdir(), "adr-index-"));
+  try {
+    mkdirSync(join(root, "docs/adr"), { recursive: true });
+    writeFileSync(join(root, "docs/adr/0001-a.md"), "# A\n\nStatus: accepted\n");
+    writeFileSync(join(root, "docs/adr/README.md"), "| 0001 | [A](0001-a.md) | accepted | 2026-01-01 |\n");
+    const [adr] = readAdrs(root);
+    assert.equal(adr?.date, "2026-01-01");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("le doublon 0022 connu passe, un autre doublon échoue", () => {

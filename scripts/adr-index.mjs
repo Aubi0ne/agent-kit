@@ -69,20 +69,35 @@ const gitDate = (root, file) => {
       cwd: root,
       encoding: "utf8",
     }).trim();
-    return date === "" ? new Date().toISOString().slice(0, 10) : date;
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   } catch {
-    return new Date().toISOString().slice(0, 10);
+    return undefined;
   }
+};
+
+// Repli pour les clones superficiels (CI) : les ADR inchangés gardent la date de l'index.
+const indexDates = (root) => {
+  const target = join(root, INDEX);
+  const dates = new Map();
+  if (!existsSync(target)) return dates;
+  for (const line of readFileSync(target, "utf8").split("\n")) {
+    const match = /^\| \d{4} \| \[.*\]\(([^)]+)\) \| [^|]* \| (\d{4}-\d{2}-\d{2}) \|$/.exec(line.trim());
+    if (match) dates.set(match[1], match[2]);
+  }
+  return dates;
 };
 
 export const readAdrs = (root) => {
   const dir = join(root, ADR_DIR);
   if (!existsSync(dir)) return [];
+  const previous = indexDates(root);
   return readdirSync(dir)
     .filter((file) => file.endsWith(".md") && file !== "README.md")
     .map((file) => {
       const adr = parseAdr(file, readFileSync(join(dir, file), "utf8"));
-      return adr === undefined ? undefined : { ...adr, date: gitDate(root, join(ADR_DIR, file)) };
+      if (adr === undefined) return undefined;
+      const date = gitDate(root, join(ADR_DIR, file)) ?? previous.get(file) ?? new Date().toISOString().slice(0, 10);
+      return { ...adr, date };
     })
     .filter((adr) => adr !== undefined);
 };
