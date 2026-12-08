@@ -4,7 +4,9 @@
  * spike n° 2. Un faux `opencode` déterministe remplace le modèle : il exerce le vrai CLI, les
  * vraies sessions, les vrais commits et le vrai proxy, sans clé ni réseau sortant.
  *
- * Prérequis d'hôte : Docker et `cd executors/sandcastle && npm ci`. Hors `just check`.
+ * Prérequis d'hôte : Docker et `cd executors/sandcastle && npm ci`. Hors `just check`, lancé par
+ * `just verify-host`, jamais dans une Cage (AC-1). Aucun contrôle n'est sauté selon une variable
+ * d'environnement : un prérequis absent sort en 69 (ADR 0023), même sous `AGENT_KIT_CAGE=1`.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";

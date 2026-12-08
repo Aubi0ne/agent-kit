@@ -44,7 +44,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
-| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; branché par `ticket-to-pr` (activation 4/4 à faire, §7) |
+| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
@@ -76,7 +76,10 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
    **Mutate** (optionnel, [ADR 0017](adr/0017-mutation-testing-incremental.md)) : `just mutate`,
    3 corrections max, puis humain.
 6. **Verify** : la machine lance `just verify` (`core.runVerify` ; code 69 = environnement,
-   [ADR 0023](adr/0023-verify-code-sortie-environnement.md)) ; un agent `verify` frais rend un
+   [ADR 0023](adr/0023-verify-code-sortie-environnement.md)). Dans une Cage, c'est `just check` et
+   le guard du template, sans Docker ; les contrôles Docker du kit (`check-cage`, `check-executor`)
+   sont des contrôles d'hôte, lancés par `just verify-host`, jamais sautés par variable
+   d'environnement (AC-1). Un agent `verify` frais rend un
    verdict typé, reclassé par `core.checkProof` et aiguillé par `core.verifyRoute`
    ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant passe par
    `verify-blocked` : renvoi à l'auteur borné à 2 (`MAX_VERIFY_SENDS`), « Re-vérifier » seulement
@@ -100,7 +103,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
 de l'Exécuteur. `ticket-to-pr` y branche implement, gate, mutate, verify, review et le risque quand
 `sandbox.required` est vrai ; il est prouvé par le générateur exécuté sous stubs T3, dans les deux
-modes (`tests/core.test.ts`). Reste à activer `sandbox.required` sur agent-kit (4/4 de #143).
+modes (`tests/core.test.ts`), et activé sur agent-kit (`harness.json`, 4/4 de #143). Les preuves
+live (aucune Cage vivante pendant un `ask`, reprise après crash de T3, PR de bout en bout) sont
+observées par des runs réels après merge et redémarrage de T3.
 
 Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
 `.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
@@ -143,7 +148,7 @@ dit comment il est vérifié.
 | **INV-05** | Les ADR sont append-only : on les remplace par une nouvelle ADR, ou on ajoute une note datée en fin sous levée. | `just guard` règle 6 ([agent-guard.sh](../templates/project-base/scripts/agent-guard.sh)) |
 | **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
-| **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
+| **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
 
 ## 7. Prouvé ou en chantier
 
@@ -151,15 +156,17 @@ dit comment il est vérifié.
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
 (`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardrails. **Dans
-`just verify` seulement (Docker requis)** : `check-cage` et `check-executor`.
+`just verify` (Cage, sans Docker)** : `just check` et le guard du template. **Dans `just verify-host`
+seulement (Docker requis)** : `check-cage` et `check-executor`, contrôles d'hôte jamais sautés par
+variable d'environnement.
 
 **En chantier** :
 - **Activation du mode Cage** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
   faux `CageExecutor`, la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
   et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)), et `ticket-to-pr@15`
-  branche les deux modes (prouvé par le générateur exécuté sous stubs T3). Il reste à activer
-  `sandbox.required` sur agent-kit (4/4) : les runs de ce dépôt passent encore par le worktree hôte.
-  Décision : [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
+  branche les deux modes (prouvé par le générateur exécuté sous stubs T3). `agent-kit` déclare
+  `sandbox.required: true` (4/4 de #143) ; les preuves live (ask, crash, PR de bout en bout) sont des
+  runs réels post-merge. Décision : [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.

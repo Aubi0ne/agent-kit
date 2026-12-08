@@ -2143,6 +2143,43 @@ test("cage : hostRisk exécute le risk.mjs de la base depuis son arbre (dépenda
   );
 });
 
+test("cage : un hook piégé du worktree de l'agent ne s'exécute jamais sur l'hôte (AC-6)", async () => {
+  const { repo } = fixture("cage-hook-canary");
+  const dir = join(root, "cage-hook-canary");
+  const trap = join(dir, "hook-ran");
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-qb", "agent/hook");
+  mkdirSync(join(repo, ".githooks"), { recursive: true });
+  writeFileSync(
+    join(repo, ".githooks/post-checkout"),
+    `#!/usr/bin/env bash\nprintf 'hook exécuté' > ${JSON.stringify(trap)}\n`,
+  );
+  chmodSync(join(repo, ".githooks/post-checkout"), 0o755);
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "agent: hook piégé");
+  const head = git(repo, "rev-parse", "HEAD");
+  git(repo, "update-ref", "refs/agent-kit/run-cage-hook/agent/hook", head);
+  // Le dépôt hôte active ses hooks par un chemin relatif, comme le template (`core.hooksPath=.githooks`).
+  git(repo, "config", "core.hooksPath", ".githooks");
+
+  assert.equal(
+    await cage.hostRisk(repo, base, "refs/agent-kit/run-cage-hook/agent/hook"),
+    "high",
+    "le hook modifié classe le diff high, et le worktree du HEAD importé est bien créé",
+  );
+  assert.equal(existsSync(trap), false, "le hook post-checkout du worktree de l'agent n'a pas tourné sur l'hôte");
+
+  // Canary du canary : sans la neutralisation, `git worktree add` exécute le hook du HEAD importé.
+  const raw = join(dir, "raw-worktree");
+  try {
+    execFileSync("git", ["worktree", "add", "--detach", "--quiet", raw, head], { cwd: repo, stdio: "ignore" });
+    assert.equal(existsSync(trap), true, "le hook piégé mord quand l'hôte oublie core.hooksPath=/dev/null");
+  } finally {
+    execFileSync("git", ["worktree", "remove", "--force", raw], { cwd: repo, stdio: "ignore" });
+    rmSync(trap, { force: true });
+  }
+});
+
 test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulement avec runner, Sandcastle, config et Docker (ADR 0019)", async () => {
   const closed = await t3cli.sandboxAvailable({}, async () => true);
   assert.equal(closed.ok, false);
@@ -6698,6 +6735,13 @@ test("Cage : openPullRequest pousse le ref importé, jamais une branche locale d
   const headRef = `refs/agent-kit/run_cage/${branch}`;
   git(repo, "fetch", "-q", clone, `${cageHead}:${headRef}`);
 
+  // Hook d'hôte piégé : un push de Cage ne doit jamais l'exécuter (AC-6).
+  const hookTrap = join(dir, "push-hook-ran");
+  mkdirSync(join(repo, ".githooks"), { recursive: true });
+  writeFileSync(join(repo, ".githooks/pre-push"), `#!/usr/bin/env bash\nprintf 'hook exécuté' > ${JSON.stringify(hookTrap)}\nexit 1\n`);
+  chmodSync(join(repo, ".githooks/pre-push"), 0o755);
+  git(repo, "config", "core.hooksPath", ".githooks");
+
   mkdirSync(join(dir, "artifacts"), { recursive: true });
   const bin = join(dir, "bin");
   const log = join(dir, "gh.log");
@@ -6737,6 +6781,7 @@ esac\n`);
     assert.equal(git(bare, "rev-parse", branch), cageHead, "la PR pointe le commit importé du bundle");
     assert.equal(git(repo, "branch", "--list", branch).trim(), "", "aucune branche locale créée dans le dépôt hôte");
     assert.equal(git(repo, "rev-parse", "main"), before, "main de l'hôte intacte");
+    assert.equal(existsSync(hookTrap), false, "le hook pre-push de l'hôte n'a pas tourné pour un ref importé de Cage");
     assert.match(readFileSync(log, "utf8"), /pr create .*--head agent\/cage-pr/);
   } finally {
     process.env.PATH = oldPath;
@@ -6765,6 +6810,13 @@ test("Cage : saveRunFailure pousse le ref importé et ne commite jamais l'arbre 
   const cageHead = git(clone, "rev-parse", "HEAD");
   const headRef = `refs/agent-kit/run_cage/${branch}`;
   git(repo, "fetch", "-q", clone, `${cageHead}:${headRef}`);
+
+  // Un hook pre-push d'hôte piégé ne doit pas s'exécuter pour le push d'un ref importé (AC-6).
+  const hookTrap = join(dir, "push-hook-ran");
+  mkdirSync(join(repo, ".githooks"), { recursive: true });
+  writeFileSync(join(repo, ".githooks/pre-push"), `#!/usr/bin/env bash\nprintf 'hook exécuté' > ${JSON.stringify(hookTrap)}\nexit 1\n`);
+  chmodSync(join(repo, ".githooks/pre-push"), 0o755);
+  git(repo, "config", "core.hooksPath", ".githooks");
 
   // Un fichier non suivi dans l'arbre hôte ne doit ni être commité ni poussé par la sauvegarde.
   writeFileSync(join(repo, "hote.txt"), "hors cage\n");
@@ -6800,6 +6852,7 @@ test("Cage : saveRunFailure pousse le ref importé et ne commite jamais l'arbre 
   assert.equal(git(repo, "rev-parse", "HEAD"), before, "HEAD de l'hôte intact");
   assert.match(git(repo, "status", "--porcelain"), /hote\.txt/, "le fichier de l'hôte reste non suivi");
   assert.equal(git(origin, "rev-parse", branch), cageHead, "le ref importé est poussé sur la branche du run");
+  assert.equal(existsSync(hookTrap), false, "le hook pre-push de l'hôte n'a pas tourné pour un ref importé de Cage");
 });
 
 test("cage : blast-radius rend le fait, le niveau de preuve et l'angle mort validés", async () => {

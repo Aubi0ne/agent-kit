@@ -6,6 +6,10 @@
  * Le Canary tourne en mode `namespace` : home de l'hôte absent (ENOENT), capacité effective nulle
  * (`CapEff`), nonce comme preuve d'identité. Deux passes : verte, puis rouge avec un montage
  * sentinelle (`~/.ssh/authorized_keys`). Docker requis ; hors `just check`.
+ *
+ * Contrôle d'HÔTE (AC-1) : `just verify` (Cage) ne l'appelle jamais, `just verify-host` le lance.
+ * Aucun contrôle n'est sauté selon une variable d'environnement : Docker absent sort en 69, même
+ * sous `AGENT_KIT_CAGE=1` (ADR 0023).
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";

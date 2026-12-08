@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# `just check` du kit passe par le runner silencieux du template et `just verify` enchaîne check +
-# cage : /verify observe une sortie bornée qui finit par RESULT: PASS au lieu d'un flux de 500 lignes.
+# `just check` du kit passe par le runner silencieux du template. `just verify` est la preuve de la
+# Cage (check + guard, sans Docker) ; `just verify-host` ajoute les contrôles d'hôte Docker :
+# /verify observe une sortie bornée qui finit par RESULT: PASS au lieu d'un flux de 500 lignes.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,32 +10,36 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 check() { if eval "$2"; then printf 'ok   check-runner : %s\n' "$1"; else printf 'FAIL check-runner : %s\n' "$1"; failures=$((failures + 1)); fi; }
 
-# 1. Câblage : la recette check délègue au runner, verify existe et enchaîne check + cage.
+# 1. Câblage : check délègue au runner ; `verify` est la preuve de la Cage, `verify-host` porte les
+#    contrôles Docker d'hôte. Aucun contrôle n'est sauté par variable d'environnement.
 body=$(cd "$repo" && just --show check)
 check "just check délègue au runner silencieux" 'grep -q "scripts/check.sh" <<<"$body"'
 summary=$(cd "$repo" && just --summary)
 check "just verify existe" 'grep -qw verify <<<"$summary"'
+check "just verify-host existe" 'grep -qw verify-host <<<"$summary"'
 verify=$(cd "$repo" && just --show verify)
-check "just verify enchaîne check et check-cage" 'grep -q "just check" <<<"$verify" && grep -q "just check-cage" <<<"$verify"'
+host=$(cd "$repo" && just --show verify-host)
+check "just verify (Cage) enchaîne check et le guard du template" 'grep -q "just check" <<<"$verify" && grep -q "agent-guard.sh" <<<"$verify"'
+check "just verify (Cage) ne lance aucun contrôle Docker" '! grep -qE "check-cage|check-executor" <<<"$verify"'
 check "just verify garde le journal complet de check" 'grep -q "CHECK_TEE" <<<"$verify"'
+check "just verify-host enchaîne verify, check-cage et check-executor" 'grep -q "just verify" <<<"$host" && grep -q "just check-cage" <<<"$host" && grep -q "just check-executor" <<<"$host"'
+check "aucun contrôle n'est sauté par AGENT_KIT_CAGE" '! grep -q "AGENT_KIT_CAGE" "$repo/justfile"'
 
-# 1b. Prérequis absent : `just verify` propage le code réservé 69 (EX_UNAVAILABLE), jamais 1 ;
-#     un échec réel reste 1. Le corps testé est celui de la vraie recette (`just --show verify`).
+# 1b. Prérequis absent : `just verify-host` propage le code réservé 69 (EX_UNAVAILABLE), jamais 1 ;
+#     un échec réel reste 1. Le corps testé est celui de la vraie recette (`just --show verify-host`).
 propagation() {
   local name=$1 cage=$2 executor=$3 expected=$4
   local dir="$work/$name"
   mkdir -p "$dir/templates/project-base/scripts"
   {
-    printf '%s\n\n' "$verify"
-    printf 'check:\n    @echo "RESULT: PASS"\n\n'
+    printf '%s\n\n' "$host"
+    printf 'verify:\n    @echo "RESULT: PASS"\n\n'
     printf 'check-cage:\n    @echo "prérequis : Docker absent" >&2\n    @exit %s\n\n' "$cage"
     printf 'check-executor:\n    @echo "prérequis : Sandcastle absent" >&2\n    @exit %s\n' "$executor"
   } > "$dir/justfile"
-  printf '#!/usr/bin/env bash\n[ "${ALLOW_GUARD_CHANGES:-}" = 1 ]\n' > "$dir/templates/project-base/scripts/agent-guard.sh"
-  chmod +x "$dir/templates/project-base/scripts/agent-guard.sh"
   local status
-  if (cd "$dir" && ALLOW_GUARD_CHANGES= VERIFY_ARTIFACTS_DIR="$dir/artifacts" just verify >"$dir/verify.log" 2>&1); then status=0; else status=$?; fi
-  check "just verify propage $expected ($name)" '[ "$status" = '"$expected"' ] && grep -q "RESULT: FAIL (check-" "$dir/verify.log"'
+  if (cd "$dir" && VERIFY_ARTIFACTS_DIR="$dir/artifacts" just verify-host >"$dir/verify.log" 2>&1); then status=0; else status=$?; fi
+  check "just verify-host propage $expected ($name)" '[ "$status" = '"$expected"' ] && grep -q "RESULT: FAIL (check-" "$dir/verify.log"'
 }
 propagation env-cage 69 0 69
 propagation env-executor 0 69 69

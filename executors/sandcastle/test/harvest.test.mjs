@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -197,6 +197,34 @@ test("bundle : verify puis fetch côté hôte, sans toucher main", () => {
   assert.equal(imported.ref, "refs/agent-kit/run-42/agent/issue-42");
   assert.equal(git(source, "rev-parse", imported.ref), head);
   assert.equal(git(source, "rev-parse", "main"), base);
+});
+
+test("bundle : l'import sur l'hôte n'exécute aucun hook du dépôt (AC-6)", () => {
+  const { dir: source, base } = repo("source-hooks");
+  const clone = join(scratch, "source-hooks-clone");
+  git(scratch, "clone", "-q", "--no-hardlinks", source, clone);
+  git(clone, "checkout", "-q", "-b", "agent/hooks", base);
+  writeFileSync(join(clone, "fix.txt"), "fix\n");
+  git(clone, "add", ".");
+  git(clone, "commit", "-q", "-m", "fix");
+  const bundle = join(scratch, "source-hooks.bundle");
+  git(clone, "bundle", "create", bundle, `${base}..HEAD`);
+
+  const trap = join(scratch, "source-hooks-trap");
+  mkdirSync(join(source, ".githooks"), { recursive: true });
+  writeFileSync(
+    join(source, ".githooks/reference-transaction"),
+    `#!/usr/bin/env bash\nprintf 'hook' >> ${JSON.stringify(trap)}\n`,
+  );
+  chmodSync(join(source, ".githooks/reference-transaction"), 0o755);
+  git(source, "config", "core.hooksPath", ".githooks");
+
+  importBundle({ bundle, hostRepo: source, branch: "agent/hooks", runId: "run-hooks" });
+  assert.equal(existsSync(trap), false, "le fetch du bundle ne déclenche pas reference-transaction");
+
+  // Canary du canary : un fetch sans neutralisation exécute bien le hook du dépôt hôte.
+  git(source, "fetch", "--no-tags", bundle, "HEAD:refs/agent-kit/raw/agent/hooks");
+  assert.equal(existsSync(trap), true, "le hook piégé mord quand l'hôte oublie core.hooksPath=/dev/null");
 });
 
 test("bundle : un fichier qui n'est pas un bundle est refusé avant fetch", () => {
