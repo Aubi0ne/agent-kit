@@ -42,7 +42,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
-| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
@@ -96,6 +96,10 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
 `ticket-to-pr`).
 
+Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
+de l'Exécuteur ; il est prouvé avec un faux `CageExecutor` mais pas encore branché dans
+`ticket-to-pr` (3/4 du redécoupage de #143).
+
 Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
 `.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
@@ -110,6 +114,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | une recette du kit | [justfile](../justfile) (commentaire au-dessus ; `just --list` est l'index) | [tests/](../tests/) |
 | changer un workflow | `.t3/workflows/*.ts` + bump `version` dans `versions.json` | `just check-workflows` ; déploiement [docs/agents/workflows.md](agents/workflows.md) |
 | changer une décision de run | [harness/core.ts](../harness/core.ts) (ou `dispatch.ts`, `quota.ts`…), jamais dans l'adapter | [tests/core.test.ts](../tests/core.test.ts) |
+| une opération de Cage (agent, gate, preuve) | [harness/cage.ts](../harness/cage.ts) (port `CageExecutor`) | [tests/core.test.ts](../tests/core.test.ts) avec un faux Exécuteur |
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
 | un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts) | `just check-models <home>` |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
@@ -136,6 +141,7 @@ dit comment il est vérifié.
 | **INV-05** | Les ADR sont append-only : on les remplace par une nouvelle ADR, ou on ajoute une note datée en fin sous levée. | `just guard` règle 6 ([agent-guard.sh](../templates/project-base/scripts/agent-guard.sh)) |
 | **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
+| **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
 
 ## 7. Prouvé ou en chantier
 
@@ -146,9 +152,11 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
 `just verify` seulement (Docker requis)** : `check-cage` et `check-executor`.
 
 **En chantier** :
-- **Mode Cage dans les runs** : l'Exécuteur est prouvé seul, mais la sonde `sandboxAvailable` reste
-  fermée ([.t3/workflows/lib/t3-cli.ts](../.t3/workflows/lib/t3-cli.ts)) : les runs passent encore par
-  le worktree hôte. Son commentaire cite #142 (fermé) ; le travail ouvert est #182-#185. Décision :
+- **Mode Cage dans les runs** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
+  faux `CageExecutor` et la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
+  et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)). Il reste à brancher
+  `ticket-to-pr` (3/4 de #143) puis à activer `sandbox.required` (4/4) : les runs passent encore par
+  le worktree hôte. Décision :
   [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
