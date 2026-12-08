@@ -69,15 +69,8 @@ ne lance le runner : le port `CageExecutor` est injecté, donc un faux Exécuteu
 sans Docker (`tests/core.test.ts`).
 
 Le Home fournit ces valeurs ; le kit ne les devine pas. Un run `sandbox.required: true` est refusé
-avant tout clone si l'une manque (`core.resolveTicket` → `t3-cli.sandboxAvailable`) :
-
-| Variable | Rôle |
-| :--- | :--- |
-| `AGENT_KIT_SANDBOX_IMAGE` | image Docker du profil (Git, Just, CLI OpenCode) |
-| `AGENT_KIT_SANDBOX_AUTH` | `auth.json` dédié, chemin absolu, monté en lecture seule |
-| `AGENT_KIT_SANDBOX_POLICY` | politique d'egress du proxy, chemin absolu |
-| `AGENT_KIT_RUNS` | racine des clones (défaut `$XDG_STATE_HOME/home-repo/cages`) |
-| `AGENT_KIT_EXECUTOR` | `runner.mjs` (défaut `executors/sandcastle/runner.mjs` du kit) |
+avant tout clone si l'une manque (`core.resolveTicket` → `t3-cli.sandboxAvailable`). Variables,
+valeurs et défauts : [env.md](env.md#agent_kit_sandbox_image).
 
 Le risque d'un run Cage est recalculé **sur l'hôte**, après import du bundle, par le
 `scripts/risk.mjs` du **SHA de base** (`git show <base>:scripts/risk.mjs`), exécuté depuis un

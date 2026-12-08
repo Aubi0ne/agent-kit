@@ -5,6 +5,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 t3_workflows := env("T3CODE_WORKFLOWS", env("T3CODE_HOME", home_directory() / ".t3") / "workflows")
 guard_script := "templates/project-base/scripts/agent-guard.sh"
 
+# Liste les recettes du kit.
 default:
     @just --list
 
@@ -292,8 +293,8 @@ check-core:
 check-cage:
     node harness/check-cage.ts
 
-# Préparation d'un worktree neuf, lancée par le harnais à sa création (`core.createWorktree`) :
-# `just verify` exige Sandcastle installé (`check-executor`). Versions épinglées, sans script npm.
+# Préparation d'un worktree neuf, lancé par le harnais à sa création (`core.createWorktree`) :
+# Installe Sandcastle, exigé par `just verify` (`check-executor`), versions épinglées, sans script npm.
 ci-setup:
     cd executors/sandcastle && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
 
@@ -314,7 +315,7 @@ check-drain-workflows:
     bash tests/drain-workflows.test.sh
 
 # harness/ + adapters : TypeScript effaçable uniquement (type stripping de Node), aucun import d'effect ;
-# définitions chargées avec les globals T3, options de workflow(...) contrôlées contre celles du moteur.
+# Vérifie les définitions chargées avec les globals T3 et les options de workflow(...) contre celles que T3 déclare.
 check-workflows:
     node tests/check-workflows.mjs
 
@@ -344,10 +345,12 @@ adr-index:
 docs-build:
     node scripts/docs-site.mjs --out dist
 
-# Vérifie le site docsify (archive filtrée, sidebar, aucun .git/.scratch/node_modules).
+# Vérifie le site docsify : archive filtrée, sidebar, liens et ancres.
 docs-check:
     node scripts/docs-site.mjs --check
 
+# Garde-fous documentaires : AGENTS.md, index des docs, ADR et site docsify.
+# Vérifie les liens, les ancres et les champs du contrat.
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
     test "$(wc -l < templates/project-base/AGENTS.md)" -lt 80 || { echo "template AGENTS.md ≥ 80 lignes" >&2; exit 1; }
@@ -361,7 +364,7 @@ check-docs:
     test "$(wc -l < README.md)" -le 85 || { echo "README.md : $(wc -l < README.md) lignes (max 85)" >&2; exit 1; }
     node scripts/adr-index.mjs --check
     node scripts/check-docs-index.mjs
-    node --test tests/adr-index.test.mjs tests/docs-index.test.mjs
+    node --test tests/adr-index.test.mjs tests/docs-index.test.mjs tests/docs-reference.test.mjs
     node scripts/docs-site.mjs --check
     node --test tests/docs-site.test.mjs
 
@@ -389,15 +392,14 @@ check-kit:
     bash tests/home-template.test.sh
     bash tests/check-runner.test.sh
 
-# Runner silencieux (le même que le template) : « ✓ recette » puis RESULT: PASS, sortie complète
-# seulement en échec. /verify observe ainsi la fin du check sans être noyé par 500 lignes.
+# Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
     @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
 
 # Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
 # Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR
-# (défaut /tmp/verify). Un prérequis absent sort avec le code réservé 69 (VERIFY_ENV_EXIT_CODE), que
-# `just verify` propage : le harnais le classe « env », jamais « defect ».
+# (défaut /tmp/verify) ; un prérequis absent sort avec le code réservé 69 (VERIFY_ENV_EXIT_CODE).
+# `just verify` propage ce code et le harnais le classe « env », jamais « defect ».
 verify:
     #!/usr/bin/env bash
     set -euo pipefail

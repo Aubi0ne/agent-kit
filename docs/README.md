@@ -21,6 +21,8 @@ leur index généré.
 - [runs.md](agents/runs.md) — étapes, questions, gate PR, échecs, levée du guard, labels.
 - [executors.md](agents/executors.md) — Exécuteur, Cage, contrat JSON.
 - [models.md](agents/models.md) — matrice de modèles, fallback à l'exécution.
+- [contract.md](agents/contract.md) — champs de `harness.json` : type, valeurs, défaut, effet.
+- [env.md](agents/env.md) — variables d'environnement et constantes lues par le kit.
 - [skills.md](agents/skills.md) — skills maison et vendorisés.
 - [issue-tracker.md](agents/issue-tracker.md) — tickets GitHub, conventions, migration.
 - [triage-labels.md](agents/triage-labels.md) — rôles canoniques.

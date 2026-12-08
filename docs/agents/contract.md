@@ -1,0 +1,173 @@
+# Contrat `harness.json` : Reference des champs
+
+Un Projet déclare ce qu'il sait faire dans `harness.json` (version 1), lu par
+[harness/capabilities.ts](../../harness/capabilities.ts). Le fichier est optionnel : absent, tous les
+défauts s'appliquent. Partiel, chaque section absente reprend son défaut. Le valider :
+`just check-contract <chemin-du-projet>`. Déroulé et effets : [ARCHITECTURE.md §4](../ARCHITECTURE.md#4-la-boucle-dun-ticket).
+
+Une clé inconnue est ignorée ; `sandbox.kind` est refusée. Toute erreur est rendue avant le worktree.
+
+### version
+
+Nombre, obligatoire dans le fichier. Seule valeur acceptée : `1`. Un autre nombre est refusé avec le
+message qui demande la version du kit. Absent du fichier, le défaut vaut `1`.
+
+### tickets
+
+Objet. Absent, le défaut est `{ kind: "files", label: "ready-for-agent", blockedBy: "Bloqué par :" }`
+avec les labels ci-dessous. Choisit le port de tickets du dispatch et du run ([runs.md](runs.md#labels-du-cycle-de-vie)).
+
+### tickets.kind
+
+`"files"`, `"github"` ou `"recipe"`. Défaut : `"files"`. `github` exige un remote `github.com` ;
+`recipe` exige les commandes de `tickets.recipe`. `files` lit `docs/tickets/` du dépôt.
+
+### tickets.label
+
+Chaîne non vide. Défaut : `"ready-for-agent"`. Statut ou label qui rend un ticket prêt (`listReady`).
+
+### tickets.blockedBy
+
+Chaîne non vide. Défaut : `"Bloqué par :"`. Marqueur de dépendances reconnu en plus du `**Blocked by:**`
+du format du kit ; une dépendance non résolue écarte le ticket du dispatch.
+
+### tickets.labels
+
+Objet des labels de cycle de vie. Absent, les quatre défauts s'appliquent. Voir
+[runs.md](runs.md#labels-du-cycle-de-vie).
+
+### tickets.labels.inProgress
+
+Chaîne non vide. Défaut : `"agent:in-progress"`. Posé au `claim`, retiré à la remise en file.
+
+### tickets.labels.prOpen
+
+Chaîne non vide. Défaut : `"agent:pr-open"`. Posé quand la PR est ouverte ; `listReady` l'écarte.
+
+### tickets.labels.failed
+
+Chaîne non vide. Défaut : `"agent:failed"`. Posé par `ticketPort.fail` quand un run n'aboutit pas en
+`pr.gate: auto` ([Run qui n'aboutit pas](runs.md#run-qui-naboutit-pas)).
+
+### tickets.labels.allowGuardChanges
+
+Chaîne non vide, optionnelle. Défaut : `"allow-guard-changes"`. Label humain lu par `dispatch` et
+transmis comme `allowGuardChanges` ([Levée du guard](runs.md#levée-du-guard)).
+
+### tickets.recipe
+
+Objet, exigé quand `tickets.kind` vaut `"recipe"`. Porte les commandes du protocole recette ; chacune
+écrit un JSON dans `{out}`. Une commande absente est une erreur actionnable.
+
+### tickets.recipe.list
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui liste les tickets prêts.
+
+### tickets.recipe.fetch
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui rend un ticket complet.
+
+### tickets.recipe.isDone
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui dit si un ticket est déjà terminé.
+
+### tickets.recipe.claim
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui réserve le ticket au démarrage du run.
+
+### tickets.recipe.release
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui libère le ticket si le run ne démarre pas.
+
+### tickets.recipe.linkPr
+
+Chaîne non vide, obligatoire en `recipe`. Commande qui rattache la PR au ticket.
+
+### tickets.recipe.fail
+
+Chaîne non vide, optionnelle. Commande de signalement d'un run en échec ; absente, l'échec est
+seulement journalisé (voir [Run qui n'aboutit pas](runs.md#run-qui-naboutit-pas)).
+
+### shots
+
+Objet. Absent, le défaut est `{ kind: "none" }`. Déclare la recette de captures ; `just check-contract`
+vérifie que la recette `just` existe.
+
+### shots.kind
+
+`"none"` ou `"recipe"`. Défaut : `"none"`. `recipe` exige `shots.run`.
+
+### shots.run
+
+Chaîne non vide, obligatoire en `recipe`. Nom (ou commande `just`) de la recette de captures.
+
+### shots.publish
+
+`"none"`, `"orphan-branch"` ou `"pr-comment"`. Défaut : `"none"`. Destination des captures déclarée
+au contrat.
+
+### ci
+
+Objet. Absent, le défaut est `{ kind: "none" }`. Sélectionne l'adaptateur CI de
+[harness/ci.ts](../../harness/ci.ts) et les contrôles de cohérence de `just check-contract`.
+
+### ci.kind
+
+`"none"`, `"github-actions"`, `"gitlab-ci"` ou `"recipe"`. Défaut : `"none"`. `github-actions` exige
+un workflow sous `.github/workflows/` ; `gitlab-ci` exige un remote GitLab et un fichier
+`.gitlab-ci.yml`.
+
+### ci.status
+
+Chaîne non vide, obligatoire en `recipe`. Recette `just` qui rend l'état du pipeline d'un SHA.
+
+### ci.logs
+
+Chaîne non vide, optionnelle en `recipe`. Recette `just` qui rend les journaux d'un pipeline.
+
+### pr
+
+Objet. Absent, le défaut est `{ gate: "human" }`. Porte la décision d'ouverture de PR
+([Gate PR](runs.md#gate-pr)).
+
+### pr.gate
+
+`"human"` ou `"auto"`. Défaut : `"human"`. `human` pose toujours la question « Ouvrir la PR ? » ;
+`auto` n'en pose aucune, ouvre la PR prête sans raison, sinon en brouillon `## À regarder`
+(ADR 0020, [runs.md](runs.md#gate-pr)).
+
+### sandbox
+
+Objet. Absent, le run n'est pas sandboxé : `{ required: false, network: "open" }`, avec un
+avertissement au resolve. `sandbox.kind` est refusée : le bloc décrit une exigence, pas un outil
+([ADR 0019](../adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)).
+
+### sandbox.required
+
+Booléen, obligatoire dans le bloc (pas de valeur devinée). `true` refuse le run tant qu'aucun
+Exécuteur disponible n'est injecté ; le préflight est fail-closed
+([executors.md](executors.md#dans-les-runs)).
+
+### sandbox.network
+
+`"open"`, `"none"` ou `"allowlist"`, obligatoire dans le bloc. Défaut du bloc absent : `"open"`.
+Décrit la Cage demandée à l'Exécuteur.
+
+### sandbox.profile
+
+Chaîne non vide, optionnelle. Profil d'image de la Cage ; absent, le profil par défaut du Home.
+
+### dispatch
+
+Objet, optionnel. Absent, le démarrage est manuel. Cadence et WIP du Projet
+([ARCHITECTURE.md §4](../ARCHITECTURE.md#4-la-boucle-dun-ticket)).
+
+### dispatch.every
+
+Chaîne non vide, obligatoire dans le bloc (ex. `"2 minutes"`). Cadence minimale entre deux dispatchs
+du Projet.
+
+### dispatch.wip
+
+Entier ≥ 1, obligatoire dans le bloc. Travaux en cours autorisés pour le Projet, avant les plafonds
+du Home (`machine.json`) et du pool global.

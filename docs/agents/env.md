@@ -1,0 +1,155 @@
+# Environnement du kit : Reference des variables
+
+Variables lues par le kit à l'exécution, avec leur lecteur, leurs valeurs et leur défaut. Les
+constantes de code sont en fin de page. Les variables de test ou de spike ne sont pas listées.
+
+### AGENT_HOME
+
+Racine du Home Repo actif. Lue par [harness/core.ts](../../harness/core.ts) (`agentHome`),
+`scripts/render-models.mjs`, `scripts/check-home.mjs` et `harness/status.ts`. Absente, le kit échoue
+avec « AGENT_HOME non défini » ; la fixer dans `~/.t3/service.env` ou la passer en argument.
+
+### AGENT_HOME_PROJECTS_FILE
+
+Fichier qui porte `## Projets`, relatif au Home ou absolu. Lu par `harness/core.ts` (`projectsFile`)
+et `harness/status.ts`. Défaut : `AGENTS.md` s'il contient `## Projets`, sinon `INSTANCE.md`.
+
+### XDG_STATE_HOME
+
+Racine de l'état local. Lue par `harness/core.ts` (`stateDir`) : l'état partagé vit dans
+`$XDG_STATE_HOME/home-repo/` (pause du dispatch, quotas, dernier dispatch). Défaut :
+`~/.local/state`.
+
+### XDG_RUNTIME_DIR
+
+Répertoire des sockets du proxy de sortie. Lu par `executors/sandcastle/lib/proxy.mjs` ; le socket
+`agent-kit-<runId>/proxy.sock` doit tenir sous 108 octets. Doit être un chemin absolu ; absent ou
+relatif, l'Exécuteur refuse (`EXDG`).
+
+### GITLAB_HOSTS
+
+Hôtes GitLab auto-hébergés, séparés par des espaces ou des virgules. Lus par
+[harness/capabilities.ts](../../harness/capabilities.ts) et `harness/core.ts` : un hôte qui ne contient
+pas « gitlab » doit y être déclaré pour que la forge soit reconnue. Défaut : vide.
+
+### ALLOW_GUARD_CHANGES
+
+Levée du guard. Lue par `templates/project-base/scripts/agent-guard.sh`, `harness/core.ts`
+(`runGate`, `runMutate`) et les canaries. `1` lève tous les constats soft (décision humaine) ;
+`protected` ne lève que les fichiers protégés (levée bornée du harnais) ; vide, rien n'est levé.
+Défaut : vide. Détail : [runs.md](runs.md#levée-du-guard).
+
+### AGENT_GUARD_BASE
+
+Base du diff du guard. Lue par `agent-guard.sh`, `templates/project-base/scripts/changed-files.sh`,
+`harness/core.ts` et `harness/status.ts`. Défaut : `main`, avec `origin/main` préféré s'il existe ;
+le harnais y passe le SHA de base figé du run.
+
+### AGENT_GUARD_PROTECTED_EXTRA
+
+Motifs de fichiers protégés en plus, un par ligne (ERE). Lue par `agent-guard.sh` ; la recette
+`just guard` du kit y ajoute `harness/`, `.t3/`, `tests/`, `scripts/`, `.agents/vendored-skills.json`
+et les canaries des stacks. Défaut : vide.
+
+### SYNC_WORKFLOWS_ALLOW_UNMERGED
+
+Dérogation de synchro. Lue par la recette `sync-workflows` du [justfile](../../justfile). `1` autorise
+un `HEAD` différent de `origin/<branche par défaut>` ; ne lève jamais le refus d'un worktree de
+ticket. Défaut : vide (refus).
+
+### DEPLOY_WORKFLOWS_ATTEMPTS
+
+Tentatives de vérification de l'enregistrement T3 après redémarrage. Lue par `deploy-workflows`
+(intervalle 0,5 s). Défaut : `240` (2 min).
+
+### DRAIN_WORKFLOWS_INTERVAL
+
+Secondes entre deux relectures des runs sortants. Lue par `drain-workflows`. Défaut : `5`.
+
+### DRAIN_WORKFLOWS_ATTEMPTS
+
+Tentatives d'attente du drainage. Lue par `drain-workflows` ; 360 × 5 s = 30 min par défaut.
+Défaut : `360`.
+
+### T3CODE_HOME
+
+Racine de T3 Code. Lue par le [justfile](../../justfile) (défaut de `T3CODE_WORKFLOWS`, journal de
+démarrage). Défaut : `~/.t3`.
+
+### T3CODE_WORKFLOWS
+
+Dossier surveillé par T3 pour les workflows. Lue par le [justfile](../../justfile). Défaut :
+`$T3CODE_HOME/workflows`.
+
+### VERIFY_ARTIFACTS_DIR
+
+Dossier des artefacts de preuve. Lue par `just verify` (défaut `/tmp/verify`), `harness/core.ts`
+(`runVerify` le fixe au dossier du run), `harness/briefs.ts` (consigne de l'agent `verify`) et
+`harness/cage.ts` (montage `/run/evidence`). Valeur : chemin absolu.
+
+### CHECK_TEE
+
+Journal complet d'une recette. Lue par `templates/project-base/scripts/check.sh` ; `just verify` y
+écrit `check-tests.log` pour garder la sortie détaillée sans la noyer. Défaut : vide.
+
+### AGENT_KIT_DIR
+
+Checkout du kit vu par un Home. Lue par `templates/home/justfile` (`kit_dir`). Défaut :
+`<parent du home>/agent-kit`.
+
+### AGENT_KIT_SANDBOX_IMAGE
+
+Image Docker du profil de Cage (Git, Just, CLI OpenCode). Lue par `harness/cage.ts`
+(`cageConfigFromEnv`) et `.t3/workflows/lib/executor.ts` (préflight). Obligatoire pour un run
+`sandbox.required` ; aucun défaut.
+
+### AGENT_KIT_SANDBOX_AUTH
+
+`auth.json` dédié, chemin absolu, monté en lecture seule dans la Cage. Lu par `harness/cage.ts` et
+le préflight. Obligatoire pour un run `sandbox.required` ; aucun défaut.
+
+### AGENT_KIT_SANDBOX_POLICY
+
+Politique d'egress du proxy, chemin absolu. Lue par `harness/cage.ts` et le préflight. Obligatoire
+pour un run `sandbox.required` ; aucun défaut.
+
+### AGENT_KIT_RUNS
+
+Racine des clones de l'Exécuteur. Lue par `harness/cage.ts` et `executors/sandcastle/sweep.mjs`.
+Défaut : `$XDG_STATE_HOME/home-repo/cages`.
+
+### AGENT_KIT_EXECUTOR
+
+Chemin du `runner.mjs` de l'Exécuteur. Lue par `.t3/workflows/lib/executor.ts`. Défaut :
+`<KIT_ROOT>/executors/sandcastle/runner.mjs`.
+
+### AGENT_KIT_CAGE
+
+Marqueur posé par `harness/cage.ts` dans l'environnement de la Cage (`AGENT_KIT_CAGE=1`). Les tests
+de l'Exécuteur l'utilisent pour vérifier qu'un contrôle ne saute rien ; le chemin de gate ne le lit
+pas. Aucun défaut.
+
+### LISTEN_FDS
+
+Descripteur de socket systemd. Lue par `harness/egress-proxy.ts` : `1` avec `LISTEN_PID` égal au PID
+courant fait écouter le proxy sur le descripteur 3. Interne au service ; aucun défaut.
+
+### LISTEN_PID
+
+PID destinataire du socket systemd. Lue par `harness/egress-proxy.ts` avec `LISTEN_FDS`. Interne au
+service ; aucun défaut.
+
+## Constantes de code
+
+Ces noms ne sont pas des variables d'environnement : ils sont compilés dans le kit.
+
+### KIT_ROOT
+
+Racine du checkout du kit, calculée par `harness/core.ts` depuis le chemin du module. Lue par les
+briefs (`standards/`), le client de l'Exécuteur et les appels `glab`.
+
+### POOL_CONCURRENCY
+
+Places du pool `ticket-to-pr`, communes à tous les projets : `3`, dans
+[harness/pool.ts](../../harness/pool.ts). Lue par le workflow (`concurrency`) et le dispatch (budget
+global).
