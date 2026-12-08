@@ -30,6 +30,10 @@ leur index généré.
 
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.
 
+## Ops
+
+- [Site docsify](ops/docs-site.md) — Dokploy static tailnet-only (`docs.fabertools.app`).
+
 ## Archives datées
 
 - [specs/](specs/) — specs de chantier, statut en tête.
