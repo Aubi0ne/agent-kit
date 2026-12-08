@@ -1,15 +1,34 @@
 #!/usr/bin/env node
 // Construit le site docsify : git archive HEAD + sidebar générée depuis docs/README.md.
 // Usage : docs-site.mjs [--root <dir>] [--out <dir>] [--check]
-//   --check : construit dans un dossier temporaire, vérifie, puis nettoie.
+//   --check : construit dans un dossier temporaire, vérifie liens et ancres, puis nettoie.
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const FORBIDDEN = [".git", ".scratch", "node_modules"];
 const REQUIRED = ["index.html", "_sidebar.md", "README.md", "docs/README.md", "docs/ARCHITECTURE.md"];
+const GITHUB = "https://github.com/Aubi0ne/agent-kit";
+
+// Pages dont les liens visent le projet cible d'un skill vendorisé, jamais le kit.
+const LINK_CHECK_EXCLUDED = [".agents/skills/setup-ts-deep-modules/SKILL.md"];
+
+/** Liens Markdown hors code : `![image]` exclu, destination capturée sans titre. */
+const LINK = /(!?)\[([^\]]*)\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/g;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 
 export const resolveDocHref = (href) => {
   if (!href.endsWith(".md")) return undefined;
@@ -18,7 +37,9 @@ export const resolveDocHref = (href) => {
 };
 
 export const renderSidebar = (markdown) => {
-  const lines = ["- [Documentation](docs/README.md)"];
+  // Routes absolues : avec `relativePath: true`, un lien relatif de la sidebar serait résolu
+  // depuis la page courante (`/docs/agents/` + `docs/README.md` → 404).
+  const lines = ["- [Documentation](/docs/README.md)"];
   let section;
   let links = [];
   const flush = () => {
@@ -38,10 +59,263 @@ export const renderSidebar = (markdown) => {
     const link = /^-\s+\[([^\]]+)\]\(([^)]+)\)/.exec(line);
     if (link === null) continue;
     const target = resolveDocHref(link[2]);
-    if (target !== undefined) links.push(`  - [${link[1]}](${target})`);
+    if (target !== undefined) links.push(`  - [${link[1]}](/${target})`);
   }
   flush();
   return `${lines.join("\n")}\n`;
+};
+
+/** Remplace les plages de code inline par des espaces (même longueur, index préservés). */
+const blankInlineCode = (line) => {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      out += line[i];
+      i++;
+      continue;
+    }
+    let size = 1;
+    while (line[i + size] === "`") size++;
+    const fence = "`".repeat(size);
+    const end = line.indexOf(fence, i + size);
+    if (end === -1) {
+      out += line.slice(i);
+      break;
+    }
+    out += " ".repeat(end + size - i);
+    i = end + size;
+  }
+  return out;
+};
+
+/** Parcourt les lignes hors blocs de code ; `visit(line, blank)` voit une ligne nettoyée. */
+const scanLines = (markdown, visit) => {
+  let fence;
+  for (const line of markdown.split("\n")) {
+    const marker = FENCE.exec(line);
+    if (fence !== undefined) {
+      if (marker !== null && marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (marker !== null) {
+      fence = marker[1];
+      continue;
+    }
+    visit(line, blankInlineCode(line));
+  }
+};
+
+/** Applique `fn(href)` aux liens Markdown hors code (images et liens externes laissés tels quels). */
+const mapLinks = (markdown, fn) => {
+  const lines = [];
+  scanLines(markdown, (line, blank) => {
+    let result = "";
+    let last = 0;
+    for (const match of blank.matchAll(LINK)) {
+      if (match[1] === "!") continue;
+      const offset = match.index ?? 0;
+      const href = match[3];
+      const next = fn(href);
+      if (next === undefined || next === href) continue;
+      result += line.slice(last, offset) + `${match[1]}[${match[2]}](${next}${match[4]})`;
+      last = offset + match[0].length;
+    }
+    lines.push(result + line.slice(last));
+  });
+  return lines.join("\n");
+};
+
+const isExternal = (href) =>
+  /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
+
+const splitHref = (href) => {
+  const hash = href.indexOf("#");
+  const fragment = hash === -1 ? "" : href.slice(hash + 1);
+  const beforeHash = hash === -1 ? href : href.slice(0, hash);
+  const query = beforeHash.indexOf("?");
+  return { path: query === -1 ? beforeHash : beforeHash.slice(0, query), fragment };
+};
+
+/** Chemin relatif à la racine du site, ou `undefined` s'il sort de `dist/`. */
+const resolveSitePath = (page, raw) => {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  if (decoded === "" || decoded.startsWith("/")) {
+    if (decoded === "") return undefined;
+    const rooted = posix.normalize(decoded.slice(1));
+    return rooted === ".." || rooted.startsWith("../") ? undefined : rooted;
+  }
+  const target = posix.normalize(posix.join(posix.dirname(page), decoded));
+  return target.startsWith("../") || target === ".." ? undefined : target;
+};
+
+const isDirectory = (root, path) => {
+  const abs = join(root, path);
+  return existsSync(abs) && statSync(abs).isDirectory();
+};
+
+const hasReadme = (root, path) => existsSync(join(root, path, "README.md"));
+
+/** Réécrit dans `dist/` les liens relatifs non-Markdown vers GitHub (blob/tree), et les ancres
+ *  numérotées vers leur forme docsify (`#2-…` → `#_2-…`) ; les sources restent GitHub. */
+export const rewriteGitHubLinks = (out) => {
+  const pages = readdirSync(out, { recursive: true })
+    .filter((path) => typeof path === "string" && path.endsWith(".md"))
+    .map((path) => path.split("\\").join("/"));
+  const aliases = new Map();
+  const anchorsOf = (target) => {
+    if (!aliases.has(target)) aliases.set(target, anchorAliases(readFileSync(join(out, target), "utf8")));
+    return aliases.get(target);
+  };
+  for (const page of pages) {
+    if (LINK_CHECK_EXCLUDED.includes(page)) continue;
+    const file = join(out, page);
+    const before = readFileSync(file, "utf8");
+    const after = mapLinks(before, (href) => {
+      if (isExternal(href)) return href;
+      const { path, fragment } = splitHref(href);
+      if (fragment !== "") {
+        let target = path === "" ? page : resolveSitePath(page, path);
+        if (target !== undefined && isDirectory(out, target) && hasReadme(out, target)) {
+          target = posix.join(target, "README.md");
+        }
+        if (target !== undefined && target.endsWith(".md") && existsSync(join(out, target))) {
+          const alias = anchorsOf(target).get(fragment);
+          if (alias !== undefined) return `${href.slice(0, href.indexOf("#") + 1)}${alias}`;
+        }
+      }
+      if (path === "" || path.endsWith(".md")) return href;
+      const target = resolveSitePath(page, path);
+      if (target === undefined) return href;
+      if (isDirectory(out, target)) {
+        if (hasReadme(out, target)) return href;
+        const tree = `${GITHUB}/tree/main/${target.replace(/\/+$/, "")}`;
+        return `${tree}${fragment === "" ? "" : `#${fragment}`}`;
+      }
+      if (!existsSync(join(out, target))) return href;
+      return `${GITHUB}/blob/main/${target}${fragment === "" ? "" : `#${fragment}`}`;
+    });
+    if (after !== before) writeFileSync(file, after);
+  }
+};
+
+const stripHeading = (text) =>
+  text
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/[*~]/g, "")
+    .trim();
+
+export const githubSlug = (text) =>
+  stripHeading(text)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** Ancre réelle de docsify 5.1.0 : même nettoyage, plus un `_` devant un titre qui commence par un chiffre. */
+export const docsifySlug = (text) =>
+  stripHeading(text)
+    .toLowerCase()
+    .replace(/<[^>]+>/g, "")
+    .replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,./:;<=>?@[\]^`{|}~]/g, "")
+    .replace(/\s/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^(\d)/, "_$1");
+
+const headingSlugs = (markdown) => {
+  const slugs = new Set();
+  scanLines(markdown, (line) => {
+    const heading = HEADING.exec(line);
+    if (heading === null) return;
+    slugs.add(githubSlug(heading[2]));
+    slugs.add(docsifySlug(heading[2]));
+  });
+  return slugs;
+};
+
+/** Ancre GitHub → ancre docsify, pour les titres où les deux diffèrent (ex. « 2. » → `_2-`). */
+const anchorAliases = (markdown) => {
+  const aliases = new Map();
+  scanLines(markdown, (line) => {
+    const heading = HEADING.exec(line);
+    if (heading === null) return;
+    const github = githubSlug(heading[2]);
+    const docsify = docsifySlug(heading[2]);
+    if (github !== docsify) aliases.set(github, docsify);
+  });
+  return aliases;
+};
+
+/** Vérifie liens et ancres de tous les `.md` du site, résolus comme docsify (`relativePath: true`). */
+export const checkLinks = (out) => {
+  const errors = [];
+  const markdown = new Map();
+  const pages = readdirSync(out, { recursive: true })
+    .filter((path) => typeof path === "string" && path.endsWith(".md"))
+    .map((path) => path.split("\\").join("/"))
+    .sort();
+  const read = (page) => {
+    if (!markdown.has(page)) markdown.set(page, readFileSync(join(out, page), "utf8"));
+    return markdown.get(page);
+  };
+  for (const page of pages) {
+    if (LINK_CHECK_EXCLUDED.includes(page)) continue;
+    const links = [];
+    scanLines(read(page), (line, blank) => {
+      for (const match of blank.matchAll(LINK)) {
+        if (match[1] === "!") continue;
+        links.push(match[3]);
+      }
+    });
+    for (const href of links) {
+      if (isExternal(href)) continue;
+      const { path, fragment } = splitHref(href);
+      let target = page;
+      if (path !== "") {
+        const resolved = resolveSitePath(page, path);
+        if (resolved === undefined) {
+          errors.push(`lien hors du site : ${page} → ${href}`);
+          continue;
+        }
+        target = resolved;
+        if (isDirectory(out, target)) {
+          if (!hasReadme(out, target)) {
+            errors.push(`dossier sans README (à réécrire vers GitHub) : ${page} → ${href}`);
+            continue;
+          }
+          target = posix.join(target, "README.md");
+        }
+        if (!existsSync(join(out, target))) {
+          errors.push(`lien cassé : ${page} → ${href}`);
+          continue;
+        }
+        if (!target.endsWith(".md")) {
+          errors.push(`lien non-Markdown non réécrit : ${page} → ${href}`);
+          continue;
+        }
+      }
+      if (fragment !== "") {
+        let anchor;
+        try {
+          anchor = decodeURIComponent(fragment);
+        } catch {
+          anchor = fragment;
+        }
+        if (!headingSlugs(read(target)).has(anchor)) {
+          errors.push(`ancre cassée : ${page} → ${href} (aucun titre « ${anchor} » dans ${target})`);
+        }
+      }
+    }
+  }
+  return errors;
 };
 
 export const build = (root, out) => {
@@ -57,6 +331,7 @@ export const build = (root, out) => {
   if (!existsSync(index)) throw new Error("site/index.html absent");
   cpSync(index, join(out, "index.html"));
   writeFileSync(join(out, "_sidebar.md"), renderSidebar(readFileSync(join(out, "docs/README.md"), "utf8")));
+  rewriteGitHubLinks(out);
   return out;
 };
 
@@ -69,6 +344,7 @@ export const verify = (out) => {
     if (!sidebar.includes("docs/ARCHITECTURE.md")) errors.push("sidebar sans docs/ARCHITECTURE.md");
     if (!sidebar.includes("docs/agents/workflows.md")) errors.push("sidebar sans docs/agents/workflows.md");
   }
+  errors.push(...checkLinks(out));
   return errors;
 };
 

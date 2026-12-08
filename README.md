@@ -16,7 +16,7 @@ jugements ([standards/CODING_STANDARDS.md](standards/CODING_STANDARDS.md)).
 
 La dépendance descend (Projet → Home → Kit), jamais l'inverse
 ([ADR 0010](docs/adr/0010-kit-et-homes-separes.md)). Le Kit ne contient aucun projet ni `INSTANCE.md`.
-Détail : [docs/ARCHITECTURE.md §2](docs/ARCHITECTURE.md#2-les-3-couches-et-la-regle-de-dependance).
+Détail : [docs/ARCHITECTURE.md §2](docs/ARCHITECTURE.md#2-les-3-couches-et-la-règle-de-dépendance).
 
 ## La boucle d'un ticket
 
