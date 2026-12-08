@@ -65,7 +65,7 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `ope
 
 | Je veux… | Lire |
 | :--- | :--- |
-| comprendre le fonctionnement et les flux | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| comprendre le fonctionnement et les flux | [docs/README.md](docs/README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | ajouter ou modifier un workflow | [docs/agents/workflows.md](docs/agents/workflows.md) |
 | installer ou régler l'Exécuteur | [docs/agents/executors.md](docs/agents/executors.md) |
 | régler les modèles et les fallbacks | [docs/agents/models.md](docs/agents/models.md) |

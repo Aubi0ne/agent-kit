@@ -1,8 +1,9 @@
 # Architecture d'agent-kit
 
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
-d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/) ; ce fichier
-pointe, il ne recopie pas. Dernière vérification : 2026-12-07.
+d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
+docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
+vérification : 2026-12-08.
 
 ## 1. Objectif
 
@@ -152,9 +153,10 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
-- **Après le merge** : rien ne suit la PR (#110). Passage du kit en `pr.gate: auto` : #154.
+- **Après le merge** : rien ne suit la PR (#110).
 - **Rayon d'impact du kit** : le dépôt n'a pas `scripts/risk.mjs` ; `core.blastRadius` rend `unknown`.
-  En `pr.gate: human` (aujourd'hui) c'est sans effet ; en `auto`, les PRs du kit seraient en brouillon.
+  En `pr.gate: auto` (depuis #205), les PRs du kit s'ouvrent donc en brouillon ; ajouter le script
+  (ou un ticket) est le prochain levier.
 - **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
   levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
   corriger par une note datée sous levée, ou une ADR qui la remplace (lot (c) de #198).
