@@ -10,10 +10,6 @@ import { pathToFileURL } from "node:url";
 
 const ADR_DIR = "docs/adr";
 const INDEX = "docs/adr/README.md";
-// Doublon historique 0022 (fallback / snapshot) : le lot (c) de #198 doit le renuméroter.
-const KNOWN_DUPLICATES = new Map([
-  ["0022", ["0022-fallback-quota-a-l-execution.md", "0022-workflows-servis-depuis-un-snapshot-immuable.md"]],
-]);
 
 const cell = (value) => value.replaceAll("|", "\\|");
 
@@ -37,12 +33,7 @@ export const findDuplicateErrors = (adrs) => {
   }
   const errors = [];
   for (const [number, files] of byNumber) {
-    if (files.length < 2) continue;
-    const known = KNOWN_DUPLICATES.get(number);
-    const sorted = [...files].sort();
-    if (known === undefined || sorted.join("\n") !== [...known].sort().join("\n")) {
-      errors.push(`ADR ${number} en double : ${sorted.join(", ")}`);
-    }
+    if (files.length > 1) errors.push(`ADR ${number} en double : ${[...files].sort().join(", ")}`);
   }
   return errors;
 };

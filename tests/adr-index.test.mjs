@@ -44,14 +44,7 @@ test("readAdrs reprend la date de l'index quand git ne peut pas la donner", () =
   }
 });
 
-test("le doublon 0022 connu passe, un autre doublon échoue", () => {
-  assert.deepEqual(
-    findDuplicateErrors([
-      { file: "0022-fallback-quota-a-l-execution.md", number: "0022" },
-      { file: "0022-workflows-servis-depuis-un-snapshot-immuable.md", number: "0022" },
-    ]),
-    [],
-  );
+test("un doublon d'ADR échoue", () => {
   assert.equal(
     findDuplicateErrors([
       { file: "0003-a.md", number: "0003" },
