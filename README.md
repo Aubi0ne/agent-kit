@@ -27,9 +27,9 @@ Le merge est toujours humain. Le détail, les fichiers et les gates :
 
 ## Utiliser le kit
 
+- Une passe complète : [docs/quickstart.md](docs/quickstart.md).
 - Créer un Home : [templates/home/README.md](templates/home/README.md).
-- Nouveau Projet : `/new-project` ([runbook](.agents/skills/new-project/SKILL.md)).
-- Dépôt existant : `/init-project` ([runbook](.agents/skills/init-project/SKILL.md)) en retrofit, sans réécrire.
+- Projet : `/new-project` ([runbook](.agents/skills/new-project/SKILL.md)) ou `/init-project` ([runbook](.agents/skills/init-project/SKILL.md)) en retrofit.
 - Reprise : `just project-status <nom>` donne la première étape bloquante.
 
 ## Vérifier le kit

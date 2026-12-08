@@ -3,6 +3,10 @@
 Index des docs vivants du Kit. Les specs, spikes et research sont des archives datées ; les ADR ont
 leur index généré.
 
+## Démarrer
+
+- [quickstart.md](quickstart.md) — faire passer un ticket jusqu'à la PR.
+
 ## Comprendre
 
 - [Architecture](ARCHITECTURE.md) — la carte : couches, composants, boucle d'un ticket, où ajouter X.
