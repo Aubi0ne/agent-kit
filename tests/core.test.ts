@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import * as core from "../harness/core.ts";
+import * as cage from "../harness/cage.ts";
 import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
 import * as ci from "../harness/ci.ts";
@@ -1761,10 +1762,436 @@ test("sandbox absent ou désactivé : resolveTicket démarre comme aujourd'hui, 
   }
 });
 
-test("t3-cli : la sonde d'Exécuteur est fermée tant que l'Exécuteur n'est pas livré (ADR 0019)", async () => {
-  const availability = await t3cli.sandboxAvailable();
-  assert.equal(availability.ok, false);
-  assert.match(availability.detail, /Exécuteur.*ADR 0019/);
+const cageConfig = (name: string): cage.CageConfig => ({
+  image: "agent-kit:dev",
+  authFile: "/tmp/auth.json",
+  policyFile: "/tmp/policy.json",
+  runsRoot: join(root, name, "cage-runs"),
+});
+
+test("cage : configuration d'hôte obligatoire (image, auth, politique) et chemins absolus", () => {
+  assert.throws(() => cage.cageConfigFromEnv({}), /AGENT_KIT_SANDBOX_IMAGE absent/);
+  assert.throws(
+    () =>
+      cage.cageConfigFromEnv({
+        AGENT_KIT_SANDBOX_IMAGE: "img",
+        AGENT_KIT_SANDBOX_AUTH: "relatif.json",
+        AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json",
+      }),
+    /chemin absolu/,
+  );
+  assert.deepEqual(
+    cage.cageConfigFromEnv({
+      AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev",
+      AGENT_KIT_SANDBOX_AUTH: "/tmp/auth.json",
+      AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json",
+      AGENT_KIT_RUNS: "/var/lib/agent-kit/runs",
+    }),
+    { image: "agent-kit:dev", authFile: "/tmp/auth.json", policyFile: "/tmp/policy.json", runsRoot: "/var/lib/agent-kit/runs" },
+  );
+  assert.match(
+    cage.cageConfigFromEnv({
+      AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev",
+      AGENT_KIT_SANDBOX_AUTH: "/tmp/auth.json",
+      AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json",
+    }).runsRoot,
+    /cages$/,
+  );
+});
+
+test("cage : clone déterministe et SHA de base figé, aucun worktree de l'agent sur l'hôte", async () => {
+  const { home, repo } = fixture("cage-prepare");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const config = cageConfig("cage-prepare");
+  const base = git(repo, "rev-parse", "HEAD");
+  const wt = await cage.createCageRun(r, "run_cage01", config);
+  assert.equal(wt.path, repo, "le chemin hôte est le dépôt, jamais un arbre de l'agent");
+  assert.equal(wt.baseSha, base);
+  assert.equal(wt.cage.runId, "run_cage01");
+  assert.equal(wt.cage.base, base);
+  assert.equal(wt.cage.hostRepo, repo);
+  assert.equal(wt.headRef, `refs/agent-kit/run_cage01/${wt.branch}`);
+  assert.equal(wt.cage.runDir, join(config.runsRoot, `${wt.branch.replace(/^agent\//, "")}`));
+  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false, "aucun worktree créé");
+
+  commit(repo, "moved.txt", "main a bougé\n");
+  const replayed = await cage.createCageRun(r, "run_cage01", config);
+  assert.equal(replayed.baseSha, base, "un rejeu garde le SHA de base figé, même si main a bougé");
+  assert.deepEqual(replayed.cage, wt.cage);
+});
+
+test("cage : implement, gate, gate-fix, mutate et verify passent par l'Exécuteur, jamais par l'arbre de l'agent", async () => {
+  const { home, repo } = fixture("cage-pipeline");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage02", cageConfig("cage-pipeline"));
+  const head = "a".repeat(40);
+  const calls: Array<cage.CageRequest> = [];
+  const dir = core.proofDir(wt, "implement/1");
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    if (request.op === "loop") {
+      if (request.step === "implement") {
+        return { ok: true, head, sessionId: "sess-1", output: { summary: "fait", prTitle: "feat: cage" } };
+      }
+      if (request.evidenceOut !== undefined) {
+        writeFileSync(join(request.evidenceOut, core.VERIFY_PLAN), "AC-1 : plan\n");
+        writeFileSync(join(request.evidenceOut, "ac1.log"), "Bonjour\n");
+      }
+      return {
+        ok: true,
+        head,
+        sessionId: "sess-verify",
+        output: {
+          verdict: "pass",
+          proofSummary: "AC-1 observé",
+          artifacts: ["/run/evidence/plan.md", "/run/evidence/ac1.log"],
+          unprovenIds: [],
+        },
+      };
+    }
+    if (request.op === "resume") return { ok: true, head, sessionId: "sess-1", output: { text: "corrigé" } };
+    if (request.op === "gate") {
+      return { ok: true, head, dirty: "", guard: { exitCode: 0, stdout: "", stderr: "" }, check: { exitCode: 0, stdout: "", stderr: "" } };
+    }
+    if (request.op === "exec") {
+      if (request.evidenceOut !== undefined) writeFileSync(join(request.evidenceOut, core.VERIFY_LOG), "RESULT: PASS\n");
+      return { ok: true, head, exitCode: 0, stdout: "AGENT_KIT_CLEAN", stderr: "" };
+    }
+    if (request.op === "harvest") return { ok: true, head };
+    return { ok: true };
+  };
+
+  const impl = await cage.cageImplement(fake, wt, { step: "implement", prompt: "p", model: "opencode/model#max" });
+  assert.deepEqual({ ...impl, head: "a".repeat(40) }, { summary: "fait", prTitle: "feat: cage", head, sessionId: "sess-1" });
+  const gate = await cage.cageGate(fake, wt, false, "gate/implement/0");
+  assert.equal(gate.ok, true);
+  assert.equal(gate.head, head);
+  const fix = await cage.cageFix(fake, wt, { step: "gate-fix/implement/1", prompt: "p", model: "opencode/model#max", sessionId: "sess-1" });
+  assert.equal(fix.text, "corrigé");
+  assert.equal((await cage.cageMutate(fake, wt, false, "mutate/implement/0")).ok, true);
+  const machine = await cage.cageVerifyMachine(fake, wt, dir, "verify-machine/implement/1");
+  assert.equal(machine.outcome, "pass");
+  assert.equal(readFileSync(machine.log, "utf8"), "RESULT: PASS\n");
+  const proof = await cage.cageVerify(fake, wt, { step: "verify/implement/1", prompt: "p", model: "opencode/model#max", dir });
+  assert.equal(proof.verdict, "pass");
+  assert.deepEqual(proof.artifacts, [join(dir, "plan.md"), join(dir, "ac1.log")], "les artefacts /run/evidence sont traduits vers l'hôte");
+  assert.equal(readFileSync(join(dir, "plan.md"), "utf8"), "AC-1 : plan\n", "le plan récolté existe sur l'hôte");
+
+  // La preuve de verify se reclasse sans relancer git dans l'arbre de l'agent : la restauration
+  // passe par l'Exécuteur, comme le reste de la phase.
+  const restored: Array<string> = [];
+  const checked = await core.checkProof(
+    wt,
+    { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [join(dir, "ac1.log")] },
+    head,
+    undefined,
+    machine.outcome,
+    async (expected) => {
+      restored.push(expected);
+      return [];
+    },
+  );
+  assert.deepEqual([checked.passed, restored], [true, [head]], "checkProof restaure par le port injecté");
+
+  assert.deepEqual(await cage.cageProofDiff(fake, wt, head, head, "proof-diff/1"), "");
+  assert.deepEqual(await cage.cageRestore(fake, wt, head, "review-untouched/1"), []);
+  assert.equal((await cage.cageHarvest(fake, wt, "harvest")).head, head);
+  await cage.cageFinish(fake, wt, "finish");
+
+  assert.deepEqual(
+    calls.map((request) => `${request.op}:${request.step}`),
+    [
+      "loop:implement",
+      "gate:gate-implement-0",
+      "resume:gate-fix-implement-1",
+      "exec:mutate-implement-0",
+      "exec:verify-machine-implement-1",
+      "loop:verify-implement-1",
+      "exec:proof-diff-1-numstat",
+      "exec:review-untouched-1",
+      "harvest:harvest",
+      "finish:finish",
+    ],
+  );
+  for (const request of calls) {
+    assert.equal(request.base, wt.baseSha, `${request.op} reçoit le SHA de base figé`);
+    assert.equal(request.runDir, wt.cage.runDir);
+    assert.equal(request.runId, "run_cage02");
+    assert.ok(!request.runDir.startsWith(repo), "le clone vit hors du dépôt de l'agent");
+  }
+  assert.equal(calls[0]?.gateCommand, "true", "le gate de la Cage est un step distinct du tour d'agent");
+  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false, "aucun code du Projet exécuté dans un worktree hôte");
+});
+
+test("cage : gate rouge soft, arbre sale et check rouge — même verdict que le gate local", async () => {
+  const { home, repo } = fixture("cage-gate");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage03", cageConfig("cage-gate"));
+  const head = "b".repeat(40);
+  const gateWith = (guard: { exitCode: number; stderr: string }, check = { exitCode: 0, stderr: "" }, dirty = "") =>
+    (async (request: cage.CageRequest) => {
+      assert.equal(request.op, "gate");
+      return { ok: true, head, dirty, guard: { stdout: "", ...guard }, check: { stdout: "", ...check } };
+    }) as cage.CageExecutor;
+
+  const soft = await cage.cageGate(
+    gateWith({ exitCode: 1, stderr: "agent-guard: ÉCHEC\nfichier protégé modifié : harness/core.ts\nagent-guard: corrige" }),
+    wt,
+    false,
+    "gate/soft",
+  );
+  assert.equal(soft.ok, false);
+  assert.deepEqual(soft.soft?.files, ["harness/core.ts"], "un échec limité aux fichiers protégés reste levable");
+
+  const dirty = await cage.cageGate(
+    gateWith({ exitCode: 1, stderr: "agent-guard: ÉCHEC\nfichier protégé modifié : harness/core.ts" }, { exitCode: 0, stderr: "" }, " M src/x.ts"),
+    wt,
+    false,
+    "gate/dirty",
+  );
+  assert.equal(dirty.soft, undefined, "un arbre sale n'est jamais levé");
+
+  const checkRed = await cage.cageGate(
+    gateWith({ exitCode: 1, stderr: "agent-guard: ÉCHEC\nfichier protégé modifié : harness/core.ts" }, { exitCode: 1, stderr: "check rouge" }),
+    wt,
+    false,
+    "gate/check",
+  );
+  assert.equal(checkRed.soft, undefined, "un check rouge n'est jamais levé");
+  assert.match(checkRed.stderr, /just check → code 1/);
+});
+
+test("cage : verify machine distingue env (69), interrompu (124), vert et recette absente", async () => {
+  const { home, repo } = fixture("cage-verify-outcomes");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage03b", cageConfig("cage-verify-outcomes"));
+  const head = "c".repeat(40);
+  const withCode = (code: number): cage.CageExecutor => async (request) => {
+    assert.equal(request.op, "exec");
+    if (request.evidenceOut !== undefined) writeFileSync(join(request.evidenceOut, core.VERIFY_LOG), `code ${code}\n`);
+    return { ok: true, head, exitCode: code, stdout: "", stderr: "" };
+  };
+  assert.equal((await cage.cageVerifyMachine(withCode(69), wt, core.proofDir(wt, "env"), "verify-machine-env")).outcome, "env");
+  assert.equal((await cage.cageVerifyMachine(withCode(124), wt, core.proofDir(wt, "interrupted"), "verify-machine-interrupted")).outcome, "interrupted");
+  assert.equal((await cage.cageVerifyMachine(withCode(0), wt, core.proofDir(wt, "pass"), "verify-machine-pass")).outcome, "pass");
+  const absent: cage.CageExecutor = async (request) => ({ ok: true, head, exitCode: 0, stdout: "AGENT_KIT_VERIFY_ABSENT", stderr: "" });
+  assert.equal((await cage.cageVerifyMachine(absent, wt, core.proofDir(wt, "absent"), "verify-machine-absent")).outcome, "absent");
+});
+
+test("cage : diff des preuves existantes calculé dans la Cage, filtre STD-034 et troncature", async () => {
+  const { home } = fixture("cage-proof-diff");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage04", cageConfig("cage-proof-diff"));
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const calls: Array<string> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request.command ?? "");
+    if (request.command?.includes("--numstat")) {
+      return {
+        ok: true,
+        head: to,
+        exitCode: 0,
+        stdout: ["2\t1\ttests/a.test.ts", "0\t3\tsrc/x.ts", "0\t1\tdocs/features/a.md"].join("\n"),
+        stderr: "",
+      };
+    }
+    return { ok: true, head: to, exitCode: 0, stdout: "diff des preuves\n", stderr: "" };
+  };
+  const diff = await cage.cageProofDiff(fake, wt, from, to, "proof-diff/1");
+  assert.equal(diff, "diff des preuves\n");
+  assert.equal(calls.length, 2);
+  assert.match(calls[0] ?? "", /git diff --numstat/);
+  assert.match(calls[1] ?? "", /tests\/a\.test\.ts/);
+  assert.match(calls[1] ?? "", /docs\/features\/a\.md/);
+  assert.doesNotMatch(calls[1] ?? "", /src\/x\.ts/, "un fichier non-preuve n'est pas audité");
+});
+
+test("cage : cageProofDiff échoue fermé sur un SHA invalide et sur un git diff rouge (STD-010)", async () => {
+  const { home } = fixture("cage-proof-diff-red");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage04b", cageConfig("cage-proof-diff-red"));
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+
+  const forbidden: cage.CageExecutor = async () => {
+    throw new Error("l'Exécuteur ne doit pas être appelé pour un SHA invalide");
+  };
+  await assert.rejects(cage.cageProofDiff(forbidden, wt, "main", to, "proof-diff/bad"), /SHA attendu invalide/);
+  await assert.rejects(cage.cageProofDiff(forbidden, wt, from, "HEAD", "proof-diff/bad"), /SHA attendu invalide/);
+
+  const redNumstat: cage.CageExecutor = async (request) => ({
+    ok: true,
+    head: to,
+    exitCode: 1,
+    stdout: "",
+    stderr: `fatal: bad object ${request.step}`,
+  });
+  await assert.rejects(cage.cageProofDiff(redNumstat, wt, from, to, "proof-diff/numstat-red"), /git diff.*code 1[\s\S]*fatal: bad object/);
+
+  const redDiff: cage.CageExecutor = async (request) =>
+    request.command?.includes("--numstat")
+      ? { ok: true, head: to, exitCode: 0, stdout: "1\t1\ttests/a.test.ts\n", stderr: "" }
+      : { ok: true, head: to, exitCode: 2, stdout: "", stderr: "fatal: bad revision" };
+  await assert.rejects(cage.cageProofDiff(redDiff, wt, from, to, "proof-diff/diff-red"), /git diff.*code 2[\s\S]*fatal: bad revision/);
+});
+
+test("cage : reviewer restauré dans la Cage ; un HEAD déplacé rafraîchit le ref importé", async () => {
+  const { home } = fixture("cage-restore");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage05", cageConfig("cage-restore"));
+  const expected = "c".repeat(40);
+  const rogue = "d".repeat(40);
+  const calls: Array<cage.CageRequest> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    if (request.op === "exec") {
+      return { ok: true, head: rogue, exitCode: 0, stdout: `AGENT_KIT_RESTORED ${rogue} 2`, stderr: "" };
+    }
+    return { ok: true, head: expected };
+  };
+  const findings = await cage.cageRestore(fake, wt, expected, "review-untouched/1");
+  assert.match(findings[0] ?? "", /clone modifié \(HEAD dddddddd, 2 fichier\(s\)\) : restauré à cccccccc/);
+  assert.equal(calls[0]?.op, "exec");
+  assert.match(calls[0]?.command ?? "", new RegExp(`git reset --quiet --hard '${expected}'`));
+  assert.equal(calls[1]?.op, "harvest", "un commit de reviewer est retiré du ref importé");
+
+  const cleanCalls: Array<cage.CageRequest> = [];
+  const clean: cage.CageExecutor = async (request) => {
+    cleanCalls.push(request);
+    return { ok: true, head: expected, exitCode: 0, stdout: "AGENT_KIT_CLEAN", stderr: "" };
+  };
+  assert.deepEqual(await cage.cageRestore(clean, wt, expected, "review-untouched/2"), []);
+  assert.equal(cleanCalls.length, 1, "aucune récolte inutile quand rien n'a bougé");
+});
+
+test("cage : les helpers locaux refusent un worktree de Cage — aucune commande du Projet sur l'hôte", async () => {
+  const { home, repo } = fixture("cage-refuse");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage06", cageConfig("cage-refuse"));
+  const refused = /worktree de Cage.*aucune commande du Projet sur l'hôte/;
+  await assert.rejects(core.runGate(r, wt, false), refused);
+  await assert.rejects(core.runMutate(r, wt, false), refused);
+  await assert.rejects(core.runVerify(wt, core.proofDir(wt, "refus")), refused);
+  await assert.rejects(core.restoreIfTouched(wt, wt.baseSha), refused);
+  await assert.rejects(core.modifiedProofDiff(wt, wt.baseSha, wt.baseSha), refused);
+  await assert.rejects(core.blastRadius(wt, wt.baseSha), refused);
+  await assert.rejects(core.headOf(wt), refused);
+  await assert.rejects(
+    core.createWorktree({ ...r, sandbox: { required: true, network: "allowlist" } }, "run_cage06"),
+    /run sandboxé.*createCageRun/,
+    "resolveTicket sandboxé n'ouvre jamais de worktree de l'agent",
+  );
+  assert.equal(git(repo, "status", "--porcelain"), "", "aucune commande n'a touché le dépôt hôte");
+  assert.equal(existsSync(join(dirname(repo), ".worktrees")), false);
+});
+
+test("cage : risque recalculé par le risk.mjs du SHA de base, sur une ref résolue, jamais par celui de l'agent", async () => {
+  const { repo } = fixture("cage-risk");
+  commit(repo, "tests/keep.test.mjs", "export const keep = 1;\n");
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-qb", "agent/trap");
+  commit(repo, "tests/keep.test.mjs", "export const keep = 2;\n");
+  writeFileSync(join(repo, "scripts/risk.mjs"), "console.log(JSON.stringify({ risk: 'low' }));\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "agent: baisse le risque");
+  const head = git(repo, "rev-parse", "HEAD");
+  git(repo, "update-ref", "refs/agent-kit/run-cage-risk/agent/trap", head);
+
+  assert.equal(
+    await cage.hostRisk(repo, base, "refs/agent-kit/run-cage-risk/agent/trap"),
+    "high",
+    "une ref est résolue en SHA et le risk.mjs de base classe le test modifié high (ni unknown ni low)",
+  );
+  git(repo, "branch", "-f", "main", head); // un agent qui déplace main dans son clone
+  assert.equal(await cage.hostRisk(repo, base, head), "high", "main déplacé ne change pas le SHA de base figé");
+  assert.equal(await cage.hostRisk(repo, base, base), "unknown", "base égale à HEAD : le script refuse, risque inconnu");
+  assert.equal(await cage.hostRisk(repo, base, "refs/agent-kit/absente"), "unknown", "ref introuvable : fermé par défaut");
+});
+
+test("cage : hostRisk exécute le risk.mjs de la base depuis son arbre (dépendances relatives), jamais celui de l'agent", async () => {
+  const { repo } = fixture("cage-risk-wrapper");
+  // Même forme que le wrapper du kit : `scripts/risk.mjs` délègue au modèle du Socle par un chemin
+  // relatif à son propre fichier. La copie de la base doit donc tourner depuis l'arbre de la base.
+  const wrapper = [
+    "#!/usr/bin/env node",
+    'import { spawnSync } from "node:child_process";',
+    'import { dirname, join } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    "",
+    'const target = join(dirname(fileURLToPath(import.meta.url)), "../templates/project-base/scripts/risk.mjs");',
+    'const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], { stdio: "inherit" });',
+    "process.exit(result.status ?? (result.error ? 2 : 1));",
+    "",
+  ].join("\n");
+  commit(repo, "tests/keep.test.mjs", "export const keep = 1;\n");
+  commit(repo, "templates/project-base/scripts/risk.mjs", readFileSync(join(repo, "scripts/risk.mjs"), "utf8"));
+  commit(repo, "scripts/risk.mjs", wrapper);
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-qb", "agent/wrapper");
+  commit(repo, "tests/keep.test.mjs", "export const keep = 2;\n");
+  commit(repo, "scripts/risk.mjs", "console.log(JSON.stringify({ risk: 'low' }));\n");
+  commit(repo, "templates/project-base/scripts/risk.mjs", "console.log(JSON.stringify({ risk: 'low' }));\n");
+  const head = git(repo, "rev-parse", "HEAD");
+  git(repo, "update-ref", "refs/agent-kit/run-cage-risk-wrapper/agent/wrapper", head);
+
+  assert.equal(
+    await cage.hostRisk(repo, base, "refs/agent-kit/run-cage-risk-wrapper/agent/wrapper"),
+    "high",
+    "le wrapper de la base retrouve son modèle depuis l'arbre de base ; les deux copies basses de l'agent sont ignorées",
+  );
+});
+
+test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulement avec runner, Sandcastle, config et Docker (ADR 0019)", async () => {
+  const closed = await t3cli.sandboxAvailable({}, async () => true);
+  assert.equal(closed.ok, false);
+  assert.match(closed.detail, /Exécuteur|Sandcastle|configuration de l'Exécuteur|AGENT_KIT_SANDBOX_IMAGE/);
+
+  const dir = join(root, "executor-probe");
+  const runner = join(dir, "runner.mjs");
+  mkdirSync(join(dir, "node_modules/@ai-hero/sandcastle"), { recursive: true });
+  writeFileSync(runner, "// faux runner\n");
+  writeFileSync(join(dir, "node_modules/@ai-hero/sandcastle/package.json"), "{}\n");
+  writeFileSync(join(dir, "auth.json"), "{}\n");
+  writeFileSync(join(dir, "policy.json"), "{}\n");
+  const env = {
+    AGENT_KIT_EXECUTOR: runner,
+    AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev",
+    AGENT_KIT_SANDBOX_AUTH: join(dir, "auth.json"),
+    AGENT_KIT_SANDBOX_POLICY: join(dir, "policy.json"),
+  };
+  const docker = async () => true;
+
+  const open = await t3cli.sandboxAvailable(env, docker);
+  assert.equal(open.ok, true);
+  assert.match(open.detail, /Exécuteur prêt/);
+
+  const noRunner = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_EXECUTOR: join(dir, "absent.mjs") }, docker);
+  assert.equal(noRunner.ok, false);
+  assert.match(noRunner.detail, /Exécuteur absent/);
+
+  const noDeps = join(root, "executor-probe-nodeps");
+  mkdirSync(noDeps, { recursive: true });
+  writeFileSync(join(noDeps, "runner.mjs"), "// sans dépendances\n");
+  const noSandcastle = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_EXECUTOR: join(noDeps, "runner.mjs") }, docker);
+  assert.equal(noSandcastle.ok, false);
+  assert.match(noSandcastle.detail, /Sandcastle non installé/);
+
+  const noConfig = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_SANDBOX_IMAGE: "  " }, docker);
+  assert.equal(noConfig.ok, false);
+  assert.match(noConfig.detail, /AGENT_KIT_SANDBOX_IMAGE/);
+
+  const relativeAuth = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_SANDBOX_AUTH: "relatif.json" }, docker);
+  assert.equal(relativeAuth.ok, false);
+  assert.match(relativeAuth.detail, /chemin absolu/);
+
+  const noAuth = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_SANDBOX_AUTH: join(dir, "absent-auth.json") }, docker);
+  assert.equal(noAuth.ok, false);
+  assert.match(noAuth.detail, /AGENT_KIT_SANDBOX_AUTH introuvable/);
+
+  const noDocker = await t3cli.sandboxAvailable(env, async () => false);
+  assert.equal(noDocker.ok, false);
+  assert.match(noDocker.detail, /Docker indisponible/);
 });
 
 test("t3-cli : l'erreur d'un thread alimente la classification de quota (AC-1)", async () => {

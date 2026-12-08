@@ -519,6 +519,8 @@ export interface Resolved {
   readonly prGate?: PrGate;
   /** Label de levée du guard du contrat (`tickets.labels.allowGuardChanges`, défaut `allow-guard-changes`). */
   readonly allowGuardLabel?: string;
+  /** Exigence d'isolation du contrat ; absent des runs journalisés avant l'ADR 0019 = non sandboxé. */
+  readonly sandbox?: SandboxCapabilities;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -660,7 +662,16 @@ export const resolveTicket = async (
   const loaded = existsSync(join(repo, "harness.json"))
     ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
     : await loadTicket(repo, remote, recipes, ticketPath);
-  return { name: proj.name, repo, remote, base: baseBranch ?? proj.base, prGate: contract.capabilities.pr.gate, allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes", ...loaded };
+  return {
+    name: proj.name,
+    repo,
+    remote,
+    base: baseBranch ?? proj.base,
+    prGate: contract.capabilities.pr.gate,
+    allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes",
+    sandbox: contract.capabilities.sandbox,
+    ...loaded,
+  };
 };
 
 export interface PrGateFacts {
@@ -677,8 +688,14 @@ export interface PrGateFacts {
 export type BlastRisk = "low" | "medium" | "high" | "unknown";
 
 /** Rayon d'impact du worktree depuis `base`, par le `scripts/risk.mjs` du projet ; fermé par défaut :
- *  script absent, base invalide ou sortie illisible = `unknown` (donc humain). */
-export const blastRadius = async (cwd: string, base: string): Promise<BlastRisk> => {
+ *  script absent, base invalide ou sortie illisible = `unknown` (donc humain).
+ *
+ *  Un `Worktree` de Cage est refusé (`assertLocalWorktree`) : le risque d'un run sandboxé se
+ *  recalcule sur l'hôte après import du bundle (`cage.hostRisk`), jamais dans un arbre de l'agent.
+ *  Le chemin nu reste accepté pour les appels de forge et de rétro hors run. */
+export const blastRadius = async (wt: Worktree | string, base: string): Promise<BlastRisk> => {
+  if (typeof wt !== "string") assertLocalWorktree(wt);
+  const cwd = typeof wt === "string" ? wt : wt.path;
   if (!existsSync(join(cwd, "scripts/risk.mjs"))) return "unknown";
   const out = await exec("node", ["scripts/risk.mjs", base, "--json"], { cwd, timeoutMs: 60_000 });
   if (out.code !== 0) return "unknown";
@@ -764,16 +781,66 @@ export interface Worktree {
   readonly branch: string;
   readonly baseSha: string;
   readonly artifacts: string;
+  /**
+   * Cage du run (ADR 0019) : présent, `path` est le dépôt hôte (jamais un arbre de l'agent) et le
+   * travail vit dans un clone jetable de l'Exécuteur. `headRef` est le ref importé du bundle.
+   */
+  readonly headRef?: string;
+  readonly cage?: CageRef;
 }
 
-/** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
-export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
+/** Clone jetable de l'Exécuteur : tout le contexte d'un run sandboxé, figé à sa création. */
+export interface CageRef {
+  readonly runId: string;
+  readonly runDir: string;
+  readonly branch: string;
+  /** SHA de base figé : une branche ne remplace jamais cette valeur (gate, risk, bundle). */
+  readonly base: string;
+  readonly image: string;
+  readonly authFile: string;
+  readonly policyFile: string;
+  readonly hostRepo: string;
+  readonly artifacts: string;
+}
+
+/**
+ * Un worktree de Cage n'a AUCUN arbre sur l'hôte : les fonctions locales (gate, mutate, verify,
+ * restauration, diff des preuves, rayon d'impact) refusent, fail-closed. Le mode Cage passe par
+ * `harness/cage.ts`.
+ */
+const assertLocalWorktree = (wt: Worktree): void => {
+  if (wt.cage !== undefined) {
+    throw new Error(`worktree de Cage (${wt.cage.runId}) : aucune commande du Projet sur l'hôte ; utiliser harness/cage.ts (ADR 0019)`);
+  }
+};
+
+export interface WorktreeIdentity {
+  readonly branch: string;
+  readonly path: string;
+  readonly slug: string;
+  readonly id: string;
+}
+
+/** Branche et chemin déterministes d'un run (worktree local ou cage) : le rejeu retrouve les mêmes. */
+export const worktreeIdentity = (r: Resolved, runId: string): WorktreeIdentity => {
   const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
   const ref = r.ticketFile ?? r.ticketUrl ?? r.ticketTitle;
   const rawSlug = /^#\d+$/.test(ref) ? `issue-${ref.slice(1)}-${r.ticketTitle}` : basename(ref, ".md");
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-  const branch = `agent/${slug}-${id}`;
-  const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
+  return {
+    branch: `agent/${slug}-${id}`,
+    path: join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`),
+    slug,
+    id,
+  };
+};
+
+/** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
+export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
+  if (r.sandbox?.required === true) {
+    throw new Error("run sandboxé (sandbox.required: true) : aucun worktree de l'agent sur l'hôte ; utiliser cage.createCageRun (ADR 0019)");
+  }
+  const { branch, path, id } = worktreeIdentity(r, runId);
   const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
   if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
   const start = hasOrigin ? `origin/${r.base}` : r.base;
@@ -995,6 +1062,7 @@ export const OUTDATED_GUARD_MESSAGE =
 /** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au
  *  guard en mode borné (`protected`) : seuls les fichiers protégés sont levés, à chaque gate. */
 export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
+  assertLocalWorktree(wt);
   const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "protected" : "" };
   const errors: Array<string> = [];
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
@@ -1041,6 +1109,7 @@ const recipesOf = async (cwd: string): Promise<ReadonlyArray<string>> => {
 
 /** Mutation testing incrémental (`just mutate`, optionnel) : absent ⇒ vert sans exécution. */
 export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
+  assertLocalWorktree(wt);
   const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   const recipes = await recipesOf(wt.path);
   if (!recipes.includes("mutate")) return { ok: true, stderr: "", head };
@@ -1052,13 +1121,17 @@ export const runMutate = async (r: Resolved, wt: Worktree, allowGuardChanges: bo
 };
 
 /** HEAD du worktree, lu à l'instant (une réponse humaine peut avoir commité depuis la preuve). */
-export const headOf = (wt: Worktree): Promise<string> => sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+export const headOf = async (wt: Worktree): Promise<string> => {
+  assertLocalWorktree(wt);
+  return sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
+};
 
 /**
  * Vérificateurs et reviewers n'écrivent pas dans le worktree. S'ils l'ont fait, on le remet exactement
  * dans l'état audité (worktree jetable du run ; fichiers ignorés conservés) et on le signale.
  */
 export const restoreIfTouched = async (wt: Worktree, expected: string): Promise<Array<string>> => {
+  assertLocalWorktree(wt);
   const head = await headOf(wt);
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
   if (head === expected && dirty === "") return [];
@@ -1146,6 +1219,7 @@ const INTERRUPTED_CODES: ReadonlyArray<number> = [124, 137, 143];
  * peut vérifier que le guard mord (`just verify` du kit), comme le vérificateur agentique avant elle.
  */
 export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
+  assertLocalWorktree(wt);
   const sha = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   if (!(await recipesOf(wt.path)).includes("verify")) return { outcome: "absent", code: 0, log: "", tail: "", sha };
   mkdirSync(dir, { recursive: true });
@@ -1245,8 +1319,15 @@ const unprovenKey = (entry: string): string => entry.match(/\bAC-\d+\b/i)?.[0].t
  * - `pass` avec un constat, ou un AC-n non observé hors `[après merge]` ⇒ `incomplete` ;
  * - `incomplete` dont seuls des AC `[après merge]` manquent, sans constat, `just verify` vert ⇒ `pass`.
  */
-export const checkProof = async (wt: Worktree, v: Proof, sha: string, ticket?: string, machine?: MachineOutcome): Promise<Checked> => {
-  const problems = await restoreIfTouched(wt, sha);
+export const checkProof = async (
+  wt: Worktree,
+  v: Proof,
+  sha: string,
+  ticket?: string,
+  machine?: MachineOutcome,
+  restore: (expected: string) => Promise<Array<string>> = (expected) => restoreIfTouched(wt, expected),
+): Promise<Checked> => {
+  const problems = await restore(sha);
   const missing = v.artifacts.filter((a) => !nonEmptyFile(a));
   if (v.artifacts.length === 0) problems.push("aucun artefact rendu");
   if (missing.length > 0) problems.push(`artefacts absents ou vides : ${missing.join(", ")}`);
@@ -1364,7 +1445,16 @@ export const verifyRoute = (c: Checked, tried: VerifyTried, answer?: VerifyBlock
 /** Preuves : fichiers de test (même motif que `tests` dans agent-guard.sh) et cartes de feature. */
 const PROOF_FILE =
   /(^|\/)(tests?|__tests__|specs?|e2e)\/|(\.|_)(test|spec)s?\.[A-Za-z0-9]+$|(^|\/)test_[^/]*\.py$|Tests?\.(java|kt|cs|swift|php)$|(^|\/)docs\/features\/(?!README\.md$|_TEMPLATE\.md$)[^/]+\.md$/;
-const MAX_AUDIT_DIFF = 60_000;
+export const MAX_AUDIT_DIFF = 60_000;
+
+/** Fichiers de preuve modifiés (lignes retirées ou réécrites) d'un `git diff --numstat` : le filtre
+ *  STD-034 partagé par l'hôte et la Cage, où seul `git diff` change de lieu d'exécution. */
+export const modifiedProofFiles = (numstat: string): Array<string> =>
+  numstat
+    .split("\n")
+    .map((l) => l.split("\t"))
+    .filter(([, deleted, path]) => path !== undefined && deleted !== "0" && PROOF_FILE.test(path))
+    .map(([, , path]) => path as string);
 
 /**
  * Diff des preuves EXISTANTES (tests, cartes de feature) dont des lignes sont retirées ou réécrites
@@ -1372,12 +1462,9 @@ const MAX_AUDIT_DIFF = 60_000;
  * ajoutée n'y est pas ; une preuve supprimée est déjà refusée par le guard (règle 3).
  */
 export const modifiedProofDiff = async (wt: Worktree, from: string, to: string): Promise<string> => {
+  assertLocalWorktree(wt);
   const numstat = await sh("git", ["diff", "--numstat", "--no-renames", "--diff-filter=M", `${from}..${to}`], { cwd: wt.path });
-  const files = numstat
-    .split("\n")
-    .map((l) => l.split("\t"))
-    .filter(([, deleted, path]) => path !== undefined && deleted !== "0" && PROOF_FILE.test(path))
-    .map(([, , path]) => path as string);
+  const files = modifiedProofFiles(numstat);
   if (files.length === 0) return "";
   const diff = await sh("git", ["diff", "--no-renames", `${from}..${to}`, "--", ...files], { cwd: wt.path });
   return diff.length > MAX_AUDIT_DIFF ? `${diff.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : diff;
