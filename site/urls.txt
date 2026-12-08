@@ -221,6 +221,12 @@ docs/agents/workflows.md#garde-fou-anti-runs-orphelins
 docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#portée
+docs/features/effect-diagnostics.md
+docs/features/effect-diagnostics.md#diagnostics-effect-du-profil-ts-effect
+docs/features/effect-diagnostics.md#ce-que-ça-fait
+docs/features/effect-diagnostics.md#preuves
+docs/features/effect-diagnostics.md#hors-périmètre
+docs/features/effect-diagnostics.md#risques-connus
 docs/features/ui-rules.md
 docs/features/ui-rules.md#règles-uiux-du-template-ts-web
 docs/features/ui-rules.md#ce-que-ça-fait

@@ -25,6 +25,6 @@ Index généré par `just adr-index` ; ne pas éditer à la main.
 | 0019 | [Runs autonomes : T3 orchestre, Sandcastle exécute chaque run dans sa cage](0019-runs-autonomes-t3-orchestre-sandcastle-execute.md) | accepted | 2026-12-06 |
 | 0020 | [PR d'abord : en `pr.gate: auto`, le run ne pose plus de question](0020-pr-d-abord-aucune-question-en-pr-gate-auto.md) | accepted | 2026-12-06 |
 | 0021 | [/verify : `just verify` par la machine, verdict typé de l'agent](0021-verify-socle-machine-et-verdict-type.md) | accepted | 2026-12-07 |
-| 0022 | [Le fallback de `models.json` s'arme à l'exécution (#166)](0022-fallback-quota-a-l-execution.md) | accepted | 2026-12-08 |
+| 0022 | [Le fallback de `models.json` s'arme à l'exécution (#166)](0022-fallback-quota-a-l-execution.md) | accepted | 2026-12-09 |
 | 0023 | [/verify : un code de sortie réservé pour une panne d'environnement](0023-verify-code-sortie-environnement.md) | accepted | 2026-12-07 |
 | 0024 | [Workflows T3 servis depuis un snapshot immuable](0024-workflows-servis-depuis-un-snapshot-immuable.md) | — | 2026-12-08 |
