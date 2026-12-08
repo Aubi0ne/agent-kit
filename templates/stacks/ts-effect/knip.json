@@ -9,10 +9,12 @@
   ],
   "ignoreDependencies": [
     "@biomejs/biome",
+    "@effect/language-service",
     "@stryker-mutator/core",
     "@stryker-mutator/vitest-runner",
     "@swc/core",
     "oxlint",
-    "oxlint-tsgolint"
+    "oxlint-tsgolint",
+    "typescript6"
   ]
 }

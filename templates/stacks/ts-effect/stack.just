@@ -242,9 +242,39 @@ _lint-report:
     { {{ x }}knip --no-progress --reporter json || true; } \
       | node -e 'let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => { for (const i of JSON.parse(s).issues) for (const [kind, items] of Object.entries(i)) if (Array.isArray(items)) for (const it of items) console.log(`${i.file}\tknip:${kind}:${it.name ?? it}`); });'
 
+# Types : tsc (TypeScript 7) + diagnostics Effect. Ces derniers viennent du CLI de
+# @effect/language-service, qui exige TypeScript 5/6 (tsgo n'expose pas l'API du language service) :
+# il tourne sur la copie `typescript6` installée en side-by-side, depuis un dossier dont le
+# `node_modules/typescript` pointe dessus. Rapport « fichier<TAB>effect(règle) » pour les erreurs
+# seulement, injecté dans typecheck-baseline.tsv : la dette enregistrée peut baisser, jamais monter.
 _types-report:
-    @{ {{ x }}tsc --noEmit --pretty false || [ $? -le 2 ]; } \
+    #!/usr/bin/env bash
+    set -euo pipefail
+    { {{ x }}tsc --noEmit --pretty false || [ $? -le 2 ]; } \
       | node -e 'let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => { for (const l of s.split("\n")) { const m = /^(?:(.+?)\(\d+,\d+\): )?error (TS\d+)/.exec(l); if (m) console.log(`${m[1] ?? "-"}\t${m[2]}`); } });'
+    just _effect-diagnostics
+
+_effect-diagnostics:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$PWD
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir -p "$tmp/node_modules/@effect/language-service"
+    cp node_modules/@effect/language-service/cli.js node_modules/@effect/language-service/package.json \
+      "$tmp/node_modules/@effect/language-service/"
+    ln -s "$root/node_modules/typescript6" "$tmp/node_modules/typescript"
+    status=0
+    (cd "$tmp" && node node_modules/@effect/language-service/cli.js diagnostics \
+      --project "$root/tsconfig.json" --format json >"$tmp/diagnostics.json") || status=$?
+    if [ ! -s "$tmp/diagnostics.json" ]; then
+      echo "effect-language-service : aucune sortie JSON (code $status)" >&2
+      exit 1
+    fi
+    # Code 1 = diagnostics présents, déjà dans le JSON ; 0 = aucun. Tout autre code est un défaut.
+    [ "$status" -le 1 ] || { cat "$tmp/diagnostics.json" >&2; exit "$status"; }
+    node -e 'const fs = require("node:fs"); const path = require("node:path"); const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); for (const d of r.diagnostics ?? []) if (d.severity === "error") console.log(`${path.relative(process.argv[2], d.file)}\teffect(${d.name})`);' \
+      "$tmp/diagnostics.json" "$root"
 
 _coverage-report:
     @[ ! -f coverage/coverage-summary.json ] || node -e 'const t = JSON.parse(require("node:fs").readFileSync("coverage/coverage-summary.json", "utf8")).total; console.log(`lines\t${t.lines.pct}`); if (t.branches.total) console.log(`branches\t${t.branches.pct}`);'

@@ -1,0 +1,53 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "vitest"],
+  "jsPlugins": ["./oxlint-plugin-kit.mjs"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "rules": {
+    "typescript/no-floating-promises": "off",
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "off",
+    "typescript/only-throw-error": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-imports": "error",
+    "eslint/eqeqeq": "error",
+    "eslint/no-console": "error",
+    "eslint/no-param-reassign": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "kit/require-suppression-reason": "error",
+    "kit/no-real-time-wait-in-tests": "error",
+    "kit/no-test-timeout-or-unreasoned-skip": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(?:(?:\\.\\./)+(?:(?:src/)?modules/)?|\\./modules/|(?:src/)?modules/)[^./][^/]*/lib(?:/|$)",
+                "message": "Passe par le point d'entrée du module (index.ts) : les internes de lib/ sont privés (cf. .dependency-cruiser.cjs)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": ["canaries/**", "coverage/**", "dist/**", "oxlint-plugin-kit.mjs"]
+}
