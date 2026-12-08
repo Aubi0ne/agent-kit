@@ -48,6 +48,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
+| [site/](../site/) | rendu docsify (assets vendorisés, `Dockerfile`) | `just docs-build`, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
 
 ## 4. La boucle d'un ticket
@@ -159,7 +160,9 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
   `low` s'ouvrent prêtes ; les autres restent en brouillon.
 - **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
   levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
-  corriger par une note datée sous levée, ou une ADR qui la remplace (lot (c) de #198).
+  corriger par une note datée sous levée, ou une ADR qui la remplace.
+- **Site docsify** : `site/` + `Dockerfile` prêts (`just docs-build`, `just docs-check`) ; déploiement
+  Dokploy tailnet-only sur `docs.fabertools.app` à faire (#200).
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),

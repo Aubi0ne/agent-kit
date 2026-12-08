@@ -340,6 +340,14 @@ risk base="":
 adr-index:
     node scripts/adr-index.mjs
 
+# Construit le site docsify dans dist/ (git archive + sidebar).
+docs-build:
+    node scripts/docs-site.mjs --out dist
+
+# Vérifie le site docsify (archive filtrée, sidebar, aucun .git/.scratch/node_modules).
+docs-check:
+    node scripts/docs-site.mjs --check
+
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
     test "$(wc -l < templates/project-base/AGENTS.md)" -lt 80 || { echo "template AGENTS.md ≥ 80 lignes" >&2; exit 1; }
@@ -354,6 +362,8 @@ check-docs:
     node scripts/adr-index.mjs --check
     node scripts/check-docs-index.mjs
     node --test tests/adr-index.test.mjs tests/docs-index.test.mjs
+    node scripts/docs-site.mjs --check
+    node --test tests/docs-site.test.mjs
 
 # Garde-fous appliqués au kit lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
 guard:
