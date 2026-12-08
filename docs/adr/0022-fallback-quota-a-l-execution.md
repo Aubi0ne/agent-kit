@@ -41,3 +41,11 @@ relais des conversations reprises ; la décision de l'ADR 0018 — une matrice u
 ordonnés portés par la spec gagnante — ne change pas.
 
 Status: accepted
+
+## Note 2026-12-08 — correction
+
+Le paragraphe « Conséquences » ci-dessus est faux sur un point : `softGuardFailure` ne rend que
+`protectedFindings`, c'est-à-dire les seuls constats `fichier protégé (modifié|ajouté|supprimé|renommé)`.
+Un constat « ADR existante modifiée (append-only) » n'est donc **pas** levable par
+`ALLOW_GUARD_CHANGES=protected` ; il reste à corriger par l'auteur, ou à couvrir par une levée
+humaine explicite.

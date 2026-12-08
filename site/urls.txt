@@ -80,6 +80,7 @@ docs/adr/0021-verify-socle-machine-et-verdict-type.md#verify-just-verify-par-la-
 docs/adr/0022-fallback-quota-a-l-execution.md
 docs/adr/0022-fallback-quota-a-l-execution.md#le-fallback-de-modelsjson-sarme-à-lexécution-166
 docs/adr/0022-fallback-quota-a-l-execution.md#note-2026-12-07-le-fallback-est-armé-166
+docs/adr/0022-fallback-quota-a-l-execution.md#note-2026-12-08-correction
 docs/adr/0023-verify-code-sortie-environnement.md
 docs/adr/0023-verify-code-sortie-environnement.md#verify-un-code-de-sortie-réservé-pour-une-panne-denvironnement
 docs/adr/0024-workflows-servis-depuis-un-snapshot-immuable.md
