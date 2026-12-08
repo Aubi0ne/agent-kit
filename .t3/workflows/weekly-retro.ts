@@ -26,7 +26,7 @@ const Dispatched = Schema.Array(Schema.Struct({ repo: Schema.String, ticket: Sch
 
 export default workflow(
   "weekly-retro",
-  { version: 2, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
+  { version: 3, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
   Effect.fn(function* (tick) {
     const home = core.agentHome();
     yield* title(`Rétro du ${tick.scheduledAt.slice(0, 10)}`);
@@ -62,7 +62,10 @@ export default workflow(
       title: `Rétro : ${proposals.length} durcissement(s) proposé(s)`,
       data: { summary: analysis.value.summary, proposals, facts: facts.file, warnings },
       choices: [
-        { value: "Tout appliquer", description: "Un ticket par dépôt, lancé dans ticket-to-pr (gate PR inclus)" },
+        {
+          value: "Tout appliquer",
+          description: "Un ticket par dépôt : GitHub = commande gh issue create à lancer ; files/recipe = run ticket-to-pr",
+        },
         { value: "Sélection", description: "Raison = ids à appliquer, ex. « P1,P3 »", requireReason: true },
         { value: "Rejeter", requireReason: true },
       ],
@@ -82,6 +85,17 @@ export default workflow(
         for (const repo of [...new Set(approved.map((p) => p.repo))]) {
           const mine = approved.filter((p) => p.repo === repo);
           const ticket = core.writeRetroTicket(facts, repo, mine);
+          const plan = core.retroDispatchPlan(repo, home);
+          if (plan.mode === "manual") {
+            const title = JSON.stringify(core.retroTicketTitle(facts));
+            const body = JSON.stringify(ticket);
+            out.push({
+              repo,
+              ticket,
+              start: `humain : cd ${plan.path} && gh issue create --title ${title} --body-file ${body} --label needs-triage`,
+            });
+            continue;
+          }
           const input = JSON.stringify({ repoPath: repo, ticketPath: ticket, allowGuardChanges: core.needsGuardOverride(mine) });
           const res = await core.exec("t3", ["workflow", "start", "ticket-to-pr", "--key", `retro/${facts.since.slice(0, 10)}/${repo}`, "--input", input], { cwd: home, timeoutMs: 60_000 });
           out.push({ repo, ticket, start: res.code === 0 ? core.tail(res.stdout, 200) : `ÉCHEC : ${core.tail(res.stderr, 300)}` });
