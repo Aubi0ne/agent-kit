@@ -1,0 +1,165 @@
+# Architecture d'agent-kit
+
+Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
+d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/) ; ce fichier
+pointe, il ne recopie pas. Dernière vérification : 2026-12-07.
+
+## 1. Objectif
+
+- **Problème** : faire produire des PR fiables à des agents de code sur plusieurs dépôts, sans relire
+  chaque diff. Une règle n'existe que si une machine la vérifie
+  ([ADR 0015](adr/0015-contrat-architecture-preuves-guardrails.md)).
+- **Pour qui** : un mainteneur qui pilote des runs autonomes (T3 Code) sur ses Projets perso et pro.
+- **Ce que le kit n'est pas** : ni un Home (aucun projet, aucun `INSTANCE.md` :
+  [ADR 0010](adr/0010-kit-et-homes-separes.md)), ni un moteur de workflows (T3 apporte la durabilité,
+  [harness/core.ts](../harness/core.ts)), ni le code d'un Projet.
+
+## 2. Les 3 couches et la règle de dépendance
+
+| Couche | Contenu | Consomme |
+| :--- | :--- | :--- |
+| **Kit** (ce dépôt) | standards, skills, `harness/`, adapters `.t3/`, `executors/`, `templates/` | rien d'un Home ni d'un Projet |
+| **Home Repo** ([templates/home/](../templates/home/)) | `## Projets`, `## Dispatch`, `global/AGENTS.md`, `models.json`, `machine.json` | le Kit sur un tag `kit_ref` (`just setup`) |
+| **Projet** | Socle posé ([templates/project-base/](../templates/project-base/)), `harness.json`, `just guard/check/verify` | rien : autonome |
+
+Règle : **la dépendance descend** (Projet → Home → Kit), jamais l'inverse
+([ADR 0010](adr/0010-kit-et-homes-separes.md)). Dans le Kit, `harness/` n'importe aucun moteur :
+seuls `.t3/workflows/` parlent à T3, via
+[.t3/workflows/lib/t3-cli.ts](../.t3/workflows/lib/t3-cli.ts) ([ADR 0001](adr/0001-harness-independant-du-moteur.md)).
+
+**Où ça tourne** : le serveur T3 lit `~/.t3/` (workflows liés au snapshot, logs) ; les runs créent
+des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, quotas) vit dans
+`~/.local/state/home-repo/`. Détail : [docs/agents/workflows.md](agents/workflows.md).
+
+## 3. Composants
+
+| Composant | Rôle | Appelé par |
+| :--- | :--- | :--- |
+| [standards/CODING_STANDARDS.md](../standards/CODING_STANDARDS.md) | règles `STD-xxx`, sévérités, `bugClass` | brief `review` ([harness/briefs.ts](../harness/briefs.ts)), skill `code-review` |
+| [.agents/skills/](../.agents/skills/) | skills maison et vendorisés ; liste et mise à jour : [skills.md](agents/skills.md) | sessions (`just link-skills`), `just check-skills` |
+| [templates/project-base/](../templates/project-base/) | Socle d'un Projet : garde-fous, canaries, CI, release, `/verify` | [scripts/compose.sh](../scripts/compose.sh), skill `/init-project` |
+| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) | `compose.sh`, `just check-stacks` |
+| [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
+| [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
+| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
+| [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
+| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
+| [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
+| [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
+
+## 4. La boucle d'un ticket
+
+```text
+T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
+                                      ↓
+                    harness/core.ts + briefs.ts ↔ agents (implement / verify / review)
+```
+
+1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; lue par le
+   port [harness/tickets.ts](../harness/tickets.ts) (`ticketPort`).
+2. **Dispatch** : le workflow tourne au tick de 1 minute ; `dispatchDue` applique le `dispatch.every`
+   de chaque Projet (2 min pour le kit, `harness.json`). [.t3/workflows/dispatch.ts](../.t3/workflows/dispatch.ts)
+   sort en skip si une pause est posée (`core.readDispatchPause`), puis `listReady` →
+   `planDispatch` (WIP de `harness.json`, borné par `machine.json` et `POOL_CONCURRENCY`,
+   [harness/pool.ts](../harness/pool.ts)) → `startTicketRun`.
+3. **Résolution** : `core.resolveTicket` valide le contrat du Projet, puis `core.createWorktree` crée
+   `<parent>/.worktrees/<projet>/…` et lance `just ci-setup`.
+4. **Implement** : agent `implement` en TDD (`brief.implement`), modèle résolu par `models.json` ;
+   sur `usage_limit`, bascule sur le fallback du rôle ([harness/quota.ts](../harness/quota.ts),
+   [0022-fallback](adr/0022-fallback-quota-a-l-execution.md)).
+5. **Gate** : `core.runGate` = `just guard && just check` ; 3 `gate-fix` max, puis humain. Un échec
+   limité aux fichiers protégés suit les chemins de levée bornée ([docs/agents/workflows.md](agents/workflows.md)).
+   **Mutate** (optionnel, [ADR 0017](adr/0017-mutation-testing-incremental.md)) : `just mutate`,
+   3 corrections max, puis humain.
+6. **Verify** : la machine lance `just verify` (`core.runVerify` ; code 69 = environnement,
+   [ADR 0023](adr/0023-verify-code-sortie-environnement.md)) ; un agent `verify` frais rend un
+   verdict typé, reclassé par `core.checkProof` et aiguillé par `core.verifyRoute`
+   ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant passe par
+   `verify-blocked` : renvoi à l'auteur borné à 2 (`MAX_VERIFY_SENDS`), « Re-vérifier » seulement
+   après un commit (`core.reverifyRoute`).
+7. **Review** : 3 tours max ; agent frais, `core.mergeReview` / `core.openBlockers`, filtre
+   test-signal (`STD-038`) ; un tour de plus seulement s'il reste un blocker ouvert.
+8. **Gate PR** : `core.blastRadius` (risque, fermé par défaut). Si le rayon est `high`, un agent
+   `blast-radius` frais, en lecture seule, précède le gate et fournit la section `## Rayon d'impact`
+   (`core.needsBlastRadius`). `core.prGateDecision` : `human` pose la question ; `auto` ouvre une PR
+   prête ou en brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
+   [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
+   [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
+9. **PR** : `core.prBody`, `core.openPullRequest`, puis label `agent:pr-open` (`core.linkTicketPr`).
+10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `pr.gate: auto`, un run qui
+    n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed` (#196) ; en `human`,
+    il pose la question.
+
+À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
+`ticket-to-pr`).
+
+Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
+`.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
+`just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
+coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
+
+## 5. Où j'ajoute X
+
+| Je veux… | Où | Preuve à ajouter |
+| :--- | :--- | :--- |
+| une règle de review | [standards/CODING_STANDARDS.md](../standards/CODING_STANDARDS.md) (`STD-xxx`) | test, si elle devient mécanique |
+| un garde-fou de Projet | `templates/project-base/scripts/agent-guard.sh` + canary | [tests/agent-guard.test.sh](../tests/agent-guard.test.sh) |
+| une recette du kit | [justfile](../justfile) (commentaire au-dessus ; `just --list` est l'index) | [tests/](../tests/) |
+| changer un workflow | `.t3/workflows/*.ts` + bump `version` dans `versions.json` | `just check-workflows` ; déploiement [docs/agents/workflows.md](agents/workflows.md) |
+| changer une décision de run | [harness/core.ts](../harness/core.ts) (ou `dispatch.ts`, `quota.ts`…), jamais dans l'adapter | [tests/core.test.ts](../tests/core.test.ts) |
+| un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
+| un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts) | `just check-models <home>` |
+| une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
+| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-templates` |
+| un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
+| une carte ou un guide humain | [docs/](.) (cette carte, guides) ; un contrat agent reste dans [docs/agents/](agents/) | liens + revue |
+| une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
+
+Les chemins protégés sont définis par `just guard` et
+[templates/project-base/scripts/agent-guard.sh](../templates/project-base/scripts/agent-guard.sh) ;
+ne pas recopier la liste ici.
+
+## 6. Invariants citables
+
+Chaque invariant est citable en review (`INV-xx`) par [harness/briefs.ts](../harness/briefs.ts) ; il
+dit comment il est vérifié.
+
+| ID | Invariant | Vérifié par |
+| :--- | :--- | :--- |
+| **INV-01** | Le cœur `harness/` ne dépend d'aucun moteur : seuls `.t3/workflows/` parlent à T3, via `lib/t3-cli.ts`. | revue ([ADR 0001](adr/0001-harness-independant-du-moteur.md)) — non mécanisé |
+| **INV-02** | Aucun contenu de Home ni de Projet n'est versionné dans le Kit ; le Kit ne lit un Home que par contrat (`AGENT_HOME`, `harness.json`). | `just check-docs` (`INSTANCE.md`) + revue ([ADR 0010](adr/0010-kit-et-homes-separes.md)) |
+| **INV-03** | Aucun comportement sans preuve : chaque garde-fou a un canary, chaque correction a un test. | revue (`STD-030`, `STD-033`) ; `just guard && just check` constatent |
+| **INV-04** | Les workflows sont servis depuis un snapshot immuable et versionné ; un run ne reprend jamais une définition changée. | `just check-workflows`, `just check-sync-workflows`, `just check-drain-workflows` ([0022-snapshot](adr/0022-workflows-servis-depuis-un-snapshot-immuable.md)) |
+| **INV-05** | Les ADR sont append-only : on les remplace par une nouvelle ADR, ou on ajoute une note datée en fin sous levée. | `just guard` règle 6 ([agent-guard.sh](../templates/project-base/scripts/agent-guard.sh)) |
+| **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
+| **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
+
+## 7. Prouvé ou en chantier
+
+**Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
+dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
+(`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
+logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardrails. **Dans
+`just verify` seulement (Docker requis)** : `check-cage` et `check-executor`.
+
+**En chantier** :
+- **Mode Cage dans les runs** : l'Exécuteur est prouvé seul, mais la sonde `sandboxAvailable` reste
+  fermée ([.t3/workflows/lib/t3-cli.ts](../.t3/workflows/lib/t3-cli.ts)) : les runs passent encore par
+  le worktree hôte. Son commentaire cite #142 (fermé) ; le travail ouvert est #182-#185. Décision :
+  [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
+- **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
+  ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
+  #71, #72, #73.
+- **Après le merge** : rien ne suit la PR (#110). Passage du kit en `pr.gate: auto` : #154.
+- **Rayon d'impact du kit** : le dépôt n'a pas `scripts/risk.mjs` ; `core.blastRadius` rend `unknown`.
+  En `pr.gate: human` (aujourd'hui) c'est sans effet ; en `auto`, les PRs du kit seraient en brouillon.
+- **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
+  levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
+  corriger par une note datée sous levée, ou une ADR qui la remplace (lot (c) de #198).
+
+Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
+[docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),
+[docs/agents/skills.md](agents/skills.md) ; vocabulaire : [GLOSSARY.md](../GLOSSARY.md) ; décisions :
+[docs/adr/](adr/).

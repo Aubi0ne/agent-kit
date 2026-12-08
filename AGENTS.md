@@ -20,13 +20,14 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 ## Index
 | Où | Quoi |
 | :--- | :--- |
-| `GLOSSARY.md` · `docs/adr/` | Langage du domaine et décisions d'architecture (append-only). |
-| `standards/CODING_STANDARDS.md` | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
-| `.agents/skills/` | `new-project`, `init-project`, `verify`, `prune-context` + skills vendorisés (`.agents/vendored-skills.json`). |
-| `harness/` · `.t3/workflows/` | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`, `just deploy-workflows`). |
-| `executors/sandcastle/` | Exécuteur à dépendances (ADR 0019) : contrat JSON, Cage, proxy, récolte. Installation : `docs/agents/executors.md`. |
-| `templates/` | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` et `ts-effect` qui étendent `ts`, ADR 0011). |
-| `justfile` | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `check-executor`, `guard`, `link-skills`, `update-skills`, `sync-workflows`, `deploy-workflows`, `drain-workflows`, `dispatch-pause`, `dispatch-resume`. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Carte vivante : couches, composants, boucle d'un ticket, où ajouter X, prouvé vs chantier. |
+| [GLOSSARY.md](GLOSSARY.md) · [docs/adr/](docs/adr/) | Langage du domaine et décisions d'architecture (append-only). |
+| [standards/CODING_STANDARDS.md](standards/CODING_STANDARDS.md) | Règles `STD-xxx`, sévérités et `bugClass` : grille de `code-review`. |
+| [.agents/skills/](.agents/skills/) | Skills maison et vendorisés ; liste et mise à jour : [docs/agents/skills.md](docs/agents/skills.md). |
+| [harness/](harness/) · [.t3/workflows/](.t3/workflows/) | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`, `just deploy-workflows`). |
+| [executors/sandcastle/](executors/sandcastle/) | Exécuteur à dépendances (ADR 0019) : contrat JSON, Cage, proxy, récolte. Installation : [docs/agents/executors.md](docs/agents/executors.md). |
+| [templates/](templates/) | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` et `ts-effect` qui étendent `ts`, ADR 0011). |
+| [justfile](justfile) | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `check-executor`, `guard`, `link-skills`, `update-skills`, `sync-workflows`, `deploy-workflows`, `drain-workflows`, `dispatch-pause`, `dispatch-resume`. |
 
 ## Agent skills
 - **Issue tracker** : GitHub Issues pour les tickets, `docs/specs/` pour les specs. See `docs/agents/issue-tracker.md`.
@@ -35,3 +36,4 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 - **Workflows T3** : version, manifeste d'empreinte et redémarrage. See `docs/agents/workflows.md`.
 - **Exécuteur Sandcastle** : installation, contrat JSON, Cage et purge. See `docs/agents/executors.md`.
 - **Modèles et matrice** : `models.json` v2 (fallbacks, délégation), rendu et validation. See `docs/agents/models.md`.
+- **Skills** : maison vs vendorisés, mise à jour et pièges. See [docs/agents/skills.md](docs/agents/skills.md).
