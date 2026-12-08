@@ -750,6 +750,22 @@ esac\n`);
   assert.match(readFileSync(core.writeRetroTicket(facts, "app", prune), "utf8"), /AC-1 \(P2, prune\)/);
 });
 
+test("rétro : GitHub prépare l'issue, files garde le run auto (B)", () => {
+  const { home, repo } = fixture("retro-dispatch");
+  assert.deepEqual(core.retroDispatchPlan("app", home), { mode: "auto", path: repo });
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  assert.deepEqual(core.retroDispatchPlan("app", home), { mode: "manual", path: repo });
+  assert.deepEqual(
+    core.retroDispatchPlan("absent", home),
+    { mode: "manual", path: "absent" },
+    "un projet absent ne devine pas : manuel",
+  );
+  assert.equal(
+    core.retroTicketTitle({ since: "2026-12-08T09:00:00.000Z" } as core.RetroFacts),
+    "chore(harness): durcissements de la rétro du 2026-12-08",
+  );
+});
+
 test("forges : GitHub et GitLab reconnus depuis le remote, hôte interne via GITLAB_HOSTS", () => {
   assert.deepEqual(core.forgeOf("https://github.com/o/app.git"), { kind: "github", slug: "o/app" });
   assert.deepEqual(core.forgeOf("git@github.com:o/app.git"), { kind: "github", slug: "o/app" });

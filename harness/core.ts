@@ -1904,6 +1904,31 @@ export interface Proposal {
   readonly evidence: ReadonlyArray<string>;
 }
 
+/** Titre du ticket de rétro, partagé par l'écriture et la commande manuelle. */
+export const retroTicketTitle = (facts: RetroFacts): string =>
+  `chore(harness): durcissements de la rétro du ${facts.since.slice(0, 10)}`;
+
+export interface RetroDispatchPlan {
+  readonly mode: "auto" | "manual";
+  readonly path: string;
+}
+
+/**
+ * Mode de dispatch d'un ticket de rétro : GitHub exige une issue créée par un humain (aucun run ne
+ * part d'un fichier `.md`), `files` et `recipe` gardent le run automatique. Tout projet absent ou au
+ * contrat illisible reste manuel : la rétro ne devine pas.
+ */
+export const retroDispatchPlan = (name: string, home?: string): RetroDispatchPlan => {
+  const project = readProjects(home).find((p) => p.name === name);
+  if (project === undefined) return { mode: "manual", path: name };
+  const check = readCapabilities(project.path);
+  if (!check.ok || check.capabilities === undefined) return { mode: "manual", path: project.path };
+  return {
+    mode: check.capabilities.tickets.kind === "github" ? "manual" : "auto",
+    path: project.path,
+  };
+};
+
 /** Ticket (format du template) regroupant les durcissements validés pour un dépôt. Rend son chemin. */
 export const writeRetroTicket = (facts: RetroFacts, repo: string, proposals: ReadonlyArray<Proposal>): string => {
   const dir = join(facts.dir, "tickets");
@@ -1911,7 +1936,7 @@ export const writeRetroTicket = (facts: RetroFacts, repo: string, proposals: Rea
   const file = join(dir, `${repo}.md`);
   writeFileSync(
     file,
-    `# chore(harness): durcissements de la rétro du ${facts.since.slice(0, 10)}
+    `# ${retroTicketTitle(facts)}
 
 ## Contexte
 Durcissements validés par un humain en weekly-retro, à partir des retours de review de la semaine.
