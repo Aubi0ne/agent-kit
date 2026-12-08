@@ -29,9 +29,9 @@
  *
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
@@ -149,6 +149,76 @@ export const exec = (cmd: string, args: ReadonlyArray<string>, opts: ExecOptions
       if (typeof error.code === "number") return done({ code: error.code, stdout, stderr });
       if (error.killed) return done({ code: 124, stdout, stderr: `${stderr}\n[timeout après ${timeout / 1000}s]` });
       fail(new Error(`${cmd} : ${error.message}`));
+    });
+  });
+
+/** Délai court pour laisser le noyau livrer un signal de groupe puis reaper les orphelins. */
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+const signalCode = (signal: NodeJS.Signals | null): number => {
+  if (signal === null) return 1;
+  const number = osConstants.signals[signal] ?? 0;
+  return number === 0 ? 1 : 128 + number;
+};
+
+/**
+ * Lance une commande dans son propre groupe et tue le groupe entier au délai (SIGTERM, puis
+ * SIGKILL après 30 s). Après la mort du chef de groupe, attend que les descendants aient disparu :
+ * `timeout` rendait la main dès que `just` était mort, alors qu'un petit-fils pouvait encore courir
+ * ou rester zombie, et le test du groupe tué le voyait vivant. Code de délai : 124, comme `timeout`.
+ */
+const execGroup = (command: string, args: ReadonlyArray<string>, opts: ExecOptions): Promise<Exec> =>
+  new Promise((done, fail) => {
+    const timeout = opts.timeoutMs ?? 30 * 60_000;
+    const child = spawn(command, args, {
+      cwd: opts.cwd,
+      env: { ...process.env, ...opts.env },
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    let timedOut = false;
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const group = (signal: NodeJS.Signals): void => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        // Groupe déjà vide : rien à tuer.
+      }
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      group("SIGTERM");
+    }, timeout);
+    const killer = setTimeout(() => group("SIGKILL"), timeout + 30_000);
+    const settle = async (): Promise<void> => {
+      clearTimeout(timer);
+      clearTimeout(killer);
+      const pgid = child.pid;
+      // Un run normal ne tue pas un service laissé en fond par la recette : seul le délai nettoie.
+      if (!timedOut || pgid === undefined) return;
+      const alive = (): boolean => {
+        try {
+          process.kill(-pgid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      if (alive()) group("SIGKILL");
+      const deadline = Date.now() + 5_000;
+      while (alive() && Date.now() < deadline) await pause(10);
+    };
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      clearTimeout(killer);
+      fail(new Error(`${command} : ${error.message}`));
+    });
+    child.once("close", (code, signal) => {
+      void settle().then(() => done({ code: timedOut ? 124 : code ?? signalCode(signal), stdout: "", stderr }));
     });
   });
 
@@ -1069,8 +1139,7 @@ export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TI
   mkdirSync(dir, { recursive: true });
   const log = join(dir, VERIFY_LOG);
   const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
-  const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
-  const out = await exec("bash", ["-c", 'timeout -k 30 "$2" just verify >"$1" 2>&1', "run-verify", log, seconds], { cwd: wt.path, env, timeoutMs: timeoutMs + 120_000 });
+  const out = await execGroup("bash", ["-c", 'exec just verify >"$1" 2>&1', "run-verify", log], { cwd: wt.path, env, timeoutMs });
   let text = existsSync(log) ? readFileSync(log, "utf8") : "";
   if (text.trim() === "") {
     text = `[runVerify] just verify → code ${out.code} (sortie vide)\n`; // un journal vide n'est pas une preuve

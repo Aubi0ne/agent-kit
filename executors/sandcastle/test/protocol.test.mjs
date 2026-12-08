@@ -10,8 +10,44 @@ import {
 } from "../lib/protocol.mjs";
 import { PINNED_SHA } from "./fixtures.mjs";
 
-test("protocole : les quatre opérations sont déclarées", () => {
-  assert.deepEqual(EXECUTOR_OPS, ["loop", "resume", "exec", "harvest"]);
+test("protocole : les opérations déclarées couvrent boucle, reprise, gate, exec, récolte et fin", () => {
+  assert.deepEqual(EXECUTOR_OPS, ["loop", "resume", "exec", "gate", "harvest", "finish"]);
+});
+
+test("protocole : gate exige un SHA de base et une branche, finish n'exige que runDir", () => {
+  const gate = parseRequest(
+    JSON.stringify({
+      op: "gate",
+      runId: "run-42",
+      step: "gate-implement-0",
+      runDir: "/runs/run-42",
+      branch: "agent/issue-42",
+      base: PINNED_SHA,
+      image: "agent-kit:dev",
+    }),
+  );
+  assert.equal(gate.op, "gate");
+  assert.throws(
+    () =>
+      parseRequest(
+        JSON.stringify({
+          op: "gate",
+          runId: "run-42",
+          step: "gate-implement-0",
+          runDir: "/runs/run-42",
+          branch: "agent/issue-42",
+          base: "main",
+          image: "agent-kit:dev",
+        }),
+      ),
+    (error) => error instanceof ProtocolError && error.code === "EBASE",
+  );
+  const finish = parseRequest(JSON.stringify({ op: "finish", runId: "run-42", step: "finish", runDir: "/runs/run-42" }));
+  assert.equal(finish.op, "finish");
+  assert.throws(
+    () => parseRequest(JSON.stringify({ op: "finish", runId: "run-42", step: "finish" })),
+    (error) => error instanceof ProtocolError && error.code === "EFIELD" && /runDir/.test(error.message),
+  );
 });
 
 test("protocole : une requête loop minimale est acceptée", () => {

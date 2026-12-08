@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -400,6 +401,12 @@ const main = async () => {
     });
     mkdirSync(join(canaryDir, "evidence"), { recursive: true });
     writeFileSync(join(canaryDir, "evidence/canary.py"), CANARY_SCRIPT);
+    // Preuves pré-remplies : un `exec` sur ce dossier doit les garder (AC-2). La sentinelle est
+    // vérifiée DANS la Cage après le Canary ; sa disparition fait échouer l'`exec`.
+    writeFileSync(join(canaryDir, "evidence/sentinel.txt"), "pre-filled\n");
+    const canaryProof = join(scratch, "canary-proof");
+    mkdirSync(canaryProof, { recursive: true });
+    writeFileSync(join(canaryProof, "plan.md"), "plan existant\n");
     const nonce = `check-executor-${Date.now()}`;
     const canaryEnv = [
       "CANARY_DEV_HOME=/home/human",
@@ -427,9 +434,16 @@ const main = async () => {
       image: IMAGE,
       policyFile,
       proxy: true,
-      command: `${canaryEnv} python3 /run/evidence/canary.py`,
+      // Le Canary d'abord, avec son environnement ; la sentinelle prouve ensuite que le staging
+      // pré-rempli a survécu à l'`exec` (un staging effacé ferait échouer le Canary, code 2).
+      command: `${canaryEnv} python3 /run/evidence/canary.py && test "$(cat /run/evidence/sentinel.txt)" = pre-filled`,
+      evidence: { paths: ["sentinel.txt"], merge: true },
+      evidenceOut: canaryProof,
     });
     assert.equal(canaryRun.result.exitCode, 0);
+    assert.equal(existsSync(join(canaryDir, "evidence/canary.py")), true, "le staging pré-rempli survit à exec");
+    assert.equal(readFileSync(join(canaryProof, "sentinel.txt"), "utf8"), "pre-filled\n", "exec récolte la preuve pré-remplie");
+    assert.equal(readFileSync(join(canaryProof, "plan.md"), "utf8"), "plan existant\n", "la fusion ne détruit pas la preuve hôte");
     const verdict = evaluateCanary(canaryRun.result.stdout, {
       user: userInfo().username,
       nonce,

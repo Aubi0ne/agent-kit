@@ -55,6 +55,7 @@ export const safeHarvest = ({
   paths = ["."],
   maxFiles = 200,
   maxBytes = 8 * 1024 * 1024,
+  merge = false,
 }) => {
   if (typeof source !== "string" || !isAbsolute(source)) throw new HarvestError("ESOURCE", "source de récolte absente ou relative");
   if (typeof dest !== "string" || !isAbsolute(dest)) throw new HarvestError("EDEST", "destination de récolte absente ou relative");
@@ -63,8 +64,11 @@ export const safeHarvest = ({
   const root = lstatSync(source);
   if (root.isSymbolicLink()) throw new HarvestError("ESYMLINK", `source de récolte symbolique refusée : ${source}`);
   if (!root.isDirectory()) throw new HarvestError("ESOURCE", `source de récolte n'est pas un dossier : ${source}`);
+  let destExisted = false;
   try {
-    if (lstatSync(dest).isDirectory() && readdirSync(dest).length > 0) {
+    const stat = lstatSync(dest);
+    destExisted = stat.isDirectory();
+    if (!merge && stat.isDirectory() && readdirSync(dest).length > 0) {
       throw new HarvestError("EDEST", `destination de récolte non vide : ${dest}`);
     }
   } catch (error) {
@@ -75,12 +79,25 @@ export const safeHarvest = ({
   let files = 0;
   let bytes = 0;
 
+  const targetStat = (target) => {
+    try {
+      return lstatSync(target);
+    } catch {
+      return undefined;
+    }
+  };
+
   const copy = (absolute, relative) => {
     const stat = lstatSync(absolute);
     if (stat.isSymbolicLink()) throw new HarvestError("ESYMLINK", `lien symbolique refusé : ${relative}`);
     if (stat.isDirectory()) {
       const target = resolve(rootDest, relative);
       if (outside(rootDest, target)) throw new HarvestError("ETRAVERSAL", `destination hors du dossier : ${relative}`);
+      const existing = targetStat(target);
+      if (existing?.isSymbolicLink() === true) throw new HarvestError("ESYMLINK", `lien symbolique dans la destination : ${relative}`);
+      if (existing !== undefined && !existing.isDirectory()) {
+        throw new HarvestError("ESPECIAL", `destination non dossier pour ${relative}`);
+      }
       mkdirSync(target, { recursive: true });
       for (const entry of readdirSync(absolute).sort()) copy(join(absolute, entry), join(relative, entry));
       return;
@@ -93,7 +110,13 @@ export const safeHarvest = ({
     const target = resolve(rootDest, relative);
     if (outside(rootDest, target)) throw new HarvestError("ETRAVERSAL", `destination hors du dossier : ${relative}`);
     mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(absolute, target, constants.COPYFILE_EXCL);
+    const existing = targetStat(target);
+    if (existing?.isSymbolicLink() === true) throw new HarvestError("ESYMLINK", `lien symbolique dans la destination : ${relative}`);
+    if (existing !== undefined && !existing.isFile()) {
+      throw new HarvestError("ESPECIAL", `destination non fichier pour ${relative}`);
+    }
+    // Sans fusion, un doublon est une erreur ; en fusion, le fichier régulier existant est remplacé.
+    copyFileSync(absolute, target, merge && existing !== undefined ? 0 : constants.COPYFILE_EXCL);
   };
 
   try {
@@ -106,7 +129,8 @@ export const safeHarvest = ({
       }
     }
   } catch (error) {
-    rmSync(dest, { recursive: true, force: true });
+    // Une fusion dans un dossier pré-existant ne doit pas détruire les preuves déjà récoltées.
+    if (!destExisted) rmSync(dest, { recursive: true, force: true });
     throw error;
   }
   return { files, bytes };
