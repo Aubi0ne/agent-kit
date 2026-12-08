@@ -85,7 +85,7 @@ le défaut du contrat reste la validation humaine avant tout effet externe.
 ## Levée du guard
 
 `ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
-constats soft du guard (le label CI `allow-guard-changes` garde ce sens). Le harnais, lui, n'utilise
+constats soft du guard (le label CI `allow-guard-changes` garde ce sens). Le harness, lui, n'utilise
 jamais ce mode : à chaque gate, il passe `ALLOW_GUARD_CHANGES=protected`, une levée **bornée aux
 constats « fichier protégé »**. Un constat non protégé (assertion retirée, test supprimé,
 suppression inline, ADR modifiée, terme du glossaire, script `package.json`…) reste rouge même après

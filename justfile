@@ -293,7 +293,7 @@ check-core:
 check-cage:
     node harness/check-cage.ts
 
-# Préparation d'un worktree neuf, lancé par le harnais à sa création (`core.createWorktree`) :
+# Préparation d'un worktree neuf, lancé par le harness à sa création (`core.createWorktree`) :
 # Installe Sandcastle, exigé par `just verify` (`check-executor`), versions épinglées, sans script npm.
 ci-setup:
     cd executors/sandcastle && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
@@ -399,7 +399,7 @@ check:
 # Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
 # Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR
 # (défaut /tmp/verify) ; un prérequis absent sort avec le code réservé 69 (VERIFY_ENV_EXIT_CODE).
-# `just verify` propage ce code et le harnais le classe « env », jamais « defect ».
+# `just verify` propage ce code et le harness le classe « env », jamais « defect ».
 verify:
     #!/usr/bin/env bash
     set -euo pipefail

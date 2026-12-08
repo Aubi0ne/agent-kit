@@ -1,7 +1,7 @@
 # Agent Kit
 
 Outillage générique pour piloter des agents de code sur plusieurs dépôts : consignes, skills,
-standards de review, harnais de workflows et templates, séparés des contextes perso et pro
+standards de review, harness de workflows et templates, séparés des contextes perso et pro
 ([ADR 0010](docs/adr/0010-kit-et-homes-separes.md)).
 
 Principe : **une règle qu'aucune machine ne vérifie n'existe pas pour un agent**. Le dépôt encode ses

@@ -36,14 +36,14 @@ pas « gitlab » doit y être déclaré pour que la forge soit reconnue. Défaut
 
 Levée du guard. Lue par `templates/project-base/scripts/agent-guard.sh`, `harness/core.ts`
 (`runGate`, `runMutate`) et les canaries. `1` lève tous les constats soft (décision humaine) ;
-`protected` ne lève que les fichiers protégés (levée bornée du harnais) ; vide, rien n'est levé.
+`protected` ne lève que les fichiers protégés (levée bornée du harness) ; vide, rien n'est levé.
 Défaut : vide. Détail : [runs.md](runs.md#levée-du-guard).
 
 ### AGENT_GUARD_BASE
 
 Base du diff du guard. Lue par `agent-guard.sh`, `templates/project-base/scripts/changed-files.sh`,
 `harness/core.ts` et `harness/status.ts`. Défaut : `main`, avec `origin/main` préféré s'il existe ;
-le harnais y passe le SHA de base figé du run.
+le harness y passe le SHA de base figé du run.
 
 ### AGENT_GUARD_PROTECTED_EXTRA
 

@@ -4,7 +4,7 @@
 délégation et du routage des workflows. Les workflows ne lisent que les specs de rôle (`default`,
 `roles.*`, `projects.*`) et leurs `fallback` ; la section `delegation` est humaine (elle documente
 les catégories, les pièges à quota et l'exploration gratuite) et n'est jamais consommée par le
-harnais.
+harness.
 
 Schéma : `harness/models.ts` (version courante : **2**). Rendu : `renderModelsMarkdown` dans
 `harness/models.ts`, script `scripts/render-models.mjs`, recettes `just models` / `just check-models`.

@@ -39,7 +39,7 @@ lu via `KIT_ROOT` par les briefs, et tout ce qu'ils importent) dans
 lit donc jamais le checkout : un commit ou un `git pull` sur `main` après la synchro ne change pas la
 cible servie.
 
-Pour que le harnais de prod n'exécute que du code mergé, la recette refuse aussi :
+Pour que le harness de prod n'exécute que du code mergé, la recette refuse aussi :
 
 - un worktree lié (`git rev-parse --git-dir` ≠ `git rev-parse --git-common-dir`) ou un chemin sous
   `.worktrees/` : relancer depuis le checkout principal, jamais depuis le worktree d'un ticket ;
@@ -116,7 +116,7 @@ terminé ou sorti.
 ## Portée
 
 - `.t3/workflows/*.ts` et `versions.json` sont protégés par `just guard` : un bump est un changement
-  de harnais et exige une levée ([runs.md](runs.md#levée-du-guard)), humaine ou déléguée par
-  `pr.gate: auto` (ADR 0020), comme le reste du harnais.
+  de harness et exige une levée ([runs.md](runs.md#levée-du-guard)), humaine ou déléguée par
+  `pr.gate: auto` (ADR 0020), comme le reste du harness.
 - Les workflows des projets cibles (`.t3/workflows/` du projet) suivent la même règle ; le manifeste
   est créé avec le premier workflow.

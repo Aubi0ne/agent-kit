@@ -29,9 +29,9 @@ cd executors/sandcastle
 npm ci --ignore-scripts
 ```
 
-Le harnais le fait lui-même dans chaque worktree de run : `core.createWorktree` lance `just ci-setup`,
+Le harness le fait lui-même dans chaque worktree de run : `core.createWorktree` lance `just ci-setup`,
 qui exécute cette commande. Sans elle, `just verify` échoue sur `check-executor` (« Sandcastle
-absent ») avec le code réservé 69 : le harnais le classe `env` et va directement à l'humain, sans
+absent ») avec le code réservé 69 : le harness le classe `env` et va directement à l'humain, sans
 `verify-fix` (ADR 0023).
 
 Le paquet `@ai-hero/sandcastle` est épinglé à la version exacte (`0.19.0`, sans `^`, `~` ni `*`) :
@@ -178,4 +178,4 @@ utilisateur, cron…), sur un dossier dédié aux runs.
 | :--- | :--- |
 | `just check-executor-unit` | logique pure : protocole (`gate`, `finish` idempotent), `modèle#variante`, balise `<result>`, spec de Cage, proxy, boucle injectée, récolte piégée et fusion, bundle, cycle de vie, version épinglée. Sans Docker ni `npm install`. |
 | `just check-executor` | scénarios du spike n° 2 dans de vraies cages Docker : gate rouge → correction → gate vert, reprise après `close()`, bundle, SSRF, SIGKILL puis balayage des orphelins, Canary sur un `/run/evidence` pré-rempli. Un faux `opencode` déterministe remplace le modèle : le vrai Sandcastle, les sessions, les commits, le proxy et les cages sont exercés, sans clé ni réseau sortant. Docker et `npm ci` requis. |
-| `just verify` | `just check`, guard du template, `just check-cage` puis `just check-executor` (artefact `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harnais (ADR 0023). |
+| `just verify` | `just check`, guard du template, `just check-cage` puis `just check-executor` (artefact `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harness (ADR 0023). |
