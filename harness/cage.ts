@@ -22,7 +22,6 @@ import {
   VERIFY_TIMEOUT_MS,
   exec,
   modifiedProofFiles,
-  sh,
   softGuardFailure,
   stateDir,
   tail,
@@ -163,6 +162,23 @@ export interface CageHarvestResult {
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+/**
+ * Git de l'hôte sur des objets venus de la Cage : hooks neutralisés (AC-6, ADR 0019). Un
+ * `core.hooksPath` relatif résoudrait sinon dans l'arbre importé — `worktree add` du HEAD de
+ * l'agent exécuterait son `post-checkout`, un `fetch` de bundle son `reference-transaction`.
+ */
+const hostGit = (cwd: string, args: ReadonlyArray<string>, timeoutMs?: number) =>
+  exec("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+    cwd,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
+
+const hostGitSh = async (cwd: string, args: ReadonlyArray<string>, timeoutMs?: number): Promise<string> => {
+  const out = await hostGit(cwd, args, timeoutMs);
+  if (out.code !== 0) throw new Error(`git ${args.join(" ")} → ${out.code}\n${tail(out.stderr, 2_000)}`);
+  return out.stdout.trim();
+};
+
 const nonEmpty = (value: unknown, name: string, step: string): string => {
   if (typeof value !== "string" || value === "") {
     throw new Error(`Exécuteur (${step}) : réponse sans « ${name} »`);
@@ -253,10 +269,10 @@ export const createCageRun = async (r: Resolved, runId: string, config: CageConf
   const cage: CageRef = existsSync(metaFile)
     ? parseCageRef(metaFile)
     : await (async () => {
-        const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
-        if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
+        const hasOrigin = (await hostGit(r.repo, ["remote", "get-url", "origin"])).code === 0;
+        if (hasOrigin) await hostGitSh(r.repo, ["fetch", "--quiet", "origin", r.base], 120_000);
         const start = hasOrigin ? `origin/${r.base}` : r.base;
-        const base = await sh("git", ["rev-parse", "--verify", `${start}^{commit}`], { cwd: r.repo });
+        const base = await hostGitSh(r.repo, ["rev-parse", "--verify", `${start}^{commit}`]);
         const frozen: CageRef = {
           runId: executorRunId(runId),
           runDir: join(config.runsRoot, `${slug}-${id}`),
@@ -582,7 +598,7 @@ export const cageRestore = async (execute: CageExecutor, wt: CageWorktree, expec
 /** Résout une ref (branche, `refs/agent-kit/…`) ou un SHA en commit, sans jamais l'interpréter. */
 const resolveCommit = async (repo: string, ref: string): Promise<string | undefined> => {
   if (typeof ref !== "string" || ref.trim() === "") return undefined;
-  const out = await exec("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: repo, timeoutMs: 60_000 });
+  const out = await hostGit(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], 60_000);
   const sha = out.stdout.trim();
   return out.code === 0 && SHA.test(sha) ? sha : undefined;
 };
@@ -599,14 +615,14 @@ export const hostRisk = async (repo: string, base: string, head: string): Promis
   const baseSha = await resolveCommit(repo, base);
   const headSha = await resolveCommit(repo, head);
   if (baseSha === undefined || headSha === undefined) return "unknown";
-  const script = await exec("git", ["show", `${baseSha}:scripts/risk.mjs`], { cwd: repo, timeoutMs: 60_000 });
+  const script = await hostGit(repo, ["show", `${baseSha}:scripts/risk.mjs`], 60_000);
   if (script.code !== 0 || script.stdout.trim() === "") return "unknown";
   const dir = mkdtempSync(join(tmpdir(), "agent-kit-risk-"));
   const baseTree = join(dir, "base");
   const headTree = join(dir, "head");
   const addTree = (tree: string, sha: string) =>
-    exec("git", ["worktree", "add", "--detach", "--quiet", tree, sha], { cwd: repo, timeoutMs: 120_000 });
-  const removeTree = (tree: string) => exec("git", ["worktree", "remove", "--force", tree], { cwd: repo, timeoutMs: 60_000 });
+    hostGit(repo, ["worktree", "add", "--detach", "--quiet", tree, sha], 120_000);
+  const removeTree = (tree: string) => hostGit(repo, ["worktree", "remove", "--force", tree], 60_000);
   try {
     // Le script tourne depuis l'arbre de la BASE : ses dépendances relatives (le wrapper du kit
     // délègue au modèle du Socle) sont celles du commit de base, jamais celles de l'agent.
