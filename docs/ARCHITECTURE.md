@@ -46,7 +46,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
-| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
+| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
 
@@ -154,9 +154,9 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
 - **Après le merge** : rien ne suit la PR (#110).
-- **Rayon d'impact du kit** : le dépôt n'a pas `scripts/risk.mjs` ; `core.blastRadius` rend `unknown`.
-  En `pr.gate: auto` (depuis #205), les PRs du kit s'ouvrent donc en brouillon ; ajouter le script
-  (ou un ticket) est le prochain levier.
+- **Rayon d'impact du kit** : `scripts/risk.mjs` est un wrapper sur le modèle du Socle ; `just risk`
+  classe le diff (docs-only = `low`, protégé = `high`). En `pr.gate: auto` (#205), seules les PRs
+  `low` s'ouvrent prêtes ; les autres restent en brouillon.
 - **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
   levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
   corriger par une note datée sous levée, ou une ADR qui la remplace (lot (c) de #198).

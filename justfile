@@ -332,6 +332,10 @@ check-skills:
     bash tests/link-global-rules.test.sh
 
 # Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; absence d'INSTANCE.md ; templates/home.
+# Rayon d'impact du diff courant (base par défaut : origin/HEAD).
+risk base="":
+    @node scripts/risk.mjs {{ quote(base) }}
+
 # Régénère l'index des ADR (docs/adr/README.md).
 adr-index:
     node scripts/adr-index.mjs
@@ -363,6 +367,7 @@ check-recipes:
 # Contrat d'architecture, cartes de feature, blast radius et mining des findings du socle.
 check-guardrails:
     node --test tests/guardrails.test.mjs
+    node --test tests/risk-kit.test.mjs
 
 # Indépendance de la forge : pipelines GitLab valides (profils et kit), release.sh avec git-cliff (réseau ; uv requis).
 check-forges:
