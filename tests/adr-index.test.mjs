@@ -22,13 +22,14 @@ test("renderIndex trie et échappe les cellules", () => {
   assert.ok(text.indexOf("0001") < text.indexOf("0002"));
 });
 
-test("le doublon 0022 connu passe, un autre doublon échoue", () => {
-  assert.deepEqual(
+test("tout doublon d'ADR échoue, y compris l'ancien couple 0022", () => {
+  assert.equal(
     findDuplicateErrors([
       { file: "0022-fallback-quota-a-l-execution.md", number: "0022" },
       { file: "0022-workflows-servis-depuis-un-snapshot-immuable.md", number: "0022" },
-    ]),
-    [],
+    ]).length,
+    1,
+    "l'exception 0022 est levée : le doublon est renuméroté en 0024",
   );
   assert.equal(
     findDuplicateErrors([
@@ -37,4 +38,5 @@ test("le doublon 0022 connu passe, un autre doublon échoue", () => {
     ]).length,
     1,
   );
+  assert.deepEqual(findDuplicateErrors([{ file: "0001-a.md", number: "0001" }]), []);
 });
