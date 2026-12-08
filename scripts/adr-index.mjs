@@ -63,6 +63,17 @@ export const renderIndex = (adrs) => {
   ].join("\n");
 };
 
+export const chooseDate = (shallow, git, index, today) =>
+  (shallow ? index ?? git : git ?? index) ?? today;
+
+const isShallow = (root) => {
+  try {
+    return execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" }).trim() === "true";
+  } catch {
+    return false;
+  }
+};
+
 const gitDate = (root, file) => {
   try {
     const date = execFileSync("git", ["log", "-1", "--format=%ad", "--date=short", "--", file], {
@@ -90,13 +101,15 @@ const indexDates = (root) => {
 export const readAdrs = (root) => {
   const dir = join(root, ADR_DIR);
   if (!existsSync(dir)) return [];
+  const shallow = isShallow(root);
   const previous = indexDates(root);
+  const today = new Date().toISOString().slice(0, 10);
   return readdirSync(dir)
     .filter((file) => file.endsWith(".md") && file !== "README.md")
     .map((file) => {
       const adr = parseAdr(file, readFileSync(join(dir, file), "utf8"));
       if (adr === undefined) return undefined;
-      const date = gitDate(root, join(ADR_DIR, file)) ?? previous.get(file) ?? new Date().toISOString().slice(0, 10);
+      const date = chooseDate(shallow, gitDate(root, join(ADR_DIR, file)), previous.get(file), today);
       return { ...adr, date };
     })
     .filter((adr) => adr !== undefined);
