@@ -13,7 +13,7 @@
     "gate": "auto"
   },
   "sandbox": {
-    "required": true,
+    "required": false,
     "network": "allowlist"
   },
   "dispatch": {
