@@ -43,7 +43,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
-| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/harvest` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
+| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
@@ -76,15 +76,21 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
 6. **Verify** : la machine lance `just verify` (`core.runVerify` ; code 69 = environnement,
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)) ; un agent `verify` frais rend un
    verdict typé, reclassé par `core.checkProof` et aiguillé par `core.verifyRoute`
-   ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)).
-7. **Review** : 3 tours max : agent frais, `core.mergeReview` / `core.openBlockers` ; un tour de plus
-   seulement s'il reste un blocker ouvert.
-8. **Gate PR** : `core.blastRadius` (risque, fermé par défaut) et `core.prGateDecision` : `human`
-   pose la question ; `auto` ouvre une PR prête ou en brouillon `## À regarder`
-   ([ADR 0012](adr/0012-gate-pr-reglable.md), [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
+   ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant passe par
+   `verify-blocked` : renvoi à l'auteur borné à 2 (`MAX_VERIFY_SENDS`), « Re-vérifier » seulement
+   après un commit (`core.reverifyRoute`).
+7. **Review** : 3 tours max ; agent frais, `core.mergeReview` / `core.openBlockers`, filtre
+   test-signal (`STD-038`) ; un tour de plus seulement s'il reste un blocker ouvert.
+8. **Gate PR** : `core.blastRadius` (risque, fermé par défaut). Si le rayon est `high`, un agent
+   `blast-radius` frais, en lecture seule, précède le gate et fournit la section `## Rayon d'impact`
+   (`core.needsBlastRadius`). `core.prGateDecision` : `human` pose la question ; `auto` ouvre une PR
+   prête ou en brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
+   [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
 9. **PR** : `core.prBody`, `core.openPullRequest`, puis label `agent:pr-open` (`core.linkTicketPr`).
-10. **Merge** : toujours humain. Rien ne suit le merge (#110).
+10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `pr.gate: auto`, un run qui
+    n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed` (#196) ; en `human`,
+    il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
 `ticket-to-pr`).
