@@ -94,9 +94,10 @@ Réponds en une phrase : ce que tu as corrigé.`;
 export const review = (r: Resolved, round: number, range: string, ledger: ReadonlyArray<Tracked>, authorNote: string): string =>
   `Tu es reviewer, en contexte vierge, d'un changement que tu n'as pas écrit. Lecture seule : n'écris, ne modifie et ne commite rien.
 Périmètre : \`git diff ${range}\`${round > 1 ? " — uniquement le NOUVEAU diff (corrections depuis la review précédente)" : ""}.
-Deux axes, deux listes :
+Deux axes, deux listes, et un critère dédié aux tests :
 - standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
+- test-signal (STD-038) : chaque test ajouté ou modifié doit échouer sur un vrai bug métier. Préfère 0 nouveau test à un test creux, redondant ou tautologique ; un tel test est un standardsIssues (bugClass test-gap, règle STD-038).
 Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases) — définitions dans ${STANDARDS}.
 Vérifie chaque finding dans le code avant de le rendre ; 3 findings vrais valent mieux que 10 plausibles.
 ${
@@ -118,6 +119,21 @@ Forme : standardsIssues = un finding par affaiblissement non justifié (id, seve
 
 --- DIFF DES PREUVES EXISTANTES ---
 ${diff}
+
+--- TICKET ---
+${r.ticket}`;
+
+/**
+ * Brief du rayon d'impact (réservé aux changements `risk high`) : un agent frais, en lecture seule,
+ * nomme le fait unique qui rend le changement sûr, le classe sur le barème 1→5 et liste les angles
+ * morts. Inspiré de `pstack/blast-radius`.
+ */
+export const blastRadius = (r: Resolved, range: string): string =>
+  `Tu es l'analyste du rayon d'impact d'un changement que tu n'as pas écrit (worktree courant), en contexte vierge. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier ; tu rends un verdict, pas une correction.
+Périmètre : \`git diff ${range}\` et le ticket ci-dessous. Le changement est classé risk high (données, déploiement, dépendances, CI, gate ou auth) : la question n'est pas « est-ce risqué ? » mais « quel fait unique rend ce risque acceptable ? ».
+1. fact : LE fait unique qui rend le changement sûr — celui dont la fausseté casserait le comportement, et dont la vérification suffit à couvrir le reste. Une phrase vérifiable, jamais « les tests passent ».
+2. proofLevel : niveau de preuve de ce fait, barème 1→5 : 1 aucune preuve exécutée ; 2 déclarative (\`just check\` seul, aucun artefact) ; 3 artefact ciblé ; 4 scénario AC-n observé ; 5 scénario + cas limite/erreur sur le commit livré.
+3. unproven : ce qui reste \`Non prouvé\` sous le niveau 4 (angle mort, cas non exercé, environnement absent) ; "" si le fait est prouvé au niveau 4 ou 5.
 
 --- TICKET ---
 ${r.ticket}`;

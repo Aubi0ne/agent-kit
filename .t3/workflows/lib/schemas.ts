@@ -27,6 +27,13 @@ const proofFields = {
   unproven: Schema.optional(Schema.String),
 };
 
+/** Verdict de l'analyse `blast-radius` d'un rayon high : le fait unique, son niveau de preuve et ses angles morts. */
+export const BlastVerdict = Schema.Struct({
+  fact: Schema.String,
+  proofLevel: Schema.Literals([1, 2, 3, 4, 5]),
+  unproven: Schema.String,
+});
+
 export const Finding = Schema.Struct(findingFields);
 export const Review = Schema.Struct({
   standardsIssues: Schema.Array(Finding),
