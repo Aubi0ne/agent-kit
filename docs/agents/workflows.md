@@ -129,7 +129,7 @@ pendant 5 h via `core.stateDir()/quota-cooldowns.jsonl`, partagé entre runs. Le
 (`brief.resumeAfterQuota`). Si tout est épuisé, l'étape `quota-wait` met le run en pause avec
 « quotas épuisés : … » ; `resume` ne le relance qu'après la libération d'un compartiment.
 
-Décision et arbitrages : ADR 0022 (`docs/adr/0022-fallback-quota-a-l-execution.md`).
+Décision et arbitrages : [ADR 0022](../adr/0022-fallback-quota-a-l-execution.md).
 
 ## Vérification bloquée (#187)
 
