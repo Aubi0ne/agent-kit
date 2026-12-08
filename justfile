@@ -364,7 +364,7 @@ check-docs:
     test "$(wc -l < README.md)" -le 85 || { echo "README.md : $(wc -l < README.md) lignes (max 85)" >&2; exit 1; }
     node scripts/adr-index.mjs --check
     node scripts/check-docs-index.mjs
-    node --test tests/adr-index.test.mjs tests/docs-index.test.mjs tests/docs-reference.test.mjs
+    node --test tests/adr-index.test.mjs tests/docs-index.test.mjs tests/docs-reference.test.mjs tests/docs-models.test.mjs
     node scripts/docs-site.mjs --check
     node --test tests/docs-site.test.mjs
 
