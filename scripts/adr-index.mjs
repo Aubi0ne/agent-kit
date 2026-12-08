@@ -10,10 +10,6 @@ import { pathToFileURL } from "node:url";
 
 const ADR_DIR = "docs/adr";
 const INDEX = "docs/adr/README.md";
-// Doublon historique 0022 (fallback / snapshot) : le lot (c) de #198 doit le renuméroter.
-const KNOWN_DUPLICATES = new Map([
-  ["0022", ["0022-fallback-quota-a-l-execution.md", "0022-workflows-servis-depuis-un-snapshot-immuable.md"]],
-]);
 
 const cell = (value) => value.replaceAll("|", "\\|");
 
@@ -37,12 +33,7 @@ export const findDuplicateErrors = (adrs) => {
   }
   const errors = [];
   for (const [number, files] of byNumber) {
-    if (files.length < 2) continue;
-    const known = KNOWN_DUPLICATES.get(number);
-    const sorted = [...files].sort();
-    if (known === undefined || sorted.join("\n") !== [...known].sort().join("\n")) {
-      errors.push(`ADR ${number} en double : ${sorted.join(", ")}`);
-    }
+    if (files.length > 1) errors.push(`ADR ${number} en double : ${[...files].sort().join(", ")}`);
   }
   return errors;
 };
@@ -63,26 +54,54 @@ export const renderIndex = (adrs) => {
   ].join("\n");
 };
 
+export const chooseDate = (shallow, git, index, today) =>
+  (shallow ? index ?? git : git ?? index) ?? today;
+
+const isShallow = (root) => {
+  try {
+    return execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" }).trim() === "true";
+  } catch {
+    return false;
+  }
+};
+
 const gitDate = (root, file) => {
   try {
     const date = execFileSync("git", ["log", "-1", "--format=%ad", "--date=short", "--", file], {
       cwd: root,
       encoding: "utf8",
     }).trim();
-    return date === "" ? new Date().toISOString().slice(0, 10) : date;
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   } catch {
-    return new Date().toISOString().slice(0, 10);
+    return undefined;
   }
+};
+
+// Repli pour les clones superficiels (CI) : les ADR inchangés gardent la date de l'index.
+const indexDates = (root) => {
+  const target = join(root, INDEX);
+  const dates = new Map();
+  if (!existsSync(target)) return dates;
+  for (const line of readFileSync(target, "utf8").split("\n")) {
+    const match = /^\| \d{4} \| \[.*\]\(([^)]+)\) \| [^|]* \| (\d{4}-\d{2}-\d{2}) \|$/.exec(line.trim());
+    if (match) dates.set(match[1], match[2]);
+  }
+  return dates;
 };
 
 export const readAdrs = (root) => {
   const dir = join(root, ADR_DIR);
   if (!existsSync(dir)) return [];
+  const shallow = isShallow(root);
+  const previous = indexDates(root);
+  const today = new Date().toISOString().slice(0, 10);
   return readdirSync(dir)
     .filter((file) => file.endsWith(".md") && file !== "README.md")
     .map((file) => {
       const adr = parseAdr(file, readFileSync(join(dir, file), "utf8"));
-      return adr === undefined ? undefined : { ...adr, date: gitDate(root, join(ADR_DIR, file)) };
+      if (adr === undefined) return undefined;
+      const date = chooseDate(shallow, gitDate(root, join(ADR_DIR, file)), previous.get(file), today);
+      return { ...adr, date };
     })
     .filter((adr) => adr !== undefined);
 };
