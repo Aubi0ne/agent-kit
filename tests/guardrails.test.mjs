@@ -81,13 +81,13 @@ const FEATURES_SCRIPT = resolve(
 const featuresSandbox = mkdtempSync(join(tmpdir(), "features-test-"));
 after(() => rmSync(featuresSandbox, { recursive: true, force: true }));
 
-const card = (proofs) => `# Carte
+const card = (proofs, { frontmatter = "", pilotage = "" } = {}) => `${frontmatter}# Carte
 
 ## Ce que ça fait
 
 Une capacité.
 
-## Preuves
+${pilotage}## Preuves
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
@@ -102,11 +102,14 @@ Rien.
 Aucun.
 `;
 
-function featureRepo(name, { proofs, justfile = "test:\n    @echo ok\n", files = [] }) {
+function featureRepo(
+  name,
+  { proofs, justfile = "test:\n    @echo ok\n", files = [], frontmatter = "", pilotage = "" },
+) {
   const dir = join(featuresSandbox, name);
   mkdirSync(join(dir, "docs/features"), { recursive: true });
   writeFileSync(join(dir, "justfile"), justfile);
-  writeFileSync(join(dir, "docs/features/carte.md"), card(proofs));
+  writeFileSync(join(dir, "docs/features/carte.md"), card(proofs, { frontmatter, pilotage }));
   for (const file of files) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), "x\n");
@@ -154,6 +157,109 @@ test("just absent : la preuve n'est pas acceptée en silence", () => {
   const { code, out } = featureCheck(dir, { PATH: "/nonexistent" });
   assert.equal(code, 1, out);
   assert.match(out, /recette just non vérifiable : test/);
+});
+
+// ── Frontmatter `globs:` des cartes de feature (optionnel, rétro-compatible) ───────────────────
+
+const FRONTMATTER = (lines) => `---\n${lines}\n---\n\n`;
+
+test("un frontmatter globs valide et des motifs existants sont acceptés", () => {
+  const dir = featureRepo("globs-valides", {
+    proofs: ["just test"],
+    files: ["src/billing/pay.ts", "tests/billing/pay.test.ts"],
+    frontmatter: FRONTMATTER(`globs:\n  - src/billing/**\n  - tests/billing/*.test.ts`),
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
+test("une carte sans frontmatter reste valide (rétro-compatibilité)", () => {
+  const dir = featureRepo("sans-frontmatter", { proofs: ["just test"] });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
+test("globs vide, scalaire ou entrée vide est refusé", () => {
+  for (const [name, globs] of [
+    ["globs-vide", "globs: []"],
+    ["globs-scalaire", "globs: src/**"],
+    ["globs-entree-vide", 'globs: [""]'],
+  ]) {
+    const dir = featureRepo(name, {
+      proofs: ["just test"],
+      files: ["src/a.ts"],
+      frontmatter: FRONTMATTER(globs),
+    });
+    const { code, out } = featureCheck(dir);
+    assert.equal(code, 1, `${name} : ${out}`);
+    assert.match(out, /✘ carte\.md : globs/, `${name} : ${out}`);
+  }
+});
+
+test("un glob sans fichier correspondant est refusé", () => {
+  const dir = featureRepo("glob-absent", {
+    proofs: ["just test"],
+    files: ["src/a.ts"],
+    frontmatter: FRONTMATTER(`globs:\n  - src/absent/**`),
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /glob sans fichier correspondant : src\/absent\/\*\*/);
+});
+
+test("le template de carte documente globs et Pilotage et pièges, sans perdre les sections obligatoires", () => {
+  const templatePath = resolve(import.meta.dirname, "../templates/project-base/docs/features/_TEMPLATE.md");
+  const readmePath = resolve(import.meta.dirname, "../templates/project-base/docs/features/README.md");
+  const template = parseFeatureMap("_TEMPLATE.md", readFileSync(templatePath, "utf8"));
+  for (const section of ["Ce que ça fait", "Preuves", "Hors périmètre", "Risques connus", "Pilotage et pièges"]) {
+    assert.ok(template.sections.includes(section), `section « ${section} » absente du template`);
+  }
+  assert.ok(template.globs.length > 0, "frontmatter globs absent du template");
+  assert.deepEqual(
+    validateFeatureMap(template, world).filter((problem) => problem.reason.includes("glob")),
+    [],
+    "les globs d'exemple du template ne sont pas vérifiés",
+  );
+  const readme = readFileSync(readmePath, "utf8");
+  assert.match(readme, /globs:/);
+  assert.match(readme, /Pilotage et pièges/);
+  assert.match(readme, /Référence visuelle/);
+});
+
+// ── Référence visuelle des cartes UI (viewport de comparaison) ─────────────────────────────────
+
+test("une référence visuelle existante et son viewport sont acceptés", () => {
+  const dir = featureRepo("visuel-valide", {
+    proofs: ["just test"],
+    files: ["docs/features/assets/carte.png"],
+    pilotage: "## Pilotage et pièges\n\n- Référence visuelle : `docs/features/assets/carte.png` — viewport `1280x800`.\n\n",
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
+test("une référence visuelle déclarée dont le fichier manque est refusée", () => {
+  const dir = featureRepo("visuel-absent", {
+    proofs: ["just test"],
+    pilotage: "## Pilotage et pièges\n\n- Référence visuelle : `docs/features/assets/absente.png` — viewport `1280×800`.\n\n",
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /référence visuelle introuvable : docs\/features\/assets\/absente\.png/);
+});
+
+test("une référence visuelle sans viewport est refusée", () => {
+  const dir = featureRepo("visuel-sans-viewport", {
+    proofs: ["just test"],
+    files: ["docs/features/assets/carte.png"],
+    pilotage: "## Pilotage et pièges\n\n- Référence visuelle : `docs/features/assets/carte.png`.\n\n",
+  });
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /viewport/);
 });
 
 test("le blast radius classe docs, serveur et migration", () => {

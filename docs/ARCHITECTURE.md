@@ -75,10 +75,14 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)). Dans une Cage, c'est `just check` et
    le guard du template, sans Docker ; les contrôles Docker passent par `just verify-host` sur
    l'hôte ([executors.md](agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte)). Un agent
-   `verify` frais rend un verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant
+   `verify` frais rend un verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)).
+   Il lit en priorité les cartes `docs/features/` ciblées par les globs du diff
+   (`core.matchFeatureCards`, repli fermé sur le README) et, pour une référence visuelle déclarée,
+   exige une capture au même viewport et une comparaison explicite. Un défaut persistant
    ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
-7. **Review** : trois tours max ; un agent frais rend des blockers, et un tour de plus ne tourne que
-   s'il en reste un ouvert ([runs.md](agents/runs.md#étapes-et-questions)).
+7. **Review** : trois tours max ; un agent frais (cartes de feature ciblées injectées dans son brief)
+   rend des blockers, et un tour de plus ne tourne que s'il en reste un ouvert
+   ([runs.md](agents/runs.md#étapes-et-questions)).
 8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
    analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
    brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),

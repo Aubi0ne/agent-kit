@@ -10,15 +10,21 @@ vérifiable est un échec.
 
 ## Entrées
 - Le ticket (critères d'acceptation + section « Preuve /verify attendue »).
+- Les cartes de feature ciblées par le diff (injectées par le brief) ; à défaut, `docs/features/README.md`.
 - `VERIFY_ARTIFACTS_DIR` : dossier des preuves, **hors du dépôt** (défaut `/tmp/verify`).
   N'écris rien dans le worktree : un arbre sale fait échouer le workflow.
 
 ## 0. Plan boîte noire (avant toute sonde)
-Lire **uniquement** le ticket, `docs/features/` et ce skill — pas `src/`, pas `git diff` : on prouve
-ce que l'utilisateur observe, pas ce que le code dit faire. Écrire `$VERIFY_ARTIFACTS_DIR/plan.md` :
+Lire **uniquement** le ticket, les cartes de feature ciblées (à défaut `docs/features/README.md`) et
+ce skill — pas `src/`, pas `git diff` : on prouve ce que l'utilisateur observe, pas ce que le code
+dit faire. Écrire `$VERIFY_ARTIFACTS_DIR/plan.md` :
 pour chaque critère `AC-n` (identifiant cité), le cas nominal, au moins un cas limite ou d'erreur, et
 comment l'observer depuis l'extérieur. Le harnais refuse une preuve sans `plan.md` couvrant chaque
 `AC-n` du ticket. Si démarrer l'app oblige à lire du code, le dire dans `proofSummary`.
+
+Une carte ciblée qui déclare une `Référence visuelle` exige une capture (ou vidéo) du parcours au
+viewport indiqué dans `$VERIFY_ARTIFACTS_DIR`, puis une comparaison explicite : écarts listés, ou
+« Non prouvé » si la référence manque. Un build vert ne vaut jamais preuve visuelle.
 
 ## `just verify` et le harnais
 Dans `ticket-to-pr`, le harnais lance lui-même `just verify` (s'il existe) avant le vérificateur, avec

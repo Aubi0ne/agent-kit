@@ -244,7 +244,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 15, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 16, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -493,6 +493,14 @@ export default workflow(
         if (!core.machineGreen(machine.outcome)) {
           return yield* step(`verify-check/${label}`, { returns: Checked }, Effect.sync(() => core.machineProof(machine)));
         }
+        // Cartes de feature ciblées par le diff : le vérificateur lit en priorité celles qui portent
+        // les critères observables ; leurs références visuelles imposent une capture au même viewport.
+        const cards = yield* step(`feature-cards/${label}`, { returns: Schema.Array(Schema.String) }, io(() => core.matchFeatureCards(wt.path, wt.baseSha, wt.headRef ?? sha)));
+        const visuals = yield* step(
+          `feature-visuals/${label}`,
+          { returns: Schema.Array(Schema.Struct({ card: Schema.String, reference: Schema.String, viewport: Schema.String })) },
+          io(() => core.featureCardVisuals(wt.path, cards, wt.headRef ?? sha)),
+        );
         // Dans la Cage, le vérificateur lit le journal machine pré-seedé dans /run/evidence ; les
         // chemins d'artefacts qu'il rend sont traduits vers le dossier de preuves hôte.
         const restore = sandboxed
@@ -506,7 +514,7 @@ export default workflow(
                 cage.cageVerify(execute!, cwt!, {
                   step: `verify-${label}`,
                   prompt: brief.cageResult(
-                    brief.verify(r, "/run/evidence", machine.outcome === "absent" ? machine : { ...machine, log: "/run/evidence/verify.log" }),
+                    brief.verify(r, "/run/evidence", machine.outcome === "absent" ? machine : { ...machine, log: "/run/evidence/verify.log" }, cards, visuals),
                     brief.CAGE_PROOF,
                   ),
                   model: model("verify"),
@@ -515,7 +523,7 @@ export default workflow(
                 }),
               ),
             )
-          : yield* agentRetry(`verify/${label}`, { role: "verify", project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine), returns: Proof, timeout: "1 hour" });
+          : yield* agentRetry(`verify/${label}`, { role: "verify", project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine, cards, visuals), returns: Proof, timeout: "1 hour" });
         const proofValue = sandboxed ? v : v.value;
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, proofValue, sha, r.ticket, machine.outcome, restore)));
       });
@@ -620,6 +628,7 @@ export default workflow(
         head = fixedHead;
       }
       const range = `${lastReviewedSha}..${head}`;
+      const cards = yield* step(`feature-cards/review/${round}`, { returns: Schema.Array(Schema.String) }, io(() => core.matchFeatureCards(wt.path, wt.baseSha, wt.headRef ?? head)));
       const proofDiff = sandboxed
         ? yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => cage.cageProofDiff(execute!, cwt!, lastReviewedSha, head, `proof-diff-${round}`)))
         : yield* step(`proof-diff/${round}`, { returns: Schema.String }, io(() => core.modifiedProofDiff(wt, lastReviewedSha, head)));
@@ -652,7 +661,7 @@ export default workflow(
             io(() =>
               cage.cageReview(execute!, cwt!, {
                 step: `review-${round}`,
-                prompt: brief.cageResult(brief.review(r, round, range, ledger, authorNote), brief.CAGE_REVIEW),
+                prompt: brief.cageResult(brief.review(r, round, range, ledger, authorNote, cards), brief.CAGE_REVIEW),
                 model: model("review"),
                 timeoutMs: 45 * 60_000,
               }),
@@ -660,7 +669,7 @@ export default workflow(
           )
         : yield* agentRetry(`review/${round}`, { role: "review", project: r.name, where, worktree: wt }, {
             title: `review ${round} · ${r.ticketTitle}`,
-            brief: brief.review(r, round, range, ledger, authorNote),
+            brief: brief.review(r, round, range, ledger, authorNote, cards),
             returns: Review,
             timeout: "45 minutes",
           });

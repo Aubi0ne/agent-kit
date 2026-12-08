@@ -1352,6 +1352,78 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.doesNotMatch(withMachine, /`just verify` d'abord/, "le vérificateur ne lance plus la commande longue");
 });
 
+test("briefs : verify/review injectent les cartes ciblées et exigent la comparaison visuelle", async () => {
+  const { home } = fixture("briefs-feature-cards");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const cards = ["docs/features/checkout.md"];
+  const visuals: ReadonlyArray<core.FeatureCardVisual> = [
+    { card: cards[0] as string, reference: "docs/features/assets/checkout.png", viewport: "1280x800" },
+  ];
+  const verifyBrief = brief.verify(r, "/tmp/v", undefined, cards, visuals);
+  assert.match(verifyBrief, /docs\/features\/checkout\.md/, "la carte ciblée est injectée dans le plan");
+  assert.match(verifyBrief, /1280x800/);
+  assert.match(verifyBrief, /capture \(ou vidéo\)/);
+  assert.match(verifyBrief, /build vert ne vaut jamais preuve visuelle/);
+  assert.match(verifyBrief, /Référence absente[\s\S]*Non prouvé/);
+  assert.match(brief.review(r, 1, "main..HEAD", [], "", cards), /docs\/features\/checkout\.md/);
+});
+
+test("matchFeatureCards : globs du diff, repli README, cartes sans frontmatter", () => {
+  const repo = join(root, "feature-cards", "app");
+  mkdirSync(join(repo, "docs/features/assets"), { recursive: true });
+  mkdirSync(join(repo, "src/billing"), { recursive: true });
+  mkdirSync(join(repo, "src/checkout"), { recursive: true });
+  mkdirSync(join(repo, "docs/guides"), { recursive: true });
+  writeFileSync(join(repo, "docs/features/README.md"), "# Cartes\n");
+  writeFileSync(
+    join(repo, "docs/features/billing.md"),
+    '---\nglobs: ["src/billing/**"]\n---\n\n# Facturation\n',
+  );
+  writeFileSync(
+    join(repo, "docs/features/guides.md"),
+    "---\nglobs:\n  - docs/guides/**\n---\n\n# Guides\n",
+  );
+  writeFileSync(
+    join(repo, "docs/features/checkout.md"),
+    "---\nglobs: [src/checkout/**]\n---\n\n# Paiement\n\n## Pilotage et pièges\n\n- Référence visuelle : `docs/features/assets/checkout.png` — viewport `1280×800`.\n",
+  );
+  writeFileSync(join(repo, "docs/features/legacy.md"), "# Héritage\n");
+  writeFileSync(join(repo, "docs/features/assets/checkout.png"), "png\n");
+  writeFileSync(join(repo, "src/billing/pay.ts"), "export const pay = 1;\n");
+  writeFileSync(join(repo, "src/other.ts"), "export const other = 1;\n");
+  writeFileSync(join(repo, "src/checkout/pay.ts"), "export const checkout = 1;\n");
+  writeFileSync(join(repo, "docs/guides/start.md"), "# Début\n");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "base");
+  const base = git(repo, "rev-parse", "HEAD");
+
+  assert.deepEqual(core.matchFeatureCards(repo, base), ["docs/features/README.md"], "aucun diff : repli README");
+
+  commit(repo, "src/billing/pay.ts", "export const pay = 2;\n");
+  commit(repo, "docs/guides/start.md", "# Début v2\n");
+  commit(repo, "src/checkout/pay.ts", "export const checkout = 2;\n");
+  const head = git(repo, "rev-parse", "HEAD");
+  assert.deepEqual(core.matchFeatureCards(repo, base, head), [
+    "docs/features/billing.md",
+    "docs/features/checkout.md",
+    "docs/features/guides.md",
+  ]);
+  assert.deepEqual(core.featureCardVisuals(repo, ["docs/features/checkout.md"]), [
+    { card: "docs/features/checkout.md", reference: "docs/features/assets/checkout.png", viewport: "1280x800" },
+  ]);
+
+  commit(repo, "src/other.ts", "export const other = 2;\n");
+  assert.deepEqual(core.matchFeatureCards(repo, head, git(repo, "rev-parse", "HEAD")), [
+    "docs/features/README.md",
+  ], "diff sans carte concernée : repli README");
+
+  writeFileSync(join(repo, "src/billing/pay.ts"), "export const pay = 3;\n");
+  assert.deepEqual(core.matchFeatureCards(repo, head), ["docs/features/billing.md"], "headRef omis : arbre de travail");
+  assert.deepEqual(core.matchFeatureCards(repo, "ref-inconnue"), ["docs/features/README.md"], "diff illisible : repli fermé");
+  assert.deepEqual(core.matchFeatureCards(join(root, "feature-cards", "vide"), base), [], "sans docs/features : aucune carte");
+});
+
 test("briefs : verifyFix ne transmet que les défauts observés, preuve à l'appui", () => {
   const fix = brief.verifyFix({
     verdict: "defect",
