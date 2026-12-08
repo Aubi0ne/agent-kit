@@ -61,7 +61,10 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 - **STD-025** — Chaque global ou lib sensible (env, horloge, base, lib UI) a un seul module
   propriétaire, listé dans `docs/ARCHITECTURE.md` ; les autres passent par lui.
 - **STD-026** — Les modules se découpent par domaine, jamais par couche technique ; aucun fichier ne
-  fait que ré-exporter un autre module.
+  fait que ré-exporter un autre module. Les profils TS refusent mécaniquement tout `export *`
+  (`oxc/no-barrel-file`, seuil 0, `export type *` et fichiers mixtes compris) ; le ré-export
+  nommé (`export { x } from`) reste à la review, car c'est aussi la forme du point d'entrée
+  `index.ts` d'un module.
 
 ## Testabilité
 - **STD-030** ⛔ — Tout changement de comportement arrive avec un test qui échouait avant (TDD),
