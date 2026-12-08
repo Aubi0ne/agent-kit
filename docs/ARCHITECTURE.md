@@ -59,48 +59,41 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
                     harness/core.ts + briefs.ts ↔ agents (implement / verify / review)
 ```
 
-1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; lue par le
-   port [harness/tickets.ts](../harness/tickets.ts) (`ticketPort`).
-2. **Dispatch** : le workflow tourne au tick de 1 minute ; `dispatchDue` applique le `dispatch.every`
-   de chaque Projet (2 min pour le kit, `harness.json`). [.t3/workflows/dispatch.ts](../.t3/workflows/dispatch.ts)
-   sort en skip si une pause est posée (`core.readDispatchPause`), puis `listReady` →
-   `planDispatch` (WIP de `harness.json`, borné par `machine.json` et `POOL_CONCURRENCY`,
-   [harness/pool.ts](../harness/pool.ts)) → `startTicketRun`.
-3. **Résolution** : `core.resolveTicket` valide le contrat du Projet, puis `core.createWorktree` crée
-   `<parent>/.worktrees/<projet>/…` et lance `just ci-setup`.
-4. **Implement** : agent `implement` en TDD (`brief.implement`), modèle résolu par `models.json` ;
-   sur `usage_limit`, bascule sur le fallback du rôle ([harness/quota.ts](../harness/quota.ts),
-   [0022-fallback](adr/0022-fallback-quota-a-l-execution.md)).
-5. **Gate** : `core.runGate` = `just guard && just check` ; 3 `gate-fix` max, puis humain. Un échec
-   limité aux fichiers protégés suit les chemins de levée bornée ([docs/agents/workflows.md](agents/workflows.md)).
-   **Mutate** (optionnel, [ADR 0017](adr/0017-mutation-testing-incremental.md)) : `just mutate`,
-   3 corrections max, puis humain.
-6. **Verify** : la machine lance `just verify` (`core.runVerify` ; code 69 = environnement,
+1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; le port de
+   tickets la lit selon `tickets.kind` ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+2. **Dispatch** : au tick de 1 minute, chaque Projet applique son `dispatch.every` et son WIP, bornés
+   par le Home (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale
+   coupe tout départ.
+3. **Résolution** : le contrat du Projet est validé, puis un worktree hôte ou un clone de
+   [Cage](agents/executors.md#cage) est créé.
+4. **Implement** : l'agent `implement` code en TDD ; un quota épuisé bascule sur le fallback du rôle
+   ([models.md](agents/models.md#fallback-à-lexécution)).
+5. **Gate** : `just guard && just check`, trois corrections max, puis humain ; un échec limité aux
+   fichiers protégés suit la [levée du guard](agents/runs.md#levée-du-guard). **Mutate** (optionnel,
+   [ADR 0017](adr/0017-mutation-testing-incremental.md)) ajoute `just mutate` et sa propre borne.
+6. **Verify** : la machine lance `just verify` (code 69 = environnement,
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)) ; un agent `verify` frais rend un
-   verdict typé, reclassé par `core.checkProof` et aiguillé par `core.verifyRoute`
-   ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant passe par
-   `verify-blocked` : renvoi à l'auteur borné à 2 (`MAX_VERIFY_SENDS`), « Re-vérifier » seulement
-   après un commit (`core.reverifyRoute`).
-7. **Review** : 3 tours max ; agent frais, `core.mergeReview` / `core.openBlockers`, filtre
-   test-signal (`STD-038`) ; un tour de plus seulement s'il reste un blocker ouvert.
-8. **Gate PR** : `core.blastRadius` (risque, fermé par défaut). Si le rayon est `high`, un agent
-   `blast-radius` frais, en lecture seule, précède le gate et fournit la section `## Rayon d'impact`
-   (`core.needsBlastRadius`). `core.prGateDecision` : `human` pose la question ; `auto` ouvre une PR
-   prête ou en brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
+   verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant
+   ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
+7. **Review** : trois tours max ; un agent frais rend des blockers, et un tour de plus ne tourne que
+   s'il en reste un ouvert ([runs.md](agents/runs.md#étapes-et-questions)).
+8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
+   analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
+   brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
    [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
-9. **PR** : `core.prBody`, `core.openPullRequest`, puis label `agent:pr-open` (`core.linkTicketPr`).
-10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `pr.gate: auto`, un run qui
-    n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed` (#196) ; en `human`,
-    il pose la question.
+9. **PR** : corps, ouverture, puis label `agent:pr-open`
+   ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `auto`, un run qui n'aboutit pas
+    sauvegarde sa branche, commente l'issue et pose `agent:failed`
+    ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
 `ticket-to-pr`).
 
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
-de l'Exécuteur. `ticket-to-pr` y branche implement, gate, mutate, verify, review et le risque quand
-`sandbox.required` est vrai ; il est prouvé par le générateur exécuté sous stubs T3, dans les deux
-modes (`tests/core.test.ts`). Reste à activer `sandbox.required` sur agent-kit (4/4 de #143).
+de l'Exécuteur ; `ticket-to-pr` branche les deux modes quand `sandbox.required` est vrai. État
+d'activation et reste à faire : §7.
 
 Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
 `.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,

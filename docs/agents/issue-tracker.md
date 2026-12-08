@@ -11,24 +11,8 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
   au format de `templates/project-base/docs/tickets/_TEMPLATE.md` et un lien vers sa spec.
 - Dépendances : ligne `**Blocked by:** #N, #M` dans le corps ; une issue fermée ne bloque plus, un texte
   libre (non `#N`) bloque toujours.
-- Labels de cycle de vie : `ready-for-agent` (prêt), `agent:in-progress` (run en cours),
-  `agent:pr-open` (PR ouverte), `agent:failed` (run en échec), `allow-guard-changes` (levée humaine du
-  guard sur la PR). `listReady` écarte `agent:in-progress`, `agent:pr-open` et `agent:failed` : une PR
-  ouverte ne se relance pas, même si l'issue a gardé `ready-for-agent` (run lancé sans `claim`).
-- **`agent:failed` est posé par le harness** : en `pr.gate: auto`, un run qui n'aboutit pas
-  (`/verify` rouge après correction, review encore bloquée, `just check` rouge, mutation rouge) ne
-  pose aucune question et n'ouvre aucune PR. Il commite l'état courant (`wip: sauvegarde du run
-  <id> (échec : <raison>)`), pousse la branche `agent/*`, commente l'issue avec la raison, l'étape,
-  le résumé de preuve ou les blockers et le lien `compare/<base>...<branche>`, puis remplace
-  `agent:in-progress` par `agent:failed` (sans remettre `ready-for-agent`). En `human`, les questions
-  du gate restent inchangées.
-- Remise en file manuelle (PR fermée sans suite ou run à relancer) : en `github`, retirer
-  `agent:pr-open` ou `agent:failed` et reposer `ready-for-agent` ; dans un dépôt en
-  `tickets.kind: "files"`, repasser `**Status:** ready-for-agent` et retirer ou vider la ligne
-  `**PR:**` (les valeurs `None`, `aucun`/`aucune`, `—`, `-` ou vide sont ignorées). Un échec de run
-  laisse `**Status:** failed` ; le harness ne remet jamais le ticket prêt de lui-même. Une recette
-  `tickets.kind: "recipe"` peut fournir la commande optionnelle `fail` (clé `"fail"` sous `tickets`,
-  raison dans `{reasonFile}`) ; absente, l'échec est seulement journalisé, jamais inventé.
+- Cycle de vie des labels (dispatch, `agent:failed`, `allow-guard-changes`, remise en file) :
+  [runs.md](runs.md#labels-du-cycle-de-vie).
 - Les échanges s'ajoutent en commentaires de l'issue.
 
 ## Migration

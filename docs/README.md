@@ -13,11 +13,12 @@ leur index généré.
 
 ## Contrats agents
 
-- [workflows.md](agents/workflows.md) — workflows T3, versions, déploiement, gate PR, levées du guard.
+- [workflows.md](agents/workflows.md) — versions, snapshot, garde-fou et déploiement drainé.
+- [runs.md](agents/runs.md) — étapes, questions, gate PR, échecs, levée du guard, labels.
 - [executors.md](agents/executors.md) — Exécuteur, Cage, contrat JSON.
-- [models.md](agents/models.md) — matrice de modèles, fallbacks, quotas.
+- [models.md](agents/models.md) — matrice de modèles, fallback à l'exécution.
 - [skills.md](agents/skills.md) — skills maison et vendorisés.
-- [issue-tracker.md](agents/issue-tracker.md) — tickets GitHub, labels, migration.
+- [issue-tracker.md](agents/issue-tracker.md) — tickets GitHub, conventions, migration.
 - [triage-labels.md](agents/triage-labels.md) — rôles canoniques.
 - [specs.md](agents/specs.md) — specs dans `docs/specs/`.
 - [domain.md](agents/domain.md) — docs de domaine, ADR, glossaire.

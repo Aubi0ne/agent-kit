@@ -5,6 +5,23 @@ Il fait tourner l'agent et le code d'un Projet dans une **Cage** par phase activ
 T3 l'appelle par un contrat JSON. `just check` ne l'installe ni ne l'exige : il prouve seulement sa
 logique pure. Le code vit dans `executors/sandcastle/`.
 
+## Dans les runs
+
+Un Projet qui déclare `"sandbox": { "required": true, "network": "allowlist" }` envoie `implement`,
+`gate`, `gate-fix`, `mutate`, `verify`, `review`, `blast-radius` et les corrections au contrat JSON ;
+`harness/cage.ts` porte la séquence et les verdicts, l'adapter ne lance que `runner.mjs`. Le gate
+reçoit le **SHA de base figé** ; le risque d'un `pr.gate: auto` est recalculé sur l'hôte, après
+import du bundle, par le `scripts/risk.mjs` du commit de base.
+
+Aucune cage ne survit à un `ask` : le `sessionId` et le clone sont journalisés avant la question,
+puis une nouvelle cage reprend la session. Un succès supprime le clone (`finish`), les preuves
+restent ; un échec en `auto` récolte le bundle avant de pousser le ref importé et de signaler
+l'issue.
+
+Le préflight refuse un run `sandbox.required` sans runner, Sandcastle installé et configuration
+d'hôte — fail-closed avant tout clone (variables ci-dessous). État d'activation sur le kit :
+[ARCHITECTURE.md §7](../ARCHITECTURE.md#7-prouvé-ou-en-chantier).
+
 ## Installation sur l'hôte
 
 ```bash

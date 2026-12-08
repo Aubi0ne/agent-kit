@@ -67,10 +67,10 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `ope
 | :--- | :--- |
 | comprendre le fonctionnement et les flux | [docs/README.md](docs/README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | ajouter ou modifier un workflow | [docs/agents/workflows.md](docs/agents/workflows.md) |
+| suivre ou débloquer un run | [docs/agents/runs.md](docs/agents/runs.md) |
 | installer ou régler l'Exécuteur | [docs/agents/executors.md](docs/agents/executors.md) |
 | régler les modèles et les fallbacks | [docs/agents/models.md](docs/agents/models.md) |
-| créer un Projet | [.agents/skills/new-project/SKILL.md](.agents/skills/new-project/SKILL.md) |
-| créer un Home Repo | [templates/home/README.md](templates/home/README.md) |
+| créer un Projet ou un Home Repo | [.agents/skills/new-project/SKILL.md](.agents/skills/new-project/SKILL.md), [templates/home/README.md](templates/home/README.md) |
 | forges et contexte entreprise | [templates/forges/README.md](templates/forges/README.md) |
 | skills tiers | [docs/agents/skills.md](docs/agents/skills.md) |
 | tickets, labels, specs | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [triage-labels.md](docs/agents/triage-labels.md), [specs.md](docs/agents/specs.md) |
