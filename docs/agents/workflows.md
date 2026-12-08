@@ -28,8 +28,8 @@ même une correction de logique) exige, **dans le même commit** :
 2. La mise à jour de `.t3/workflows/versions.json` : `{ "<name>": { "version": N, "sha256": "<empreinte>" } }`.
 3. Après merge, un redémarrage du serveur T3 **avant** le premier run (voir plus bas).
 
-L'empreinte est un SHA-256 du fichier **sans ses lignes de commentaire** : un commentaire seul ne
-force pas de bump, tout changement de contrat si.
+L'empreinte est un SHA-256 tronqué à 16 caractères hexadécimaux, calculé sur le fichier **sans ses
+lignes de commentaire** : un commentaire seul ne force pas de bump, tout changement de contrat si.
 
 ## Mode Cage (`sandbox.required`)
 
@@ -127,11 +127,6 @@ drain-workflows` ferme cette course :
 4. Échec de `deploy-workflows` ou délai dépassé : la pause reste posée (dispatch arrêté, fermé par
    défaut). Traiter la cause puis `just dispatch-resume`, ou relancer `just drain-workflows`.
 
-La pause n'est honorée qu'à partir de `dispatch@6` : la **première** bascule qui l'introduit se fait
-donc quand le dispatch est au repos, ou accepte que le `dispatch@5` encore servi démarre des runs
-pendant l'attente (le drainage les attend, puis le garde-fou bloque la bascule s'ils tournent
-encore).
-
 La preuve de ces cas (pause écrite sans T3, attente d'un run qui finit, bascule et reprise, code 2
 sans `t3 workflow cancel`) est `tests/drain-workflows.test.sh`, exécutée par `just check`.
 
@@ -139,7 +134,7 @@ Le serveur garde les définitions en mémoire : sans redémarrage, le nouveau `n
 servi. Un run ne reprend jamais contre une définition qui a changé — la bascule attend qu'il soit
 terminé ou sorti.
 
-## Fallback de quota (#166)
+## Fallback de quota
 
 `ticket-to-pr` classifie l'échec d'un agent (`usage_limit`, `transient`, `other`). Sur `usage_limit`
 il repart, dans le même run et la même place du pool, sur le premier fallback disponible du rôle
@@ -152,7 +147,7 @@ pendant 5 h via `core.stateDir()/quota-cooldowns.jsonl`, partagé entre runs. Le
 
 Décision et arbitrages : [ADR 0022](../adr/0022-fallback-quota-a-l-execution.md).
 
-## Vérification bloquée (#187)
+## Vérification bloquée
 
 Sur un verdict `defect` qui persiste après la correction automatique, `verify-blocked` propose
 « Renvoyer à l'auteur » : le même auteur corrige avec les défauts observés et la raison saisie, puis
@@ -166,8 +161,8 @@ changé (`core.reverifyRoute`). Un nouveau commit est alors nécessaire. Un `env
 
 ## Gate PR : prête ou brouillon
 
-`pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose la
-question « Ouvrir la PR ? » dès que `core.prGateReasons` liste une raison. En `auto`, il ne pose
+`pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose
+toujours la question « Ouvrir la PR ? », raisons comprises. En `auto`, il ne pose
 plus aucune question (ADR 0020) : sans raison, la PR s'ouvre prête ; avec au moins une raison
 (rayon non `low`, levée du guard, `/verify` corrigé, blocker ouvert), elle s'ouvre **en brouillon**
 et son corps commence par `## À regarder`, qui liste ces raisons. **Seul un rayon `low` s'ouvre

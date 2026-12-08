@@ -120,7 +120,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
 | un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts) | `just check-models <home>` |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
-| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-templates` |
+| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`) |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; un contrat agent reste dans [docs/agents/](agents/) | liens + revue |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
@@ -150,8 +150,14 @@ dit comment il est vérifié.
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
 (`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
-logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardrails. **Dans
-`just verify` seulement (Docker requis)** : `check-cage` et `check-executor`.
+logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
+kit/home, guardrails. **Dans `just verify` seulement (Docker requis)** : `check-cage` et
+`check-executor`.
+
+**Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
+`just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du
+kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protégé = `high`) ; en
+`pr.gate: auto`, seul un rayon `low` sans autre raison ouvre une PR prête (ADR 0020).
 
 **En chantier** :
 - **Activation du mode Cage** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
@@ -164,14 +170,9 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
 - **Après le merge** : rien ne suit la PR (#110).
-- **Rayon d'impact du kit** : `scripts/risk.mjs` est un wrapper sur le modèle du Socle ; `just risk`
-  classe le diff (docs-only = `low`, protégé = `high`). En `pr.gate: auto` (#205), seules les PRs
-  `low` s'ouvrent prêtes ; les autres restent en brouillon.
 - **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
   levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
   corriger par une note datée sous levée, ou une ADR qui la remplace.
-- **Site docsify** : `site/` + `Dockerfile` prêts (`just docs-build`, `just docs-check`) ; déploiement
-  Dokploy tailnet-only sur `docs.fabertools.app` à faire (#200).
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),

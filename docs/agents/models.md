@@ -115,9 +115,9 @@ const agent = agentModels("review", "app");
 ```
 
 `resolveWorkflowModel` et `agentModel` restent les API principales historiques : elles ne changent
-pas de comportement. L'usage du fallback sur une erreur `usage_limit` est le ticket #166.
+pas de comportement.
 
-## Fallback à l'exécution (#166)
+## Fallback à l'exécution
 
 `ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle :
 
