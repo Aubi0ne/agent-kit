@@ -1991,6 +1991,35 @@ test("cage : diff des preuves existantes calculé dans la Cage, filtre STD-034 e
   assert.doesNotMatch(calls[1] ?? "", /src\/x\.ts/, "un fichier non-preuve n'est pas audité");
 });
 
+test("cage : cageProofDiff échoue fermé sur un SHA invalide et sur un git diff rouge (STD-010)", async () => {
+  const { home } = fixture("cage-proof-diff-red");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage04b", cageConfig("cage-proof-diff-red"));
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+
+  const forbidden: cage.CageExecutor = async () => {
+    throw new Error("l'Exécuteur ne doit pas être appelé pour un SHA invalide");
+  };
+  await assert.rejects(cage.cageProofDiff(forbidden, wt, "main", to, "proof-diff/bad"), /SHA attendu invalide/);
+  await assert.rejects(cage.cageProofDiff(forbidden, wt, from, "HEAD", "proof-diff/bad"), /SHA attendu invalide/);
+
+  const redNumstat: cage.CageExecutor = async (request) => ({
+    ok: true,
+    head: to,
+    exitCode: 1,
+    stdout: "",
+    stderr: `fatal: bad object ${request.step}`,
+  });
+  await assert.rejects(cage.cageProofDiff(redNumstat, wt, from, to, "proof-diff/numstat-red"), /git diff.*code 1[\s\S]*fatal: bad object/);
+
+  const redDiff: cage.CageExecutor = async (request) =>
+    request.command?.includes("--numstat")
+      ? { ok: true, head: to, exitCode: 0, stdout: "1\t1\ttests/a.test.ts\n", stderr: "" }
+      : { ok: true, head: to, exitCode: 2, stdout: "", stderr: "fatal: bad revision" };
+  await assert.rejects(cage.cageProofDiff(redDiff, wt, from, to, "proof-diff/diff-red"), /git diff.*code 2[\s\S]*fatal: bad revision/);
+});
+
 test("cage : reviewer restauré dans la Cage ; un HEAD déplacé rafraîchit le ref importé", async () => {
   const { home } = fixture("cage-restore");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);

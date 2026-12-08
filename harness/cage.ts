@@ -497,19 +497,22 @@ export const cageReview = async (execute: CageExecutor, wt: CageWorktree, option
  * filtrage et la troncature restent le même code pur que `core.modifiedProofDiff`.
  */
 export const cageProofDiff = async (execute: CageExecutor, wt: CageWorktree, from: string, to: string, step: string): Promise<string> => {
-  if (!SHA.test(from) || !SHA.test(to)) return "";
+  if (!SHA.test(from) || !SHA.test(to)) {
+    throw new Error(`diff des preuves refusé : SHA attendu invalide (${JSON.stringify(from)}, ${JSON.stringify(to)})`);
+  }
   const range = shq(`${from}..${to}`);
-  const numstat = await call(execute, {
-    ...baseRequest(wt, "exec", `${step}/numstat`),
-    command: `git diff --numstat --no-renames --diff-filter=M ${range}`,
-  });
-  const files = modifiedProofFiles(numstat.stdout ?? "");
+  const gitDiff = async (label: string, command: string): Promise<string> => {
+    const response = await call(execute, { ...baseRequest(wt, "exec", label), command });
+    if (response.exitCode !== 0) {
+      const code = typeof response.exitCode === "number" ? response.exitCode : "absent";
+      throw new Error(`Exécuteur (${label}) : git diff → code ${code}\n${tail(`${response.stderr ?? ""}${response.stdout ?? ""}`, 1_000)}`);
+    }
+    return response.stdout ?? "";
+  };
+  const numstat = await gitDiff(`${step}/numstat`, `git diff --numstat --no-renames --diff-filter=M ${range}`);
+  const files = modifiedProofFiles(numstat);
   if (files.length === 0) return "";
-  const diff = await call(execute, {
-    ...baseRequest(wt, "exec", `${step}/diff`),
-    command: `git diff --no-renames ${range} -- ${files.map((f) => shq(f)).join(" ")}`,
-  });
-  const text = diff.stdout ?? "";
+  const text = await gitDiff(`${step}/diff`, `git diff --no-renames ${range} -- ${files.map((f) => shq(f)).join(" ")}`);
   return text.length > MAX_AUDIT_DIFF ? `${text.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : text;
 };
 
