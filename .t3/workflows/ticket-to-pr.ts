@@ -215,7 +215,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 12, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 13, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -380,8 +380,9 @@ export default workflow(
 
     // 3. Preuve /verify : `just verify` par la machine, puis un vérificateur frais qui lit son journal
     //    et rend un verdict typé. Routage par le cœur (`core.verifyRoute`) : seul un défaut observé
-    //    renvoie l'auteur corriger (1 fois, puis humain) ; une preuve incomplète est re-vérifiée une
-    //    fois, puis acceptée avec une raison de PR si `just verify` est vert.
+    //    renvoie l'auteur corriger (1 fois), puis l'humain peut renvoyer à l'auteur (borné, #187) ou
+    //    re-vérifier après un commit ; une preuve incomplète est re-vérifiée une fois, puis acceptée
+    //    avec une raison de PR si `just verify` est vert.
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
@@ -395,7 +396,7 @@ export default workflow(
     let verifyRetried = false; // un défaut corrigé suffit à redemander l'humain en pr.gate auto
     const proven = (label: string) =>
       Effect.gen(function* () {
-        let tried = { fixed: false, reverified: false };
+        let tried: core.VerifyTried = { fixed: false, reverified: false, sent: 0 };
         let blocked = 0;
         for (let attempt = 1; ; attempt++) {
           const v = yield* proveOnce(`${label}/${attempt}`, head);
@@ -407,7 +408,7 @@ export default workflow(
           }
           if (route === "fix") {
             verifyRetried = true;
-            tried = { fixed: true, reverified: false };
+            tried = { ...tried, fixed: true, reverified: false };
             const fixed = yield* agentRetry(`verify-fix/${label}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.verifyFix(v), timeout: "1 hour" });
             author = fixed.thread;
             authorModel = fixed.model ?? authorModel;
@@ -417,18 +418,53 @@ export default workflow(
             continue;
           }
           if (autoGate) return yield* failRun("verify", `verify/${label}/${attempt}`, describeProof(v));
-          blocked++;
-          const answer = yield* ask(`verify-blocked/${label}/${blocked}`, {
-            kind: "blocked",
-            title: v.verdict === "defect" ? `${r.name} : /verify observe un défaut après correction` : `${r.name} : \`just verify\` n'aboutit pas`,
-            data: { worktree: wt.path, proof: v },
-            choices: [{ value: "Re-vérifier", description: "J'ai corrigé à la main dans le worktree (ou l'environnement)" }, { value: "Abandonner", requireReason: true }],
-          });
-          if (Option.isNone(answer) || answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
-          const retested = yield* green(`verify-human/${label}/${blocked}`);
-          if (isFailure(retested)) return retested;
-          head = retested;
-          tried = { ...tried, reverified: false }; // une correction déjà faite le reste ; sinon un vrai défaut y a droit
+          // Bloqué : question humaine. « Renvoyer à l'auteur » est proposé sur un défaut, borné par le
+          // cœur ; sur un défaut stable, « Re-vérifier » sans nouveau commit repose la question sans
+          // relancer gate ni vérificateur (#187).
+          let unchangedNotice = false;
+          for (;;) {
+            blocked++;
+            const view = core.verifyBlocked(v, tried);
+            const answer = yield* ask(`verify-blocked/${label}/${blocked}`, {
+              kind: "blocked",
+              title: `${r.name} : ${core.verifyBlockedTitle(v, unchangedNotice)}`,
+              data: { worktree: wt.path, head, proof: v, unchanged: unchangedNotice },
+              choices: [
+                ...(view.choices.includes("send")
+                  ? [{ value: "Renvoyer à l'auteur", requireReason: true, description: `Nouvelle correction par le même auteur avec les défauts observés (${core.MAX_VERIFY_SENDS - (tried.sent ?? 0)} renvoi(s) restant(s))` }]
+                  : []),
+                { value: "Re-vérifier", description: "J'ai commité une correction dans le worktree (ou rétabli l'environnement)" },
+                { value: "Abandonner", requireReason: true },
+              ],
+            });
+            if (Option.isNone(answer)) return yield* stop(`/verify ${label} abandonné`);
+            if (answer.value.choice === "Renvoyer à l'auteur") {
+              if (core.verifyRoute(v, tried, "send") !== "fix") return yield* stop(`/verify ${label} : renvoi à l'auteur refusé (borne ${core.MAX_VERIFY_SENDS} atteinte)`);
+              const reason = (answer.value.reason ?? "").trim();
+              verifyRetried = true;
+              tried = { ...tried, sent: (tried.sent ?? 0) + 1, fixed: true, reverified: false };
+              const fixed = yield* agentRetry(`verify-fix/${label}/${blocked}`, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: brief.verifyFix(v, reason), timeout: "1 hour" });
+              author = fixed.thread;
+              authorModel = fixed.model ?? authorModel;
+              const sentHead = yield* green(`verify-fix/${label}/${blocked}`);
+              if (isFailure(sentHead)) return sentHead;
+              head = sentHead;
+              break;
+            }
+            if (answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
+            // HEAD est relu après la réponse : l'humain a pu commiter pendant qu'il répondait.
+            const current = yield* step(`verify-head/${label}/${blocked}`, { returns: Schema.String }, io(() => core.headOf(wt)));
+            head = current;
+            if (core.reverifyRoute(v, current) === "unchanged") {
+              unchangedNotice = true;
+              continue;
+            }
+            const retested = yield* green(`verify-human/${label}/${blocked}`);
+            if (isFailure(retested)) return retested;
+            head = retested;
+            tried = { ...tried, reverified: false }; // une correction déjà faite le reste ; sinon un vrai défaut y a droit
+            break;
+          }
         }
       });
     const implementedProof = yield* proven("implement");

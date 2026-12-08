@@ -580,6 +580,62 @@ test("verifyRoute : un vrai défaut va en correction une fois ; `just verify` ja
   assert.equal(core.verifyRoute({ ...defect, verdict: "pass", passed: true }, fresh), "accept");
 });
 
+// #187 AC-1 : sur un défaut qui persiste, la question `verify-blocked` propose aussi « Renvoyer à
+// l'auteur ». Ce choix rouvre `verify-fix` avec les défauts et la raison saisie, puis re-vérifie.
+test("verify-blocked (AC-1) : « Renvoyer à l'auteur » route vers verify-fix puis une vérification", () => {
+  const sha = "abc1234567890abc1234567890abc1234567890a";
+  const fresh = { fixed: false, reverified: false, sent: 0 };
+  const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha, machine: "pass" };
+  assert.equal(core.verifyRoute(defect, fresh), "fix", "la première correction reste automatique");
+  const blocked = { fixed: true, reverified: false, sent: 0 };
+  assert.equal(core.verifyRoute(defect, blocked), "blocked", "un défaut qui persiste va à l'humain");
+  assert.deepEqual(core.verifyBlocked(defect, blocked).choices, ["send", "reverify", "abandon"], "le renvoi est proposé sur un défaut");
+  const incomplete: core.Checked = { verdict: "incomplete", passed: false, proofSummary: "x", artifacts: [], problems: [], sha, machine: "pass" };
+  assert.deepEqual(core.verifyBlocked(incomplete, blocked).choices, ["reverify", "abandon"], "un incomplet ne renvoie pas l'auteur corriger");
+  assert.equal(core.verifyRoute(defect, blocked, "send"), "fix", "« Renvoyer à l'auteur » rouvre une correction");
+  assert.equal(core.verifyRoute(defect, { ...blocked, sent: 1 }, "send"), "fix", "un second renvoi reste borné");
+  assert.equal(core.verifyRoute(defect, { ...blocked, sent: 1 }), "blocked", "après la correction du renvoi, l'humain tranche encore");
+  assert.equal(core.verifyRoute({ ...defect, verdict: "pass", passed: true }, { ...blocked, sent: 1 }), "accept", "la vérification qui suit tranche");
+  const fix = brief.verifyFix(defect, "AC-1 : la sortie doit dire Bonjour");
+  assert.match(fix, /- AC-1 : Bonsoir \(preuve : \/a\)/);
+  assert.match(fix, /Raison donnée par l'humain : AC-1 : la sortie doit dire Bonjour/, "la raison saisie accompagne les défauts");
+});
+
+// #187 AC-2 : « Re-vérifier » sur le SHA de la preuve qui a bloqué ne relance pas le vérificateur ;
+// le run repose une question qui dit que rien n'a changé depuis le blocage. Le court-circuit ne vaut
+// que pour un défaut de code stable : `env`, `interrupted` et `incomplete` se rejouent sans commit
+// (environnement rétabli, machine libérée, verdict différent à observer).
+test("verify-blocked (AC-2) : « Re-vérifier » sur le même SHA ne relance pas le vérificateur", () => {
+  const sha = "abc1234567890abc1234567890abc1234567890a";
+  const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha, machine: "pass" };
+  assert.equal(core.reverifyRoute(defect, sha), "unchanged", "même commit : rien à re-vérifier");
+  assert.equal(core.reverifyRoute(defect, "def4567890def4567890def4567890def4567890d"), "reverify", "un nouveau commit rouvre la vérification");
+  assert.equal(core.reverifyRoute({ ...defect, machine: "fail" }, sha), "unchanged", "`just verify` rouge sur ce commit : même défaut");
+  const env: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "env" };
+  assert.equal(core.reverifyRoute(env, sha), "reverify", "environnement rétabli : re-vérifier sans nouveau commit");
+  const interrupted: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "interrupted" };
+  assert.equal(core.reverifyRoute(interrupted, sha), "reverify", "`just verify` interrompu : re-vérifier sans nouveau commit");
+  const incomplete: core.Checked = { ...defect, verdict: "incomplete", defects: undefined, machine: "pass" };
+  assert.equal(core.reverifyRoute(incomplete, sha), "reverify", "une preuve incomplète peut redonner un verdict");
+  assert.match(core.verifyBlockedTitle(defect, true), /rien n'a changé depuis le blocage \(commit abc12345\)/);
+  assert.doesNotMatch(core.verifyBlockedTitle(defect, false), /rien n'a changé/);
+});
+
+// #187 AC-3 : les renvois à l'auteur sont bornés ; au-delà, seuls un « Re-vérifier » après un commit
+// et « Abandonner » restent possibles.
+test("verify-blocked (AC-3) : les renvois à l'auteur sont bornés", () => {
+  const sha = "abc1234567890abc1234567890abc1234567890a";
+  const defect: core.Checked = { verdict: "defect", passed: false, proofSummary: "Bonsoir", artifacts: ["/a"], defects: [{ ac: "AC-1", artifact: "/a", observed: "Bonsoir" }], problems: [], sha, machine: "pass" };
+  assert.equal(core.MAX_VERIFY_SENDS, 2);
+  const last = { fixed: true, reverified: false, sent: core.MAX_VERIFY_SENDS - 1 };
+  assert.deepEqual(core.verifyBlocked(defect, last).choices, ["send", "reverify", "abandon"], "avant la borne, le renvoi reste proposé");
+  const atBound = { ...last, sent: core.MAX_VERIFY_SENDS };
+  assert.deepEqual(core.verifyBlocked(defect, atBound).choices, ["reverify", "abandon"], "au-delà, plus de renvoi à l'auteur");
+  assert.equal(core.verifyRoute(defect, atBound, "send"), "blocked", "le routage refuse un renvoi au-delà de la borne");
+  assert.equal(core.reverifyRoute(defect, sha), "unchanged", "sans commit, « Re-vérifier » n'a rien à relancer");
+  assert.equal(core.reverifyRoute(defect, "def4567890def4567890def4567890def4567890d"), "reverify", "après un commit, « Re-vérifier » est possible");
+});
+
 test("machineProof : `just verify` rouge = défaut sans agent ; interrompu = incomplète, jamais une correction", () => {
   const red = core.machineProof({ outcome: "fail", code: 1, log: "/v/verify.log", tail: "RESULT: FAIL (check-cage)", sha: "1234567890" });
   assert.deepEqual([red.verdict, red.passed, red.machine, red.defects?.[0]?.observed], ["defect", false, "fail", "RESULT: FAIL (check-cage)"]);

@@ -81,11 +81,12 @@ proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce q
 ${r.ticket}`;
 };
 
-export const verifyFix = (v: Checked): string => {
+export const verifyFix = (v: Checked, reason?: string): string => {
   const defects = (v.defects ?? []).map((d) => `- ${d.ac} : ${d.observed} (preuve : ${d.artifact})`).join("\n");
+  const human = reason?.trim() ?? "";
   return `La vérification comportementale (/verify) a observé un défaut sur ${v.sha.slice(0, 8)}.
 ${defects === "" ? `Observé : ${v.proofSummary}` : `Défauts observés :\n${defects}`}
-${v.problems.length > 0 ? `Constats mécaniques : ${v.problems.join(" ; ")}\n` : ""}Corrige le comportement (test de régression d'abord). Si le défaut vient de l'environnement (Docker, réseau, outil absent) et non du code, ne change rien et dis-le : l'humain tranchera.
+${human === "" ? "" : `Raison donnée par l'humain : ${human}\n`}${v.problems.length > 0 ? `Constats mécaniques : ${v.problems.join(" ; ")}\n` : ""}Corrige le comportement (test de régression d'abord). Si le défaut vient de l'environnement (Docker, réseau, outil absent) et non du code, ne change rien et dis-le : l'humain tranchera.
 ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
 };
