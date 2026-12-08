@@ -6,12 +6,13 @@
  * ou démarrent les runs ; `unfinishedRuns` / `outgoingRuns` / `drainStatus` gardent la bascule de
  * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
  * a chargé au redémarrage.
- * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) et reste fermée tant que l'Exécuteur n'est pas
- * livré (#142).
+ * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) : runner, Sandcastle installé, configuration
+ * d'hôte et Docker. Fail-closed, avant tout clone.
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { agentHome, dispatchPause, dispatchResume, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
+import { executorAvailable } from "./executor.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
 
@@ -344,14 +345,15 @@ export const startTicketRun = async (
 };
 
 /**
- * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Aucun Exécuteur n'est
- * livré par ce ticket : la sonde reste fermée et le préflight refuse `sandbox.required: true`.
- * Le ticket #143 la branchera sur `executors/sandcastle/`.
+ * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Elle vérifie le runner,
+ * Sandcastle installé et la configuration d'hôte (image, auth, politique) ; sans elle, un run
+ * `sandbox.required: true` est refusé avant tout clone.
  */
-export const sandboxAvailable = async (): Promise<SandboxAvailability> => ({
-  ok: false,
-  detail: "aucun Exécuteur installé (ADR 0019 : Sandcastle arrive avec le ticket #142)",
-});
+export const sandboxAvailable = async (
+  env: NodeJS.ProcessEnv = process.env,
+  dockerProbe?: () => Promise<boolean>,
+): Promise<SandboxAvailability> =>
+  dockerProbe === undefined ? executorAvailable(env) : executorAvailable(env, dockerProbe);
 
 // ── Entrée CLI de `just sync-workflows` / `just deploy-workflows` ────────────────
 // Le justfile ne parle jamais à T3 lui-même (ADR 0001) : il délègue ici la lecture des runs et du

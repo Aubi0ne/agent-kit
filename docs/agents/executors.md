@@ -44,6 +44,30 @@ Champs communs : `op` (`loop`, `resume`, `exec`, `gate`, `harvest`, `finish`), `
 `ALLOW_GUARD_CHANGES` n'est posé que si la requête le demande explicitement. Aucun contrôle n'est
 sauté selon l'environnement de l'hôte.
 
+## Cœur et configuration d'hôte
+
+`harness/cage.ts` porte la séquence et les verdicts ; `.t3/workflows/lib/executor.ts` ne fait que
+lancer `node runner.mjs` (JSON sur stdin, dernière ligne JSON sur stdout). Aucun `.ts` de `harness/`
+ne lance le runner : le port `CageExecutor` est injecté, donc un faux Exécuteur prouve la séquence
+sans Docker (`tests/core.test.ts`).
+
+Le Home fournit ces valeurs ; le kit ne les devine pas. Un run `sandbox.required: true` est refusé
+avant tout clone si l'une manque (`core.resolveTicket` → `t3-cli.sandboxAvailable`) :
+
+| Variable | Rôle |
+| :--- | :--- |
+| `AGENT_KIT_SANDBOX_IMAGE` | image Docker du profil (Git, Just, CLI OpenCode) |
+| `AGENT_KIT_SANDBOX_AUTH` | `auth.json` dédié, chemin absolu, monté en lecture seule |
+| `AGENT_KIT_SANDBOX_POLICY` | politique d'egress du proxy, chemin absolu |
+| `AGENT_KIT_RUNS` | racine des clones (défaut `$XDG_STATE_HOME/home-repo/cages`) |
+| `AGENT_KIT_EXECUTOR` | `runner.mjs` (défaut `executors/sandcastle/runner.mjs` du kit) |
+
+Le risque d'un run Cage est recalculé **sur l'hôte**, après import du bundle, par le
+`scripts/risk.mjs` du **SHA de base** (`git show <base>:scripts/risk.mjs`), dans un worktree
+temporaire du HEAD importé. Une ref (`refs/agent-kit/…`) est résolue en SHA avant usage : un agent
+qui déplace `main` dans son clone ou modifie `risk.mjs` n'obtient pas `low` (`cage.hostRisk`,
+`tests/core.test.ts`).
+
 ### `loop`
 
 | Champ | Rôle |

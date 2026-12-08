@@ -1,0 +1,602 @@
+/**
+ * Mode Cage d'un run `ticket-to-pr` (ADR 0019) : l'Exécuteur fait tourner l'agent et le code du
+ * Projet dans un clone jetable ; l'hôte ne reçoit qu'un bundle importé et des fichiers réguliers.
+ *
+ * Ce module est le cœur déterministe du mode cage : il compose les requêtes du contrat JSON de
+ * l'Exécuteur (`executors/sandcastle/`), juge ses réponses et n'exécute JAMAIS de commande du Projet
+ * sur l'hôte. Les seules commandes hôte sont `git` dans le dépôt du Projet (clone, bundle, risque du
+ * commit de base) et `node` sur le `scripts/risk.mjs` du **SHA de base**, jamais sur celui de l'agent.
+ * Le port `CageExecutor` est injecté : un faux Exécuteur suffit à prouver la séquence sans Docker.
+ *
+ * Aucune cage ne survit à un `ask` : chaque opération ferme sa cage avant de rendre la main, le clone
+ * et la session restent sur disque (journalisés par l'adapter T3) et une nouvelle cage reprend la
+ * conversation.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import {
+  MAX_AUDIT_DIFF,
+  VERIFY_ENV_EXIT_CODE,
+  VERIFY_LOG,
+  VERIFY_TIMEOUT_MS,
+  exec,
+  modifiedProofFiles,
+  sh,
+  softGuardFailure,
+  stateDir,
+  tail,
+  worktreeIdentity,
+  type BlastRisk,
+  type CageRef,
+  type Gate,
+  type MachineOutcome,
+  type MachineVerify,
+  type Proof,
+  type Resolved,
+  type Review,
+  type Worktree,
+} from "./core.ts";
+import { shq } from "./sandbox.ts";
+
+export const CAGE_ENV = {
+  image: "AGENT_KIT_SANDBOX_IMAGE",
+  auth: "AGENT_KIT_SANDBOX_AUTH",
+  policy: "AGENT_KIT_SANDBOX_POLICY",
+  runs: "AGENT_KIT_RUNS",
+  executor: "AGENT_KIT_EXECUTOR",
+} as const;
+
+export interface CageConfig {
+  readonly image: string;
+  readonly authFile: string;
+  readonly policyFile: string;
+  readonly runsRoot: string;
+}
+
+export type CageWorktree = Worktree & { readonly headRef: string; readonly cage: CageRef };
+
+/** Opérations du contrat de l'Exécuteur (`docs/agents/executors.md`). */
+export type CageOp = "loop" | "resume" | "exec" | "gate" | "harvest" | "finish";
+
+export interface CageEvidence {
+  readonly paths?: ReadonlyArray<string>;
+  readonly maxFiles?: number;
+  readonly maxBytes?: number;
+  /** Fusionne dans `evidenceOut` au lieu d'exiger un dossier vide (rejeu, logs machine + agent). */
+  readonly merge?: boolean;
+}
+
+export interface CageRequest {
+  readonly op: CageOp;
+  readonly runId: string;
+  readonly step: string;
+  readonly runDir: string;
+  readonly repo?: string;
+  readonly hostRepo?: string;
+  readonly branch?: string;
+  readonly base?: string;
+  readonly image?: string;
+  readonly model?: string;
+  readonly prompt?: string;
+  readonly gateCommand?: string;
+  readonly authFile?: string;
+  readonly policyFile?: string;
+  readonly sessionId?: string;
+  readonly command?: string;
+  readonly allowGuardChanges?: boolean;
+  readonly retain?: boolean;
+  readonly evidence?: CageEvidence;
+  readonly evidenceOut?: string;
+  /** Dossier hôte copié dans `/run/evidence` après le balayage (journal machine du vérificateur). */
+  readonly evidenceSeed?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface CageExecResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface CageAttempt {
+  readonly attempt: number;
+  readonly sessionId?: string;
+  readonly output?: unknown;
+  readonly gate?: CageExecResult;
+}
+
+export interface CageResponse {
+  readonly ok: boolean;
+  readonly runId?: string;
+  readonly base?: string;
+  readonly branch?: string;
+  readonly head?: string;
+  readonly sessionId?: string;
+  readonly output?: unknown;
+  readonly attempts?: ReadonlyArray<CageAttempt>;
+  readonly exitCode?: number;
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly dirty?: string;
+  readonly guard?: CageExecResult;
+  readonly check?: CageExecResult;
+  readonly evidence?: { readonly files: number; readonly bytes: number };
+  readonly evidenceOut?: string;
+  readonly removed?: boolean;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+/** Port de l'Exécuteur : l'adapter T3 l'implémente par `runner.mjs`, les tests par un faux. */
+export type CageExecutor = (request: CageRequest) => Promise<CageResponse>;
+
+export interface CageAgentOptions {
+  readonly step: string;
+  readonly prompt: string;
+  readonly model: string;
+  readonly sessionId?: string;
+  readonly timeoutMs?: number;
+  readonly evidenceSeed?: string;
+  /** Dossier hôte où récolter les preuves du tour (défaut de l'Exécuteur sinon). */
+  readonly evidenceOut?: string;
+}
+
+export interface CageImplementation {
+  readonly summary: string;
+  readonly prTitle: string;
+  readonly head: string;
+  readonly sessionId?: string;
+}
+
+export interface CageTurn {
+  readonly text: string;
+  readonly head: string;
+  readonly sessionId?: string;
+}
+
+export type CageReview = Review & { readonly head: string; readonly sessionId?: string };
+
+export interface CageHarvestResult {
+  readonly head: string;
+}
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+const nonEmpty = (value: unknown, name: string, step: string): string => {
+  if (typeof value !== "string" || value === "") {
+    throw new Error(`Exécuteur (${step}) : réponse sans « ${name} »`);
+  }
+  return value;
+};
+
+const record = (value: unknown, step: string): Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Exécuteur (${step}) : la balise <result> ne contient pas un objet JSON`);
+  }
+  return value as Record<string, unknown>;
+};
+
+/** Réponse d'erreur = échec ; une réponse `ok: false` sans erreur (gate rouge) reste une donnée. */
+const call = async (execute: CageExecutor, request: CageRequest): Promise<CageResponse> => {
+  const response = await execute(request);
+  if (response.error !== undefined) {
+    throw new Error(`Exécuteur ${response.error.code} (${request.step}) : ${response.error.message}`);
+  }
+  return response;
+};
+
+/** Étiquette de Cage : le contrat n'accepte que `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. */
+export const executorStep = (label: string): string => {
+  const cleaned = label.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[^A-Za-z0-9]+/g, "");
+  return (cleaned === "" ? "step" : cleaned).slice(0, 64);
+};
+
+/** Identifiant de run de l'Exécuteur (labels Docker, refs de bundle), déterministe. */
+export const executorRunId = (runId: string): string => {
+  const cleaned = runId.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+  if (/^[A-Za-z0-9]/.test(cleaned)) return cleaned;
+  return `run-${cleaned}`.slice(0, 64);
+};
+
+const requiredEnv = (env: NodeJS.ProcessEnv, name: string, why: string): string => {
+  const value = env[name]?.trim();
+  if (value === undefined || value === "") {
+    throw new Error(`${name} absent : ${why} (ADR 0019). Le Home fournit l'image du profil, le fichier d'authentification dédié et la politique d'egress.`);
+  }
+  return value;
+};
+
+const requiredPath = (env: NodeJS.ProcessEnv, name: string, why: string): string => {
+  const value = requiredEnv(env, name, why);
+  if (!isAbsolute(value)) throw new Error(`${name} doit être un chemin absolu : ${JSON.stringify(value)}`);
+  return value;
+};
+
+/** Configuration d'hôte de la Cage : portée par le Home, jamais par le dépôt du ticket. */
+export const cageConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): CageConfig => ({
+  image: requiredEnv(env, CAGE_ENV.image, "image Docker du profil de Cage"),
+  authFile: requiredPath(env, CAGE_ENV.auth, "fichier auth.json dédié, monté en lecture seule"),
+  policyFile: requiredPath(env, CAGE_ENV.policy, "politique d'egress du Home, portée par le proxy"),
+  runsRoot: (env[CAGE_ENV.runs]?.trim() ?? "") === "" ? resolve(stateDir(), "cages") : requiredPath(env, CAGE_ENV.runs, "racine des clones de l'Exécuteur"),
+});
+
+const cageHeadRef = (cage: CageRef): string => `refs/agent-kit/${cage.runId}/${cage.branch}`;
+
+const parseCageRef = (file: string): CageRef => {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`cage.json illisible (${file}) : ${(error as Error).message}`);
+  }
+  for (const name of ["runId", "runDir", "branch", "base", "image", "authFile", "policyFile", "hostRepo", "artifacts"]) {
+    if (typeof raw[name] !== "string" || (raw[name] as string) === "") {
+      throw new Error(`cage.json (${file}) : champ « ${name} » absent ou vide`);
+    }
+  }
+  if (!SHA.test(String(raw.base))) throw new Error(`cage.json (${file}) : base non figée (${String(raw.base)})`);
+  return raw as unknown as CageRef;
+};
+
+/**
+ * Prépare (ou retrouve, si l'étape est rejouée) le clone du run. Aucun worktree n'est créé : `path`
+ * est le dépôt hôte, réservé aux commandes de forge et au `scripts/risk.mjs` du SHA de base.
+ * Le SHA de base, la branche et le dossier du clone sont écrits une fois puis relus : un rejeu après
+ * crash garde exactement la même base, même si `main` a bougé entre-temps.
+ */
+export const createCageRun = async (r: Resolved, runId: string, config: CageConfig): Promise<CageWorktree> => {
+  const { branch, slug, id } = worktreeIdentity(r, runId);
+  const artifacts = join(stateDir(), "runs", id);
+  mkdirSync(artifacts, { recursive: true });
+  const metaFile = join(artifacts, "cage.json");
+  const cage: CageRef = existsSync(metaFile)
+    ? parseCageRef(metaFile)
+    : await (async () => {
+        const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
+        if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
+        const start = hasOrigin ? `origin/${r.base}` : r.base;
+        const base = await sh("git", ["rev-parse", "--verify", `${start}^{commit}`], { cwd: r.repo });
+        const frozen: CageRef = {
+          runId: executorRunId(runId),
+          runDir: join(config.runsRoot, `${slug}-${id}`),
+          branch,
+          base,
+          image: config.image,
+          authFile: config.authFile,
+          policyFile: config.policyFile,
+          hostRepo: r.repo,
+          artifacts,
+        };
+        writeFileSync(metaFile, `${JSON.stringify(frozen, null, 2)}\n`);
+        return frozen;
+      })();
+  return {
+    path: r.repo,
+    branch: cage.branch,
+    baseSha: cage.base,
+    artifacts,
+    headRef: cageHeadRef(cage),
+    cage,
+  };
+};
+
+const baseRequest = (wt: CageWorktree, op: CageOp, step: string): CageRequest => ({
+  op,
+  step: executorStep(step),
+  runId: wt.cage.runId,
+  runDir: wt.cage.runDir,
+  repo: wt.cage.hostRepo,
+  hostRepo: wt.cage.hostRepo,
+  branch: wt.cage.branch,
+  base: wt.cage.base,
+  image: wt.cage.image,
+});
+
+/** Un tour d'agent dans la Cage ; le gate interne vaut `true`, le workflow garde son propre gate. */
+const cageTurn = async (execute: CageExecutor, wt: CageWorktree, options: CageAgentOptions, op: "loop" | "resume"): Promise<CageResponse> =>
+  call(execute, {
+    ...baseRequest(wt, op, options.step),
+    model: options.model,
+    prompt: options.prompt,
+    gateCommand: "true",
+    retain: true,
+    authFile: wt.cage.authFile,
+    policyFile: wt.cage.policyFile,
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.evidenceSeed === undefined ? {} : { evidenceSeed: options.evidenceSeed }),
+    ...(options.evidenceOut === undefined ? {} : { evidenceOut: options.evidenceOut, evidence: { paths: ["."], merge: true } }),
+  });
+
+const requireTurn = (response: CageResponse, step: string): { head: string; sessionId?: string; output: Record<string, unknown> } => {
+  if (!response.ok) throw new Error(`Exécuteur (${step}) : tour d'agent en échec`);
+  const head = nonEmpty(response.head, "head", step);
+  return {
+    head,
+    ...(typeof response.sessionId === "string" && response.sessionId !== "" ? { sessionId: response.sessionId } : {}),
+    output: record(response.output, step),
+  };
+};
+
+/** Étape `implement` : l'agent travaille dans le clone, l'hôte ne reçoit que le bundle. */
+export const cageImplement = async (execute: CageExecutor, wt: CageWorktree, options: CageAgentOptions): Promise<CageImplementation> => {
+  const turn = await cageTurn(execute, wt, options, "loop");
+  const parsed = requireTurn(turn, options.step);
+  return {
+    summary: nonEmpty(parsed.output.summary, "summary", options.step),
+    prTitle: nonEmpty(parsed.output.prTitle, "prTitle", options.step),
+    head: parsed.head,
+    ...(parsed.sessionId === undefined ? {} : { sessionId: parsed.sessionId }),
+  };
+};
+
+/** Reprise de la session de l'auteur (correction de gate, de review ou de verify), même clone. */
+export const cageFix = async (execute: CageExecutor, wt: CageWorktree, options: CageAgentOptions & { readonly sessionId?: string }): Promise<CageTurn> => {
+  const turn = await cageTurn(execute, wt, options, "resume");
+  const parsed = requireTurn(turn, options.step);
+  return {
+    text: typeof parsed.output.text === "string" ? parsed.output.text : "",
+    head: parsed.head,
+    ...(parsed.sessionId === undefined ? {} : { sessionId: parsed.sessionId }),
+  };
+};
+
+/**
+ * Gate mécanique dans une Cage : arbre propre, `just guard`, `just check`, head. `AGENT_GUARD_BASE`
+ * est le SHA de base figé (posé par l'Exécuteur), jamais une branche. Sans réseau : le proxy n'est
+ * pas démarré.
+ */
+export const cageGate = async (execute: CageExecutor, wt: CageWorktree, allowGuardChanges: boolean, step: string, timeoutMs = 45 * 60_000): Promise<Gate> => {
+  const response = await call(execute, {
+    ...baseRequest(wt, "gate", step),
+    allowGuardChanges,
+    timeoutMs,
+  });
+  const dirty = typeof response.dirty === "string" ? response.dirty : "";
+  const guard = response.guard;
+  const check = response.check;
+  if (guard === undefined || check === undefined) throw new Error(`Exécuteur (${step}) : gate sans résultat guard/check`);
+  const errors: Array<string> = [];
+  if (dirty.trim() !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
+  let soft = guard.exitCode === 0 ? undefined : softGuardFailure(guard.stderr);
+  if (guard.exitCode !== 0) errors.push(`just guard → code ${guard.exitCode}\n${guard.stderr}`);
+  if (check.exitCode !== 0) {
+    errors.push(`just check → code ${check.exitCode}\n${check.stderr}`);
+    soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
+  }
+  if (dirty.trim() !== "") soft = undefined;
+  return {
+    ok: errors.length === 0,
+    stderr: tail(errors.join("\n\n")),
+    head: nonEmpty(response.head, "head", step),
+    ...(soft === undefined ? {} : { soft }),
+  };
+};
+
+/** `just mutate` dans la Cage ; recette absente = vert sans exécution. */
+export const cageMutate = async (execute: CageExecutor, wt: CageWorktree, allowGuardChanges: boolean, step: string, timeoutMs = 15 * 60_000): Promise<Gate> => {
+  const command = "if just --summary 2>/dev/null | tr ' ' '\\n' | grep -qx mutate; then just mutate; else echo AGENT_KIT_MUTATE_ABSENT; fi";
+  const response = await call(execute, { ...baseRequest(wt, "exec", step), command, allowGuardChanges, timeoutMs });
+  const head = nonEmpty(response.head, "head", step);
+  if ((response.stdout ?? "").includes("AGENT_KIT_MUTATE_ABSENT")) return { ok: true, stderr: "", head };
+  if (response.exitCode === 0) return { ok: true, stderr: "", head };
+  const detail = [String(response.stderr ?? "").trim(), String(response.stdout ?? "").trim()].filter(Boolean).join("\n");
+  return { ok: false, stderr: tail(`just mutate → code ${response.exitCode ?? 1}\n${detail}`), head };
+};
+
+const INTERRUPTED: ReadonlyArray<number> = [124, 137, 143];
+
+/**
+ * `just verify` par la machine DANS la Cage, journal complet dans le dossier de preuves hôte.
+ * Même contrat que `core.runVerify` : absent, vert, rouge, interrompu, ou code 69 = environnement
+ * (ADR 0023). `ALLOW_GUARD_CHANGES` n'est jamais transmis (une preuve peut vérifier que le guard mord).
+ */
+export const cageVerifyMachine = async (
+  execute: CageExecutor,
+  wt: CageWorktree,
+  dir: string,
+  step: string,
+  timeoutMs = VERIFY_TIMEOUT_MS,
+): Promise<MachineVerify> => {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
+  const command = [
+    "export AGENT_KIT_CAGE=1",
+    "export VERIFY_ARTIFACTS_DIR=/run/evidence",
+    "if just --summary 2>/dev/null | tr ' ' '\\n' | grep -qx verify; then",
+    `  timeout -k 30 ${seconds} just verify > /run/evidence/${VERIFY_LOG} 2>&1`,
+    "else",
+    `  echo '[runVerify] recette verify absente' > /run/evidence/${VERIFY_LOG}`,
+    "  echo AGENT_KIT_VERIFY_ABSENT",
+    "fi",
+  ].join("\n");
+  const response = await call(execute, {
+    ...baseRequest(wt, "exec", step),
+    command,
+    timeoutMs: timeoutMs + 120_000,
+    evidence: { paths: ["."], merge: true },
+    evidenceOut: dir,
+  });
+  const sha = nonEmpty(response.head, "head", step);
+  if ((response.stdout ?? "").includes("AGENT_KIT_VERIFY_ABSENT")) {
+    return { outcome: "absent", code: 0, log: "", tail: "", sha };
+  }
+  const log = join(dir, VERIFY_LOG);
+  let text = existsSync(log) ? readFileSync(log, "utf8") : "";
+  const code = typeof response.exitCode === "number" ? response.exitCode : 1;
+  if (text.trim() === "") {
+    text = `[runVerify] just verify → code ${code} (sortie vide)\n`; // un journal vide n'est pas une preuve
+    writeFileSync(log, text);
+  }
+  const outcome: MachineOutcome =
+    code === 0 ? "pass" : code === VERIFY_ENV_EXIT_CODE ? "env" : INTERRUPTED.includes(code) ? "interrupted" : "fail";
+  return { outcome, code, log, tail: tail(text, 6_000), sha };
+};
+
+/** Chemin `/run/evidence/…` rendu à l'hôte, sous le dossier de preuves ; rien hors de ce dossier. */
+const hostArtifact = (path: unknown, dir: string): unknown => {
+  if (typeof path !== "string" || !path.startsWith("/run/evidence")) return path;
+  const rest = path === "/run/evidence" ? "" : path.slice("/run/evidence/".length);
+  const target = resolve(dir, rest);
+  if (target !== dir && !target.startsWith(`${dir}${sep}`)) return path;
+  return rest === "" ? dir : target;
+};
+
+const mapProof = (output: Record<string, unknown>, dir: string, head: string): Proof & { readonly head: string } => {
+  const artifacts = Array.isArray(output.artifacts) ? output.artifacts.map((a) => hostArtifact(a, dir)) : [];
+  const defects = Array.isArray(output.defects)
+    ? output.defects.map((d) => {
+        if (typeof d !== "object" || d === null || Array.isArray(d)) return d;
+        const defect = d as Record<string, unknown>;
+        return { ...defect, artifact: hostArtifact(defect.artifact, dir) };
+      })
+    : undefined;
+  return {
+    ...(output as unknown as Proof),
+    artifacts: artifacts as ReadonlyArray<string>,
+    ...(defects === undefined ? {} : { defects: defects as Proof["defects"] }),
+    head,
+  };
+};
+
+/**
+ * Vérificateur frais dans la Cage : il lit le journal machine (`verify.log`) seedé dans
+ * `/run/evidence`, écrit son plan et ses sondes au même endroit, et rend un verdict typé. Les
+ * chemins d'artefacts rendus sont traduits vers le dossier de preuves hôte après récolte.
+ */
+export const cageVerify = async (
+  execute: CageExecutor,
+  wt: CageWorktree,
+  options: CageAgentOptions & { readonly dir: string },
+): Promise<Proof & { readonly head: string }> => {
+  mkdirSync(options.dir, { recursive: true });
+  const turn = await cageTurn(
+    execute,
+    wt,
+    { ...options, evidenceSeed: options.dir, evidenceOut: options.dir, timeoutMs: options.timeoutMs ?? 60 * 60_000 },
+    "loop",
+  );
+  const parsed = requireTurn(turn, options.step);
+  return mapProof(parsed.output, options.dir, parsed.head);
+};
+
+/** Reviewer frais dans la Cage (lecture seule) : le workflow restaure ensuite le clone. */
+export const cageReview = async (execute: CageExecutor, wt: CageWorktree, options: CageAgentOptions): Promise<CageReview> => {
+  const turn = await cageTurn(execute, wt, { ...options, timeoutMs: options.timeoutMs ?? 45 * 60_000 }, "loop");
+  const parsed = requireTurn(turn, options.step);
+  return {
+    ...(parsed.output as unknown as Review),
+    head: parsed.head,
+    ...(parsed.sessionId === undefined ? {} : { sessionId: parsed.sessionId }),
+  };
+};
+
+/**
+ * Diff des preuves EXISTANTES, calculé DANS la Cage (jamais `git` dans l'arbre de l'agent). Le
+ * filtrage et la troncature restent le même code pur que `core.modifiedProofDiff`.
+ */
+export const cageProofDiff = async (execute: CageExecutor, wt: CageWorktree, from: string, to: string, step: string): Promise<string> => {
+  if (!SHA.test(from) || !SHA.test(to)) return "";
+  const range = shq(`${from}..${to}`);
+  const numstat = await call(execute, {
+    ...baseRequest(wt, "exec", `${step}/numstat`),
+    command: `git diff --numstat --no-renames --diff-filter=M ${range}`,
+  });
+  const files = modifiedProofFiles(numstat.stdout ?? "");
+  if (files.length === 0) return "";
+  const diff = await call(execute, {
+    ...baseRequest(wt, "exec", `${step}/diff`),
+    command: `git diff --no-renames ${range} -- ${files.map((f) => shq(f)).join(" ")}`,
+  });
+  const text = diff.stdout ?? "";
+  return text.length > MAX_AUDIT_DIFF ? `${text.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : text;
+};
+
+/** Récolte le clone : bundle `base..HEAD` importé dans le dépôt hôte (`refs/agent-kit/…`). */
+export const cageHarvest = async (execute: CageExecutor, wt: CageWorktree, step: string): Promise<CageHarvestResult> => {
+  const response = await call(execute, { ...baseRequest(wt, "harvest", step) });
+  return { head: nonEmpty(response.head, "head", step) };
+};
+
+/**
+ * Restaure le clone à `expected` si un reviewer y a écrit ou commité (même geste que
+ * `core.restoreIfTouched`). Le ref importé est rafraîchi quand HEAD a bougé : la PR ne peut pas
+ * pointer sur un commit d'agent hors périmètre.
+ */
+export const cageRestore = async (execute: CageExecutor, wt: CageWorktree, expected: string, step: string): Promise<Array<string>> => {
+  if (!SHA.test(expected)) throw new Error(`restauration refusée : SHA attendu invalide (${JSON.stringify(expected)})`);
+  const command = [
+    "h=$(git rev-parse HEAD)",
+    "n=$(git status --porcelain | wc -l | tr -d ' ')",
+    `if [ "$h" = ${shq(expected)} ] && [ "$n" = 0 ]; then`,
+    "  echo AGENT_KIT_CLEAN",
+    "else",
+    `  git reset --quiet --hard ${shq(expected)} && git clean -fdq`,
+    '  echo "AGENT_KIT_RESTORED $h $n"',
+    "fi",
+  ].join("\n");
+  const response = await call(execute, { ...baseRequest(wt, "exec", step), command });
+  if (response.exitCode !== 0) {
+    throw new Error(`Exécuteur (${step}) : restauration échouée (code ${response.exitCode})\n${tail(`${response.stderr ?? ""}${response.stdout ?? ""}`, 1_000)}`);
+  }
+  const output = (response.stdout ?? "").trim();
+  if (output.startsWith("AGENT_KIT_CLEAN")) return [];
+  const match = /^AGENT_KIT_RESTORED (\S+) (\d+)$/.exec(output);
+  if (match === null || match[1] === undefined || match[2] === undefined) {
+    throw new Error(`Exécuteur (${step}) : réponse de restauration illisible (${JSON.stringify(output)})`);
+  }
+  const [head, count] = [match[1], match[2]];
+  if (head !== expected) await cageHarvest(execute, wt, `${step}/harvest`);
+  return [`clone modifié (HEAD ${head.slice(0, 8)}, ${count} fichier(s)) : restauré à ${expected.slice(0, 8)}`];
+};
+
+/** Résout une ref (branche, `refs/agent-kit/…`) ou un SHA en commit, sans jamais l'interpréter. */
+const resolveCommit = async (repo: string, ref: string): Promise<string | undefined> => {
+  if (typeof ref !== "string" || ref.trim() === "") return undefined;
+  const out = await exec("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: repo, timeoutMs: 60_000 });
+  const sha = out.stdout.trim();
+  return out.code === 0 && SHA.test(sha) ? sha : undefined;
+};
+
+/**
+ * Risque recalculé SUR L'HÔTE, après import du bundle, par le `scripts/risk.mjs` du commit de base
+ * (`git show <base>:scripts/risk.mjs`). L'arbre temporaire est celui du HEAD importé : ni le
+ * `risk.mjs` de l'agent, ni un `main` déplacé dans son clone ne peuvent l'abaisser. Une ref
+ * (`refs/agent-kit/…`) est résolue en SHA avant tout usage ; une base ou une tête introuvable,
+ * un script absent ou une sortie illisible rendent `unknown` (donc humain).
+ */
+export const hostRisk = async (repo: string, base: string, head: string): Promise<BlastRisk> => {
+  const baseSha = await resolveCommit(repo, base);
+  const headSha = await resolveCommit(repo, head);
+  if (baseSha === undefined || headSha === undefined) return "unknown";
+  const script = await exec("git", ["show", `${baseSha}:scripts/risk.mjs`], { cwd: repo, timeoutMs: 60_000 });
+  if (script.code !== 0 || script.stdout.trim() === "") return "unknown";
+  const dir = mkdtempSync(join(tmpdir(), "agent-kit-risk-"));
+  try {
+    const file = join(dir, "risk.mjs");
+    writeFileSync(file, script.stdout);
+    const tree = join(dir, "tree");
+    const added = await exec("git", ["worktree", "add", "--detach", "--quiet", tree, headSha], { cwd: repo, timeoutMs: 120_000 });
+    if (added.code !== 0) return "unknown";
+    try {
+      const out = await exec("node", [file, baseSha, "--json"], { cwd: tree, timeoutMs: 60_000 });
+      if (out.code !== 0) return "unknown";
+      try {
+        const risk = (JSON.parse(out.stdout) as { risk?: unknown }).risk;
+        return risk === "low" || risk === "medium" || risk === "high" ? risk : "unknown";
+      } catch {
+        return "unknown";
+      }
+    } finally {
+      await exec("git", ["worktree", "remove", "--force", tree], { cwd: repo, timeoutMs: 60_000 });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** Succès du run : le clone et ses sessions sont supprimés, les preuves restent. */
+export const cageFinish = async (execute: CageExecutor, wt: CageWorktree, step: string): Promise<void> => {
+  await call(execute, { ...baseRequest(wt, "finish", step) });
+};
