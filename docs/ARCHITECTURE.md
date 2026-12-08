@@ -166,9 +166,6 @@ kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protég
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
 - **Après le merge** : rien ne suit la PR (#110).
-- **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
-  levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
-  corriger par une note datée sous levée, ou une ADR qui la remplace.
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),
