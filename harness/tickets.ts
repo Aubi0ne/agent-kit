@@ -103,12 +103,18 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
 const blockedLine = (marker: string): RegExp =>
   new RegExp(`^\\s*(?:\\*\\*)?(?:Blocked by:|${escapeRegExp(marker.trim())})(?:\\*\\*)?[ \\t]*(.*)$`, "m");
 
+/** Référence `#N` en tête d'un blocker : `#12 (raison)` → `#12`. Un texte libre reste tel quel. */
+const blockerRef = (value: string): string => {
+  const ref = /^#(\d+)\b/.exec(value.trim());
+  return ref === null ? value.trim() : `#${ref[1]}`;
+};
+
 const blockedByOf = (body: string, marker: string): ReadonlyArray<string> => {
   const raw = blockedLine(marker).exec(body)?.[1]?.trim() ?? "";
   if (isEmptyField(raw)) return [];
   return raw
     .split(",")
-    .map((value) => value.trim())
+    .map(blockerRef)
     .filter((value) => value.length > 0);
 };
 
@@ -236,16 +242,18 @@ export const githubTicketPort = (
       await gh(repo, ["issue", "view", issueNumber(ref), "--repo", options.slug, "--json", fields]),
     ) as Record<string, unknown>;
   /**
-   * Blockers encore ouverts : une issue `#N` fermée ou une PR mergée (`gh issue view` répond
-   * `MERGED`, cas de la PR du grill) ne bloque plus ; un texte libre bloque toujours.
+   * Blockers encore ouverts : une issue `#N` fermée `COMPLETED` ou une PR mergée (`gh issue view`
+   * répond `MERGED`, cas de la PR du grill) ne bloque plus ; une issue fermée `NOT_PLANNED`
+   * (abandonnée ou redécoupée) n'a rien livré et bloque toujours ; un texte libre bloque toujours.
    */
   const stillOpen = async (repo: string, blockers: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
     const open = await Promise.all(
       blockers.map(async (blocker) => {
         if (!/^#\d+$/.test(blocker)) return true;
-        const issue = await view(repo, blocker, "state");
+        const issue = await view(repo, blocker, "state,stateReason");
         const state = String(issue.state).toUpperCase();
-        return state !== "CLOSED" && state !== "MERGED";
+        const reason = String(issue.stateReason ?? "").toUpperCase();
+        return state !== "MERGED" && (state !== "CLOSED" || reason === "NOT_PLANNED");
       }),
     );
     return blockers.filter((_, index) => open[index]);
@@ -300,8 +308,10 @@ export const githubTicketPort = (
       };
     },
     async isDone(repo, ticket) {
-      const issue = await view(repo, ticket.ref, "state");
-      return String(issue.state).toUpperCase() === "CLOSED";
+      const issue = await view(repo, ticket.ref, "state,stateReason");
+      const state = String(issue.state).toUpperCase();
+      const reason = String(issue.stateReason ?? "").toUpperCase();
+      return state === "CLOSED" && reason !== "NOT_PLANNED";
     },
     async claim(repo, ticket) {
       await gh(repo, [

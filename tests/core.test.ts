@@ -2897,6 +2897,67 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
   );
 });
 
+test("tickets github : `#N (raison)` résolu, `NOT_PLANNED` bloquant (AC-1..AC-4)", async () => {
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 20, title: "fermé", url: "u20", body: "**Blocked by:** #12 (raison)", labels: [] },
+          { number: 21, title: "ouvert", url: "u21", body: "**Blocked by:** #13 (raison)", labels: [] },
+          { number: 22, title: "abandonné", url: "u22", body: "**Blocked by:** #14 (raison)", labels: [] },
+          { number: 23, title: "humain", url: "u23", body: "**Blocked by:** décision humaine", labels: [] },
+        ]),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view" && args.includes("number,title,body,url,state")) {
+      const bodies: Record<string, string> = {
+        "20": "**Blocked by:** #12 (raison)",
+        "22": "**Blocked by:** #14 (raison)",
+      };
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          number: Number(args[2]),
+          title: "titre",
+          body: bodies[String(args[2])] ?? "",
+          url: "u",
+          state: "CLOSED",
+        }),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      const states: Record<string, { state: string; stateReason?: string }> = {
+        "12": { state: "CLOSED", stateReason: "COMPLETED" },
+        "13": { state: "OPEN" },
+        "14": { state: "CLOSED", stateReason: "NOT_PLANNED" },
+        "20": { state: "CLOSED", stateReason: "COMPLETED" },
+        "22": { state: "CLOSED", stateReason: "NOT_PLANNED" },
+      };
+      return { code: 0, stderr: "", stdout: JSON.stringify(states[String(args[2])] ?? { state: "OPEN" }) };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+
+  assert.deepEqual(
+    (await port.listReady("/repo")).map((ticket) => [ticket.ref, [...ticket.blockedBy]]),
+    [["#20", []]],
+    "#12 COMPLETED débloque malgré le commentaire ; #13 OPEN, #14 NOT_PLANNED et le texte libre bloquent",
+  );
+  assert.deepEqual((await port.fetch("/repo", "#20")).blockedBy, ["#12"], "le commentaire ne reste pas dans la référence");
+
+  assert.equal(await port.isDone("/repo", await port.fetch("/repo", "#20")), true, "CLOSED/COMPLETED = terminé");
+  assert.equal(
+    await port.isDone("/repo", await port.fetch("/repo", "#22")),
+    false,
+    "CLOSED/NOT_PLANNED n'a rien livré : pas terminé",
+  );
+});
+
 test("tickets github : une issue prête dont la PR est ouverte n'est ni listée ni dispatchée (AC-1)", async () => {
   const run: tickets.CommandRunner = async (_command, args) => {
     if (args[0] === "issue" && args[1] === "list") {
@@ -3044,6 +3105,19 @@ test("tickets files : le marqueur du contrat bloque aussi", async () => {
 
   assert.deepEqual((await port.listReady(repo)).map((ticket) => ticket.ref), ["docs/tickets/0002-b.md"]);
   assert.deepEqual((await port.fetch(repo, "docs/tickets/0001-a.md")).blockedBy, ["#2"]);
+});
+
+test("tickets files : `#N (raison)` est normalisé en `#N`, comme github et recipe (AC-4)", async () => {
+  const repo = join(root, "tickets-files-comment");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(
+    join(repo, "docs/tickets/0001-a.md"),
+    "# feat(a): a\n\n**Status:** ready-for-agent\n**Blocked by:** #2 (déjà livré ailleurs)\n",
+  );
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+
+  assert.deepEqual((await port.fetch(repo, "docs/tickets/0001-a.md")).blockedBy, ["#2"]);
+  assert.deepEqual(await port.listReady(repo), [], "un blocker fichier reste bloquant : le port ne résout pas #N");
 });
 
 test("linkTicketPr : le ticket du contrat reçoit la PR, sans harness.json rien ne bouge", async () => {
@@ -3342,6 +3416,45 @@ esac
     "release PROJ-1 raison",
     "linkPr PROJ-1 https://forge/PROJ-1/pr/9",
   ]);
+});
+
+test("tickets recipe : `#N (raison)` est normalisé en `#N`, comme github et files (AC-4)", async () => {
+  const repo = join(root, "tickets-recipe-comment");
+  const tmpRoot = join(repo, "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const script = join(repo, "recipe.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+set -eu
+mode=$1
+shift
+case "$mode" in
+  list) printf '%s\\n' '[]' > "$1" ;;
+  fetch) printf '%s\\n' '{"title":"un","body":"**Blocked by:** #12 (raison)"}' > "$1" ;;
+  isDone) printf '%s\\n' '{"done":false}' > "$1" ;;
+  claim|release|linkPr|fail) : ;;
+  *) exit 2 ;;
+esac
+`,
+  );
+  chmodSync(script, 0o755);
+  const caps = {
+    ...capabilities.DEFAULT_CAPABILITIES.tickets,
+    kind: "recipe" as const,
+    recipe: {
+      list: `sh ${script} list {out}`,
+      fetch: `sh ${script} fetch {out}`,
+      isDone: `sh ${script} isDone {out}`,
+      claim: `sh ${script} claim {ref}`,
+      release: `sh ${script} release {ref} {reasonFile}`,
+      linkPr: `sh ${script} linkPr {url}`,
+      fail: `sh ${script} fail {reasonFile}`,
+    },
+  };
+  const port = tickets.recipeTicketPort(caps, { tmpRoot });
+
+  assert.deepEqual((await port.fetch(repo, "PROJ-1")).blockedBy, ["#12"]);
 });
 
 test("tickets recipe : listReady valide le JSON et écarte inProgress, prOpen et failed (STD-011)", async () => {
