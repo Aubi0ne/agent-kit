@@ -26,6 +26,26 @@ const RULES = `Règles non négociables :
 - Interdit, audité à chaque review sur le diff des tests et cartes de feature existants : affaiblir une assertion ou une preuve (STD-034). Si le ticket change un comportement prouvé, cite son AC-n dans le message du commit.
 - Avant de rendre la main : \`just guard && just check\` verts, tout commité (Conventional Commits), arbre propre. Ne pousse pas, n'ouvre pas de PR.`;
 
+/**
+ * Sortie structurée d'un tour en Cage (ADR 0019) : l'Exécuteur extrait la dernière balise `<result>`,
+ * il ne connaît pas les schémas de T3. Le prompt demande donc la forme exacte ; le `step()` T3 valide
+ * ensuite l'objet.
+ */
+export const cageResult = (prompt: string, shape: string): string =>
+  `${prompt}
+
+Sortie obligatoire : termine ta réponse par UNE seule balise <result> contenant un objet JSON
+conforme à cette forme, et rien après la balise.
+<result>${shape}</result>`;
+
+export const CAGE_IMPLEMENT = '{"summary":"ce qui a changé et pourquoi, 5 lignes max","prTitle":"type(scope): titre ≤ 72 caractères"}';
+export const CAGE_TEXT = '{"text":"ce que tu as corrigé (ou contesté), avec les ids concernés"}';
+export const CAGE_REVIEW =
+  '{"standardsIssues":[{"id":"S1","severity":"blocker","bugClass":"logic","file":"src/x.ts","line":12,"rule":"STD-000","summary":"problème + correction attendue"}],"specIssues":[],"resolvedIds":[]}';
+export const CAGE_PROOF =
+  '{"verdict":"pass|defect|incomplete","proofSummary":"ce que tu as observé, avec « Non prouvé : … »","artifacts":["/run/evidence/plan.md"],"defects":[{"ac":"AC-1","artifact":"/run/evidence/ac1.log","observed":"…"}],"unprovenIds":["AC-1"],"proofLevel":4,"before":"…","after":"…","unproven":"…"}';
+export const CAGE_BLAST = '{"fact":"le fait unique qui rend le changement sûr","proofLevel":4,"unproven":"l\'angle mort restant, vide si prouvé au niveau 4 ou 5"}';
+
 export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
 - Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.

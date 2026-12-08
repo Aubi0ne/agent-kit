@@ -44,7 +44,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
-| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; **pas encore par les runs** (§7) |
+| [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify` ; branché par `ticket-to-pr` (activation 4/4 à faire, §7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
@@ -98,8 +98,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
 `ticket-to-pr`).
 
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
-de l'Exécuteur ; il est prouvé avec un faux `CageExecutor` mais pas encore branché dans
-`ticket-to-pr` (3/4 du redécoupage de #143).
+de l'Exécuteur. `ticket-to-pr` y branche implement, gate, mutate, verify, review et le risque quand
+`sandbox.required` est vrai ; il est prouvé par le générateur exécuté sous stubs T3, dans les deux
+modes (`tests/core.test.ts`). Reste à activer `sandbox.required` sur agent-kit (4/4 de #143).
 
 Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
 `.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
@@ -153,12 +154,12 @@ logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardra
 `just verify` seulement (Docker requis)** : `check-cage` et `check-executor`.
 
 **En chantier** :
-- **Mode Cage dans les runs** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
-  faux `CageExecutor` et la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
-  et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)). Il reste à brancher
-  `ticket-to-pr` (3/4 de #143) puis à activer `sandbox.required` (4/4) : les runs passent encore par
-  le worktree hôte. Décision :
-  [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
+- **Activation du mode Cage** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
+  faux `CageExecutor`, la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
+  et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)), et `ticket-to-pr@15`
+  branche les deux modes (prouvé par le générateur exécuté sous stubs T3). Il reste à activer
+  `sandbox.required` sur agent-kit (4/4) : les runs de ce dépôt passent encore par le worktree hôte.
+  Décision : [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.

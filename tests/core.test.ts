@@ -5,6 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import * as core from "../harness/core.ts";
 import * as cage from "../harness/cage.ts";
 import * as brief from "../harness/briefs.ts";
@@ -6381,4 +6382,439 @@ test("tickets github : une PR mergée en blocker ne bloque plus (PR du grill)", 
     (await port.listReady("/repo")).map((ticket) => [ticket.ref, [...ticket.blockedBy]]),
     [["#53", []]],
   );
+});
+
+// ── Workflow ticket-to-pr : le générateur réel contre des stubs T3 (issue #184) ────────────────
+//
+// Le bug de #143 lisait `.value` sur presque tous les retours de `step(...)`, alors que T3 rend la
+// valeur directement : aucun test n'exécutait le générateur, donc il plantait au premier gate.
+// Ce test exécute la vraie définition avec de vrais itérateurs `yield*`, en Cage et hors Cage,
+// jusqu'à l'ouverture de la PR. Le piège `.value` est posé sur `Object.prototype` UNIQUEMENT pendant
+// les reprises synchrones du générateur : un `.value` sur un résultat d'étape lève, un `.value` de
+// `step.try` (propriété propre) passe. Le canary vérifie que le piège mord.
+
+test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors Cage, sans `.value` sur un step", async () => {
+  const stepUrl = pathToFileURL(join(core.KIT_ROOT, ".t3/workflows/ticket-to-pr.ts")).href;
+  const effectMarker = (marker: unknown) => ({
+    *[Symbol.iterator]() {
+      return yield marker;
+    },
+  });
+  const syncEffect = (f: () => unknown) => effectMarker({ kind: "sync", f });
+  const awaitEffect = (f: () => unknown) => effectMarker({ kind: "await", f });
+
+  class StopRun extends Error {}
+
+  const installValueTrap = () => {
+    const previous = Object.getOwnPropertyDescriptor(Object.prototype, "value");
+    Object.defineProperty(Object.prototype, "value", {
+      configurable: true,
+      get() {
+        throw new Error("résultat d'étape lu par .value : step rend la valeur directement");
+      },
+    });
+    return () => {
+      if (previous === undefined) delete (Object.prototype as { value?: unknown }).value;
+      else Object.defineProperty(Object.prototype, "value", previous);
+    };
+  };
+
+  const effectFor = (value: unknown) => (value !== null && typeof value === "object" && Symbol.iterator in value ? value : syncEffect(() => value));
+
+  const resolveMarker = async (marker: any, runtime: { step: Function; agent: Function; ask: Function }): Promise<unknown> => {
+    switch (marker?.kind) {
+      case "await":
+        return await marker.f();
+      case "sync":
+        return marker.f();
+      case "sleep":
+        return undefined;
+      case "fail":
+        throw marker.error;
+      case "step": {
+        try {
+          const value = await runtime.step(marker.name, marker.options, marker.effect);
+          return marker.try ? { outcome: "done", value } : value;
+        } catch (error) {
+          if (marker.try) return { outcome: "failed", reason: error instanceof Error ? error.message : String(error) };
+          throw error;
+        }
+      }
+      case "agent": {
+        try {
+          const value = await runtime.agent(marker.name, marker.options);
+          return marker.try ? { outcome: "done", value, thread: { threadId: "thread-1" } } : value;
+        } catch (error) {
+          if (marker.try) return { outcome: "failed", reason: error instanceof Error ? error.message : String(error) };
+          throw error;
+        }
+      }
+      case "ask":
+        return runtime.ask(marker.name, marker.options);
+      case "noop":
+        return undefined;
+      case "stop":
+        throw new StopRun(marker.reason);
+      default:
+        return marker;
+    }
+  };
+
+  const drive = async (iterator: Generator, runtime: { step: Function; agent: Function; ask: Function }): Promise<unknown> => {
+    let input: unknown;
+    let threw = false;
+    for (;;) {
+      const restore = installValueTrap();
+      let next: IteratorResult<unknown>;
+      try {
+        next = threw ? iterator.throw(input) : iterator.next(input);
+      } finally {
+        restore();
+      }
+      if (next.done === true) return next.value;
+      threw = false;
+      try {
+        input = await resolveMarker(next.value, runtime);
+      } catch (error) {
+        input = error;
+        threw = true;
+      }
+    }
+  };
+
+  const runEffect = async (effect: unknown, runtime: { step: Function; agent: Function; ask: Function }) =>
+    drive((effect as Iterable<unknown>)[Symbol.iterator]() as Generator, runtime);
+
+  const makeGlobals = () => {
+    const Schema: any = {
+      Struct: (fields: unknown) => ({ struct: fields }),
+      String: () => ({ string: true }),
+      Number: () => ({ number: true }),
+      Boolean: () => ({ boolean: true }),
+      Void: () => ({ void: true }),
+      Array: (item: unknown) => ({ array: item }),
+      Literals: (values: unknown) => ({ literals: values }),
+      optional: (value: unknown) => ({ optional: value }),
+    };
+    const Effect: any = {
+      fn: (f: unknown) => f,
+      gen: (f: () => Generator) => ({
+        *[Symbol.iterator]() {
+          return yield* f();
+        },
+      }),
+      sync: syncEffect,
+      suspend: (f: () => unknown) => ({
+        *[Symbol.iterator]() {
+          return yield* effectFor(f());
+        },
+      }),
+      tryPromise: (options: { try: () => unknown }) => awaitEffect(options.try),
+      sleep: () => effectMarker({ kind: "sleep" }),
+      fail: (error: unknown) => effectMarker({ kind: "fail", error }),
+    };
+    return {
+      Schema,
+      Effect,
+      Option: { isNone: (value: unknown) => value === undefined || value === null },
+      Schedule: { exponential: () => ({}) },
+    };
+  };
+
+  const runMode = async (mode: "cage" | "local") => {
+    const { home, repo } = fixture(`workflow-${mode}`);
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, default: { provider: "opencode", model: "test" } }));
+    const head = `${mode === "cage" ? "c" : "a"}`.repeat(40);
+    const prUrl = `https://github.com/o/app/pull/${mode === "cage" ? 184 : 183}`;
+    const steps: Array<string> = [];
+    const agents: Array<string> = [];
+    const asks: Array<string> = [];
+    const resolved = {
+      name: "app",
+      repo,
+      remote: "https://github.com/o/app.git",
+      base: "main",
+      ticketFile: "docs/tickets/0001-hello.md",
+      ticketUrl: "https://github.com/o/app/issues/1",
+      ticket: "# feat(hello): saluer\n\n- [ ] AC-1 : affiche Bonjour\n",
+      ticketTitle: "feat(hello): saluer",
+      prGate: "human",
+      allowGuardLabel: "allow-guard-changes",
+      ...(mode === "cage" ? { sandbox: { required: true, network: "none" } } : {}),
+    };
+
+    const runtime: { step: Function; agent: Function; ask: Function; worktree?: any; dir?: string } = {
+      step: async (name: string, _options: unknown, effect: unknown) => {
+        steps.push(name);
+        if (name === "resolve") return resolved;
+        if (name === "worktree") {
+          runtime.worktree = await runEffect(effect, runtime);
+          return runtime.worktree;
+        }
+        if (name.startsWith("verify-dir/")) {
+          runtime.dir = await runEffect(effect, runtime);
+          return runtime.dir;
+        }
+        if (name === "implement" && mode === "cage") return { summary: "fait", prTitle: "feat: test", head, sessionId: "sess-1" };
+        if (name.startsWith("gate/") || name.startsWith("mutate/")) return { ok: true, stderr: "", head };
+        if (name.startsWith("verify-machine/")) return { outcome: "pass", code: 0, log: join(runtime.dir ?? "", "verify.log"), tail: "", sha: head };
+        if (name.startsWith("verify-check/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], problems: [], passed: true, sha: head, machine: "pass" };
+        if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
+        if (name.startsWith("review/") && mode === "cage") return { standardsIssues: [], specIssues: [], resolvedIds: [], head };
+        if (name.startsWith("proof-diff/")) return "";
+        if (name.startsWith("review-untouched/")) return [];
+        if (name === "harvest") return { head };
+        if (name === "blast-radius") return "low";
+        if (name === "push-and-pr") return prUrl;
+        if (name.includes("quota-state")) return [];
+        return undefined;
+      },
+      agent: async (name: string) => {
+        agents.push(name);
+        if (name.startsWith("implement")) return { summary: "fait", prTitle: "feat: test" };
+        if (name.startsWith("verify/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [] };
+        if (name.startsWith("review/")) return { standardsIssues: [], specIssues: [], resolvedIds: [] };
+        throw new Error(`agent inattendu : ${name}`);
+      },
+      ask: async (name: string, options: { choices: ReadonlyArray<{ value: string }> }) => {
+        asks.push(name);
+        return { value: { choice: options.choices[0]?.value } };
+      },
+    };
+
+    const T3: any = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, options: unknown, effect: unknown) => effectMarker({ kind: "step", name, options, effect, try: false }),
+      agent: (name: string, options: unknown) => effectMarker({ kind: "agent", name, options, try: false }),
+      ask: (name: string, options: unknown) => effectMarker({ kind: "ask", name, options }),
+      stop: (reason: string) => effectMarker({ kind: "stop", reason }),
+      title: () => effectMarker({ kind: "noop" }),
+      tags: () => effectMarker({ kind: "noop" }),
+      subject: () => effectMarker({ kind: "noop" }),
+      store: { entry: () => ({ set: () => syncEffect(() => undefined) }) },
+      daily: () => effectMarker({ kind: "noop" }),
+      every: () => effectMarker({ kind: "noop" }),
+      Tick: effectMarker({ kind: "noop" }),
+    };
+    T3.step.try = (name: string, options: unknown, effect: unknown) => effectMarker({ kind: "step", name, options, effect, try: true });
+    T3.agent.try = (name: string, options: unknown) => effectMarker({ kind: "agent", name, options, try: true });
+
+    const globals = makeGlobals();
+    const previous = {
+      T3: (globalThis as any).T3,
+      Schema: (globalThis as any).Schema,
+      Effect: (globalThis as any).Effect,
+      Option: (globalThis as any).Option,
+      Schedule: (globalThis as any).Schedule,
+    };
+    const previousEnv = {
+      AGENT_HOME: process.env.AGENT_HOME,
+      AGENT_KIT_SANDBOX_IMAGE: process.env.AGENT_KIT_SANDBOX_IMAGE,
+      AGENT_KIT_SANDBOX_AUTH: process.env.AGENT_KIT_SANDBOX_AUTH,
+      AGENT_KIT_SANDBOX_POLICY: process.env.AGENT_KIT_SANDBOX_POLICY,
+      AGENT_KIT_RUNS: process.env.AGENT_KIT_RUNS,
+    };
+    Object.assign(globalThis as any, globals, { T3 });
+    process.env.AGENT_HOME = home;
+    process.env.AGENT_KIT_SANDBOX_IMAGE = "agent-kit:test";
+    process.env.AGENT_KIT_SANDBOX_AUTH = join(home, "auth.json");
+    process.env.AGENT_KIT_SANDBOX_POLICY = join(home, "policy.json");
+    process.env.AGENT_KIT_RUNS = join(home, "cage-runs");
+    try {
+      // Un import distinct par mode : la définition capture les globals T3 au chargement.
+      const definition: any = (await import(`${stepUrl}?${mode}-${Date.now()}`)).default;
+      const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}` }), runtime);
+      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime };
+    } finally {
+      Object.assign(globalThis as any, previous);
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+
+  try {
+    const local = await runMode("local");
+    assert.equal((local.result as { pr: string }).pr, "https://github.com/o/app/pull/183", "hors Cage : PR ouverte");
+    assert.equal((local.result as { branch: string }).branch.startsWith("agent/"), true);
+    assert.equal(local.worktree.cage, undefined, "hors Cage : worktree local");
+    assert.equal(local.steps.includes("harvest"), false, "hors Cage : aucune récolte de Cage");
+    assert.equal(local.steps.includes("finish-cage"), false, "hors Cage : aucune fin de Cage");
+    assert.ok(local.agents.includes("implement/try"), "hors Cage : implémentation par un agent T3");
+    assert.ok(local.asks.includes("open-pr"), "le gate PR passe par ask");
+
+    const cage = await runMode("cage");
+    assert.equal((cage.result as { pr: string }).pr, "https://github.com/o/app/pull/184", "Cage : PR ouverte");
+    assert.equal(cage.worktree.cage?.hostRepo, cage.worktree.path, "Cage : clone de l'Exécuteur, pas un worktree hôte");
+    assert.ok(cage.steps.includes("implement"), "Cage : implémentation par l'Exécuteur");
+    assert.ok(cage.steps.includes("harvest"), "Cage : bundle importé avant la PR");
+    assert.ok(cage.steps.includes("finish-cage"), "Cage : clone supprimé après succès");
+    assert.deepEqual(cage.agents, [], "Cage : aucun agent T3 dans l'arbre de l'hôte");
+    assert.equal(cage.steps.some((name) => name.includes("quota-state")), false, "Cage : pas de bascule de quota T3");
+
+    // Canary : le piège mord bien un `.value` sur un résultat d'étape, sans casser un `.value`
+    // porté par `step.try` (propriété propre).
+    const canaryStep = cage.T3.step;
+    const broken = (function* () {
+      const gate: any = yield* canaryStep("gate/canary", {}, syncEffect(() => ({ ok: true, stderr: "", head: "x" })));
+      return gate.value;
+    })();
+    await assert.rejects(
+      drive(broken, { ...cage.runtime, step: async () => ({ ok: true, stderr: "", head: "x" }) }),
+      /résultat d'étape lu par \.value/,
+      "un `.value` réintroduit sur un step fait rougir le test",
+    );
+
+    const tryResult: any = await drive(
+      (function* () {
+        return yield* canaryStep.try("resolve", {}, syncEffect(() => ({})));
+      })(),
+      { step: async () => ({ ok: true }), agent: cage.runtime.agent, ask: cage.runtime.ask },
+    );
+    assert.equal(tryResult.outcome, "done", "step.try garde sa forme { outcome, value }");
+    assert.deepEqual(tryResult.value, { ok: true });
+  } catch (error) {
+    throw error;
+  }
+});
+
+test("Cage : openPullRequest pousse le ref importé, jamais une branche locale de l'hôte", async () => {
+  const { home, repo } = fixture("cage-open-pr");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  const dir = join(root, "cage-open-pr");
+  const bare = join(dir, "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  const before = git(repo, "rev-parse", "main");
+
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", repo, clone]);
+  const branch = "agent/cage-pr";
+  git(clone, "checkout", "-q", "-b", branch);
+  commit(clone, "src/cage.js", "const cage = 1;\n");
+  const cageHead = git(clone, "rev-parse", "HEAD");
+  const headRef = `refs/agent-kit/run_cage/${branch}`;
+  git(repo, "fetch", "-q", clone, `${cageHead}:${headRef}`);
+
+  mkdirSync(join(dir, "artifacts"), { recursive: true });
+  const bin = join(dir, "bin");
+  const log = join(dir, "gh.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view") exit 1 ;;
+  "pr create") printf 'https://github.com/o/app/pull/184\\n' ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const wt: core.Worktree = {
+      path: repo,
+      branch,
+      baseSha: before,
+      artifacts: join(dir, "artifacts"),
+      headRef,
+      cage: {
+        runId: "run_cage",
+        runDir: join(dir, "cage-run"),
+        branch,
+        base: before,
+        image: "agent-kit:test",
+        authFile: "/tmp/auth.json",
+        policyFile: "/tmp/policy.json",
+        hostRepo: repo,
+        artifacts: join(dir, "artifacts"),
+      },
+    };
+    const url = await core.openPullRequest(r, wt, "feat(cage): PR depuis le bundle", "Corps");
+    assert.equal(url, "https://github.com/o/app/pull/184");
+    assert.equal(git(bare, "rev-parse", branch), cageHead, "la PR pointe le commit importé du bundle");
+    assert.equal(git(repo, "branch", "--list", branch).trim(), "", "aucune branche locale créée dans le dépôt hôte");
+    assert.equal(git(repo, "rev-parse", "main"), before, "main de l'hôte intacte");
+    assert.match(readFileSync(log, "utf8"), /pr create .*--head agent\/cage-pr/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("Cage : saveRunFailure pousse le ref importé et ne commite jamais l'arbre hôte", async () => {
+  const dir = join(root, "cage-save-failure");
+  const origin = join(dir, "origin.git");
+  const repo = join(dir, "app");
+  mkdirSync(repo, { recursive: true });
+  git(dir, "init", "--bare", "-q", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  commit(repo, "src/app.js", "const x = 1;\n");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  const before = git(repo, "rev-parse", "HEAD");
+
+  const clone = join(dir, "clone");
+  execFileSync("git", ["clone", "-q", repo, clone]);
+  const branch = "agent/cage-echec";
+  git(clone, "checkout", "-q", "-b", branch);
+  commit(clone, "src/cage.js", "const cage = 1;\n");
+  const cageHead = git(clone, "rev-parse", "HEAD");
+  const headRef = `refs/agent-kit/run_cage/${branch}`;
+  git(repo, "fetch", "-q", clone, `${cageHead}:${headRef}`);
+
+  // Un fichier non suivi dans l'arbre hôte ne doit ni être commité ni poussé par la sauvegarde.
+  writeFileSync(join(repo, "hote.txt"), "hors cage\n");
+
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticket: "#184",
+    ticketTitle: "Cage",
+  };
+  const wt: core.Worktree = {
+    path: repo,
+    branch,
+    baseSha: before,
+    artifacts: join(dir, "artifacts"),
+    headRef,
+    cage: {
+      runId: "run_cage",
+      runDir: join(dir, "cage-run"),
+      branch,
+      base: before,
+      image: "agent-kit:test",
+      authFile: "/tmp/auth.json",
+      policyFile: "/tmp/policy.json",
+      hostRepo: repo,
+      artifacts: join(dir, "artifacts"),
+    },
+  };
+  const result = await core.saveRunFailure(r, wt, { reason: "review", step: "review", detail: "R1-1 blocker" }, "run_cage");
+  assert.equal(result.commit, undefined, "aucun commit de sauvegarde dans l'arbre hôte");
+  assert.equal(git(repo, "rev-parse", "HEAD"), before, "HEAD de l'hôte intact");
+  assert.match(git(repo, "status", "--porcelain"), /hote\.txt/, "le fichier de l'hôte reste non suivi");
+  assert.equal(git(origin, "rev-parse", branch), cageHead, "le ref importé est poussé sur la branche du run");
+});
+
+test("cage : blast-radius rend le fait, le niveau de preuve et l'angle mort validés", async () => {
+  const { home, repo } = fixture("cage-blast");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage06", cageConfig("cage-blast"));
+  const head = "e".repeat(40);
+  const fake: cage.CageExecutor = async (request) => {
+    assert.equal(request.op, "loop");
+    assert.equal(request.gateCommand, "true");
+    return { ok: true, head, sessionId: "sess-blast", output: { fact: "un seul point d'entrée réseau", proofLevel: 4, unproven: "" } };
+  };
+  const blast = await cage.cageBlast(fake, wt, { step: "blast-radius-agent", prompt: "p", model: "opencode/model" });
+  assert.deepEqual({ ...blast }, { fact: "un seul point d'entrée réseau", proofLevel: 4, unproven: "", head, sessionId: "sess-blast" });
+
+  const invalid: cage.CageExecutor = async () => ({ ok: true, head, output: { fact: "x", proofLevel: 9, unproven: "" } });
+  await assert.rejects(cage.cageBlast(invalid, wt, { step: "blast-radius-agent", prompt: "p", model: "opencode/model" }), /proofLevel invalide/);
 });
