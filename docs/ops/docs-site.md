@@ -27,7 +27,8 @@ exclus.
 
 ## URL publiées et redirections
 
-`just docs-build` régénère `site/urls.txt` (une ligne par page et par ancre) ; `just docs-check`
+`just docs-build` régénère `site/urls.txt` (une ligne par page et par ancre de `README.md`,
+`AGENTS.md`, `GLOSSARY.md`, `docs/` et `standards/` ; les skills et templates n'y sont pas) ; `just docs-check`
 échoue si la liste commitée dérive. Une page déplacée se déclare dans `site/redirects.json` (clé =
 ancien chemin) et le build l'injecte dans l'`alias` docsify ; une ancre disparue se documente sous la
 clé `anchors`, car docsify ne sait pas rediriger un fragment.

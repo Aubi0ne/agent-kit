@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -71,6 +72,23 @@ test("le site est une archive filtrée avec une sidebar générée", () => {
     const urls = readFileSync(join(root, "site/urls.txt"), "utf8");
     assert.match(urls, /^README\.md$/m);
     assert.match(urls, /^docs\/ARCHITECTURE\.md$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("la liste d'URL ne couvre que la doc, pas les skills ni les templates", () => {
+  const root = fixture();
+  try {
+    write(root, ".agents/skills/x/SKILL.md", "# Skill\n\n## Étape\n");
+    write(root, "templates/home/README.md", "# Home\n");
+    write(root, "standards/CODING_STANDARDS.md", "# Standards\n");
+    commit(root);
+    syncUrls(root);
+    const urls = readFileSync(join(root, "site/urls.txt"), "utf8");
+    assert.match(urls, /^standards\/CODING_STANDARDS\.md$/m);
+    assert.doesNotMatch(urls, /^\.agents\//m);
+    assert.doesNotMatch(urls, /^templates\//m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

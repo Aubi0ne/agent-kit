@@ -161,11 +161,16 @@ const isDirectory = (root, path) => {
 
 const hasReadme = (root, path) => existsSync(join(root, path, "README.md"));
 
-/** URLs publiées : chaque page `.md`, puis chaque ancre de titre au format docsify. */
+/** Pages dont l'URL est un engagement : la doc du kit, pas les skills vendorisés ni les templates,
+ *  qui changent avec leur source (`just update-skills`) et ne sont pas des pages du site. */
+const PUBLISHED = /^(README\.md|AGENTS\.md|GLOSSARY\.md|docs\/.+|standards\/.+)$/;
+
+/** URLs publiées : chaque page `.md` de la doc, puis chaque ancre de titre au format docsify. */
 export const collectUrls = (out) => {
   const pages = readdirSync(out, { recursive: true })
-    .filter((path) => typeof path === "string" && path.endsWith(".md") && path !== "_sidebar.md")
+    .filter((path) => typeof path === "string" && path.endsWith(".md"))
     .map((path) => path.split("\\").join("/"))
+    .filter((path) => PUBLISHED.test(path))
     .sort();
   const urls = [];
   for (const page of pages) {
