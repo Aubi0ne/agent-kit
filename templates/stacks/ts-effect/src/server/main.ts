@@ -1,6 +1,8 @@
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
 import { Config, Layer } from "effect";
 import { HttpRouter } from "effect/http";
+// @effect-diagnostics effect/nodeBuiltinImport:off — NodeHttpServer exige un http.Server :
+// le serveur HTTP n'a pas d'équivalent Effect (HttpClient est côté client).
 import { createServer } from "node:http";
 import { GreetingRoutes } from "../modules/greeting/server.ts";
 

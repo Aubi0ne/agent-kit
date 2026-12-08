@@ -15,6 +15,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@effect/language-service": "0.87.5",
     "@effect/vitest": "4.1.7",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
@@ -27,6 +28,7 @@
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
+    "typescript6": "npm:typescript@6.0.3",
     "vite": "8.3.8",
     "vitest": "5.1.2"
   }

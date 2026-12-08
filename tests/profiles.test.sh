@@ -73,8 +73,14 @@ for (const child of fs.readdirSync(root)) {
   }
   const lint = [json(parent, ".oxlintrc.json"), json(child, ".oxlintrc.json")];
   if (lint[1])
-    for (const [rule, v] of Object.entries(lint[0].rules ?? {}))
-      if (JSON.stringify(lint[1].rules?.[rule]) !== JSON.stringify(v)) errors.push(`${child} : règle oxlint ${rule}`);
+    for (const [rule, v] of Object.entries(lint[0].rules ?? {})) {
+      if (JSON.stringify(lint[1].rules?.[rule]) === JSON.stringify(v)) continue;
+      // Une règle du parent ne peut changer dans l'enfant que si l'enfant la documente dans ses
+      // opt-outs : c'est une décision locale explicite, pas un héritage silencieusement perdu.
+      const doc = read(child, "docs/lint-opt-outs.md") ?? "";
+      if (doc.split("\n").some((l) => /^\| \d{4}-/.test(l) && l.includes(rule))) continue;
+      errors.push(`${child} : règle oxlint ${rule}`);
+    }
   const ts = [json(parent, "tsconfig.json"), json(child, "tsconfig.json")];
   if (ts[1])
     for (const [opt, v] of Object.entries(ts[0].compilerOptions))
@@ -89,6 +95,50 @@ for (const child of fs.readdirSync(root)) {
     for (const row of optOuts[0].split("\n").filter((l) => /^\| \d{4}-/.test(l)))
       if (!optOuts[1].includes(row)) errors.push(`${child} : opt-out absent : ${row.slice(0, 80)}`);
 }
+if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+EOF
+
+# ── Profil ts-effect : diagnostics Effect officiels, opt-outs Promise documentés, canary ──
+if node - "$repo/templates/stacks/ts-effect" >"$work/out" 2>&1 <<'EOF'; then ok "ts-effect : language-service configuré, opt-outs Promise documentés, canary posé"; else ko "language-service ts-effect"; fi
+const fs = require("node:fs");
+const path = require("node:path");
+const root = process.argv[2];
+const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
+const json = (f) => JSON.parse(read(f));
+const errors = [];
+const pkg = json("package.json");
+for (const dep of ["@effect/language-service", "typescript6"])
+  if (!pkg.devDependencies?.[dep]) errors.push(`devDependency absente : ${dep}`);
+const ts = json("tsconfig.json");
+const languageService = (ts.compilerOptions?.plugins ?? []).find((p) => p.name === "@effect/language-service");
+const diagnostics = [
+  "floatingEffect",
+  "globalDate",
+  "globalRandom",
+  "globalConsole",
+  "nodeBuiltinImport",
+  "missingEffectServiceDependency",
+  "leakingRequirements",
+  "runEffectInsideEffect",
+  "tryCatchInEffectGen",
+];
+if (!languageService) errors.push("@effect/language-service absent de tsconfig.json");
+else
+  for (const rule of diagnostics)
+    if (languageService.diagnosticSeverity?.[rule] !== "error") errors.push(`diagnostic ${rule} non configuré en error`);
+const lint = json(".oxlintrc.json");
+const optOuts = read("docs/lint-opt-outs.md");
+for (const rule of ["typescript/no-floating-promises", "typescript/await-thenable"]) {
+  if (lint.rules?.[rule] !== "off") errors.push(`règle ${rule} non coupée`);
+  if (!optOuts.includes(rule)) errors.push(`opt-out ${rule} non documenté`);
+}
+const canary = path.join(root, "canaries/effect-diagnostics");
+const canaryFile = (f) => (fs.existsSync(path.join(canary, f)) ? fs.readFileSync(path.join(canary, f), "utf8") : "");
+if (canaryFile("expect").trim() !== "typecheck") errors.push("canary : expect typecheck absent");
+if (!/globalDate/.test(canaryFile("match"))) errors.push("canary : match globalDate absent");
+const files = path.join(canary, "files/src");
+if (!fs.existsSync(files) || !fs.readdirSync(files).some((f) => fs.readFileSync(path.join(files, f), "utf8").includes("new Date(")))
+  errors.push("canary : new Date() absent");
 if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
 EOF
 

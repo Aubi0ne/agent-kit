@@ -24,7 +24,23 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "globalDate": "error",
+          "globalRandom": "error",
+          "globalConsole": "error",
+          "nodeBuiltinImport": "error",
+          "missingEffectServiceDependency": "error",
+          "leakingRequirements": "error",
+          "runEffectInsideEffect": "error",
+          "tryCatchInEffectGen": "error"
+        }
+      }
+    ]
   },
   "include": [
     "src",
