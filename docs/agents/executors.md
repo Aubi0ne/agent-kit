@@ -13,9 +13,9 @@ npm ci --ignore-scripts
 ```
 
 Le harnais le fait lui-même dans chaque worktree de run : `core.createWorktree` lance `just ci-setup`,
-qui exécute cette commande. Sans elle, `just verify` échoue sur `check-executor` (« Sandcastle
-absent ») avec le code réservé 69 : le harnais le classe `env` et va directement à l'humain, sans
-`verify-fix` (ADR 0023).
+qui exécute cette commande. Sans elle, `just verify-host` échoue sur `check-executor`
+(« Sandcastle absent ») avec le code réservé 69 : le harnais le classe `env` et va directement à
+l'humain, sans `verify-fix` (ADR 0023).
 
 Le paquet `@ai-hero/sandcastle` est épinglé à la version exacte (`0.19.0`, sans `^`, `~` ni `*`) :
 `package-lock.json` est versionné. Un test de `just check` échoue si la version flotte, si le verrou
@@ -25,6 +25,20 @@ le nom de l'image sont fournis par le Home ; le kit peut fournir un `Dockerfile`
 L'image de profil doit pré-créer `/home/agent/.local/share/opencode` (sinon Docker crée le parent en
 root et OpenCode échoue sur `EACCES`), et contenir Git, Just et le CLI OpenCode. Un fichier ne peut
 être monté que sous `/home/agent` si son dossier parent existe dans l'image.
+
+## Preuve de la Cage et contrôles d'hôte
+
+Deux preuves distinctes, jamais interchangeables (AC-1, ADR 0019) :
+
+| Où | Recette | Contenu |
+| :--- | :--- | :--- |
+| Dans la Cage (`ticket-to-pr` sandboxé) | `just verify` | `just check` complet et guard du template ; aucun Docker, aucune dépendance d'hôte. |
+| Sur l'hôte, jamais dans une Cage | `just verify-host` | `just verify`, puis `just check-cage` et `just check-executor` (Docker requis). |
+
+Aucun de ces contrôles ne se saute selon une variable d'environnement : `check-cage` et
+`check-executor` restent rouges pour un vrai défaut et sortent en **69** (`VERIFY_ENV_EXIT_CODE`,
+ADR 0023) quand Docker ou Sandcastle manque, même sous `AGENT_KIT_CAGE=1`. C'est le harnais qui
+classe ce code `env` et va à l'humain, sans corriger le code.
 
 ## Contrat JSON
 
@@ -143,6 +157,10 @@ n'est jamais supprimé (`marqueur de run illisible`).
 
 - `git bundle base..HEAD` est vérifié puis récupéré sur l'hôte ; la branche arrive dans
   `refs/agent-kit/<run>/<branche>` sans toucher `main`.
+- Les commandes Git de l'hôte sur des objets venus de la Cage (`worktree add` du HEAD importé,
+  `fetch` du bundle, push du ref) sont lancées avec `core.hooksPath=/dev/null` : un
+  `core.hooksPath` relatif ne peut pas exécuter un hook du worktree de l'agent (canary
+  `tests/core.test.ts`, `executors/sandcastle/test/harvest.test.mjs`).
 - `/run/evidence` est pré-rempli par l'appelant et n'est jamais effacé par une phase : un `exec` sur
   un dossier déjà rempli garde ses fichiers (Canary compris). `evidenceSeed` copie un dossier hôte
   dedans, `evidence.merge` fusionne la récolte vers une destination non vide.
@@ -168,4 +186,5 @@ utilisateur, cron…), sur un dossier dédié aux runs.
 | :--- | :--- |
 | `just check-executor-unit` | logique pure : protocole (`gate`, `finish` idempotent), `modèle#variante`, balise `<result>`, spec de Cage, proxy, boucle injectée, récolte piégée et fusion, bundle, cycle de vie, version épinglée. Sans Docker ni `npm install`. |
 | `just check-executor` | scénarios du spike n° 2 dans de vraies cages Docker : gate rouge → correction → gate vert, reprise après `close()`, bundle, SSRF, SIGKILL puis balayage des orphelins, Canary sur un `/run/evidence` pré-rempli. Un faux `opencode` déterministe remplace le modèle : le vrai Sandcastle, les sessions, les commits, le proxy et les cages sont exercés, sans clé ni réseau sortant. Docker et `npm ci` requis. |
-| `just verify` | `just check`, guard du template, `just check-cage` puis `just check-executor` (artefact `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harnais (ADR 0023). |
+| `just verify` | dans la Cage : `just check` et guard du template, sans Docker. C'est la preuve machine d'un run sandboxé. |
+| `just verify-host` | sur l'hôte : `just verify`, `just check-cage` puis `just check-executor` (artefacts `cage.log`, `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harnais (ADR 0023). |

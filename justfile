@@ -288,7 +288,8 @@ check-egress:
 check-core:
     node --test tests/core.test.ts
 
-# Canary évalué dans une vraie Cage Docker (ADR 0019) : Docker requis, hors `just check`.
+# Contrôle d'HÔTE : Canary évalué dans une vraie Cage Docker (ADR 0019), lancé par `verify-host`,
+# jamais dans une Cage. Docker requis ; absent, code 69 (ADR 0023). Aucun saut par variable d'env.
 check-cage:
     node harness/check-cage.ts
 
@@ -301,7 +302,8 @@ ci-setup:
 check-executor-unit:
     node --test executors/sandcastle/test/*.test.mjs
 
-# Exécuteur Sandcastle dans de vraies cages Docker (hôte) : scénarios du spike n° 2 (ADR 0019).
+# Contrôle d'HÔTE : Exécuteur Sandcastle dans de vraies cages Docker, scénarios du spike n° 2
+# (ADR 0019), lancé par `verify-host`, jamais dans une Cage. Absent, code 69 (ADR 0023).
 check-executor:
     node executors/sandcastle/scripts/check-executor.mjs
 
@@ -394,10 +396,10 @@ check-kit:
 check:
     @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
 
-# Preuve /verify du kit : check complet (journal détaillé), guard du template (rouge puis levé),
-# Canary dans une vraie Cage et Exécuteur Sandcastle (Docker requis). Écrit dans VERIFY_ARTIFACTS_DIR
-# (défaut /tmp/verify). Un prérequis absent sort avec le code réservé 69 (VERIFY_ENV_EXIT_CODE), que
-# `just verify` propage : le harnais le classe « env », jamais « defect ».
+# Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
+# détaillé) et guard du template (rouge puis levé). Aucun contrôle Docker ici : ils sont des
+# contrôles d'hôte, lancés par `just verify-host` (ADR 0019, AC-1). Écrit dans VERIFY_ARTIFACTS_DIR
+# (défaut /tmp/verify).
 verify:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -429,7 +431,27 @@ verify:
       ALLOW_GUARD_CHANGES=1 ./scripts/agent-guard.sh >"$dir/scratch-guard-2.log" 2>&1
     )
     echo "✓ scratch-guard" >&2
-    echo "verify: check-cage..." >&2
+    echo "RESULT: PASS" >&2
+
+# Preuve d'hôte complète (jamais dans une Cage) : `verify` puis les contrôles Docker du kit,
+# `check-cage` et `check-executor`. Aucun d'eux ne se saute selon une variable d'environnement ; un
+# prérequis absent rend le code réservé 69 (VERIFY_ENV_EXIT_CODE, ADR 0023), que cette recette
+# propage pour que le harnais le classe « env », jamais « defect ».
+verify-host:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="${VERIFY_ARTIFACTS_DIR:-/tmp/verify}"
+    mkdir -p "$dir"
+    echo "verify-host: verify..." >&2
+    verify=0
+    VERIFY_ARTIFACTS_DIR="$dir" just verify >"$dir/verify-host.log" 2>&1 || verify=$?
+    if [ "$verify" -ne 0 ]; then
+      cat "$dir/verify-host.log" >&2
+      echo "RESULT: FAIL (verify)" >&2
+      exit "$verify"
+    fi
+    tail -n 1 "$dir/verify-host.log" >&2
+    echo "verify-host: check-cage..." >&2
     cage=0
     just check-cage >"$dir/cage.log" 2>&1 || cage=$?
     if [ "$cage" -ne 0 ]; then
@@ -438,7 +460,7 @@ verify:
       exit "$cage"
     fi
     head -n 3 "$dir/cage.log" >&2
-    echo "verify: check-executor..." >&2
+    echo "verify-host: check-executor..." >&2
     executor=0
     just check-executor >"$dir/executor.log" 2>&1 || executor=$?
     if [ "$executor" -ne 0 ]; then

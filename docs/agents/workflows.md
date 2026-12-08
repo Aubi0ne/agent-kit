@@ -46,6 +46,12 @@ puis une nouvelle cage reprend la session. Un succès supprime le clone (`finish
 restent ; un échec en `auto` récolte le bundle avant de pousser le ref importé et de signaler
 l'issue.
 
+`just verify` est la preuve de la Cage (`just check` + guard, sans Docker). Les contrôles Docker du
+kit (`check-cage`, `check-executor`) sont des contrôles d'hôte, lancés par `just verify-host` : ils
+ne tournent jamais dans une Cage et ne se sautent selon aucune variable d'environnement. Sur les
+objets venus de la Cage, l'hôte neutralise les hooks Git (`core.hooksPath=/dev/null`) : un hook du
+worktree de l'agent ne s'exécute pas.
+
 Le chemin hors Cage ne change pas. Le préflight refuse un run `sandbox.required` sans runner,
 Sandcastle installé et configuration d'hôte (`AGENT_KIT_SANDBOX_IMAGE`, `AGENT_KIT_SANDBOX_AUTH`,
 `AGENT_KIT_SANDBOX_POLICY`) — fail-closed avant tout clone. Un changement de ce chemin modifie

@@ -158,8 +158,10 @@ export const bundleInCage = async ({ sandbox, base, out }) => {
   return result;
 };
 
+// Hooks neutralisés : un `core.hooksPath` relatif du dépôt hôte exécuterait sinon un hook sur le
+// fetch des refs venues de la Cage (AC-6, ADR 0019).
 const git = (cwd, args) =>
-  execFileSync("git", args, {
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],

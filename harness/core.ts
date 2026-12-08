@@ -789,6 +789,13 @@ export interface Worktree {
   readonly cage?: CageRef;
 }
 
+/**
+ * Git de l'hôte sur un ref importé de Cage : hooks neutralisés (AC-6, ADR 0019). Un
+ * `core.hooksPath` relatif du dépôt hôte exécuterait sinon un hook sur un push de ref de l'agent.
+ */
+const hostGitArgs = (wt: Worktree, args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  wt.headRef === undefined ? args : ["-c", "core.hooksPath=/dev/null", ...args];
+
 /** Clone jetable de l'Exécuteur : tout le contexte d'un run sandboxé, figé à sa création. */
 export interface CageRef {
   readonly runId: string;
@@ -957,9 +964,12 @@ export const saveRunFailure = async (
   // Un worktree de Cage n'a pas de branche locale : le commit vient du ref importé (`headRef`).
   await sh(
     "git",
-    wt.headRef === undefined
-      ? ["push", "--quiet", "-u", "origin", wt.branch]
-      : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    hostGitArgs(
+      wt,
+      wt.headRef === undefined
+        ? ["push", "--quiet", "-u", "origin", wt.branch]
+        : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    ),
     { cwd: wt.path, timeoutMs: 120_000 },
   );
   if (existsSync(join(r.repo, "harness.json")) && r.ticketFile !== undefined) {
@@ -1858,9 +1868,12 @@ export const openPullRequest = async (
   // Cage : le commit vient du bundle importé (refs/agent-kit/…), jamais d'un arbre de l'agent.
   await sh(
     "git",
-    wt.headRef === undefined
-      ? ["push", "--quiet", "-u", "origin", wt.branch]
-      : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    hostGitArgs(
+      wt,
+      wt.headRef === undefined
+        ? ["push", "--quiet", "-u", "origin", wt.branch]
+        : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    ),
     { cwd: wt.path, timeoutMs: 120_000 },
   );
   if (forge.kind === "gitlab") {

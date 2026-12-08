@@ -28,7 +28,7 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 | [harness/](harness/) · [.t3/workflows/](.t3/workflows/) | Cœur sans dépendance (`core.ts`, `briefs.ts`) + adapter T3 Code (`just sync-workflows`, `just deploy-workflows`). |
 | [executors/sandcastle/](executors/sandcastle/) | Exécuteur à dépendances (ADR 0019) : contrat JSON, Cage, proxy, récolte. Installation : [docs/agents/executors.md](docs/agents/executors.md). |
 | [templates/](templates/) | Socles `project-base/` et `home/`, forges `forges/` (GitHub/GitLab, ADR 0008), profils `stacks/` (`python`, `ts`, `ts-web` et `ts-effect` qui étendent `ts`, ADR 0011). |
-| [justfile](justfile) | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `check-executor`, `guard`, `link-skills`, `update-skills`, `sync-workflows`, `deploy-workflows`, `drain-workflows`, `dispatch-pause`, `dispatch-resume`. |
+| [justfile](justfile) | `check`, `check-home`, `check-contract`, `project-status`, `check-stacks`, `check-forges`, `check-executor`, `verify`, `verify-host`, `guard`, `link-skills`, `update-skills`, `sync-workflows`, `deploy-workflows`, `drain-workflows`, `dispatch-pause`, `dispatch-resume`. |
 
 ## Agent skills
 - **Issue tracker** : GitHub Issues pour les tickets, `docs/specs/` pour les specs. See `docs/agents/issue-tracker.md`.

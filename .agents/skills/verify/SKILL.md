@@ -8,20 +8,23 @@ description: Preuve comportementale d'un changement du kit lui-même (guard du t
 Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dépôt.
 
 ## Scénario
-1. `just verify` doit finir par `RESULT: PASS`. Il enchaîne `just check` (sortie bornée, journal
-   complet dans `check-tests.log`), le guard du template (rouge puis levé,
-   `scratch-guard-1.log`/`scratch-guard-2.log`), `just check-cage` (Docker requis, ADR 0019) et
-   `just check-executor` (cages Docker, `executor.log` ; `npm ci` dans `executors/sandcastle/`).
-   - **Dans `ticket-to-pr`, le harnais l'a déjà lancé** (`core.runVerify`, ADR 0021) : le journal est
-     `$VERIFY_ARTIFACTS_DIR/verify.log`. Ne le relance pas : lis-le.
-   - **Hors workflow**, lance-le toi-même :
-     `just verify > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1`, en attendant sa fin.
+1. `just verify` doit finir par `RESULT: PASS`. Dans la Cage, il enchaîne `just check` (sortie
+   bornée, journal complet dans `check-tests.log`) et le guard du template (rouge puis levé,
+   `scratch-guard-1.log`/`scratch-guard-2.log`) ; il ne lance aucun Docker (AC-1, ADR 0019).
+   - **Dans `ticket-to-pr`, le harnais l'a déjà lancé dans la Cage** (`core.runVerify`, ADR 0021) :
+     le journal est `$VERIFY_ARTIFACTS_DIR/verify.log`. Ne le relance pas : lis-le.
+   - **Hors workflow, sur l'hôte**, lance `just verify-host` : il ajoute les contrôles d'hôte Docker
+     `just check-cage` (Canary, `cage.log`) et `just check-executor` (cages Docker, `executor.log` ;
+     `npm ci` dans `executors/sandcastle/`). Ces contrôles ne tournent jamais dans la Cage et ne se
+     sautent selon aucune variable d'environnement ; prérequis absent = code 69, classé `env`.
+     `just verify-host > "$VERIFY_ARTIFACTS_DIR/verify.log" 2>&1`, en attendant sa fin.
 2. Lis `check.log` et `check-tests.log` : `RESULT: PASS` et les tests des AC (par exemple
    `Canary : mode namespace`, le refus `<ip>.nip.io`, `proxy : connexions simultanées`, les tests
-   `executor` de version épinglée et de récolte piégée). Lis `cage.log` : vert puis rouge avec
-   `ssh: readable` (sentinelle montée) et le refus du proxy pour `<ip-publique>.nip.io:443`. Lis
-   `executor.log` : chaque `✓` (gate rouge → vert, reprise, SSRF, SIGKILL, Canary), la ligne
-   `boucle JSON` avec `attempts[].gate.exitCode` rouge puis vert, et `RESULT: PASS`.
+   `executor` de version épinglée et de récolte piégée, le canary du hook piégé). Lis `cage.log` :
+   vert puis rouge avec `ssh: readable` (sentinelle montée) et le refus du proxy pour
+   `<ip-publique>.nip.io:443`. Lis `executor.log` : chaque `✓` (gate rouge → vert, reprise, SSRF,
+   SIGKILL, Canary), la ligne `boucle JSON` avec `attempts[].gate.exitCode` rouge puis vert, et
+   `RESULT: PASS`.
 3. Si un adapter de moteur a changé et que ce moteur est installé, charger les workflows dans le moteur
    réel (T3 Code : `just deploy-workflows`, puis `t3 workflow list > "$VERIFY_ARTIFACTS_DIR/engine-load.log" 2>&1`,
    sans « workflow definitions file was not loaded »). `deploy-workflows` synchronise le snapshot
