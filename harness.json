@@ -10,10 +10,10 @@
     "kind": "github-actions"
   },
   "pr": {
-    "gate": "human"
+    "gate": "auto"
   },
   "dispatch": {
     "every": "2 minutes",
-    "wip": 1
+    "wip": 2
   }
 }
