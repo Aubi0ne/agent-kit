@@ -1,0 +1,30 @@
+# Décisions d'architecture
+
+Index généré par `just adr-index` ; ne pas éditer à la main.
+
+| N° | Titre | Statut | Date |
+| :--- | :--- | :--- | :--- |
+| 0001 | [Harness indépendant du moteur, adapters fins](0001-harness-independant-du-moteur.md) | — | 2026-11-26 |
+| 0002 | [Garde-fous en shell, levée humaine graduée](0002-garde-fous-shell-et-levee-humaine.md) | — | 2026-11-26 |
+| 0003 | [Skills tiers vendorisés à un commit précis](0003-skills-tiers-vendorises.md) | — | 2026-11-26 |
+| 0004 | [Ratchets lus sur la branche de base](0004-ratchets-lus-sur-la-base.md) | — | 2026-11-26 |
+| 0005 | [Kit et instance dans un même dépôt](0005-kit-et-instance.md) | — | 2026-11-26 |
+| 0006 | [Brownfield : tout contrôle global a son ratchet](0006-brownfield-tout-controle-a-son-ratchet.md) | — | 2026-11-26 |
+| 0007 | [Le socle livre par tronc, artefact unique et promotion](0007-livraison-trunk-artefact-unique.md) | — | 2026-11-26 |
+| 0008 | [Indépendance de la forge : git et just au cœur, la forge en couche](0008-independance-de-la-forge.md) | — | 2026-11-26 |
+| 0009 | [Contrats d'adapter dans l'adapter, kit agnostique](0009-contrats-d-adapter-dans-l-adapter.md) | — | 2026-11-27 |
+| 0010 | [Kit générique et homes séparés](0010-kit-et-homes-separes.md) | — | 2026-11-28 |
+| 0011 | [Profils de stack par héritage : ts-web étend ts](0011-profils-par-heritage.md) | — | 2026-11-28 |
+| 0012 | [Gate PR réglable par projet : `pr.gate` dans harness.json](0012-gate-pr-reglable.md) | — | 2026-11-29 |
+| 0013 | [Livraison externe : option du socle, pas un fork](0013-livraison-externe.md) | — | 2026-11-30 |
+| 0014 | [Routage des modèles de workflows dans `$AGENT_HOME/models.json`](0014-routage-modeles-workflows.md) | — | 2026-12-02 |
+| 0015 | [Le socle encode le contrat d'architecture, les preuves par capacité et la montée des guardrails](0015-contrat-architecture-preuves-guardrails.md) | accepted | 2026-12-02 |
+| 0016 | [Rayon d'impact fermé par défaut et branché au gate PR](0016-rayon-impact-ferme-et-gate-pr.md) | accepted | 2026-12-02 |
+| 0017 | [Mutation testing incrémental sur le diff, avec un plancher qui ne baisse jamais](0017-mutation-testing-incremental.md) | accepted | 2026-12-02 |
+| 0018 | [Une seule matrice de modèles, dans `models.json` version 2](0018-matrice-modeles-unique.md) | accepted | 2026-12-07 |
+| 0019 | [Runs autonomes : T3 orchestre, Sandcastle exécute chaque run dans sa cage](0019-runs-autonomes-t3-orchestre-sandcastle-execute.md) | accepted | 2026-12-06 |
+| 0020 | [PR d'abord : en `pr.gate: auto`, le run ne pose plus de question](0020-pr-d-abord-aucune-question-en-pr-gate-auto.md) | accepted | 2026-12-06 |
+| 0021 | [/verify : `just verify` par la machine, verdict typé de l'agent](0021-verify-socle-machine-et-verdict-type.md) | accepted | 2026-12-07 |
+| 0022 | [Le fallback de `models.json` s'arme à l'exécution (#166)](0022-fallback-quota-a-l-execution.md) | accepted | 2026-12-07 |
+| 0022 | [Workflows T3 servis depuis un snapshot immuable](0022-workflows-servis-depuis-un-snapshot-immuable.md) | — | 2026-12-07 |
+| 0023 | [/verify : un code de sortie réservé pour une panne d'environnement](0023-verify-code-sortie-environnement.md) | accepted | 2026-12-07 |

@@ -332,6 +332,10 @@ check-skills:
     bash tests/link-global-rules.test.sh
 
 # Progressive disclosure : AGENTS.md maître < 120 lignes, celui du template < 80 ; imports de CLAUDE.md ; absence d'INSTANCE.md ; templates/home.
+# Régénère l'index des ADR (docs/adr/README.md).
+adr-index:
+    node scripts/adr-index.mjs
+
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
     test "$(wc -l < templates/project-base/AGENTS.md)" -lt 80 || { echo "template AGENTS.md ≥ 80 lignes" >&2; exit 1; }
@@ -342,6 +346,10 @@ check-docs:
     grep -q '<!-- home-schema: 1 -->' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : marqueur home-schema absent" >&2; exit 1; }
     grep -q '^## Projets' templates/home/AGENTS.md || { echo "templates/home/AGENTS.md : section ## Projets absente" >&2; exit 1; }
     grep -qx '@AGENTS.md' templates/home/CLAUDE.md || { echo "templates/home/CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
+    test "$(wc -l < README.md)" -le 85 || { echo "README.md : $(wc -l < README.md) lignes (max 85)" >&2; exit 1; }
+    node scripts/adr-index.mjs --check
+    node scripts/check-docs-index.mjs
+    node --test tests/adr-index.test.mjs tests/docs-index.test.mjs
 
 # Garde-fous appliqués au kit lui-même ; harness, adapters, tests, scripts et manifeste protégés en plus.
 guard:
