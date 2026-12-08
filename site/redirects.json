@@ -1,0 +1,13 @@
+{
+  "anchors": {
+    "docs/agents/workflows.md#fallback-de-quota-166": "docs/agents/models.md#fallback-à-lexécution",
+    "docs/agents/workflows.md#vérification-bloquée-187": "docs/agents/runs.md#vérification-bloquée",
+    "docs/agents/workflows.md#fallback-de-quota": "docs/agents/models.md#fallback-à-lexécution",
+    "docs/agents/workflows.md#vérification-bloquée": "docs/agents/runs.md#vérification-bloquée",
+    "docs/agents/workflows.md#mode-cage-sandboxrequired": "docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier",
+    "docs/agents/workflows.md#gate-pr-prête-ou-brouillon": "docs/agents/runs.md#gate-pr",
+    "docs/agents/workflows.md#run-qui-naboutit-pas-branche-poussée-issue-signalée": "docs/agents/runs.md#run-qui-naboutit-pas",
+    "docs/agents/workflows.md#levée-du-guard-quatre-chemins": "docs/agents/runs.md#levée-du-guard",
+    "docs/agents/workflows.md#preuves-mécaniques-des-chemins": "docs/agents/runs.md#preuves-mécaniques-des-chemins"
+  }
+}

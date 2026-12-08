@@ -161,6 +161,89 @@ const isDirectory = (root, path) => {
 
 const hasReadme = (root, path) => existsSync(join(root, path, "README.md"));
 
+/** URLs publiées : chaque page `.md`, puis chaque ancre de titre au format docsify. */
+export const collectUrls = (out) => {
+  const pages = readdirSync(out, { recursive: true })
+    .filter((path) => typeof path === "string" && path.endsWith(".md") && path !== "_sidebar.md")
+    .map((path) => path.split("\\").join("/"))
+    .sort();
+  const urls = [];
+  for (const page of pages) {
+    urls.push(page);
+    const counts = new Map();
+    scanLines(readFileSync(join(out, page), "utf8"), (line) => {
+      const heading = HEADING.exec(line);
+      if (heading === null) return;
+      const slug = docsifySlug(heading[2]);
+      const count = counts.get(slug) ?? 0;
+      counts.set(slug, count + 1);
+      urls.push(`${page}#${count === 0 ? slug : `${slug}-${count}`}`);
+    });
+  }
+  return urls;
+};
+
+/** `site/redirects.json` : pages déplacées à la racine, ancres disparues sous `anchors`. */
+const readRedirects = (root) => {
+  const file = join(root, "site/redirects.json");
+  if (!existsSync(file)) return { pages: {}, anchors: {} };
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const { anchors = {}, ...pages } = raw;
+  return {
+    pages: Object.fromEntries(Object.entries(pages).filter(([, value]) => typeof value === "string")),
+    anchors: Object.fromEntries(Object.entries(anchors).filter(([, value]) => typeof value === "string")),
+  };
+};
+
+const writeUrls = (root, out) => {
+  const file = join(root, "site/urls.txt");
+  writeFileSync(file, `${collectUrls(out).join("\n")}\n`);
+  return file;
+};
+
+/** Liste commitée = liste régénérée ; toute page ou ancre disparue garde une redirection. */
+export const checkUrls = (root, out) => {
+  const errors = [];
+  const file = join(root, "site/urls.txt");
+  const committed = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line !== "") : [];
+  const generated = collectUrls(out);
+  const known = new Set(generated);
+  if (committed.join("\n") !== generated.join("\n")) {
+    const missing = generated.filter((url) => !committed.includes(url));
+    const extra = committed.filter((url) => !known.has(url));
+    errors.push(
+      `site/urls.txt désynchronisé : régénérer avec \`just docs-build\` (${missing.length} ajout(s), ${extra.length} retrait(s))`,
+    );
+  }
+  const redirects = readRedirects(root);
+  const pages = new Set(generated.filter((url) => !url.includes("#")));
+  const published = new Set(generated);
+  for (const [from, to] of Object.entries(redirects.pages)) {
+    const target = to.split("#")[0];
+    if (!pages.has(target)) errors.push(`redirection de page vers une cible absente : ${from} → ${to}`);
+  }
+  for (const [from, to] of Object.entries(redirects.anchors)) {
+    const target = to.split("#")[0];
+    if (!pages.has(target)) errors.push(`redirection d'ancre vers une cible absente : ${from} → ${to}`);
+  }
+  for (const url of committed) {
+    if (published.has(url)) continue;
+    if (url.includes("#")) {
+      const page = url.split("#")[0];
+      if (redirects.pages[page] !== undefined) continue;
+      if (redirects.anchors[url] === undefined) {
+        errors.push(`ancre retirée sans entrée : ${url} (ajouter à site/redirects.json sous "anchors")`);
+      }
+      continue;
+    }
+    if (redirects.pages[url] === undefined) {
+      errors.push(`page retirée sans redirection : ${url} (ajouter à site/redirects.json)`);
+    }
+  }
+  return errors;
+};
+
+
 /** Réécrit dans `dist/` les liens relatifs non-Markdown vers GitHub (blob/tree), et les ancres
  *  numérotées vers leur forme docsify (`#2-…` → `#_2-…`) ; les sources restent GitHub. */
 export const rewriteGitHubLinks = (out) => {
@@ -330,6 +413,21 @@ export const build = (root, out) => {
   const index = join(root, "site/index.html");
   if (!existsSync(index)) throw new Error("site/index.html absent");
   cpSync(index, join(out, "index.html"));
+  const redirects = readRedirects(root);
+  const alias = Object.fromEntries(
+    Object.entries(redirects.pages).map(([from, to]) => [
+      `/${from.replace(/\.md$/, "").replace(/^\/+/, "")}`,
+      `/${to.split("#")[0].replace(/\.md$/, "").replace(/^\/+/, "")}`,
+    ]),
+  );
+  if (Object.keys(alias).length > 0) {
+    const html = readFileSync(join(out, "index.html"), "utf8");
+    const snippet = `    <script>window.$docsify = Object.assign(window.$docsify || {}, { alias: ${JSON.stringify(alias)} });</script>\n`;
+    writeFileSync(
+      join(out, "index.html"),
+      html.includes("</body>") ? html.replace("</body>", `${snippet}  </body>`) : `${html}${snippet}`,
+    );
+  }
   writeFileSync(join(out, "_sidebar.md"), renderSidebar(readFileSync(join(out, "docs/README.md"), "utf8")));
   rewriteGitHubLinks(out);
   return out;
@@ -359,7 +457,9 @@ const main = () => {
   const out = check ? mkdtempSync(join(tmpdir(), "docs-site-")) : resolve(value("--out") ?? join(root, "dist"));
   try {
     build(root, out);
+    if (!check) writeUrls(root, out);
     const errors = verify(out);
+    errors.push(...checkUrls(root, out));
     if (errors.length > 0) {
       for (const error of errors) console.error(`docs-site : ${error}`);
       process.exit(1);

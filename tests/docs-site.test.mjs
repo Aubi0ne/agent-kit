@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +46,13 @@ const fixture = () => {
 const run = (root, ...args) =>
   spawnSync(process.execPath, [script, "--root", root, ...args], { encoding: "utf8" });
 
+/** Régénère `site/urls.txt` en construisant une fois ; un build en échec l'écrit quand même. */
+const syncUrls = (root) => {
+  const out = join(root, ".urls");
+  run(root, "--out", out);
+  rmSync(out, { recursive: true, force: true });
+};
+
 test("le site est une archive filtrée avec une sidebar générée", () => {
   const root = fixture();
   const out = join(root, "dist");
@@ -62,6 +68,9 @@ test("le site est une archive filtrée avec une sidebar générée", () => {
     const sidebar = readFileSync(join(out, "_sidebar.md"), "utf8");
     assert.match(sidebar, /\/docs\/ARCHITECTURE\.md/);
     assert.match(sidebar, /\/docs\/agents\/workflows\.md/);
+    const urls = readFileSync(join(root, "site/urls.txt"), "utf8");
+    assert.match(urls, /^README\.md$/m);
+    assert.match(urls, /^docs\/ARCHITECTURE\.md$/m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -70,6 +79,7 @@ test("le site est une archive filtrée avec une sidebar générée", () => {
 test("--check passe sur la fixture", () => {
   const root = fixture();
   try {
+    syncUrls(root);
     const result = run(root, "--check");
     assert.equal(result.status, 0, result.stderr);
   } finally {
@@ -110,6 +120,7 @@ test("--check échoue sur un lien cassé", () => {
   try {
     write(root, "docs/casse.md", "# Cassé\n\n[manquant](missing.md)\n");
     commit(root);
+    syncUrls(root);
     const result = run(root, "--check");
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /lien cassé : docs\/casse\.md → missing\.md/);
@@ -123,6 +134,7 @@ test("--check échoue sur une ancre cassée", () => {
   try {
     write(root, "docs/ancres.md", "# Ancres\n\n## Règle de dépendance\n\n[absente](#inconnue)\n");
     commit(root);
+    syncUrls(root);
     const result = run(root, "--check");
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /ancre cassée : docs\/ancres\.md → #inconnue/);
@@ -155,6 +167,7 @@ test("--check accepte une ancre accentuée et ignore le code", () => {
       ].join("\n"),
     );
     commit(root);
+    syncUrls(root);
     const result = run(root, "--check");
     assert.equal(result.status, 0, result.stderr);
   } finally {
@@ -176,6 +189,67 @@ test("le build aligne une ancre numérotée sur celle de docsify", () => {
     assert.equal(result.status, 0, result.stderr);
     const page = readFileSync(join(out, "docs/ancres.md"), "utf8");
     assert.match(page, /\(#_2-les-couches\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--check échoue quand site/urls.txt dérive", () => {
+  const root = fixture();
+  try {
+    syncUrls(root);
+    write(root, "site/urls.txt", "README.md\n");
+    const result = run(root, "--check");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /site\/urls\.txt désynchronisé/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("une page retirée exige une redirection, injectée en alias docsify", () => {
+  const root = fixture();
+  const out = join(root, "dist");
+  try {
+    syncUrls(root);
+    appendFileSync(join(root, "site/urls.txt"), "docs/vieille.md\n");
+    let result = run(root, "--check");
+    assert.match(result.stderr, /page retirée sans redirection : docs\/vieille\.md/);
+
+    write(root, "site/redirects.json", JSON.stringify({ "docs/vieille.md": "docs/ARCHITECTURE.md" }, null, 2));
+    result = run(root, "--check");
+    assert.doesNotMatch(result.stderr, /page retirée sans redirection/);
+    assert.match(result.stderr, /site\/urls\.txt désynchronisé/);
+
+    result = run(root, "--out", out);
+    assert.equal(result.status, 0, result.stderr);
+    const html = readFileSync(join(out, "index.html"), "utf8");
+    assert.match(html, /"\/docs\/vieille":"\/docs\/ARCHITECTURE"/);
+    result = run(root, "--check");
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("une ancre retirée exige une entrée anchors", () => {
+  const root = fixture();
+  try {
+    syncUrls(root);
+    appendFileSync(join(root, "site/urls.txt"), "docs/ARCHITECTURE.md#vieille-ancre\n");
+    let result = run(root, "--check");
+    assert.match(result.stderr, /ancre retirée sans entrée : docs\/ARCHITECTURE\.md#vieille-ancre/);
+
+    write(
+      root,
+      "site/redirects.json",
+      JSON.stringify({ anchors: { "docs/ARCHITECTURE.md#vieille-ancre": "docs/README.md" } }, null, 2),
+    );
+    result = run(root, "--check");
+    assert.doesNotMatch(result.stderr, /ancre retirée sans entrée/);
+    syncUrls(root);
+    result = run(root, "--check");
+    assert.equal(result.status, 0, result.stderr);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
