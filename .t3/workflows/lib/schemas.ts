@@ -1,7 +1,7 @@
 // Schémas Effect de l'adapter T3 : la validation que T3 applique aux sorties d'agents et au journal.
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
-import { PR_GATES } from "../../../harness/capabilities.ts";
+import { PR_GATES, SANDBOX_NETWORKS } from "../../../harness/capabilities.ts";
 import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const findingFields = {
@@ -65,8 +65,35 @@ export const Resolved = Schema.Struct({
   ticketTitle: Schema.String,
   prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
   allowGuardLabel: Schema.optional(Schema.String), // label du contrat (défaut allow-guard-changes)
+  // Exigence d'isolation (ADR 0019) ; absente des runs journalisés avant son ajout = non sandboxé.
+  sandbox: Schema.optional(
+    Schema.Struct({
+      required: Schema.Boolean,
+      network: Schema.Literals(SANDBOX_NETWORKS),
+      profile: Schema.optional(Schema.String),
+    }),
+  ),
 });
-export const Worktree = Schema.Struct({ path: Schema.String, branch: Schema.String, baseSha: Schema.String, artifacts: Schema.String });
+/** Clone jetable de l'Exécuteur : tout le contexte d'un run sandboxé, figé à sa création. */
+export const CageRef = Schema.Struct({
+  runId: Schema.String,
+  runDir: Schema.String,
+  branch: Schema.String,
+  base: Schema.String, // SHA figé
+  image: Schema.String,
+  authFile: Schema.String,
+  policyFile: Schema.String,
+  hostRepo: Schema.String,
+  artifacts: Schema.String,
+});
+export const Worktree = Schema.Struct({
+  path: Schema.String,
+  branch: Schema.String,
+  baseSha: Schema.String,
+  artifacts: Schema.String,
+  headRef: Schema.optional(Schema.String), // ref importé du bundle en mode Cage
+  cage: Schema.optional(CageRef),
+});
 const guardSoft = Schema.Struct({ findings: Schema.Array(Schema.String), files: Schema.Array(Schema.String) });
 
 export const Gate = Schema.Struct({
@@ -81,7 +108,30 @@ export const Gate = Schema.Struct({
   outdatedGuard: Schema.optional(Schema.Boolean),
 });
 export const Implementation = Schema.Struct({ summary: Schema.String, prTitle: Schema.String });
+export const CageImplementation = Schema.Struct({
+  summary: Schema.String,
+  prTitle: Schema.String,
+  head: Schema.String,
+  sessionId: Schema.optional(Schema.String),
+});
+export const CageTurn = Schema.Struct({ text: Schema.String, head: Schema.String, sessionId: Schema.optional(Schema.String) });
 export const Proof = Schema.Struct(proofFields);
+export const CageProof = Schema.Struct({ ...proofFields, head: Schema.String, sessionId: Schema.optional(Schema.String) });
+export const CageReview = Schema.Struct({
+  standardsIssues: Schema.Array(Finding),
+  specIssues: Schema.Array(Finding),
+  resolvedIds: Schema.Array(Schema.String),
+  head: Schema.String,
+  sessionId: Schema.optional(Schema.String),
+});
+export const CageHarvest = Schema.Struct({ head: Schema.String });
+export const CageBlast = Schema.Struct({
+  fact: Schema.String,
+  proofLevel: Schema.Literals([1, 2, 3, 4, 5]),
+  unproven: Schema.String,
+  head: Schema.String,
+  sessionId: Schema.optional(Schema.String),
+});
 const MachineOutcome = Schema.Literals(MACHINE_OUTCOMES);
 export const Checked = Schema.Struct({
   ...proofFields,

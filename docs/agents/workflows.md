@@ -31,6 +31,27 @@ même une correction de logique) exige, **dans le même commit** :
 L'empreinte est un SHA-256 du fichier **sans ses lignes de commentaire** : un commentaire seul ne
 force pas de bump, tout changement de contrat si.
 
+## Mode Cage (`sandbox.required`)
+
+Un Projet qui déclare `"sandbox": { "required": true, "network": "allowlist" }` ne fait plus tourner
+son code sur l'hôte : `ticket-to-pr` prépare un clone jetable de l'Exécuteur, puis délègue
+`implement`, `gate`, `gate-fix`, `mutate`, `verify`, `review`, `blast-radius` et les corrections au
+contrat JSON (`docs/agents/executors.md`). `harness/cage.ts` porte la séquence et les verdicts,
+l'adapter ne lance que `runner.mjs`. Le gate reçoit le **SHA de base figé** ; le risque d'un
+`pr.gate: auto` est recalculé sur l'hôte, après import du bundle, par le `scripts/risk.mjs` du
+commit de base.
+
+Aucune cage ne survit à un `ask` : le `sessionId` et le clone sont journalisés avant la question,
+puis une nouvelle cage reprend la session. Un succès supprime le clone (`finish`), les preuves
+restent ; un échec en `auto` récolte le bundle avant de pousser le ref importé et de signaler
+l'issue.
+
+Le chemin hors Cage ne change pas. Le préflight refuse un run `sandbox.required` sans runner,
+Sandcastle installé et configuration d'hôte (`AGENT_KIT_SANDBOX_IMAGE`, `AGENT_KIT_SANDBOX_AUTH`,
+`AGENT_KIT_SANDBOX_POLICY`) — fail-closed avant tout clone. Un changement de ce chemin modifie
+`.t3/workflows/ticket-to-pr.ts` **et** `harness/cage.ts` : bump de version, empreinte, redémarrage de
+T3 après merge.
+
 ## Source : un snapshot immuable du commit mergé
 
 `just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/`, `standards/`

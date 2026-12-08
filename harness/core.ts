@@ -938,7 +938,9 @@ export const saveRunFailure = async (
   options: SaveFailureOptions = {},
 ): Promise<FailureResult> => {
   const compare = compareUrl(r.remote, r.base, wt.branch) ?? "";
-  const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
+  // Cage : `wt.path` est le dépôt hôte, jamais l'arbre de l'agent. On ne commite ni ne stage rien
+  // ici ; seul le ref importé du bundle est poussé. Le workflow récolte le clone avant d'appeler.
+  const dirty = wt.cage === undefined ? await sh("git", ["status", "--porcelain"], { cwd: wt.path }) : "";
   let commit: string | undefined;
   if (dirty !== "") {
     await sh("git", ["add", "-A"], { cwd: wt.path });
@@ -952,7 +954,14 @@ export const saveRunFailure = async (
     );
     commit = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   }
-  await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  // Un worktree de Cage n'a pas de branche locale : le commit vient du ref importé (`headRef`).
+  await sh(
+    "git",
+    wt.headRef === undefined
+      ? ["push", "--quiet", "-u", "origin", wt.branch]
+      : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    { cwd: wt.path, timeoutMs: 120_000 },
+  );
   if (existsSync(join(r.repo, "harness.json")) && r.ticketFile !== undefined) {
     const contract = readCapabilities(r.repo);
     if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
@@ -1846,7 +1855,14 @@ export const openPullRequest = async (
 ): Promise<string> => {
   const forge = forgeOrFail(r.remote);
   const labels = options.labels ?? [];
-  await sh("git", ["push", "--quiet", "-u", "origin", wt.branch], { cwd: wt.path, timeoutMs: 120_000 });
+  // Cage : le commit vient du bundle importé (refs/agent-kit/…), jamais d'un arbre de l'agent.
+  await sh(
+    "git",
+    wt.headRef === undefined
+      ? ["push", "--quiet", "-u", "origin", wt.branch]
+      : ["push", "--quiet", "origin", `${wt.headRef}:refs/heads/${wt.branch}`],
+    { cwd: wt.path, timeoutMs: 120_000 },
+  );
   if (forge.kind === "gitlab") {
     const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
     if (open.length > 0) {

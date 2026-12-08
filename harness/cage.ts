@@ -28,6 +28,7 @@ import {
   tail,
   worktreeIdentity,
   type BlastRisk,
+  type BlastVerdict,
   type CageRef,
   type Gate,
   type MachineOutcome,
@@ -487,6 +488,30 @@ export const cageReview = async (execute: CageExecutor, wt: CageWorktree, option
   const parsed = requireTurn(turn, options.step);
   return {
     ...(parsed.output as unknown as Review),
+    head: parsed.head,
+    ...(parsed.sessionId === undefined ? {} : { sessionId: parsed.sessionId }),
+  };
+};
+
+/**
+ * Analyse `blast-radius` dans la Cage (lecture seule) : même contrat qu'un reviewer, mais le verdict
+ * est le fait unique qui rend le changement sûr, son niveau de preuve et son angle mort.
+ */
+export const cageBlast = async (
+  execute: CageExecutor,
+  wt: CageWorktree,
+  options: CageAgentOptions,
+): Promise<BlastVerdict & { readonly head: string; readonly sessionId?: string }> => {
+  const turn = await cageTurn(execute, wt, { ...options, timeoutMs: options.timeoutMs ?? 20 * 60_000 }, "loop");
+  const parsed = requireTurn(turn, options.step);
+  const level = parsed.output.proofLevel;
+  if (level !== 1 && level !== 2 && level !== 3 && level !== 4 && level !== 5) {
+    throw new Error(`Exécuteur (${options.step}) : proofLevel invalide (${String(level)})`);
+  }
+  return {
+    fact: nonEmpty(parsed.output.fact, "fact", options.step),
+    proofLevel: level,
+    unproven: typeof parsed.output.unproven === "string" ? parsed.output.unproven : "",
     head: parsed.head,
     ...(parsed.sessionId === undefined ? {} : { sessionId: parsed.sessionId }),
   };

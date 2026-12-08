@@ -57,3 +57,23 @@ export const agentModels = (role: WorkflowRole, project?: string, home?: string)
 /** Liste T3 ordonnée des fallbacks d'un rôle (sans le principal). */
 export const agentFallbackModels = (role: WorkflowRole, project?: string, home?: string): ReadonlyArray<T3Model> =>
   agentModels(role, project, home).fallback;
+
+/**
+ * Modèle de l'Exécuteur : `provider/modèle#variante`, forme acceptée par OpenCode 2.4 (Sandcastle
+ * 0.19 passerait autrement `--variant`, refusé). Sans modèle configuré, `undefined` : la Cage ne
+ * peut pas démarrer un agent, l'appelant refuse explicitement.
+ */
+export const toCageModel = (spec: ModelSpec | undefined): string | undefined => {
+  if (spec === undefined) return undefined;
+  const variant = typeof spec.options?.variant === "string" && spec.options.variant !== "" ? `#${spec.options.variant}` : "";
+  return `${spec.provider}/${spec.model}${variant}`;
+};
+
+/** Modèle de Cage obligatoire pour un rôle : un run sandboxé ne démarre pas sans routage. */
+export const cageModel = (role: WorkflowRole, project?: string, home?: string): string => {
+  const model = toCageModel(resolveWorkflowModel(role, project, home));
+  if (model === undefined) {
+    throw new Error(`models.json : aucun modèle pour le rôle « ${role} » (run sandboxé, ADR 0019) : définir le rôle ou le défaut du Home`);
+  }
+  return model;
+};
