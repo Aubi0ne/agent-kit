@@ -59,55 +59,45 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
                     harness/core.ts + briefs.ts ↔ agents (implement / verify / review)
 ```
 
-1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; lue par le
-   port [harness/tickets.ts](../harness/tickets.ts) (`ticketPort`).
-2. **Dispatch** : le workflow tourne au tick de 1 minute ; `dispatchDue` applique le `dispatch.every`
-   de chaque Projet (2 min pour le kit, `harness.json`). [.t3/workflows/dispatch.ts](../.t3/workflows/dispatch.ts)
-   sort en skip si une pause est posée (`core.readDispatchPause`), puis `listReady` →
-   `planDispatch` (WIP de `harness.json`, borné par `machine.json` et `POOL_CONCURRENCY`,
-   [harness/pool.ts](../harness/pool.ts)) → `startTicketRun`.
-3. **Résolution** : `core.resolveTicket` valide le contrat du Projet, puis `core.createWorktree` crée
-   `<parent>/.worktrees/<projet>/…` et lance `just ci-setup`.
-4. **Implement** : agent `implement` en TDD (`brief.implement`), modèle résolu par `models.json` ;
-   sur `usage_limit`, bascule sur le fallback du rôle ([harness/quota.ts](../harness/quota.ts),
-   [0022-fallback](adr/0022-fallback-quota-a-l-execution.md)).
-5. **Gate** : `core.runGate` = `just guard && just check` ; 3 `gate-fix` max, puis humain. Un échec
-   limité aux fichiers protégés suit les chemins de levée bornée ([docs/agents/workflows.md](agents/workflows.md)).
-   **Mutate** (optionnel, [ADR 0017](adr/0017-mutation-testing-incremental.md)) : `just mutate`,
-   3 corrections max, puis humain.
-6. **Verify** : la machine lance `just verify` (`core.runVerify` ; code 69 = environnement,
+1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; le port de
+   tickets la lit selon `tickets.kind` ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+2. **Dispatch** : au tick de 1 minute, chaque Projet applique son `dispatch.every` et son WIP, bornés
+   par le Home (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale
+   coupe tout départ.
+3. **Résolution** : le contrat du Projet est validé, puis un worktree hôte ou un clone de
+   [Cage](agents/executors.md#cage) est créé.
+4. **Implement** : l'agent `implement` code en TDD ; un quota épuisé bascule sur le fallback du rôle
+   ([models.md](agents/models.md#fallback-à-lexécution)).
+5. **Gate** : `just guard && just check`, trois corrections max, puis humain ; un échec limité aux
+   fichiers protégés suit la [levée du guard](agents/runs.md#levée-du-guard). **Mutate** (optionnel,
+   [ADR 0017](adr/0017-mutation-testing-incremental.md)) ajoute `just mutate` et sa propre borne.
+6. **Verify** : la machine lance `just verify` (code 69 = environnement,
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)). Dans une Cage, c'est `just check` et
-   le guard du template, sans Docker ; les contrôles Docker du kit (`check-cage`, `check-executor`)
-   sont des contrôles d'hôte, lancés par `just verify-host`, jamais sautés par variable
-   d'environnement (AC-1). Un agent `verify` frais rend un
-   verdict typé, reclassé par `core.checkProof` et aiguillé par `core.verifyRoute`
-   ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant passe par
-   `verify-blocked` : renvoi à l'auteur borné à 2 (`MAX_VERIFY_SENDS`), « Re-vérifier » seulement
-   après un commit (`core.reverifyRoute`).
-7. **Review** : 3 tours max ; agent frais, `core.mergeReview` / `core.openBlockers`, filtre
-   test-signal (`STD-038`) ; un tour de plus seulement s'il reste un blocker ouvert.
-8. **Gate PR** : `core.blastRadius` (risque, fermé par défaut). Si le rayon est `high`, un agent
-   `blast-radius` frais, en lecture seule, précède le gate et fournit la section `## Rayon d'impact`
-   (`core.needsBlastRadius`). `core.prGateDecision` : `human` pose la question ; `auto` ouvre une PR
-   prête ou en brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
+   le guard du template, sans Docker ; les contrôles Docker passent par `just verify-host` sur
+   l'hôte ([executors.md](agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte)). Un agent
+   `verify` frais rend un verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)). Un défaut persistant
+   ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
+7. **Review** : trois tours max ; un agent frais rend des blockers, et un tour de plus ne tourne que
+   s'il en reste un ouvert ([runs.md](agents/runs.md#étapes-et-questions)).
+8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
+   analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
+   brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
    [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
-9. **PR** : `core.prBody`, `core.openPullRequest`, puis label `agent:pr-open` (`core.linkTicketPr`).
-10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `pr.gate: auto`, un run qui
-    n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed` (#196) ; en `human`,
-    il pose la question.
+9. **PR** : corps, ouverture, puis label `agent:pr-open`
+   ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `auto`, un run qui n'aboutit pas
+    sauvegarde sa branche, commente l'issue et pose `agent:failed`
+    ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
 `ticket-to-pr`).
 
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
-de l'Exécuteur. `ticket-to-pr` y branche implement, gate, mutate, verify, review et le risque quand
-`sandbox.required` est vrai ; il est prouvé par le générateur exécuté sous stubs T3, dans les deux
-modes (`tests/core.test.ts`), et activé sur agent-kit (`harness.json`, 4/4 de #143). Les preuves
-live (aucune Cage vivante pendant un `ask`, reprise après crash de T3, PR de bout en bout) sont
-observées par des runs réels après merge et redémarrage de T3.
+de l'Exécuteur ; `ticket-to-pr` branche les deux modes quand `sandbox.required` est vrai. État
+d'activation et reste à faire : §7.
 
-Le harnais est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
+Le harness est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
 `.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
 coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
@@ -125,7 +115,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
 | un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts) | `just check-models <home>` |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
-| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-templates` |
+| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`) |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; un contrat agent reste dans [docs/agents/](agents/) | liens + revue |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
@@ -155,10 +145,15 @@ dit comment il est vérifié.
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
 (`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
-logique de l'Exécuteur (`check-executor-unit`), skills, docs, kit/home, guardrails. **Dans
-`just verify` (Cage, sans Docker)** : `just check` et le guard du template. **Dans `just verify-host`
-seulement (Docker requis)** : `check-cage` et `check-executor`, contrôles d'hôte jamais sautés par
-variable d'environnement.
+logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
+kit/home, guardrails. **Dans `just verify` (Cage, sans Docker)** : `just check` et le guard du
+template. **Dans `just verify-host` seulement (Docker requis)** : `check-cage` et `check-executor`,
+contrôles d'hôte jamais sautés par variable d'environnement.
+
+**Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
+`just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du
+kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protégé = `high`) ; en
+`pr.gate: auto`, seul un rayon `low` sans autre raison ouvre une PR prête (ADR 0020).
 
 **En chantier** :
 - **Activation du mode Cage** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
@@ -171,14 +166,9 @@ variable d'environnement.
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
 - **Après le merge** : rien ne suit la PR (#110).
-- **Rayon d'impact du kit** : `scripts/risk.mjs` est un wrapper sur le modèle du Socle ; `just risk`
-  classe le diff (docs-only = `low`, protégé = `high`). En `pr.gate: auto` (#205), seules les PRs
-  `low` s'ouvrent prêtes ; les autres restent en brouillon.
 - **Note fausse à corriger** : [0022-fallback](adr/0022-fallback-quota-a-l-execution.md) affirme que la
   levée bornée couvre une ADR modifiée ; `softGuardFailure` ne reconnaît que `fichier protégé`. À
   corriger par une note datée sous levée, ou une ADR qui la remplace.
-- **Site docsify** : `site/` + `Dockerfile` prêts (`just docs-build`, `just docs-check`) ; déploiement
-  Dokploy tailnet-only sur `docs.fabertools.app` à faire (#200).
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),

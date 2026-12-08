@@ -5,6 +5,26 @@ Il fait tourner l'agent et le code d'un Projet dans une **Cage** par phase activ
 T3 l'appelle par un contrat JSON. `just check` ne l'installe ni ne l'exige : il prouve seulement sa
 logique pure. Le code vit dans `executors/sandcastle/`.
 
+## Dans les runs
+
+Un Projet qui déclare `"sandbox": { "required": true, "network": "allowlist" }` envoie `implement`,
+`gate`, `gate-fix`, `mutate`, `verify`, `review`, `blast-radius` et les corrections au contrat JSON ;
+`harness/cage.ts` porte la séquence et les verdicts, l'adapter ne lance que `runner.mjs`. Le gate
+reçoit le **SHA de base figé** ; le risque d'un `pr.gate: auto` est recalculé sur l'hôte, après
+import du bundle, par le `scripts/risk.mjs` du commit de base.
+
+Aucune cage ne survit à un `ask` : le `sessionId` et le clone sont journalisés avant la question,
+puis une nouvelle cage reprend la session. Un succès supprime le clone (`finish`), les preuves
+restent ; un échec en `auto` récolte le bundle avant de pousser le ref importé et de signaler
+l'issue.
+
+Le préflight refuse un run `sandbox.required` sans runner, Sandcastle installé et configuration
+d'hôte — fail-closed avant tout clone (variables ci-dessous). Un changement de ce chemin modifie
+`.t3/workflows/ticket-to-pr.ts` **et** `harness/cage.ts` : bump de version, empreinte et redémarrage de
+T3 après merge ([workflows.md](workflows.md)). Preuve dans la Cage et contrôles d'hôte : section
+[suivante](#preuve-de-la-cage-et-contrôles-dhôte). État d'activation sur le kit :
+[ARCHITECTURE.md §7](../ARCHITECTURE.md#7-prouvé-ou-en-chantier).
+
 ## Installation sur l'hôte
 
 ```bash
@@ -14,7 +34,7 @@ npm ci --ignore-scripts
 
 Le harnais le fait lui-même dans chaque worktree de run : `core.createWorktree` lance `just ci-setup`,
 qui exécute cette commande. Sans elle, `just verify-host` échoue sur `check-executor`
-(« Sandcastle absent ») avec le code réservé 69 : le harnais le classe `env` et va directement à
+(« Sandcastle absent ») avec le code réservé 69 : le harness le classe `env` et va directement à
 l'humain, sans `verify-fix` (ADR 0023).
 
 Le paquet `@ai-hero/sandcastle` est épinglé à la version exacte (`0.19.0`, sans `^`, `~` ni `*`) :
@@ -37,7 +57,7 @@ Deux preuves distinctes, jamais interchangeables (AC-1, ADR 0019) :
 
 Aucun de ces contrôles ne se saute selon une variable d'environnement : `check-cage` et
 `check-executor` restent rouges pour un vrai défaut et sortent en **69** (`VERIFY_ENV_EXIT_CODE`,
-ADR 0023) quand Docker ou Sandcastle manque, même sous `AGENT_KIT_CAGE=1`. C'est le harnais qui
+ADR 0023) quand Docker ou Sandcastle manque, même sous `AGENT_KIT_CAGE=1`. C'est le harness qui
 classe ce code `env` et va à l'humain, sans corriger le code.
 
 ## Contrat JSON
@@ -66,15 +86,8 @@ ne lance le runner : le port `CageExecutor` est injecté, donc un faux Exécuteu
 sans Docker (`tests/core.test.ts`).
 
 Le Home fournit ces valeurs ; le kit ne les devine pas. Un run `sandbox.required: true` est refusé
-avant tout clone si l'une manque (`core.resolveTicket` → `t3-cli.sandboxAvailable`) :
-
-| Variable | Rôle |
-| :--- | :--- |
-| `AGENT_KIT_SANDBOX_IMAGE` | image Docker du profil (Git, Just, CLI OpenCode) |
-| `AGENT_KIT_SANDBOX_AUTH` | `auth.json` dédié, chemin absolu, monté en lecture seule |
-| `AGENT_KIT_SANDBOX_POLICY` | politique d'egress du proxy, chemin absolu |
-| `AGENT_KIT_RUNS` | racine des clones (défaut `$XDG_STATE_HOME/home-repo/cages`) |
-| `AGENT_KIT_EXECUTOR` | `runner.mjs` (défaut `executors/sandcastle/runner.mjs` du kit) |
+avant tout clone si l'une manque (`core.resolveTicket` → `t3-cli.sandboxAvailable`). Variables,
+valeurs et défauts : [env.md](env.md#agent_kit_sandbox_image).
 
 Le risque d'un run Cage est recalculé **sur l'hôte**, après import du bundle, par le
 `scripts/risk.mjs` du **SHA de base** (`git show <base>:scripts/risk.mjs`), exécuté depuis un
@@ -187,4 +200,4 @@ utilisateur, cron…), sur un dossier dédié aux runs.
 | `just check-executor-unit` | logique pure : protocole (`gate`, `finish` idempotent), `modèle#variante`, balise `<result>`, spec de Cage, proxy, boucle injectée, récolte piégée et fusion, bundle, cycle de vie, version épinglée. Sans Docker ni `npm install`. |
 | `just check-executor` | scénarios du spike n° 2 dans de vraies cages Docker : gate rouge → correction → gate vert, reprise après `close()`, bundle, SSRF, SIGKILL puis balayage des orphelins, Canary sur un `/run/evidence` pré-rempli. Un faux `opencode` déterministe remplace le modèle : le vrai Sandcastle, les sessions, les commits, le proxy et les cages sont exercés, sans clé ni réseau sortant. Docker et `npm ci` requis. |
 | `just verify` | dans la Cage : `just check` et guard du template, sans Docker. C'est la preuve machine d'un run sandboxé. |
-| `just verify-host` | sur l'hôte : `just verify`, `just check-cage` puis `just check-executor` (artefacts `cage.log`, `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harnais (ADR 0023). |
+| `just verify-host` | sur l'hôte : `just verify`, `just check-cage` puis `just check-executor` (artefacts `cage.log`, `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harness (ADR 0023). |

@@ -15,6 +15,46 @@ import { join } from "node:path";
 export const CAPABILITIES_FILE = "harness.json";
 export const CAPABILITIES_VERSION = 1;
 
+/** Champs lus dans `harness.json` (Reference : `docs/agents/contract.md`). Une clé absente reprend son
+ *  défaut ; les clés inconnues sont ignorées. `sandbox.kind` est refusée (ADR 0019). */
+export const CAPABILITIES_KEYS = [
+  "version",
+  "tickets",
+  "tickets.kind",
+  "tickets.label",
+  "tickets.blockedBy",
+  "tickets.labels",
+  "tickets.labels.inProgress",
+  "tickets.labels.prOpen",
+  "tickets.labels.failed",
+  "tickets.labels.allowGuardChanges",
+  "tickets.recipe",
+  "tickets.recipe.list",
+  "tickets.recipe.fetch",
+  "tickets.recipe.isDone",
+  "tickets.recipe.claim",
+  "tickets.recipe.release",
+  "tickets.recipe.linkPr",
+  "tickets.recipe.fail",
+  "shots",
+  "shots.kind",
+  "shots.run",
+  "shots.publish",
+  "ci",
+  "ci.kind",
+  "ci.status",
+  "ci.logs",
+  "pr",
+  "pr.gate",
+  "sandbox",
+  "sandbox.required",
+  "sandbox.network",
+  "sandbox.profile",
+  "dispatch",
+  "dispatch.every",
+  "dispatch.wip",
+] as const;
+
 export const TICKET_KINDS = ["files", "github", "recipe"] as const;
 export type TicketKind = (typeof TICKET_KINDS)[number];
 

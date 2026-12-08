@@ -1,7 +1,7 @@
 # Agent Kit
 
 Outillage générique pour piloter des agents de code sur plusieurs dépôts : consignes, skills,
-standards de review, harnais de workflows et templates, séparés des contextes perso et pro
+standards de review, harness de workflows et templates, séparés des contextes perso et pro
 ([ADR 0010](docs/adr/0010-kit-et-homes-separes.md)).
 
 Principe : **une règle qu'aucune machine ne vérifie n'existe pas pour un agent**. Le dépôt encode ses
@@ -16,7 +16,7 @@ jugements ([standards/CODING_STANDARDS.md](standards/CODING_STANDARDS.md)).
 
 La dépendance descend (Projet → Home → Kit), jamais l'inverse
 ([ADR 0010](docs/adr/0010-kit-et-homes-separes.md)). Le Kit ne contient aucun projet ni `INSTANCE.md`.
-Détail : [docs/ARCHITECTURE.md §2](docs/ARCHITECTURE.md#2-les-3-couches-et-la-regle-de-dependance).
+Détail : [docs/ARCHITECTURE.md §2](docs/ARCHITECTURE.md#2-les-3-couches-et-la-règle-de-dépendance).
 
 ## La boucle d'un ticket
 
@@ -27,9 +27,9 @@ Le merge est toujours humain. Le détail, les fichiers et les gates :
 
 ## Utiliser le kit
 
+- Une passe complète : [docs/quickstart.md](docs/quickstart.md).
 - Créer un Home : [templates/home/README.md](templates/home/README.md).
-- Nouveau Projet : `/new-project` ([runbook](.agents/skills/new-project/SKILL.md)).
-- Dépôt existant : `/init-project` ([runbook](.agents/skills/init-project/SKILL.md)) en retrofit, sans réécrire.
+- Projet : `/new-project` ([runbook](.agents/skills/new-project/SKILL.md)) ou `/init-project` ([runbook](.agents/skills/init-project/SKILL.md)) en retrofit.
 - Reprise : `just project-status <nom>` donne la première étape bloquante.
 
 ## Vérifier le kit
@@ -67,10 +67,10 @@ Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `ope
 | :--- | :--- |
 | comprendre le fonctionnement et les flux | [docs/README.md](docs/README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | ajouter ou modifier un workflow | [docs/agents/workflows.md](docs/agents/workflows.md) |
+| suivre ou débloquer un run | [docs/agents/runs.md](docs/agents/runs.md) |
 | installer ou régler l'Exécuteur | [docs/agents/executors.md](docs/agents/executors.md) |
 | régler les modèles et les fallbacks | [docs/agents/models.md](docs/agents/models.md) |
-| créer un Projet | [.agents/skills/new-project/SKILL.md](.agents/skills/new-project/SKILL.md) |
-| créer un Home Repo | [templates/home/README.md](templates/home/README.md) |
+| créer un Projet ou un Home Repo | [.agents/skills/new-project/SKILL.md](.agents/skills/new-project/SKILL.md), [templates/home/README.md](templates/home/README.md) |
 | forges et contexte entreprise | [templates/forges/README.md](templates/forges/README.md) |
 | skills tiers | [docs/agents/skills.md](docs/agents/skills.md) |
 | tickets, labels, specs | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [triage-labels.md](docs/agents/triage-labels.md), [specs.md](docs/agents/specs.md) |

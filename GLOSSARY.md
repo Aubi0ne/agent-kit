@@ -34,7 +34,7 @@ Le déploiement dans l'environnement suivant d'un artefact déjà vérifié dans
 
 **Harness**:
 Le code déterministe de `harness/` qui calcule chaque verdict d'un workflow, sans moteur.
-_Avoid_: framework, orchestrator
+_Avoid_: harnais, framework, orchestrator
 
 **Adapter**:
 Le code qui branche le **Harness** sur un moteur de workflows durable précis (ex. T3 Code).
@@ -68,6 +68,10 @@ _Avoid_: canari (dans les textes ; le code peut garder le nom existant)
 La décision d'un humain d'accepter un changement qu'un **Garde-fou** levable refuse (`ALLOW_GUARD_CHANGES=1`).
 _Avoid_: bypass
 
+**Levée bornée**:
+La levée `ALLOW_GUARD_CHANGES=protected` du **Harness** : elle n'accepte que les constats « fichier protégé », jamais les autres.
+_Avoid_: levée partielle, bypass
+
 **Preuve**:
 Le résultat typé de `/verify` sur un commit précis, avec des artefacts qui existent.
 
@@ -80,6 +84,42 @@ _Avoid_: showstopper
 
 **Ticket prêt**:
 Un ticket dont chaque critère `AC-n` est observable et dont la **Preuve** attendue est écrite.
+
+**Run**:
+Une exécution d'un workflow T3 pour un ticket, de la résolution à la PR ou à l'échec.
+
+**Dispatch**:
+Le workflow qui choisit les tickets prêts à chaque tick et démarre leurs **Runs** selon la cadence et le WIP du **Projet**.
+
+**Gate**:
+La barrière mécanique d'un **Run** : `just guard && just check` (et `just mutate` s'il est déclaré), avant la preuve.
+
+**Gate PR**:
+La décision d'ouvrir la PR à la fin d'un **Run** : `human` pose la question, `auto` ouvre prête ou en brouillon.
+
+**Rayon d'impact**:
+Le classement `low`, `medium`, `high` ou `unknown` du diff livré par `scripts/risk.mjs` ; seul `low` ouvre une PR prête en `auto`.
+
+**Snapshot**:
+La copie immuable du commit mergé (`~/.t3/workflow-releases/<sha>`) que T3 sert pour les workflows.
+
+**Compartiment (de quota)**:
+Un groupe de modèles qui consomment le même quota ; son épuisement refroidit le groupe, pas le provider.
+
+**Rôle**:
+Une des quatre fonctions de modèle d'un workflow (`implement`, `verify`, `review`, `analyse`), résolue par `models.json`.
+
+**Brief**:
+La consigne complète envoyée à un agent pour une étape : ticket, contrat, règles et preuves attendues.
+
+**Verdict**:
+Le résultat typé d'une étape : `pass`, `defect` ou `incomplete` pour `/verify`, `ok` ou rouge pour une **Gate**.
+
+**Rétro**:
+Le run `weekly-retro` qui transforme les faits de la semaine en issue de rétro, validée par un humain.
+
+**Pause du dispatch**:
+La sentinelle locale qui empêche tout nouveau départ de **Run** (`just dispatch-pause`, `just dispatch-resume`).
 
 ## Relationships
 
