@@ -93,6 +93,18 @@ export const Resolved = Schema.Struct({
   ticketUrl: Schema.optional(Schema.String),
   ticket: Schema.String,
   ticketTitle: Schema.String,
+  // Commentaires allowlistés figés à la résolution (#195) : sans cette entrée, le décodage
+  // d'Effect les retire et les briefs / la preuve du run les perdent silencieusement.
+  comments: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        author: Schema.String,
+        body: Schema.String,
+        association: Schema.String,
+      }),
+    ),
+  ),
   prGate: Schema.optional(Schema.Literals(PR_GATES)), // absent des runs journalisés avant pr.gate = human
   allowGuardLabel: Schema.optional(Schema.String), // label du contrat (défaut allow-guard-changes)
   // Exigence d'isolation (ADR 0019) ; absente des runs journalisés avant son ajout = non sandboxé.

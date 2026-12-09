@@ -431,6 +431,46 @@ test("schéma T3 : Review porte une preuve run ou citation, et rejette une preuv
   }
 });
 
+test("schéma T3 : Resolved conserve les commentaires figés de l'étape resolve (AC-4, AC-7)", async () => {
+  const globals = globalThis as { Schema?: unknown };
+  const previous = globals.Schema;
+  globals.Schema = fakeSchema;
+  try {
+    const schemas = (await import("../.t3/workflows/lib/schemas.ts?resolved-comments")) as {
+      Resolved: FakeSchema;
+    };
+    const base = {
+      name: "app",
+      repo: "/repo",
+      remote: "https://github.com/o/app.git",
+      base: "main",
+      ticket: "# Titre\n\nCorps du ticket",
+      ticketTitle: "Titre",
+    };
+    const comments = [
+      {
+        id: "101",
+        author: "alice",
+        body: "AC-8 : le commentaire d'un collaborateur",
+        association: "MEMBER",
+      },
+    ];
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, { ...base, comments }),
+      { ...base, comments },
+      "le décodage de l'étape resolve ne retire pas comments (sinon le brief et la preuve les perdent)",
+    );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, base),
+      base,
+      "un ticket sans commentaire reste accepté, champ absent",
+    );
+  } finally {
+    if (previous === undefined) delete globals.Schema;
+    else globals.Schema = previous;
+  }
+});
+
 test("runMutate : recette absente = vert sans exécution ; rouge = gate rouge, head inchangé", async () => {
   const { home } = fixture("mutate");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);

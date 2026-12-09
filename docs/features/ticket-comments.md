@@ -22,7 +22,7 @@ un blocker ne s'obtient jamais en commentaire.
 | Allowlist stricte, rejet journalisé (auteur, id, raison), blocker du corps seul | `just check-core` | `ok` sur « tickets github : commentaires filtrés par author_association » |
 | Commentaires `recipe` filtrés, `author_association: NONE` rejeté ; `files` sans canal de commentaire | `just check-core` | `ok` sur « tickets recipe : comments du fetch filtrés » et « tickets files : aucun canal de commentaire » |
 | Bloc données borné, tentatives à part, corps prioritaire | `just check-core` | `ok` sur « briefs : commentaires en bloc de données » |
-| Jeu figé, IDs en preuve, commentaire hostile absent | `just check-core` | `ok` sur « resolveTicket : commentaires figés à la résolution » |
+| Jeu figé, IDs en preuve, commentaire hostile absent, schéma T3 conservant `comments` | `just check-core` | `ok` sur « resolveTicket : commentaires figés à la résolution » et « schéma T3 : Resolved conserve les commentaires » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
