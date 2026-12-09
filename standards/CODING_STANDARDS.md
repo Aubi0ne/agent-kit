@@ -66,6 +66,13 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
   nommé (`export { x } from`) reste à la review, car c'est aussi la forme du point d'entrée
   `index.ts` d'un module.
 
+## Documentation
+- **STD-027** ⛔ — Un diff qui contredit factuellement une doc vivante (`docs/ARCHITECTURE.md`,
+  `docs/features/*.md`, `AGENTS.md`) la met à jour dans le même diff, en citant l'`AC-n` du ticket
+  qui change le contrat. Seule une **contradiction** avec le comportement livré est un finding
+  (`bugClass` : `spec-drift`) ; une doc simplement absente ou périmée hors du périmètre du ticket
+  n'en est pas un.
+
 ## Testabilité
 - **STD-030** ⛔ — Tout changement de comportement arrive avec un test qui échouait avant (TDD),
   écrit contre l'interface publique.
