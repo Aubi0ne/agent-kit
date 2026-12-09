@@ -21,6 +21,37 @@ check-models:
 check:
     just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" check-home "{{ justfile_directory() }}"
 
+# Redémarre T3, attend l'enregistrement attendu puis liste les runs à reprendre (#237).
+t3-restart:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Un timer systemd utilisateur ne fournit pas ~/.local/bin : PATH explicite pour node, t3 et
+    # systemctl. Les tests substituent ces binaires par des faux via ce PATH, jamais le vrai service.
+    export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+    kit="{{ kit_dir }}"
+    t3_home="${T3CODE_HOME:-$HOME/.t3}"
+    log="$t3_home/userdata/logs/boot-service.log"
+    versions="$kit/.t3/workflows/versions.json"
+    cli="$kit/.t3/workflows/lib/t3-cli.ts"
+    service="${T3CODE_SERVICE:-t3code.service}"
+    [ -f "$versions" ] || { echo "refus : $versions absent ; lance just setup dans ce home." >&2; exit 1; }
+    [ -f "$cli" ] || { echo "refus : $cli absent ; lance just setup dans ce home." >&2; exit 1; }
+    mkdir -p "$(dirname "$log")"
+    offset=0
+    [ -f "$log" ] && offset=$(stat -c %s "$log")
+    echo "redémarrage : systemctl --user restart $service"
+    systemctl --user restart "$service"
+    if out=$(WAIT_REGISTRATION_ATTEMPTS="${T3_RESTART_ATTEMPTS:-240}" \
+      WAIT_REGISTRATION_INTERVAL_MS="${T3_RESTART_INTERVAL_MS:-500}" \
+      node "$cli" wait-registration "$versions" "$log" "$offset"); then
+      echo "✓ serveur : $out"
+    else
+      code=$?
+      echo "refus : T3 n'est pas prêt après redémarrage (code $code) ; aucun run n'est listé." >&2
+      exit 1
+    fi
+    node "$cli" unfinished-runs
+
 # Mesure l'avancement d'onboarding d'un Projet de ce home (8 étapes, sans état stocké).
 [no-cd]
 [positional-arguments]

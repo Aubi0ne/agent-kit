@@ -6,7 +6,7 @@
  * `startFollowupRun` et `activeReworkPrs` lisent ou démarrent les runs ; `unfinishedRuns` /
  * `outgoingRuns` / `drainStatus` gardent la bascule de
  * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
- * a chargé au redémarrage.
+ * a chargé au redémarrage, et `unfinishedRuns` liste les runs à reprendre après `just t3-restart`.
  * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) : runner, Sandcastle installé, configuration
  * d'hôte et Docker. Fail-closed, avant tout clone.
  */
@@ -447,6 +447,69 @@ const readJournal = (file: string): Buffer | undefined => {
   }
 };
 
+interface RegistrationAttempt {
+  /** 0 = conforme ; 3 = aucun enregistrement (retenter) ; 4 = enregistrement non conforme. */
+  readonly code: 0 | 3 | 4;
+  readonly message: string;
+}
+
+/**
+ * Un contrôle d'enregistrement, sans attente : seul le dernier bloc « Workflows registered » après
+ * `fromByte` fait foi (#246). `wait-registration` le rejoue jusqu'à l'échéance ; `check-registration`
+ * garde le contrôle unique pour les tests et les diagnostics.
+ */
+const registrationAttempt = (
+  versionsFile: string,
+  journalFile: string,
+  fromByte: number,
+): RegistrationAttempt => {
+  const journal = readJournal(journalFile);
+  const registration = journal ? lastRegistration(journal, fromByte) : undefined;
+  if (!registration) {
+    return {
+      code: 3,
+      message: `T3 n'a pas encore journalisé « Workflows registered » dans ${journalFile}`,
+    };
+  }
+  const expected = expectedWorkflows(JSON.parse(readFileSync(versionsFile, "utf8")) as WorkflowVersions);
+  const check = checkRegistration(expected, registration.workflows);
+  if (!check.ok) {
+    const details = [
+      ...check.missing.map((workflow) => `manquant : ${workflow}`),
+      ...check.extra.map((workflow) => `en trop   : ${workflow}`),
+    ];
+    return {
+      code: 4,
+      message:
+        `T3 a enregistré ${registration.workflows.join(", ") || "(aucun)"} ; attendu ${expected.join(", ")}\n` +
+        details.map((line) => `  ${line}`).join("\n"),
+    };
+  }
+  return { code: 0, message: `T3 a enregistré : ${registration.workflows.join(", ")}` };
+};
+
+/** Listing humain des runs non terminés : le serveur vient de redémarrer, l'humain sait quoi reprendre. */
+const unfinishedMessage = (runs: ReadonlyArray<UnfinishedRun>): string => {
+  if (runs.length === 0) return "aucun run en attente de reprise";
+  const lines = [`runs en attente de reprise : ${runs.length}`, ""];
+  for (const run of runs) {
+    const title = run.title ? `  « ${run.title} »` : "";
+    lines.push(`  run ${run.runId}  ${run.workflow}@${String(run.version)}  ${run.status}  ${run.state}${title}`);
+    if (run.state === "ask") {
+      lines.push(
+        run.question
+          ? `      répondre : t3 workflow signal --run ${run.runId} --wait ${run.question} '{"choice": "<choix>"}'`
+          : "      répondre : voir t3 workflow questions --json",
+      );
+      lines.push(`      annuler  : t3 workflow cancel ${run.runId}`);
+    } else {
+      lines.push(`      reprendre : t3 workflow resume ${run.runId}`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n").trimEnd();
+};
+
 if (invokedDirectly()) {
   const [command, versionsFile, journalFile, offset] = process.argv.slice(2);
   try {
@@ -457,28 +520,36 @@ if (invokedDirectly()) {
         process.exit(1);
       }
     } else if (command === "check-registration" && versionsFile && journalFile) {
-      // Codes : 0 = conforme ; 3 = aucun enregistrement (retenter) ; 4 = enregistrement observé
-      // mais non conforme (retenter jusqu'à l'échéance, seul le dernier fait foi) ; 2 = erreur.
-      const journal = readJournal(journalFile);
-      const registration = journal ? lastRegistration(journal, Number(offset ?? 0)) : undefined;
-      if (!registration) {
-        console.error(`T3 n'a pas encore journalisé « Workflows registered » dans ${journalFile}`);
-        process.exit(3);
+      const attempt = registrationAttempt(versionsFile, journalFile, Number(offset ?? 0));
+      if (attempt.code === 0) console.log(attempt.message);
+      else console.error(attempt.message);
+      process.exit(attempt.code);
+    } else if (command === "wait-registration" && versionsFile && journalFile) {
+      // 3 = pas encore d'enregistrement, 4 = enregistrement observé mais non conforme : l'ancien
+      // serveur peut journaliser avant le nouveau (#246). On retente jusqu'à l'échéance ; tout autre
+      // code est une erreur de lecture, refusée aussitôt.
+      const attempts = Math.max(1, Number(process.env.WAIT_REGISTRATION_ATTEMPTS ?? 240));
+      const intervalMs = Math.max(0, Number(process.env.WAIT_REGISTRATION_INTERVAL_MS ?? 500));
+      let attempt: RegistrationAttempt = {
+        code: 3,
+        message: `T3 n'a pas encore journalisé « Workflows registered » dans ${journalFile}`,
+      };
+      for (let index = 0; index < attempts; index++) {
+        attempt = registrationAttempt(versionsFile, journalFile, Number(offset ?? 0));
+        if (attempt.code === 0) {
+          console.log(attempt.message);
+          process.exit(0);
+        }
+        if (index + 1 < attempts && intervalMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, intervalMs));
+        }
       }
-      const expected = expectedWorkflows(JSON.parse(readFileSync(versionsFile, "utf8")) as WorkflowVersions);
-      const check = checkRegistration(expected, registration.workflows);
-      if (!check.ok) {
-        const details = [
-          ...check.missing.map((workflow) => `manquant : ${workflow}`),
-          ...check.extra.map((workflow) => `en trop   : ${workflow}`),
-        ];
-        console.error(
-          `T3 a enregistré ${registration.workflows.join(", ") || "(aucun)"} ; attendu ${expected.join(", ")}\n` +
-            details.map((line) => `  ${line}`).join("\n"),
-        );
-        process.exit(4);
-      }
-      console.log(`T3 a enregistré : ${registration.workflows.join(", ")}`);
+      console.error(attempt.message);
+      // Le code sortant garde le sens de `check-registration` (3 = aucun enregistrement, 4 = écart) :
+      // l'appelant choisit son message de refus.
+      process.exit(attempt.code);
+    } else if (command === "unfinished-runs") {
+      console.log(unfinishedMessage(await unfinishedRuns()));
     } else if (command === "dispatch-pause") {
       const reason = process.argv.slice(3).join(" ").trim();
       dispatchPause(reason);
@@ -499,7 +570,7 @@ if (invokedDirectly()) {
       process.exit(status.code);
     } else {
       console.error(
-        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
+        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | wait-registration <versions.json> <journal> [offset] | unfinished-runs | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
       );
       process.exit(2);
     }

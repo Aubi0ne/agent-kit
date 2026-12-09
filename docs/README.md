@@ -44,6 +44,7 @@ leur index généré.
 - [effect-diagnostics.md](features/effect-diagnostics.md) — diagnostics Effect du profil `ts-effect`.
 - [followups.md](features/followups.md) — `rework` et `after-merge`, déclenchés par le tick de `dispatch`.
 - [ticket-comments.md](features/ticket-comments.md) — commentaires d'issue allowlistés, en bloc de données figé.
+- [t3-restart.md](features/t3-restart.md) — `just t3-restart`, attente de l'enregistrement et runs à reprendre.
 
 ## Ops
 

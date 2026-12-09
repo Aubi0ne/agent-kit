@@ -152,6 +152,9 @@ docs/agents/env.md#agent_guard_base
 docs/agents/env.md#agent_guard_protected_extra
 docs/agents/env.md#sync_workflows_allow_unmerged
 docs/agents/env.md#deploy_workflows_attempts
+docs/agents/env.md#t3_restart_attempts
+docs/agents/env.md#t3_restart_interval_ms
+docs/agents/env.md#t3code_service
 docs/agents/env.md#drain_workflows_interval
 docs/agents/env.md#drain_workflows_attempts
 docs/agents/env.md#t3code_home
@@ -238,6 +241,7 @@ docs/agents/workflows.md#source-un-snapshot-immuable-du-commit-mergé
 docs/agents/workflows.md#garde-fou-anti-runs-orphelins
 docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
+docs/agents/workflows.md#redémarrage-seul
 docs/agents/workflows.md#portée
 docs/features/design-review.md
 docs/features/design-review.md#revue-de-design-sur-captures
@@ -275,6 +279,12 @@ docs/features/retired-tools.md#ce-que-ça-fait
 docs/features/retired-tools.md#preuves
 docs/features/retired-tools.md#hors-périmètre
 docs/features/retired-tools.md#risques-connus
+docs/features/t3-restart.md
+docs/features/t3-restart.md#redémarrage-de-t3-just-t3-restart
+docs/features/t3-restart.md#ce-que-ça-fait
+docs/features/t3-restart.md#preuves
+docs/features/t3-restart.md#hors-périmètre
+docs/features/t3-restart.md#risques-connus
 docs/features/ticket-comments.md
 docs/features/ticket-comments.md#commentaires-de-ticket-dans-le-brief
 docs/features/ticket-comments.md#ce-que-ça-fait
