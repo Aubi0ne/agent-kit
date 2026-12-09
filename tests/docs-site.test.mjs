@@ -133,6 +133,57 @@ test("les liens non-Markdown deviennent des URL GitHub, les dossiers avec README
   }
 });
 
+test("le build publie les blocs de code à l'identique, liens compris", () => {
+  const root = fixture();
+  const out = join(root, "dist");
+  try {
+    const source = [
+      "# Blocs",
+      "",
+      "Un [lien](../harness/core.ts) hors code est réécrit.",
+      "",
+      "```md",
+      "[lien dans le code](cible-absente.md)",
+      "```",
+      "",
+      "~~~ts",
+      "const [x](y) = 1;",
+      "~~~",
+      "",
+    ].join("\n");
+    write(root, "docs/blocs.md", source);
+    commit(root);
+    const result = run(root, "--out", out);
+    assert.equal(result.status, 0, result.stderr);
+    const page = readFileSync(join(out, "docs/blocs.md"), "utf8");
+    assert.match(
+      page,
+      /Un \[lien\]\(https:\/\/github\.com\/Aubi0ne\/agent-kit\/blob\/main\/harness\/core\.ts\) hors code/,
+    );
+    assert.ok(page.includes("```md\n[lien dans le code](cible-absente.md)\n```"));
+    assert.ok(page.includes("~~~ts\nconst [x](y) = 1;\n~~~"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--check rejette une page publiée aux clôtures incomplètes", async () => {
+  const { build, checkCodeBlocks } = await import("../scripts/docs-site.mjs");
+  const root = fixture();
+  const out = join(root, "dist");
+  try {
+    const source = ["# Blocs", "", "```md", "texte", "```", ""].join("\n");
+    write(root, "docs/blocs.md", source);
+    commit(root);
+    build(root, out);
+    assert.deepEqual(checkCodeBlocks(root, out), []);
+    writeFileSync(join(out, "docs/blocs.md"), ["# Blocs", "", "```md", "texte", ""].join("\n"));
+    assert.match(checkCodeBlocks(root, out).join("\n"), /docs\/blocs\.md \(0\/1 lignes de clôture\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("--check échoue sur un lien cassé", () => {
   const root = fixture();
   try {
