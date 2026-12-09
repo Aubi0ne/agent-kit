@@ -15,7 +15,12 @@ import { exec, KIT_ROOT, type SandboxAvailability } from "../../../harness/core.
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Exécuteur par défaut : le checkout du kit (worktree en ticket, checkout principal en prod). */
+/**
+ * Exécuteur par défaut : `executors/sandcastle/` à côté de `harness/`, sous la même racine (`KIT_ROOT`).
+ * En prod, `KIT_ROOT` est le snapshot immuable servi (`~/.t3/workflow-releases/<sha>/`), donc le
+ * runner vient du même commit que les workflows et ses dépendances ; `AGENT_KIT_EXECUTOR` reste un
+ * override (tests, diagnostic).
+ */
 export const executorScript = (env: NodeJS.ProcessEnv = process.env): string =>
   env[CAGE_ENV.executor]?.trim() || join(KIT_ROOT, "executors/sandcastle/runner.mjs");
 

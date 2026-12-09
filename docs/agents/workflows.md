@@ -34,10 +34,13 @@ lignes de commentaire** : un commentaire seul ne force pas de bump, tout changem
 ## Source : un snapshot immuable du commit mergé
 
 `just sync-workflows` extrait le commit mergé (`git archive HEAD` : `.t3/`, `harness/`, `standards/`
-lu via `KIT_ROOT` par les briefs, et tout ce qu'ils importent) dans
+lu via `KIT_ROOT` par les briefs, `executors/`, et tout ce qu'ils importent) dans
 `~/.t3/workflow-releases/<sha>/`, puis lie `~/.t3/workflows/*.ts` aux fichiers de ce snapshot. T3 ne
 lit donc jamais le checkout : un commit ou un `git pull` sur `main` après la synchro ne change pas la
-cible servie.
+cible servie. L'Exécuteur suit le snapshot : quand `executors/sandcastle/package-lock.json` est
+présent, `npm ci --ignore-scripts --prefer-offline` tourne dans le temporaire avant le `mv` ; un
+échec laisse les liens et le snapshot précédent intacts. Origine en prod et override :
+[executors.md](executors.md#en-production).
 
 Pour que le harness de prod n'exécute que du code mergé, la recette refuse aussi :
 

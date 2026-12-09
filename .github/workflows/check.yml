@@ -59,6 +59,17 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # Paquets système de Chromium pour les parcours Playwright (le navigateur, lui, est installé
       # par stacks.test.sh dans le projet composé).
+      # L'image runner 20261207 n'a plus les sources apt de l'archive Ubuntu (seul
+      # packages.microsoft.com reste) : install-deps ne trouve alors aucune police de universe.
+      # Sans effet sur une image saine.
+      - if: matrix.stack == 'ts-web'
+        name: Restore Ubuntu apt sources
+        run: |
+          if ! grep -rqs "archive.ubuntu.com" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+            . /etc/os-release
+            printf 'Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu.sources
+          fi
       - if: matrix.stack == 'ts-web'
         run: npx -y playwright@1.65.1 install-deps chromium
       - run: uvx --from actionlint-py actionlint .github/workflows/*.yml

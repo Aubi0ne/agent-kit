@@ -3,9 +3,11 @@
 # Conserve les refus de l'issue #107 (worktree lié, HEAD non mergé) et prouve l'incident du
 # 2026-12-06 (#163) : snapshot immuable par commit, bascule refusée tant qu'un run non terminé dépend
 # d'une `workflow@version` sortante, rétention courant + précédent, et redémarrage vérifié.
+# Prouve aussi #230 : l'Exécuteur et ses dépendances épinglées voyagent dans le snapshot, et un
+# `npm ci` en échec ne bascule aucun lien.
 set -euo pipefail
 # Les variables du guard et de l'hôte ne doivent pas influencer ce dépôt jetable.
-unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS || true
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS FAKE_NPM_FAIL FAKE_NPM_CALLS || true
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -26,7 +28,9 @@ bin="$work/bin"
 state="$work/fake-t3"
 registered="$state/registered.txt"
 calls="$state/systemctl-calls.log"
+npm_calls="$state/npm-calls.log"
 mkdir -p "$bin" "$state"
+: > "$npm_calls"
 cat > "$bin/t3" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -69,18 +73,36 @@ mkdir -p "$(dirname "$log")"
 } >> "$log"
 EOF
 chmod +x "$bin/t3" "$bin/systemctl"
+# Faux npm : `npm ci --ignore-scripts --prefer-offline` de la recette, sans réseau. Il n'installe
+# qu'un marqueur à côté du lock, comme le vrai `npm ci` installerait Sandcastle.
+cat > "$bin/npm" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "${1:-} ${2:-} ${3:-}" = "ci --ignore-scripts --prefer-offline" ] || { echo "faux npm : commande inattendue : $*" >&2; exit 1; }
+[ -f package-lock.json ] || { echo "faux npm : package-lock.json absent de $PWD" >&2; exit 1; }
+if [ "${FAKE_NPM_FAIL:-}" = 1 ]; then
+  echo "faux npm : échec simulé de npm ci --ignore-scripts --prefer-offline" >&2
+  exit 1
+fi
+mkdir -p node_modules/@ai-hero/sandcastle
+printf '{ "name": "@ai-hero/sandcastle", "version": "0.0.0-fixture" }\n' > node_modules/@ai-hero/sandcastle/package.json
+printf '%s\n' "$PWD" >> "${FAKE_NPM_CALLS:?}"
+EOF
+chmod +x "$bin/npm"
 printf '[]\n' > "$state/questions.json"
 
 sync_at() { # sync_at <checkout> <home T3> [VAR=valeur…]
   local dir=$1 home=$2; shift 2
   ( cd "$dir" && env PATH="$bin:$PATH" T3CODE_HOME="$home" T3CODE_WORKFLOWS="$home/workflows" \
       FAKE_T3_STATE="$state" FAKE_T3_REGISTERED="$registered" FAKE_SYSTEMCTL_CALLS="$calls" \
+      FAKE_NPM_CALLS="$npm_calls" \
       DEPLOY_WORKFLOWS_ATTEMPTS=3 "$@" just sync-workflows )
 }
 deploy_at() { # deploy_at <checkout> <home T3> [VAR=valeur…]
   local dir=$1 home=$2; shift 2
   ( cd "$dir" && env PATH="$bin:$PATH" T3CODE_HOME="$home" T3CODE_WORKFLOWS="$home/workflows" \
       FAKE_T3_STATE="$state" FAKE_T3_REGISTERED="$registered" FAKE_SYSTEMCTL_CALLS="$calls" \
+      FAKE_NPM_CALLS="$npm_calls" \
       DEPLOY_WORKFLOWS_ATTEMPTS=3 "$@" just deploy-workflows )
 }
 clear_runs() { rm -f "$state"/list-*.json; printf '[]\n' > "$state/questions.json"; }
@@ -97,6 +119,11 @@ cp -a "$root/.t3/workflows/lib" "$main/.t3/workflows/lib"
 cp -a "$root/harness" "$main/harness"
 mkdir -p "$main/standards"
 printf '# Standards\n' > "$main/standards/CODING_STANDARDS.md"
+# Exécuteur factice : la recette doit l'archiver avec un lock, puis laisser `npm ci` (faux) poser
+# le marqueur de dépendances dans le snapshot.
+mkdir -p "$main/executors/sandcastle"
+printf '{ "name": "sandcastle-fixture", "lockfileVersion": 3 }\n' > "$main/executors/sandcastle/package-lock.json"
+printf '// faux runner : le snapshot doit le servir\n' > "$main/executors/sandcastle/runner.mjs"
 printf 'export const ping = "pong";\n' > "$main/.t3/workflows/ping.ts"
 printf '{\n  "ping": { "version": 1, "sha256": "x" }\n}\n' > "$main/.t3/workflows/versions.json"
 git -C "$main" add -A
@@ -120,6 +147,24 @@ served=$(readlink -f "$home_ok/workflows/ping.ts" 2>/dev/null || true)
   && ok "AC-1 : standards/ lu via KIT_ROOT est extrait dans le snapshot" \
   || ko "AC-1 : standards/ lu via KIT_ROOT est extrait dans le snapshot"
 case "$served" in "$main"/*) ko "AC-1 : le lien ne pointe plus vers le checkout" ;; *) ok "AC-1 : le lien ne pointe plus vers le checkout" ;; esac
+
+# ── #230 : l'Exécuteur et ses dépendances épinglées voyagent dans le snapshot ──────────────────
+[ -f "$snap_a/executors/sandcastle/runner.mjs" ] \
+  && ok "#230 : executors/sandcastle/runner.mjs est extrait dans le snapshot" \
+  || ko "#230 : executors/sandcastle/runner.mjs est extrait dans le snapshot"
+[ -f "$snap_a/executors/sandcastle/node_modules/@ai-hero/sandcastle/package.json" ] \
+  && ok "#230 : npm ci installe Sandcastle dans le snapshot" \
+  || ko "#230 : npm ci installe Sandcastle dans le snapshot"
+npm_cwd=$(sed -n 1p "$npm_calls" 2>/dev/null || true)
+case "$npm_cwd" in
+  "$home_ok/workflow-releases/".tmp.*/executors/sandcastle) ok "#230 : npm ci tourne dans le temporaire, avant le mv atomique" ;;
+  *) ko "#230 : npm ci tourne dans le temporaire, avant le mv atomique (cwd : ${npm_cwd:-aucun})" ;;
+esac
+default_runner=$(env -u AGENT_KIT_EXECUTOR node --input-type=module \
+  -e "import('$snap_a/.t3/workflows/lib/executor.ts').then((m) => process.stdout.write(m.executorScript({})))" 2>/dev/null || true)
+[ "$default_runner" = "$snap_a/executors/sandcastle/runner.mjs" ] \
+  && ok "#230 : sans AGENT_KIT_EXECUTOR, le runner par défaut vient du snapshot servi" \
+  || ko "#230 : sans AGENT_KIT_EXECUTOR, le runner par défaut vient du snapshot servi (${default_runner:-aucun})"
 
 # Un commit sur main après la synchro ne déplace pas la cible servie (pas de git pull lu par T3).
 printf 'export const ping = "pong";\n// v2\n' > "$main/.t3/workflows/ping.ts"
@@ -169,6 +214,20 @@ printf '[{"runId":"run-gone","workflow":"gone","version":1,"status":"paused"}]\n
 expect 1 "AC-2 : workflow supprimé + run non terminé : sync refusé" sync_at "$main" "$home_ok"
 contains "run-gone" "AC-2 : message avec le run d'un workflow supprimé"
 contains "gone@1" "AC-2 : message avec la version supprimée"
+
+# ── #230 : un `npm ci` en échec supprime le temporaire, sans toucher aux liens ni au snapshot ──
+clear_runs
+: > "$npm_calls"
+expect 1 "#230 : npm ci en échec : sync refusé" sync_at "$main" "$home_ok" FAKE_NPM_FAIL=1
+contains "npm ci --ignore-scripts --prefer-offline" "#230 : le refus nomme la commande npm"
+[ ! -e "$snap_b" ] && ok "#230 : aucun snapshot partiel après l'échec npm" || ko "#230 : aucun snapshot partiel après l'échec npm"
+[ "$(readlink -f "$home_ok/workflows/ping.ts" 2>/dev/null || true)" = "$snap_a/.t3/workflows/ping.ts" ] \
+  && ok "#230 : les liens restent inchangés après l'échec npm" \
+  || ko "#230 : les liens restent inchangés après l'échec npm"
+tmp_left=$(find "$home_ok/workflow-releases" -maxdepth 1 -name '.tmp.*' -print -quit)
+[ -z "$tmp_left" ] \
+  && ok "#230 : le temporaire est supprimé après l'échec npm" \
+  || ko "#230 : le temporaire est supprimé après l'échec npm ($tmp_left)"
 
 # ── AC-3 : sans run sortant, bascule sur le nouveau snapshot, courant + précédent gardés ──
 clear_runs
