@@ -2,7 +2,7 @@
 
 Le socle fournit une recette prête pour un projet dont les tickets vivent dans **Jira Data Center**
 (auto-hébergé, API REST v2). Elle implémente le protocole `tickets.kind: "recipe"` du harness
-(`docs/specs/2026-11-27-contrat-capacites-harness-design.md`) et évite de réécrire les six commandes
+(spec du kit : `2026-11-27-contrat-capacites-harness-design.md`) et évite de réécrire les six commandes
 dans chaque projet.
 
 Prérequis : Node ≥ 22.18, aucune dépendance. Jira Cloud (API v3, ADF) est hors périmètre.

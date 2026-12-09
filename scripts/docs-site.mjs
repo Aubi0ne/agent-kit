@@ -24,6 +24,10 @@ const GITHUB = "https://github.com/Aubi0ne/agent-kit";
 
 // Pages dont les liens visent le projet cible d'un skill vendorisé, jamais le kit.
 const LINK_CHECK_EXCLUDED = [".agents/skills/setup-ts-deep-modules/SKILL.md"];
+// Les canaries contiennent des défauts volontaires (liens morts compris) : leurs fixtures ne sont
+// pas des pages publiées, le garde-fou qu'elles prouvent les rejette exprès.
+const linkCheckExcluded = (page) =>
+  LINK_CHECK_EXCLUDED.includes(page) || page.split("/").includes("canaries");
 
 /** Liens Markdown hors code : `![image]` exclu, destination capturée sans titre. */
 const LINK = /(!?)\[([^\]]*)\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/g;
@@ -261,7 +265,7 @@ export const rewriteGitHubLinks = (out) => {
     return aliases.get(target);
   };
   for (const page of pages) {
-    if (LINK_CHECK_EXCLUDED.includes(page)) continue;
+    if (linkCheckExcluded(page)) continue;
     const file = join(out, page);
     const before = readFileSync(file, "utf8");
     const after = mapLinks(before, (href) => {
@@ -355,7 +359,7 @@ export const checkLinks = (out) => {
     return markdown.get(page);
   };
   for (const page of pages) {
-    if (LINK_CHECK_EXCLUDED.includes(page)) continue;
+    if (linkCheckExcluded(page)) continue;
     const links = [];
     scanLines(read(page), (line, blank) => {
       for (const match of blank.matchAll(LINK)) {

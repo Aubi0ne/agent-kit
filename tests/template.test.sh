@@ -166,8 +166,8 @@ expect_hook 2 "hook : cd && just check | tail refusé" "cd app && just check | t
 grep -q 'sans pipe' "$work/out" && ok "hook : le refus explique de relancer sans pipe" || ko "hook : message du refus"
 
 # ── canaries ──
-expect 0 "canaries : les 5 garde-fous du socle mordent" just canaries
-[ "$(grep -c '^ok   canary' "$work/out")" = 5 ] && ok "canaries : 5 rejets" || ko "canaries : 5 rejets"
+expect 0 "canaries : les 6 garde-fous du socle mordent" just canaries
+[ "$(grep -c '^ok   canary' "$work/out")" = 6 ] && ok "canaries : 6 rejets" || ko "canaries : 6 rejets"
 cp scripts/agent-guard.sh "$work/guard.bak" && printf '#!/usr/bin/env bash\nexit 0\n' > scripts/agent-guard.sh
 git add -A && git commit -qm "chore: neutralise le guard" --no-verify
 expect 1 "canaries : un guard neutralisé est détecté" just canaries

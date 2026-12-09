@@ -19,7 +19,7 @@ posent pas : le bloc conditionnel `ui-rules` de `scripts/compose.sh` le retire.
 
 ## Hors périmètre
 
-Les choix esthétiques (`docs/design/DESIGN.md`, #147), les budgets de performance (#145) et les normes
+Les choix esthétiques (`templates/stacks/ts-web/docs/design/DESIGN.md`, #147), les budgets de performance (#145) et les normes
 déjà mécanisées par `axe`/`jsx-a11y` (#144).
 
 ## Risques connus
