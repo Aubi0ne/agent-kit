@@ -67,11 +67,8 @@ const postNtfy = async (
     const response = await fetch(topic, {
       method: "POST",
       body: message.body,
-      headers: {
-        Title: message.title.slice(0, 200),
-        ...(message.url === undefined ? {} : { Click: message.url }),
-        Tags: message.tags.join(","),
-      },
+      headers: notify.ntfyHeaders(message),
+      signal: AbortSignal.timeout(10_000),
     });
     return response.ok;
   } catch {
@@ -351,10 +348,11 @@ export default workflow(
             { prs, projects, runs, questions, known: knownWorkflows(), now: tick.scheduledAt },
             sent,
           );
+          // Sans sujet, le rapport du tick est le seul canal : la clé y est livrée une fois, sinon
+          // chaque tick répéterait les mêmes notifications et ne serait plus jamais `skipped`.
           const topic = (process.env.NTFY_TOPIC_URL ?? "").trim();
-          if (topic === "") return messages.map((message) => ({ ...message, tags: [...message.tags] }));
           for (const message of messages) {
-            const ok = await postNtfy(topic, message);
+            const ok = topic === "" ? true : await postNtfy(topic, message);
             if (ok) {
               core.recordNotifySent(message.key, tick.scheduledAt);
               delivered.push({ ...message, tags: [...message.tags] });

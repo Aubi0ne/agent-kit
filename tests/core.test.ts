@@ -7254,7 +7254,7 @@ test("notify : PR prête nomme prête, raisons et tickets retenus ; rappel WIP p
   assert.equal(notify.computeNotifications(notFull, sent).length, 0, "sans WIP plein ni retenu, pas de rappel");
 });
 
-test("notify : run en pause → une notification par étape en échec, avec resume/cancel", () => {
+test("notify : run en pause → une seule notification, sur la dernière étape en échec, avec resume/cancel", () => {
   const observed: notify.NotifyObserved = {
     ...notifyBase("2026-12-09T08:00:00.000Z"),
     runs: [
@@ -7275,11 +7275,28 @@ test("notify : run en pause → une notification par étape en échec, avec resu
     ],
   };
   const messages = notify.computeNotifications(observed, {});
-  assert.equal(messages.length, 2, "une notification par (run, étape)");
+  assert.equal(messages.length, 1, "les essais précédents de la chaîne de reprise ne notifient pas");
+  assert.equal(messages[0]?.key, "paused:run1:implement/try/again", "l'étape qui a mis le run en pause");
   assert.match(messages[0]?.body ?? "", /t3 workflow resume run1/);
   assert.match(messages[0]?.body ?? "", /t3 workflow cancel run1/);
   const sent: Record<string, string> = Object.fromEntries(messages.map((m) => [m.key, "2026-12-09T08:00:00.000Z"]));
   assert.equal(notify.computeNotifications(observed, sent).length, 0, "second tick → rien");
+});
+
+test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué), utilisables par fetch", () => {
+  const headers = notify.ntfyHeaders({
+    title: "PR #229 attend un humain — brouillon — feat(docs) ✨",
+    url: "https://example.invalid/pull/229",
+    tags: ["hourglass", "warning"],
+  });
+  assert.match(headers.Title ?? "", /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+  const decoded = Buffer.from(/^=\?UTF-8\?B\?(.+)\?=$/.exec(headers.Title ?? "")?.[1] ?? "", "base64").toString("utf8");
+  assert.equal(decoded, "PR #229 attend un humain — brouillon — feat(docs) ✨");
+  assert.equal(headers.Click, "https://example.invalid/pull/229");
+  assert.equal(headers.Tags, "hourglass,warning");
+  assert.doesNotThrow(() => new Headers(headers), "fetch accepte les en-têtes");
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Title, "PR 1 ok", "titre ASCII inchangé");
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Click, undefined);
 });
 
 test("notify : question de 3 h → une notification, question récente → rien", () => {

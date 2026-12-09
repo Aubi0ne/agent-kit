@@ -168,7 +168,7 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
 - PR `agent/` ouverte (`PR, SHA de tête`) : numéro, titre, brouillon ou prête, raisons de
   `## À regarder` et tickets prêts retenus par le WIP. Tant que le WIP est plein et retient au
   moins un ticket prêt, rappel au plus toutes les 24 h par PR.
-- Run en pause (`run, étape`) : run, étape en échec, `detail` et
+- Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
   `t3 workflow resume <run>` ou `t3 workflow cancel <run>`.
 - Question ouverte depuis plus de 2 h (`run, question`, date de création de la question ou
   `updatedAt` du run) : titre et `t3 workflow signal --run … --wait …` ou `cancel`.
@@ -187,9 +187,9 @@ Configuration : poser le sujet dans `~/.t3/service.env`, puis redémarrer T3 pou
 NTFY_TOPIC_URL=https://ntfy.exemple/…
 ```
 
-L'adapter POSTe le corps sur cette URL (en-têtes `Title`, `Click` quand le sujet porte une URL,
-`Tags`). Variable absente : les notifications vont seulement dans le rapport du tick, sans
-erreur. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
+L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il n'est pas ASCII,
+`Click` quand le sujet porte une URL, `Tags`). Variable absente : chaque notification apparaît une
+fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
 suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
 
 ## Labels du cycle de vie

@@ -110,6 +110,27 @@ export const parseWatchReasons = (body: string | undefined): Array<string> => {
   return reasons;
 };
 
+/**
+ * En-têtes ntfy d'une notification. Un en-tête HTTP n'accepte que des octets : `fetch` lève sur
+ * tout caractère au-delà de U+00FF (« — », emoji d'un titre de PR). Un titre non ASCII part donc
+ * en mot encodé RFC 2047 (`=?UTF-8?B?…?=`), que ntfy décode.
+ */
+export const ntfyHeaders = (message: {
+  readonly title: string;
+  readonly url?: string;
+  readonly tags: ReadonlyArray<string>;
+}): Record<string, string> => {
+  const title = message.title.slice(0, 200);
+  const ascii = /^[\x20-\x7e]*$/.test(title);
+  let binary = "";
+  if (!ascii) for (const byte of new TextEncoder().encode(title)) binary += String.fromCharCode(byte);
+  return {
+    Title: ascii ? title : `=?UTF-8?B?${btoa(binary)}?=`,
+    ...(message.url === undefined ? {} : { Click: message.url }),
+    Tags: message.tags.join(","),
+  };
+};
+
 const ms = (value: string | undefined): number | undefined => {
   if (value === undefined) return undefined;
   const parsed = Date.parse(value);
@@ -181,7 +202,9 @@ export const computeNotifications = (
 
   for (const run of observed.runs) {
     if (run.status !== "paused") continue;
-    const failed = run.steps.filter((step) => step.status === "failed");
+    // Seule la dernière étape en échec a mis le run en pause : les essais précédents d'une chaîne de
+    // reprise (`try` puis `try/again`) ne valent pas une notification de plus.
+    const failed = run.steps.filter((step) => step.status === "failed").slice(-1);
     if (failed.length === 0) {
       const key = `paused:${run.runId}`;
       if (sent[key] !== undefined) continue;
