@@ -18,6 +18,7 @@ import * as serviceEnv from "../.t3/workflows/lib/service-env.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
+import * as catalogue from "../harness/catalogue.ts";
 import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
@@ -6273,6 +6274,203 @@ test("models.json : validation stricte des fallbacks et de la délégation", () 
   );
 });
 
+test("catalogue T3 : construit depuis les capacités T3, trié et sans doublon", () => {
+  const built = catalogue.buildT3Catalogue([
+    {
+      providers: [
+        { providerInstanceId: "provider-b", models: [{ id: "model-2" }, { id: "model-1" }] },
+        { providerInstanceId: "provider-a", models: [{ id: "model-a" }] },
+        { providerInstanceId: "provider-vide", models: [] },
+        { providerInstanceId: "provider-b", models: [{ id: "model-2" }] },
+      ],
+    },
+    { providers: [{ providerInstanceId: "provider-a", models: [{ id: "model-b" }] }] },
+  ]);
+  assert.equal(built.ok, true, built.errors.join("\n"));
+  assert.deepEqual(built.catalogue, {
+    version: 1,
+    source: catalogue.T3_CATALOGUE_SOURCE,
+    providers: { "provider-a": ["model-a", "model-b"], "provider-b": ["model-1", "model-2"] },
+  });
+
+  const invalid = catalogue.buildT3Catalogue([
+    { providers: [{ providerInstanceId: "provider-a", models: [{ id: " " }] }] },
+  ]);
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.errors.join("\n"), /models\[0\]\.id/);
+});
+
+test("catalogue T3 : le manifeste versionné du kit est lisible et non vide", () => {
+  const check = catalogue.readT3Catalogue(core.KIT_ROOT);
+  assert.equal(check.ok, true, check.errors.join("\n"));
+  const providers = check.catalogue?.providers ?? {};
+  assert.ok(Object.keys(providers).length > 0, "le catalogue doit lister au moins un provider");
+  assert.ok(
+    Object.values(providers).some((models) => models.length > 0),
+    "le catalogue doit lister au moins un modèle",
+  );
+});
+
+test("catalogue T3 : un modèle absent du manifeste ou listé en avoid est refusé, la prose reste libre", () => {
+  const check = catalogue.parseT3Catalogue({
+    version: 1,
+    source: catalogue.T3_CATALOGUE_SOURCE,
+    providers: { opencode: ["opencode-go/ok", "opencode-go/piege"] },
+  });
+  assert.equal(check.ok, true, check.errors.join("\n"));
+  const manifest = check.catalogue;
+  assert.ok(manifest);
+
+  const valid = models.parseModelsConfig({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/ok" },
+    projects: { app: { roles: { verify: { provider: "opencode", model: "opencode-go/ok" } } } },
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/ok" }] }],
+      avoid: [{ provider: "opencode", model: "opencode-go/piege", reason: "préférer opencode-go/ok" }],
+    },
+  });
+  assert.equal(valid.ok, true, valid.errors.join("\n"));
+  const validConfig = valid.config;
+  assert.ok(validConfig);
+  assert.deepEqual(catalogue.validateModelsAgainstCatalogue(validConfig, manifest), []);
+
+  const avoided = models.parseModelsConfig({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/piege" },
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/ok" }] }],
+      avoid: [{ provider: "opencode", model: "opencode-go/piege", reason: "préférer opencode-go/ok" }],
+    },
+  });
+  assert.equal(avoided.ok, true, avoided.errors.join("\n"));
+  const avoidedConfig = avoided.config;
+  assert.ok(avoidedConfig);
+  const avoidErrors = catalogue.validateModelsAgainstCatalogue(avoidedConfig, manifest);
+  assert.equal(avoidErrors.length, 1);
+  assert.match(avoidErrors[0] ?? "", /"default".*opencode-go\/piege.*delegation\.avoid.*préférer opencode-go\/ok/);
+
+  const unknown = models.parseModelsConfig({
+    version: 2,
+    projects: {
+      app: { default: { provider: "opencode", model: "opencode-go/inconnu", fallback: [{ provider: "inconnu", model: "m" }] } },
+    },
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/ok" }] }],
+    },
+  });
+  assert.equal(unknown.ok, true, unknown.errors.join("\n"));
+  const unknownConfig = unknown.config;
+  assert.ok(unknownConfig);
+  const unknownErrors = catalogue.validateModelsAgainstCatalogue(unknownConfig, manifest);
+  assert.equal(unknownErrors.length, 2);
+  assert.match(unknownErrors.join("\n"), /projects\.app\.default.*opencode-go\/inconnu.*absent du catalogue T3/);
+  assert.match(unknownErrors.join("\n"), /projects\.app\.default\.fallback\[0\].*inconnu\/m.*absent du catalogue T3/);
+
+  const proseOnly = models.parseModelsConfig({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/ok" },
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/piege" }] }],
+      avoid: [{ provider: "opencode", model: "opencode-go/piege", reason: "préférer opencode-go/ok" }],
+      free: [{ provider: "opencode", model: "opencode-go/piege" }],
+    },
+  });
+  assert.equal(proseOnly.ok, true, proseOnly.errors.join("\n"));
+  const proseConfig = proseOnly.config;
+  assert.ok(proseConfig);
+  assert.deepEqual(
+    catalogue.validateModelsAgainstCatalogue(proseConfig, manifest),
+    [],
+    "la délégation humaine (catégories, free) n'est pas routée : avoid ne la bloque pas",
+  );
+  assert.deepEqual(
+    catalogue.validateModelsAgainstCatalogue(
+      {
+        ...proseConfig,
+        boosts: {
+          opencode: {
+            roles: { verify: { provider: "opencode", model: "opencode-go/piege" } },
+          },
+        },
+      } as unknown as models.ModelsConfig,
+      manifest,
+    ),
+    [],
+    "boosts.* (#168) est hors du routage normal : un boost peut dépenser sur un modèle évité",
+  );
+});
+
+test("validateHome refuse un modèle hors catalogue T3 et un modèle évité (AC-2)", () => {
+  const { home } = fixture("models-catalogue-home");
+  const write = (modelsJson: unknown) => writeFileSync(join(home, "models.json"), JSON.stringify(modelsJson));
+  const delegation = {
+    categories: [
+      { id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }] },
+    ],
+  };
+
+  write({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" },
+    delegation,
+  });
+  assert.equal(core.validateHome(home).ok, true);
+
+  write({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/modele-fantome" },
+    delegation,
+  });
+  const unknown = core.validateHome(home);
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.errors.join("\n"), /"default".*modele-fantome.*absent du catalogue T3/);
+
+  write({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" },
+    delegation: {
+      ...delegation,
+      avoid: [
+        { provider: "opencode", model: "opencode-go/mimo-v2.6-flash", reason: "piège à quota documenté" },
+      ],
+    },
+  });
+  const avoided = core.validateHome(home);
+  assert.equal(avoided.ok, false);
+  assert.match(avoided.errors.join("\n"), /"default".*delegation\.avoid.*piège à quota documenté/);
+});
+
+test("script t3-catalogue : écrit le manifeste et --check détecte une dérive", () => {
+  const dir = join(root, "catalogue-cli");
+  mkdirSync(dir, { recursive: true });
+  const input = join(dir, "capabilities.json");
+  const output = join(dir, "t3-catalogue.json");
+  writeFileSync(
+    input,
+    JSON.stringify({
+      providers: [
+        { providerInstanceId: "opencode", models: [{ id: "opencode-go/m-2" }, { id: "opencode-go/m-1" }] },
+      ],
+    }),
+  );
+  const script = join(core.KIT_ROOT, "scripts/t3-catalogue.mjs");
+  const run = (...args: Array<string>) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+  const write = run("--from", input, "--out", output);
+  assert.equal(write.status, 0, write.stderr);
+  const manifest = JSON.parse(readFileSync(output, "utf8")) as catalogue.T3Catalogue;
+  assert.deepEqual(manifest.providers, { opencode: ["opencode-go/m-1", "opencode-go/m-2"] });
+
+  const aligned = run("--from", input, "--out", output, "--check");
+  assert.equal(aligned.status, 0, aligned.stderr);
+
+  writeFileSync(output, JSON.stringify({ ...manifest, providers: { opencode: ["opencode-go/m-1"] } }));
+  const drift = run("--from", input, "--out", output, "--check");
+  assert.equal(drift.status, 1);
+  assert.match(drift.stderr, /désynchronisé/);
+});
+
 test("routage des modèles : priorité à 5 niveaux et fallback du niveau gagnant", () => {
   const cfg = models.parseModelsConfig({
     version: 2,
@@ -6790,17 +6988,17 @@ test("validateHome et resolveTicket valident models.json et les noms de projets"
     JSON.stringify({
       version: 2,
       default: {
-        provider: "provider-exec",
-        model: "model-fast",
-        fallback: [{ provider: "provider-exec", model: "model-backup" }],
+        provider: "opencode",
+        model: "opencode-go/deepseek-v4.1-flash",
+        fallback: [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }],
       },
       projects: {
         app: {
           roles: {
             implement: {
-              provider: "provider-exec",
-              model: "model-pro",
-              fallback: [{ provider: "provider-exec", model: "model-pro-backup" }],
+              provider: "claudeAgent",
+              model: "claude-opus-5-5",
+              fallback: [{ provider: "claudeAgent", model: "claude-sonnet-5-5" }],
             },
           },
         },
@@ -6823,7 +7021,7 @@ test("validateHome et resolveTicket valident models.json et les noms de projets"
     join(home, "models.json"),
     JSON.stringify({
       version: 1,
-      projects: { inconnu: { default: { provider: "provider-exec", model: "model-fast" } } },
+      projects: { inconnu: { default: { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" } } },
     }),
   );
   const unknownProj = core.validateHome(home);

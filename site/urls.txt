@@ -89,6 +89,8 @@ docs/adr/0025-un-run-n-attend-jamais-l-humain.md
 docs/adr/0025-un-run-n-attend-jamais-l-humain.md#un-run-nattend-jamais-un-humain-il-finit-létat-suivant-déclenche-un-nouveau-run
 docs/adr/0025-un-run-n-attend-jamais-l-humain.md#les-cinq-questions-de-toute-nouvelle-tâche
 docs/adr/0025-un-run-n-attend-jamais-l-humain.md#dette-assumée
+docs/adr/0026-catalogue-t3-hors-ligne.md
+docs/adr/0026-catalogue-t3-hors-ligne.md#catalogue-t3-hors-ligne-pour-valider-modelsjson
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
@@ -189,6 +191,7 @@ docs/agents/issue-tracker.md#passer-à-un-autre-tracker
 docs/agents/models.md
 docs/agents/models.md#modèles-et-matrice-de-délégation-modelsjson
 docs/agents/models.md#schéma-version-2
+docs/agents/models.md#catalogue-t3-et-modèles-évités
 docs/agents/models.md#résolution
 docs/agents/models.md#fallback-à-lexécution
 docs/agents/models.md#versions
@@ -243,6 +246,12 @@ docs/features/followups.md#ce-que-ça-fait
 docs/features/followups.md#preuves
 docs/features/followups.md#hors-périmètre
 docs/features/followups.md#risques-connus
+docs/features/models-catalogue.md
+docs/features/models-catalogue.md#catalogue-t3-hors-ligne-de-modelsjson
+docs/features/models-catalogue.md#ce-que-ça-fait
+docs/features/models-catalogue.md#preuves
+docs/features/models-catalogue.md#hors-périmètre
+docs/features/models-catalogue.md#risques-connus
 docs/features/pr-description.md
 docs/features/pr-description.md#description-de-pr-générée
 docs/features/pr-description.md#ce-que-ça-fait

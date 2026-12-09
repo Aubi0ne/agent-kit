@@ -38,6 +38,7 @@ leur index généré.
 
 - [pr-description.md](features/pr-description.md) — problème d'abord, modèles en pied, secrets masqués.
 - [retired-tools.md](features/retired-tools.md) — liste noire versionnée et canary du contrôle.
+- [models-catalogue.md](features/models-catalogue.md) — modèles routés validés contre le catalogue T3 hors-ligne.
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.
 - [effect-diagnostics.md](features/effect-diagnostics.md) — diagnostics Effect du profil `ts-effect`.
 - [followups.md](features/followups.md) — `rework` et `after-merge`, déclenchés par le tick de `dispatch`.

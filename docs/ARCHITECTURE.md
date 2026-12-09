@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-08.
+vérification : 2026-12-09.
 
 ## 1. Objectif
 
@@ -42,11 +42,11 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
-| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
-| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
+| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
 | [site/](../site/) | rendu docsify (assets vendorisés, `Dockerfile`) | `just docs-build`, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
@@ -128,7 +128,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | changer une décision de run | [harness/core.ts](../harness/core.ts) (ou `dispatch.ts`, `quota.ts`…), jamais dans l'adapter | [tests/core.test.ts](../tests/core.test.ts) |
 | une opération de Cage (agent, gate, preuve) | [harness/cage.ts](../harness/cage.ts) (port `CageExecutor`) | [tests/core.test.ts](../tests/core.test.ts) avec un faux Exécuteur |
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
-| un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts) | `just check-models <home>` |
+| un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts), catalogue [harness/t3-catalogue.json](../harness/t3-catalogue.json) | `just check-models <home>` + `just check` du Home (modèle inconnu ou évité refusé) |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
 | un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`) |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
@@ -155,6 +155,7 @@ dit comment il est vérifié.
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
 | **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
 | **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`). Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
+| **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu et un modèle routé de `delegation.avoid`, sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`), [tests/home-template.test.sh](../tests/home-template.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
 
 ## 7. Prouvé ou en chantier
 

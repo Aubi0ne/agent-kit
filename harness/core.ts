@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
+import { readT3Catalogue, validateModelsAgainstCatalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort, type CommandRunner } from "./tickets.ts";
 
@@ -485,6 +486,14 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
           `${MODELS_FILE} : projet « ${name} » absent de ## Projets (l'ajouter à ## Projets ou le retirer de ${MODELS_FILE})`,
         );
       }
+    }
+  }
+  if (modelsCheck.ok && modelsCheck.config !== undefined) {
+    const catalogue = readT3Catalogue(KIT_ROOT);
+    if (!catalogue.ok) {
+      errors.push(...catalogue.errors);
+    } else if (catalogue.catalogue !== undefined) {
+      errors.push(...validateModelsAgainstCatalogue(modelsCheck.config, catalogue.catalogue));
     }
   }
 

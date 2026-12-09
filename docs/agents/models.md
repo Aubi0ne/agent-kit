@@ -8,7 +8,8 @@ harness.
 
 Schéma : `harness/models.ts` (version courante : **2**). Rendu : `renderModelsMarkdown` dans
 `harness/models.ts`, script `scripts/render-models.mjs`, recettes `just models` / `just check-models`.
-Décision : ADR 0018 (qui étend l'ADR 0014) pour la matrice, ADR 0022 pour l'exécution du fallback.
+Décision : ADR 0018 (qui étend l'ADR 0014) pour la matrice, ADR 0022 pour l'exécution du fallback,
+ADR 0026 pour le catalogue T3 hors-ligne.
 
 ## Schéma version 2
 
@@ -91,6 +92,30 @@ Décision : ADR 0018 (qui étend l'ADR 0014) pour la matrice, ADR 0022 pour l'ex
   `notes` libres. Chaque entrée de `primary`, `fallback` et `free` accepte un `label` et une `note`
   rendus à côté du modèle ; `avoid` exige une `reason`.
 - `title` et `intro` sont optionnels et rendus tels quels.
+
+## Catalogue T3 et modèles évités
+
+`just check` du Home valide les modèles routés contre `harness/t3-catalogue.json`, le manifeste
+hors-ligne versionné du kit. Il refuse :
+
+- un couple `{ provider, model }` de `default`, `roles` ou `projects` (fallbacks compris) absent du
+  catalogue ;
+- un modèle routé listé dans `delegation.avoid`.
+
+La prose de `delegation` (catégories, `free`) n'est pas contrôlée : elle documente des
+recommandations humaines et n'est pas une seconde matrice. `boosts.*` (#168), surcouche explicite,
+reste hors de cette validation : un boost peut dépenser sur un modèle évité en temps normal.
+
+Le manifeste est généré depuis `orchestrator_capabilities`, sans réseau au moment du check. Passer
+plusieurs réponses `--from` quand le moteur omet des modèles (`omittedModels`) :
+
+```bash
+node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json
+node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --from recherche-2.json
+node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --check
+```
+
+Un modèle ajouté côté T3 demande de régénérer le manifeste, puis de monter `kit_ref` sur le Home.
 
 ## Résolution
 

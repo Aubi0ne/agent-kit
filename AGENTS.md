@@ -37,5 +37,5 @@ Garde-fous mécaniques : `just guard` (non négociables ; `ALLOW_GUARD_CHANGES=1
 - **Workflows T3** : version, snapshot et déploiement. See `docs/agents/workflows.md`.
 - **Runs** : étapes, questions, gate PR, échecs, levée du guard et labels. See `docs/agents/runs.md`.
 - **Exécuteur Sandcastle** : installation, contrat JSON, Cage et purge. See `docs/agents/executors.md`.
-- **Modèles et matrice** : `models.json` v2 (fallbacks, délégation), rendu et validation. See `docs/agents/models.md`.
+- **Modèles et matrice** : `models.json` v2 (fallbacks, délégation), catalogue T3 hors-ligne, rendu et validation. See `docs/agents/models.md`.
 - **Skills** : maison vs vendorisés, mise à jour et pièges. See [docs/agents/skills.md](docs/agents/skills.md).
