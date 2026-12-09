@@ -457,6 +457,8 @@ if (invokedDirectly()) {
         process.exit(1);
       }
     } else if (command === "check-registration" && versionsFile && journalFile) {
+      // Codes : 0 = conforme ; 3 = aucun enregistrement (retenter) ; 4 = enregistrement observé
+      // mais non conforme (retenter jusqu'à l'échéance, seul le dernier fait foi) ; 2 = erreur.
       const journal = readJournal(journalFile);
       const registration = journal ? lastRegistration(journal, Number(offset ?? 0)) : undefined;
       if (!registration) {
@@ -474,7 +476,7 @@ if (invokedDirectly()) {
           `T3 a enregistré ${registration.workflows.join(", ") || "(aucun)"} ; attendu ${expected.join(", ")}\n` +
             details.map((line) => `  ${line}`).join("\n"),
         );
-        process.exit(1);
+        process.exit(4);
       }
       console.log(`T3 a enregistré : ${registration.workflows.join(", ")}`);
     } else if (command === "dispatch-pause") {

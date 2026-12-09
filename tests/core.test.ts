@@ -3051,6 +3051,24 @@ esac
   }
 });
 
+test("t3-cli : sur un journal à deux enregistrements, seul le dernier observé fait foi (#246 AC-1, AC-2)", () => {
+  const registration = (workflows: ReadonlyArray<string>): string =>
+    `[09:18:11.910] INFO (#1): Workflows registered\n  {\n    directory: '/home/dev/.t3/workflows',\n    workflows: [ ${workflows.map((workflow) => `'${workflow}'`).join(", ")} ]\n  }\n`;
+  const journal = Buffer.from(registration(["ping@2"]) + registration(["ping@3"]));
+  const last = t3cli.lastRegistration(journal);
+  assert.deepEqual(last?.workflows, ["ping@3"], "le dernier bloc du journal est retenu");
+  assert.equal(
+    t3cli.checkRegistration(["ping@3"], last?.workflows ?? []).ok,
+    true,
+    "un ancien bloc non conforme ne condamne pas le dernier bloc conforme",
+  );
+  const stale = t3cli.lastRegistration(Buffer.from(registration(["ping@2"])));
+  const check = t3cli.checkRegistration(["ping@3"], stale?.workflows ?? []);
+  assert.deepEqual(check.missing, ["ping@3"], "sans bloc plus récent, le manquant est nommé");
+  assert.deepEqual(check.extra, ["ping@2"], "sans bloc plus récent, l'en trop est nommé");
+  assert.equal(check.ok, false, "sans bloc plus récent, l'ancien enregistrement reste refusé");
+});
+
 test("harness : aucun appel à la CLI t3 (ADR 0001)", () => {
   const dir = join(core.KIT_ROOT, "harness");
   for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts"))) {
