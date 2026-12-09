@@ -5665,7 +5665,7 @@ test("dispatch : l'état local retient la dernière passe", () => {
   assert.equal(core.lastDispatch("state-test"), "2026-11-28T12:00:00Z");
 });
 
-test("dispatch : la pause locale sort en skip avant le step, sans démarrer de run (AC-1)", async () => {
+test("dispatch : la pause locale sort en skip sans step dispatch, mais le step notify continue (AC-2)", async () => {
   const state = join(root, "dispatch-pause-state");
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = state;
@@ -5679,7 +5679,7 @@ test("dispatch : la pause locale sort en skip avant le step, sans démarrer de r
     const complete = (value?: unknown) => (function* () { return value; })();
     const slots = globalThis as Record<string, unknown>;
     const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
-    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub };
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
     slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: stub, sync: (f: unknown) => f };
     slots.Schedule = { exponential: stub };
     slots.T3 = {
@@ -5719,7 +5719,12 @@ test("dispatch : la pause locale sort en skip avant le step, sans démarrer de r
     assert.match(posed?.at ?? "", /^\d{4}-\d{2}-\d{2}T/, "la sentinelle date la pause");
     assert.ok(existsSync(sentinel), "la sentinelle vit dans stateDir(), jamais dans T3");
     const paused = await runWorkflow();
-    assert.deepEqual(paused.calls, ["skip:dispatch en pause : maintenance planifiée"], "aucun step : aucun run T3 démarré");
+    assert.deepEqual(
+      paused.calls,
+      ["step:notify", "skip:dispatch en pause : maintenance planifiée"],
+      "la pause ne démarre aucun run, mais le step notify continue (#247, AC-2)",
+    );
+    assert.equal(paused.calls.includes("step:dispatch"), false, "aucun run T3 démarré pendant la pause");
     assert.equal(paused.result.done, true);
 
     core.dispatchResume();
@@ -9132,6 +9137,81 @@ test("notify : version sortante signalée une fois, avec l'action de drainage", 
 
 test("notify : rien à signaler → aucune notification", () => {
   assert.deepEqual(notify.computeNotifications(notifyBase("2026-12-09T08:00:00.000Z"), {}), []);
+});
+
+test("notify : pause du dispatch de plus de 30 min → une fois, raison, date et dispatch-resume (AC-1)", () => {
+  const reason = "drain-workflows : bascule des workflows en cours";
+  const at = "2026-12-09T09:18:00.000Z";
+  const paused: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T16:45:00.000Z"),
+    pause: { reason, at },
+  };
+  const messages = notify.computeNotifications(paused, {});
+  assert.equal(messages.length, 1, "pause de plus de 30 min → une notification");
+  assert.equal(messages[0]?.key, `pause:${reason}:${at}`, "clé (pause, at)");
+  assert.match(messages[0]?.body ?? "", /drain-workflows : bascule/, "la raison est portée");
+  assert.match(messages[0]?.body ?? "", /2026-12-09T09:18/, "la date de pose est portée");
+  assert.match(messages[0]?.body ?? "", /just dispatch-resume/, "l'action utile est portée");
+
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-09T16:45:00.000Z" };
+  assert.equal(notify.computeNotifications(paused, sent).length, 0, "même pause → une seule fois");
+
+  const recent: notify.NotifyObserved = {
+    ...paused,
+    pause: { reason, at: "2026-12-09T16:30:00.000Z" },
+  };
+  assert.equal(notify.computeNotifications(recent, {}).length, 0, "pause de 15 min → rien");
+
+  const reposed: notify.NotifyObserved = {
+    ...paused,
+    pause: { reason, at: "2026-12-09T10:00:00.000Z" },
+  };
+  const again = notify.computeNotifications(reposed, sent);
+  assert.equal(again.length, 1, "pause reposée (autre date) → une notification");
+  assert.notEqual(again[0]?.key, messages[0]?.key, "nouvelle clé pour une nouvelle pose");
+
+  const undated: notify.NotifyObserved = {
+    ...paused,
+    pause: { reason: "sentinelle illisible (pause maintenue)" },
+  };
+  const fallback = notify.computeNotifications(undated, {});
+  assert.equal(fallback.length, 1, "pause sans date → signalée (fermé par défaut)");
+  assert.match(fallback[0]?.body ?? "", /date inconnue/);
+});
+
+test("notify : pendant une pause du dispatch, les autres notifications continuent (AC-2)", () => {
+  const pr: notify.NotifyPr = {
+    project: "agent-kit",
+    number: 247,
+    title: "feat(x)",
+    url: "https://example.invalid/pr/247",
+    isDraft: false,
+    headSha: "d".repeat(40),
+    reasons: [],
+  };
+  const run: notify.NotifyRun = {
+    runId: "runP",
+    workflow: "ticket-to-pr",
+    version: 15,
+    title: "agent-kit · feat(y)",
+    status: "paused",
+    updatedAt: "2026-12-09T15:00:00.000Z",
+    steps: [{ name: "implement/try", kind: "agent", status: "failed", detail: "boom" }],
+  };
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T16:45:00.000Z"),
+    pause: { reason: "maintenance", at: "2026-12-09T09:18:00.000Z" },
+    prs: [pr],
+    runs: [run],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 3, "pause + PR + run en pause");
+  assert.ok(messages.some((message) => message.key.startsWith("pause:")), "la pause est signalée");
+  assert.ok(
+    messages.some((message) => message.key === `pr:agent-kit:247:${"d".repeat(40)}`),
+    "la PR reste signalée",
+  );
+  assert.ok(messages.some((message) => message.key === "paused:runP:implement/try"), "le run en pause reste signalé");
 });
 
 test("notify : journal local des clés envoyées, hors dépôt", () => {

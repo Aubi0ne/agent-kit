@@ -165,16 +165,21 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 
 ## Notifications (ntfy)
 
-À chaque tick, que les projets soient dus ou non, le `dispatch` signale sur ntfy ce qui attend
-un humain — le dispatch ne merge, ne ferme et ne relance jamais rien, l'humain agit. Décision
-pure dans `harness/notify.ts` (testée dans `tests/core.test.ts` sur des faux états), envoi dans
-l'adapter `.t3/workflows/dispatch.ts` (step `notify`, `dispatch@8`).
+À chaque tick, que les projets soient dus ou non, et même quand le dispatch est en pause, le
+`dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
+jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
+sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
+`dispatch@9`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
 - PR `agent/` ouverte (`PR, SHA de tête`) : numéro, titre, brouillon ou prête, raisons de
   `## À regarder` et tickets prêts retenus par le WIP. Tant que le WIP est plein et retient au
   moins un ticket prêt, rappel au plus toutes les 24 h par PR.
+- Pause du dispatch posée depuis plus de 30 min (`raison, date de pose`) : raison, date et
+  `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
+  défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
+  pause, et aucun run ne démarre.
 - Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
   `t3 workflow resume <run>` ou `t3 workflow cancel <run>`.
 - Question ouverte depuis plus de 2 h (`run, question`, date de création de la question ou
