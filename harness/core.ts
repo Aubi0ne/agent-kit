@@ -2097,12 +2097,19 @@ const proseParagraph = (text: string): string | undefined => {
   return undefined;
 };
 
-/** Jusqu'à `max` phrases : la ponctuation ne coupe pas un nombre (`v4.1`) sans espace après le point. */
+/**
+ * Jusqu'à `max` phrases : coupe uniquement sur une ponctuation suivie d'un espace ou de la fin.
+ * Les points internes (`v4.1`, `core.ts`, une URL) restent donc dans leur phrase.
+ */
 const firstSentences = (text: string, max = 2): string => {
-  const sentences = text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|$)/g) ?? [];
-  const picked = (sentences.slice(0, max).length === 0 ? text : sentences.slice(0, max).join(" "))
-    .replace(/\s+/g, " ")
-    .trim();
+  let end = text.length;
+  let count = 0;
+  for (const match of text.matchAll(/[.!?…]+(?=\s|$)/g)) {
+    count += 1;
+    end = (match.index ?? 0) + match[0].length;
+    if (count >= max) break;
+  }
+  const picked = text.slice(0, end).replace(/\s+/g, " ").trim();
   return picked.length > 600 ? `${picked.slice(0, 597).trimEnd()}…` : picked;
 };
 

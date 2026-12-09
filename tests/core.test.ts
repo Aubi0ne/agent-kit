@@ -6787,6 +6787,18 @@ test("ticketProblem : le contexte du ticket, deux phrases au plus, sans markdown
 
   const withoutContext = "# titre\n\n**Status:** ready-for-agent\n\nPremière phrase du problème. Deuxième phrase. Troisième phrase.\n\n## Suite\n";
   assert.equal(core.ticketProblem(withoutContext), "Première phrase du problème. Deuxième phrase.");
+
+  // Régression : un point interne (version, chemin, URL) ne doit pas être pris pour une fin de phrase.
+  const internalDots = [
+    "# titre",
+    "",
+    "## Contexte",
+    "Le modèle deepseek-v4.1-flash échoue souvent. Voir `harness/core.ts` (prBody) et la doc. Fin.",
+  ].join("\n");
+  assert.equal(
+    core.ticketProblem(internalDots),
+    "Le modèle deepseek-v4.1-flash échoue souvent. Voir harness/core.ts (prBody) et la doc.",
+  );
 });
 
 test("prBody : le problème du ticket ouvre la description avant la solution (AC-3)", () => {
