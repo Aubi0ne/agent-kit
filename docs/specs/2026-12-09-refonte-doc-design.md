@@ -19,7 +19,7 @@ Une navigation **explicite à source unique**, livrée d'abord sur docsify, puis
 
 - **Lecteurs.** Le site sert l'**humain** (souvent sur téléphone). Les agents lisent le Markdown du dépôt via `AGENTS.md` et les briefs. **Aucun chemin lu par le code ne bouge** (`docs/README.md`, `docs/ARCHITECTURE.md`, `docs/adr/README.md`, `docs/features/`, `docs/agents/*.md`).
 - **Cinq sections**, dans cet ordre : **Démarrer** → **Comprendre** (Learn) → **Guides** → **Référence** → **Décisions**.
-- **Source unique.** Un manifeste de navigation versionné (`docs/nav.json`) déclare sections, libellés courts, sous-groupes et dossiers d'archives. Il génère `docs/README.md` (même mécanique que `just adr-index`) et, après la migration, la barre latérale explicite de Blume. Barre latérale dérivée de l'arborescence écartée : elle imposerait de déplacer des fichiers lus par le code, des préfixes `01-`, et publierait tout `docs/`. Avis concordant d'Orchestrator (Neon), 2026-12-09.
+- **Source unique.** Un manifeste de navigation versionné (`nav.json`, sous `docs/`, créé par #250) déclare sections, libellés courts, sous-groupes et dossiers d'archives. Il génère `docs/README.md` (même mécanique que `just adr-index`) et, après la migration, la barre latérale explicite de Blume. Barre latérale dérivée de l'arborescence écartée : elle imposerait de déplacer des fichiers lus par le code, des préfixes `01-`, et publierait tout `docs/`. Avis concordant d'Orchestrator (Neon), 2026-12-09.
 - **Zéro orpheline, pas de quota.** Chaque `.md` publié appartient à une des trois classes du manifeste : **barre latérale**, **sous-index** (les ADR via `docs/adr/README.md`) ou **archives** (`specs/`, `spikes/`, `research/`). Hors classe = échec de `just check-docs`. Aucun plafond chiffré d'entrées : une machine ne juge pas qu'une entrée est de trop.
 - **Archives.** Publiées et joignables par URL, hors barre latérale, trouvables par la recherche mais classées sous la doc vivante et exclues de `llms.txt`.
 - **ADR.** Une seule entrée dans la barre latérale : l'index généré.
@@ -63,7 +63,7 @@ Une navigation **explicite à source unique**, livrée d'abord sur docsify, puis
 - Le générateur de sidebar docsify lit toujours `docs/README.md` : aucun changement de docsify n'est nécessaire pour livrer T1.
 - `check-docs-index.mjs` passe du contrôle de deux dossiers à la règle des trois classes sur tous les `.md` publiés, y compris ceux hors `docs/` que le manifeste référence.
 - Placement : Démarrer = quick start + README du Kit ; Comprendre = pages Learn (vide jusqu'à T6) ; Guides = guides ; Référence = `ARCHITECTURE.md`, sous-groupes « Contrats agents » (`docs/agents/`), « Features », « Ops », plus `GLOSSARY.md` et `standards/CODING_STANDARDS.md` ; Décisions = index des ADR.
-- Nouveaux dossiers : `docs/guides/` et `docs/learn/`.
+- Nouveaux dossiers sous `docs/` : `guides/` et `learn/`.
 
 ### Guides (T2-T4)
 
