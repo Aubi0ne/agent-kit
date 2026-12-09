@@ -35,9 +35,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
-import { MODELS_FILE, readModelsConfig, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
+import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { readT3Catalogue, validateModelsAgainstCatalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort, type CommandRunner } from "./tickets.ts";
@@ -527,6 +527,13 @@ export const resolveWorkflowModels = (
 export const resolveWorkflowModel = (role: WorkflowRole, project?: string, home?: string): ModelSpec | undefined =>
   resolveWorkflowModels(role, project, home).primary;
 
+/** Relecteur de design : rôle `design-review` explicite, sinon repli sur `review` (AC-3). */
+export const resolveWorkflowDesignReviewModels = (project?: string, home?: string): ResolvedModels => {
+  const check = readModelsConfig(agentHome(home));
+  if (!check.ok) throw new Error(check.errors.join("\n"));
+  return resolveDesignReviewModels(check.config, project);
+};
+
 /** Rôles d'un run `ticket-to-pr` journalisés dans la rétro (le rôle `analyse` n'y intervient pas). */
 export const RUN_MODEL_ROLES = ["implement", "verify", "review"] as const;
 export type RunModelRole = (typeof RUN_MODEL_ROLES)[number];
@@ -576,6 +583,8 @@ export interface Resolved {
   readonly allowGuardLabel?: string;
   /** Exigence d'isolation du contrat ; absent des runs journalisés avant l'ADR 0019 = non sandboxé. */
   readonly sandbox?: SandboxCapabilities;
+  /** Capacité de captures du contrat ; absent des runs journalisés avant #150 = aucune passe de design. */
+  readonly shots?: ShotsCapabilities;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -725,6 +734,7 @@ export const resolveTicket = async (
     prGate: contract.capabilities.pr.gate,
     allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes",
     sandbox: contract.capabilities.sandbox,
+    shots: contract.capabilities.shots,
     ...loaded,
   };
 };
@@ -1765,6 +1775,94 @@ export const matchFeatureCards = (repoPath: string, baseRef: string, headRef?: s
   return fileAt(repo, readme, headRef) || existsSync(join(repo, readme)) ? [readme] : [];
 };
 
+// ── Passe de design sur captures (`shots`, #150) ──────────────────────────────
+
+/** Documents du contrat de design, lus dans le dépôt cible (jamais devinés par le kit). */
+export const DESIGN_FILE = "docs/design/DESIGN.md";
+export const DESIGN_REVIEW_FILE = "docs/agents/design-review.md";
+
+/** Fichiers du diff (`base..head`, ou arbre de travail sans `headRef`), triés par Git. */
+export const changedFiles = (repo: string, base: string, head?: string): ReadonlyArray<string> =>
+  diffFiles(resolve(repo), base, head);
+
+/** Fichiers du diff qui matchent un glob `shots.uiPaths` (mêmes règles que `validateProjectContract`). */
+export const uiFilesTouched = (files: ReadonlyArray<string>, globs: ReadonlyArray<string>): ReadonlyArray<string> =>
+  files.filter((file) => globs.some((glob) => matchesUiPath(file, glob)));
+
+export interface DesignPassInput {
+  readonly shots?: ShotsCapabilities;
+  /** La recette `shots` ne tourne jamais sur l'hôte : elle exige l'Exécuteur (ADR 0019). */
+  readonly sandboxed: boolean;
+  readonly repo: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+export interface DesignPassPlan {
+  readonly run: boolean;
+  /** Renseigné quand la passe est sautée : le journal du run le dit (AC-6). */
+  readonly reason: string;
+}
+
+/**
+ * Décide de la passe de design, sans effet : `shots` configuré, diff qui touche `uiPaths`, Cage
+ * disponible, `DESIGN.md` et `design-review.md` présents. Tout le reste est un saut journalisé.
+ */
+export const designPassPlan = (input: DesignPassInput): DesignPassPlan => {
+  const shots = input.shots;
+  if (shots === undefined || shots.kind !== "recipe") {
+    return { run: false, reason: 'design : sautée — shots.kind: "none" (aucune capture configurée)' };
+  }
+  const globs = shots.uiPaths ?? [];
+  if (globs.length === 0) {
+    return { run: false, reason: "design : sautée — shots.uiPaths absent (aucun chemin UI à surveiller)" };
+  }
+  if (uiFilesTouched(input.files, globs).length === 0) {
+    return { run: false, reason: `design : sautée — le diff ne touche aucun shots.uiPaths (${globs.join(", ")})` };
+  }
+  const missing = [DESIGN_FILE, DESIGN_REVIEW_FILE].filter((file) => !existsSync(join(input.repo, file)));
+  if (missing.length > 0) {
+    return { run: false, reason: `design : sautée — ${missing.join(" et ")} absent(s) du dépôt` };
+  }
+  if (!input.sandboxed) {
+    return { run: false, reason: "design : sautée — la recette shots exige l'Exécuteur Sandcastle (sandbox.required: true, ADR 0019)" };
+  }
+  return { run: true, reason: "" };
+};
+
+/** Capture publiée en PR : chemin hôte et légende déterministe (nom de fichier sans extension). */
+export interface ShotCapture {
+  readonly path: string;
+  readonly caption: string;
+}
+
+const captureFiles = (dir: string): ReadonlyArray<string> => {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  const found: Array<string> = [];
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && /\.png$/i.test(entry.name)) found.push(full);
+    }
+  };
+  walk(dir);
+  return found.sort();
+};
+
+/** Captures PNG d'un dossier de preuves (triées par chemin) ; une légende par fichier. */
+export const shotCaptures = (dir: string): ReadonlyArray<ShotCapture> =>
+  captureFiles(dir).map((path) => ({ path, caption: basename(path).replace(/\.png$/i, "") }));
+
+/** Fichiers de tokens déclarés par le projet (`docs/design/tokens.*`), triés. */
+export const designTokenFiles = (repo: string): ReadonlyArray<string> => {
+  const dir = join(repo, "docs/design");
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  return readdirSync(dir)
+    .filter((name) => /^tokens\.[A-Za-z0-9]+$/.test(name))
+    .map((name) => `docs/design/${name}`)
+    .sort();
+};
+
 // ── Audit des preuves existantes (STD-034) ──────────────────────────────────────
 
 /** Preuves : fichiers de test (même motif que `tests` dans agent-guard.sh) et cartes de feature. */
@@ -1810,6 +1908,7 @@ export const BUG_CLASSES = [
   "spec-drift",
   "performance",
   "maintainability",
+  "design",
 ] as const;
 
 export interface Finding {
@@ -1836,10 +1935,11 @@ export type FindingProof =
 /** Règles dont une citation suffit : fautes graves non prouvables par une commande. */
 export const CITABLE_PROOF_RULES = ["STD-034", "STD-040", "STD-041", "STD-042", "STD-044"] as const;
 
-/** Une citation n'est recevable que sur la liste fermée ci-dessus, ou sur un invariant `INV-*`. */
+/** Une citation n'est recevable que sur la liste fermée ci-dessus, un invariant `INV-*` ou un point
+ *  de grille de design `DR-n` (relecture de captures, AC-5). */
 export const citableProofRule = (rule: string): boolean =>
   typeof rule === "string" &&
-  ((CITABLE_PROOF_RULES as ReadonlyArray<string>).includes(rule) || rule.startsWith("INV-"));
+  ((CITABLE_PROOF_RULES as ReadonlyArray<string>).includes(rule) || rule.startsWith("INV-") || /^DR-\d+$/.test(rule));
 
 const filledProofField = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
 
@@ -1883,10 +1983,12 @@ const provenOrWarning = (f: Finding): Finding => {
 export interface Review {
   readonly standardsIssues: ReadonlyArray<Finding>;
   readonly specIssues: ReadonlyArray<Finding>;
+  /** Findings de la passe de design (captures vs DESIGN.md) ; absents des reviews de code. */
+  readonly designIssues?: ReadonlyArray<Finding>;
   readonly resolvedIds: ReadonlyArray<string>; // blockers précédents corrigés par le diff audité
 }
 export interface Tracked extends Finding {
-  readonly axis: "standards" | "spec";
+  readonly axis: "standards" | "spec" | "design";
   readonly round: number;
   readonly status: "open" | "resolved";
 }
@@ -1903,6 +2005,7 @@ export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, roun
   const fresh = [
     ...review.standardsIssues.map((f) => ({ ...provenOrWarning(f), axis: "standards" as const })),
     ...review.specIssues.map((f) => ({ ...provenOrWarning(f), axis: "spec" as const })),
+    ...(review.designIssues ?? []).map((f) => ({ ...provenOrWarning(f), axis: "design" as const })),
   ]
     .filter((f) => !ledger.some((k) => k.file === f.file && k.line === f.line && k.bugClass === f.bugClass))
     .map((f, i) => ({ ...f, id: `R${round}-${i + 1}`, round, status: "open" as const }));
@@ -1913,6 +2016,9 @@ export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, roun
 export const combineReviews = (a: Review, b: Review): Review => ({
   standardsIssues: [...a.standardsIssues, ...b.standardsIssues],
   specIssues: [...a.specIssues, ...b.specIssues],
+  ...((a.designIssues?.length ?? 0) + (b.designIssues?.length ?? 0) === 0
+    ? {}
+    : { designIssues: [...(a.designIssues ?? []), ...(b.designIssues ?? [])] }),
   resolvedIds: [...new Set([...a.resolvedIds, ...b.resolvedIds])],
 });
 
@@ -2006,6 +2112,8 @@ export interface PrBodyInput {
   readonly guardOverride?: GuardOverride;
   /** Modèles du run par rôle, projetés du routage réel (`agentModel`) : dernière ligne (AC-1/AC-2). */
   readonly models?: PrModels;
+  /** Captures `shots` du commit livré, publiées en pièces jointes quand `shots.publish` vaut `pr-attach`. */
+  readonly captures?: ReadonlyArray<ShotCapture>;
   readonly runRef: string; // ex. « T3 run_123 »
 }
 
@@ -2246,6 +2354,11 @@ export const prBody = (p: PrBodyInput): string => {
   const watch = p.draftReasons ?? [];
   const problem = p.problem?.trim() ?? "";
   const attribution = modelAttribution(p.models);
+  const captures = p.captures ?? [];
+  const capturesSection =
+    captures.length === 0
+      ? ""
+      : `## Captures\n${captures.map((capture) => `![${capture.caption}](./${basename(capture.path)})`).join("\n")}`;
   return redactSecrets(
     [
       watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
@@ -2255,6 +2368,7 @@ export const prBody = (p: PrBodyInput): string => {
       blastRadiusSection(p.blastRadius),
       p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
       `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
+      capturesSection,
       p.rounds > 0 || p.ledger.length > 0 ? review : "",
       guardOverrideSection(p),
       `## Assistance IA\n${p.runRef} · \`ticket-to-pr\`${attribution === undefined ? "" : `\n\n${attribution}`}`,
@@ -2319,7 +2433,55 @@ const project = (path: string) => `projects/${encodeURIComponent(path)}`;
 export interface PullRequestOptions {
   readonly draft?: boolean;
   readonly labels?: ReadonlyArray<string>;
+  /** Captures `shots` : `pr-attach` les joint à la PR GitHub ou les téléverse sur GitLab (AC-8). */
+  readonly shots?: { readonly publish: ShotsPublish; readonly captures: ReadonlyArray<ShotCapture> };
 }
+
+const capturesToPublish = (options: PullRequestOptions): ReadonlyArray<ShotCapture> =>
+  options.shots?.publish === "pr-attach" ? options.shots.captures : [];
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Remplace chaque image de capture par un texte explicite : jamais de lien mort dans la PR (AC-8). */
+export const captureTextFallback = (
+  body: string,
+  captures: ReadonlyArray<ShotCapture>,
+  uploaded: ReadonlyMap<string, string> = new Map(),
+): string => {
+  let out = body;
+  for (const capture of captures) {
+    const file = basename(capture.path);
+    const link = uploaded.get(capture.path);
+    const replacement =
+      link === undefined
+        ? `- ${capture.caption} — capture non publiée (échec d'attachement de la forge) : \`./${file}\``
+        : `![${capture.caption}](${link})`;
+    out = out.replace(new RegExp(`^!\\[${escapeRegExp(capture.caption)}\\]\\(\\.\\/${escapeRegExp(file)}\\)$`, "m"), replacement);
+  }
+  return out;
+};
+
+/** Téléverse un fichier sur GitLab (`projects/:id/uploads`) ; `undefined` si l'upload échoue. */
+const glabUpload = async (host: string, path: string, file: string): Promise<string | undefined> => {
+  const result = await exec("glab", ["api", `${project(path)}/uploads`, "--method", "POST", "-F", `file=@${file}`], {
+    cwd: KIT_ROOT,
+    env: { GITLAB_HOST: host },
+    timeoutMs: 120_000,
+  });
+  if (result.code !== 0) return undefined;
+  const line = result.stdout
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.startsWith("{"))
+    .pop();
+  if (line === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(line) as { url?: unknown };
+    return typeof parsed.url === "string" && parsed.url !== "" ? parsed.url : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 const draftMrTitle = (title: string): string => (/^draft:\s*/i.test(title) ? title : `Draft: ${title}`);
 
@@ -2362,6 +2524,7 @@ export const openPullRequest = async (
   // AC-4 : tout texte publié passe le filtre anti-secrets (le corps est aussi filtré par `prBody`).
   const safeTitle = redactSecrets(title);
   const safeBody = redactSecrets(body);
+  const captures = capturesToPublish(options);
   // Cage : le commit vient du bundle importé (refs/agent-kit/…), jamais d'un arbre de l'agent.
   await sh(
     "git",
@@ -2374,17 +2537,29 @@ export const openPullRequest = async (
     { cwd: wt.path, timeoutMs: 120_000 },
   );
   if (forge.kind === "gitlab") {
+    // GitLab n'attache pas les fichiers à la création : uploader PUIS insérer le lien Markdown.
+    // Un upload en échec ne bloque pas la MR : la capture devient un texte explicite (AC-8).
+    let description = safeBody;
+    if (captures.length > 0) {
+      const uploaded = new Map<string, string>();
+      for (const capture of captures) {
+        const url = await glabUpload(forge.host, forge.path, capture.path);
+        if (url !== undefined) uploaded.set(capture.path, url);
+      }
+      description = redactSecrets(captureTextFallback(safeBody, captures, uploaded));
+    }
     const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
     if (open.length > 0) {
       const fields: Record<string, string> = {};
       if (options.draft === true && open[0].draft !== true) fields.title = draftMrTitle(safeTitle);
       if (labels.length > 0) fields.add_labels = labels.join(",");
+      if (captures.length > 0) fields.description = description;
       if (Object.keys(fields).length > 0) {
         await glabApi(forge.host, `${project(forge.path)}/merge_requests/${String(open[0].iid)}`, fields, "PUT");
       }
       return String(open[0].web_url);
     }
-    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(safeTitle) : safeTitle, description: safeBody, remove_source_branch: "true", squash: "true" }, "POST");
+    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(safeTitle) : safeTitle, description, remove_source_branch: "true", squash: "true" }, "POST");
     await addPullRequestLabels(forge, wt.path, { iid: mr.iid }, labels);
     return String(mr.web_url);
   }
@@ -2399,7 +2574,21 @@ export const openPullRequest = async (
   writeFileSync(bodyFile, safeBody);
   const args = ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", safeTitle, "--body-file", bodyFile];
   if (options.draft === true) args.push("--draft");
-  const url = await sh("gh", args, { cwd: wt.path });
+  for (const capture of captures) args.push("--attach", `${capture.path}#${capture.caption}`);
+  const created = await exec("gh", args, { cwd: wt.path, timeoutMs: 180_000 });
+  if (created.code !== 0) {
+    // `gh pr create` peut sortir non-0 après avoir créé la PR (pièce jointe refusée) : on retrouve
+    // l'URL puis on réécrit un corps sans lien mort, sans jamais bloquer l'ouverture (AC-8).
+    const view = await exec("gh", ["pr", "view", wt.branch, "--json", "url", "--jq", ".url"], { cwd: wt.path });
+    const url = view.code === 0 ? view.stdout.trim() : "";
+    if (url === "") throw new Error(`gh pr create → code ${created.code}\n${tail(created.stderr, 2_000)}`);
+    const fallbackFile = join(wt.artifacts, "pr-body-fallback.md");
+    writeFileSync(fallbackFile, redactSecrets(captureTextFallback(safeBody, captures)));
+    await exec("gh", ["pr", "edit", url, "--body-file", fallbackFile], { cwd: wt.path, timeoutMs: 60_000 });
+    await addPullRequestLabels(forge, wt.path, { url }, labels);
+    return url;
+  }
+  const url = created.stdout.trim();
   await addPullRequestLabels(forge, wt.path, { url }, labels);
   return url;
 };

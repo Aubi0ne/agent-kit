@@ -142,6 +142,21 @@ const agent = agentModels("review", "app");
 `resolveWorkflowModel` et `agentModel` restent les API principales historiques : elles ne changent
 pas de comportement.
 
+### Rôle `design-review` (optionnel)
+
+La passe de design (`harness/briefs.ts`, brief `designReview`) lit un rôle **optionnel**
+`design-review` : `projects[<projet>].roles["design-review"]`, puis `roles["design-review"]`. S'il
+n'est déclaré nulle part, le harness **replie automatiquement sur `review`** (même principal, mêmes
+fallbacks) : les `models.json` existants restent valides, et un dépôt sans UI ne paie pas un modèle
+multimodal dédié. Un `default` seul ne compte pas comme un rôle déclaré : le repli reste `review`.
+
+```json
+{ "roles": { "design-review": { "provider": "claudeAgent", "model": "claude-opus-5-5", "options": { "effort": "medium" } } } }
+```
+
+API : `resolveWorkflowDesignReviewModels` (`harness/core.ts`), `designReviewCageModel`
+(`.t3/workflows/lib/models.ts`).
+
 ## Fallback à l'exécution
 
 `ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle :

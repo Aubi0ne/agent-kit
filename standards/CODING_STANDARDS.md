@@ -19,8 +19,9 @@ L'`AGENTS.md` local d'un projet prime en cas de contradiction.
 
 ## Classes de bugs (`bugClass`)
 `logic` · `error-handling` · `boundary` · `contract` · `data-integrity` · `concurrency` ·
-`security` · `test-gap` · `spec-drift` · `performance` · `maintainability`
-(liste fermée, validée par le schéma de `.t3/workflows/lib/review.ts`).
+`security` · `test-gap` · `spec-drift` · `performance` · `maintainability` · `design`
+(liste fermée, validée par le schéma de `.t3/workflows/lib/schemas.ts`). `design` est réservé à la
+passe de revue de design sur captures (`DR-n`), jamais à un goût personnel.
 
 ## Clarté
 - **STD-001** — Un nom dit ce que la chose est ou fait, dans le langage du domaine. Pas de

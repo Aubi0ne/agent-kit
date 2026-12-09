@@ -35,7 +35,7 @@ import * as brief from "../../harness/briefs.ts";
 import * as cage from "../../harness/cage.ts";
 import * as quota from "../../harness/quota.ts";
 import { join } from "node:path";
-import { agentModels, cageModel, reportedModel } from "./lib/models.ts";
+import { agentModels, cageModel, designReviewCageModel, reportedModel } from "./lib/models.ts";
 import type { T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -48,8 +48,10 @@ import {
   CageImplementation,
   CageProof,
   CageReview,
+  CageShots,
   CageTurn,
   Checked,
+  DesignPlan,
   FailureResult,
   Gate,
   Implementation,
@@ -244,7 +246,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 19, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 20, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -273,6 +275,10 @@ export default workflow(
       runtimeMode: "full-access",
     };
     const model = (role: WorkflowRole) => cageModel(role, r.name);
+    // AC-3 : le routage du relecteur de design est résolu au démarrage (rôle design-review, repli
+    // review) ; un modèle absent échoue avant la boucle. La capacité multimodale relève du modèle
+    // configuré par le Home.
+    const designModel = sandboxed && r.shots?.kind === "recipe" ? designReviewCageModel(r.name) : undefined;
     // Ce que l'humain peut corriger à la main : le worktree local, ou le clone de la Cage.
     const humanWorkspace = sandboxed ? join(cwt!.cage.runDir, "clone") : wt.path;
     const humanFix = sandboxed
@@ -621,6 +627,10 @@ export default workflow(
     let lastReviewedSha = wt.baseSha;
     let authorNote = "";
     let rounds = 0;
+    // Captures du dernier tour : publiées seulement si elles portent sur le commit livré (AC-8).
+    let captures: ReadonlyArray<core.ShotCapture> = [];
+    let capturesSha: string | undefined;
+    const designTokens = yield* step("design-tokens", { returns: Schema.Array(Schema.String) }, io(() => core.designTokenFiles(r.repo)));
     for (let round = 1; round <= MAX_REVIEW_ROUNDS; round++) {
       if (round > 1) {
         const blockers = core.openBlockers(ledger);
@@ -683,7 +693,60 @@ export default workflow(
       ));
       const reviewValue = sandboxed ? review : review.value;
       const auditValue = audit === undefined ? undefined : sandboxed ? audit : audit.value;
-      ledger = core.mergeReview(ledger, auditValue === undefined ? reviewValue : core.combineReviews(reviewValue, auditValue), round);
+
+      // Passe de design (AC-2) : uniquement sur un diff UI, dans la Cage, avec un relecteur frais
+      // qui ne voit jamais les findings de code. Un blocker `DR-n` entre dans le même registre ;
+      // le tour suivant le corrige via `review-fix`, puis recapture et relecture (AC-4).
+      captures = [];
+      capturesSha = undefined;
+      const designConfigured = r.shots?.kind === "recipe";
+      const changed = designConfigured
+        ? yield* step(`design-files/${round}`, { returns: Schema.Array(Schema.String) }, io(() =>
+            sandboxed ? cage.cageChangedFiles(execute!, cwt!, wt.baseSha, head, `design-files-${round}`) : core.changedFiles(wt.path, wt.baseSha, head),
+          ))
+        : [];
+      const plan = yield* step(`design-plan/${round}`, { returns: DesignPlan }, io(() =>
+        core.designPassPlan({ ...(r.shots === undefined ? {} : { shots: r.shots }), sandboxed, repo: r.repo, files: changed }),
+      ));
+      let designReviewValue: Review | undefined;
+      if (plan.run && r.shots?.kind === "recipe" && designModel !== undefined) {
+        const shots = yield* step(`shots/${round}`, { returns: CageShots }, io(() =>
+          cage.cageShots(execute!, cwt!, {
+            step: `shots-${round}`,
+            run: r.shots?.kind === "recipe" ? r.shots.run : "",
+            dir: core.proofDir(wt, `shots/${round}`),
+          }),
+        ));
+        if (!shots.ok || shots.captures.length === 0) {
+          yield* step(`design-skip/${round}`, { returns: Schema.String }, io(() =>
+            !shots.ok
+              ? `design : sautée — la recette shots a échoué (${shots.log})`
+              : "design : sautée — la recette shots n'a produit aucune capture PNG",
+          ));
+        } else {
+          captures = shots.captures;
+          capturesSha = head;
+          const previous = ledger.filter((finding) => finding.axis === "design" && finding.status === "open");
+          const design = yield* step(`design-review/${round}`, { returns: CageReview }, io(() =>
+            cage.cageReview(execute!, cwt!, {
+              step: `design-review-${round}`,
+              prompt: brief.cageResult(brief.designReview(r, "/run/evidence/shots", shots.captures, designTokens, previous), brief.CAGE_DESIGN),
+              model: designModel,
+              evidenceSeed: shots.dir,
+              evidenceOut: shots.dir,
+              timeoutMs: 30 * 60_000,
+            }),
+          ));
+          designReviewValue = design;
+          yield* step(`design-untouched/${round}`, { returns: Schema.Array(Schema.String) }, io(() =>
+            cage.cageRestore(execute!, cwt!, head, `design-untouched-${round}`),
+          ));
+        }
+      } else {
+        yield* step(`design-skip/${round}`, { returns: Schema.String }, io(() => plan.reason));
+      }
+      const reviewed = auditValue === undefined ? reviewValue : core.combineReviews(reviewValue, auditValue);
+      ledger = core.mergeReview(ledger, designReviewValue === undefined ? reviewed : core.combineReviews(reviewed, designReviewValue), round);
       lastReviewedSha = head;
       rounds = round;
     }
@@ -796,6 +859,8 @@ export default workflow(
       if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
     }
 
+    const publishedCaptures =
+      r.shots?.kind === "recipe" && r.shots.publish === "pr-attach" && capturesSha === head ? captures : [];
     const body = core.prBody({
       summary: implSummary,
       problem: core.ticketProblem(r.ticket),
@@ -814,10 +879,19 @@ export default workflow(
       allowGuardChanges: guardLift,
       draftReasons: prGate.draft ? prGate.reasons : [],
       ...(guardLift ? { guardOverride: { files: guardFiles, origin: guardOrigin, label: r.allowGuardLabel ?? "allow-guard-changes" } } : {}),
+      ...(publishedCaptures.length === 0 ? {} : { captures: publishedCaptures }),
       runRef: `Run T3 \`${run.id}\``,
     });
     const labels = guardLift ? [r.allowGuardLabel ?? "allow-guard-changes"] : [];
-    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() => core.openPullRequest(r, wt, implTitle, body, { draft: prGate.draft, labels })));
+    const pr = yield* step("push-and-pr", { returns: Schema.String, retry: { times: 2, schedule: Schedule.exponential("30 seconds") } }, io(() =>
+      core.openPullRequest(r, wt, implTitle, body, {
+        draft: prGate.draft,
+        labels,
+        ...(publishedCaptures.length === 0 || r.shots?.kind !== "recipe"
+          ? {}
+          : { shots: { publish: r.shots.publish, captures: publishedCaptures } }),
+      }),
+    ));
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);
     // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.

@@ -22,6 +22,7 @@ import {
   VERIFY_TIMEOUT_MS,
   exec,
   modifiedProofFiles,
+  shotCaptures,
   softGuardFailure,
   stateDir,
   tail,
@@ -35,6 +36,7 @@ import {
   type Proof,
   type Resolved,
   type Review,
+  type ShotCapture,
   type Worktree,
 } from "./core.ts";
 import { shq } from "./sandbox.ts";
@@ -555,6 +557,71 @@ export const cageProofDiff = async (execute: CageExecutor, wt: CageWorktree, fro
   if (files.length === 0) return "";
   const text = await gitDiff(`${step}/diff`, `git diff --no-renames ${range} -- ${files.map((f) => shq(f)).join(" ")}`);
   return text.length > MAX_AUDIT_DIFF ? `${text.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : text;
+};
+
+/** Fichiers du diff `base..head`, lus DANS la Cage (jamais git dans l'arbre de l'agent sur l'hôte). */
+export const cageChangedFiles = async (execute: CageExecutor, wt: CageWorktree, base: string, head: string, step: string): Promise<ReadonlyArray<string>> => {
+  if (!SHA.test(base) || !SHA.test(head)) {
+    throw new Error(`fichiers du diff refusés : SHA attendu invalide (${JSON.stringify(base)}, ${JSON.stringify(head)})`);
+  }
+  const response = await call(execute, {
+    ...baseRequest(wt, "exec", step),
+    command: `git diff --name-only --no-renames ${shq(base)}..${shq(head)}`,
+  });
+  if (response.exitCode !== 0) {
+    throw new Error(`Exécuteur (${step}) : git diff --name-only → code ${response.exitCode ?? "absent"}\n${tail(`${response.stderr ?? ""}${response.stdout ?? ""}`, 1_000)}`);
+  }
+  return (response.stdout ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "");
+};
+
+/** Recette `shots` : nom de recette nu transformé en `just <recette>`, commande `just …` gardée. */
+export const shotsCommand = (run: string): string => (/^\s*just(?:\s|$)/.test(run) ? run.trim() : `just ${run.trim()}`);
+
+export interface CageShotsResult {
+  readonly ok: boolean;
+  /** Dossier hôte des captures (`<dir>/shots/*.png`). */
+  readonly dir: string;
+  readonly captures: ReadonlyArray<ShotCapture>;
+  /** Queue du journal de la recette ; vide si le projet n'en écrit pas. */
+  readonly log: string;
+}
+
+/**
+ * Lance la recette `shots` DANS la Cage (jamais sur l'hôte) et récolte les PNG comme fichiers
+ * réguliers. La recette reçoit `SHOTS_DIR=/run/evidence/shots` ; un échec est une donnée (la passe
+ * de design est sautée, journalisée), jamais une écriture dans l'arbre de l'agent.
+ */
+export const cageShots = async (
+  execute: CageExecutor,
+  wt: CageWorktree,
+  options: { readonly step: string; readonly run: string; readonly dir: string; readonly timeoutMs?: number },
+): Promise<CageShotsResult> => {
+  rmSync(options.dir, { recursive: true, force: true });
+  mkdirSync(options.dir, { recursive: true });
+  const command = [
+    "export SHOTS_DIR=/run/evidence/shots",
+    'rm -rf "$SHOTS_DIR"',
+    'mkdir -p "$SHOTS_DIR"',
+    `(${shotsCommand(options.run)}) > /run/evidence/shots.log 2>&1`,
+    "code=$?",
+    'echo "AGENT_KIT_SHOTS_EXIT=$code"',
+    "exit $code",
+  ].join("\n");
+  const response = await call(execute, {
+    ...baseRequest(wt, "exec", options.step),
+    command,
+    timeoutMs: options.timeoutMs ?? 30 * 60_000,
+    evidence: { paths: ["shots", "shots.log"], merge: true },
+    evidenceOut: options.dir,
+  });
+  const logFile = join(options.dir, "shots.log");
+  const log = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
+  return {
+    ok: response.exitCode === 0,
+    dir: options.dir,
+    captures: shotCaptures(options.dir),
+    log: tail(log === "" ? `${response.stderr ?? ""}${response.stdout ?? ""}` : log, 4_000),
+  };
 };
 
 /** Récolte le clone : bundle `base..HEAD` importé dans le dépôt hôte (`refs/agent-kit/…`). */

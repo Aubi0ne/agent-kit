@@ -1,0 +1,40 @@
+# Revue de design sur captures
+
+## Ce que ça fait
+
+Quand `harness.json` déclare `shots.kind: "recipe"` avec `shots.uiPaths` et que le diff d'un ticket
+touche un de ces globs, `ticket-to-pr` lance la recette `shots` **dans la Cage** (ADR 0019), récolte
+les PNG puis un relecteur frais et en lecture seule les compare au `DESIGN.md` du projet, aux
+fichiers `tokens.*` et à la grille `design-review.md`. Il ne reçoit jamais
+les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
+le registre avec l'axe `design`, un blocker empêche la PR, et les corrections passent par
+`review-fix` puis une nouvelle capture. Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille
+ou hors Cage, la passe est sautée avec une raison dans le journal. Avec `shots.publish: "pr-attach"`,
+les captures du commit livré sont jointes à la PR GitHub (`gh pr create --attach`) ou téléversées sur
+GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune capture n'est commitée.
+
+## Preuves
+
+| Critère | Commande | Preuve attendue |
+| --- | --- | --- |
+| `shots.uiPaths` optionnel, glob sans fichier averti, `pr-attach` accepté | `just check-core` | `ok` sur « shots.uiPaths : optionnel… » |
+| Déclenchement sur diff UI, saut journalisé (non-UI, docs manquantes), relance après `review-fix`, axe `design` et blocker résolu | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » |
+| Registre : axe `design`, `DR-n` citable, blocker qui bloque puis se résout | `just check-core` | `ok` sur « review design : axe design… » |
+| Brief sans findings de code, captures + DESIGN + tokens + grille | `just check-core` | `ok` sur « briefs : le relecteur de design… » |
+| `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
+| Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
+| Version du workflow alignée | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
+| Le kit reste vert | `just check` | `RESULT: PASS` |
+
+## Hors périmètre
+
+Le contenu des grilles et du squelette `DESIGN.md` (#147), le diff de pixels (ADR 0004 du template
+`ts-web`), la migration de `maisonnee/harness.json` vers `"pr-attach"` (ticket de suivi) et le run T3
+réel de bout en bout (après merge : `just sync-workflows`, redémarrage T3).
+
+## Risques connus
+
+La recette `shots` dépend de l'image de Cage du Home (Playwright, serveur applicatif). Un échec de
+capture ne bloque pas le run : la passe est sautée et journalisée, donc une preuve visuelle absente
+reste visible seulement dans le journal. Les captures ne sont publiées que si elles portent sur le
+commit livré ; un HEAD déplacé après la review les écarte de la PR.

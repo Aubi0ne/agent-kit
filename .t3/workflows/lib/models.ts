@@ -1,4 +1,4 @@
-import { resolveWorkflowModel, resolveWorkflowModels } from "../../../harness/core.ts";
+import { resolveWorkflowDesignReviewModels, resolveWorkflowModel, resolveWorkflowModels } from "../../../harness/core.ts";
 import type { ModelSpec, WorkflowRole } from "../../../harness/models.ts";
 
 export interface T3ModelOption {
@@ -89,6 +89,17 @@ export const cageModel = (role: WorkflowRole, project?: string, home?: string): 
   const model = toCageModel(resolveWorkflowModel(role, project, home));
   if (model === undefined) {
     throw new Error(`models.json : aucun modèle pour le rôle « ${role} » (run sandboxé, ADR 0019) : définir le rôle ou le défaut du Home`);
+  }
+  return model;
+};
+
+/** Modèle de Cage du relecteur de design : `design-review` explicite, sinon repli sur `review` (AC-3). */
+export const designReviewCageModel = (project?: string, home?: string): string => {
+  const model = toCageModel(resolveWorkflowDesignReviewModels(project, home).primary);
+  if (model === undefined) {
+    throw new Error(
+      'models.json : aucun modèle pour le relecteur de design (design-review, ni repli review) : définir roles.review ou roles["design-review"]',
+    );
   }
   return model;
 };

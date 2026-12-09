@@ -86,15 +86,23 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de
    ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
 7. **Review** : trois tours max ; un agent frais (cartes de feature ciblées injectées dans son brief)
    rend des blockers prouvés (`run` : commande exécutée, sortie observée, sortie attendue ; `citation`
-   réservée à STD-034, STD-040, STD-041, STD-042, STD-044 ou `INV-*`). Un blocker sans preuve recevable
-   est rétrogradé en warning « non prouvé » et ne déclenche aucun tour de correction
+   réservée à STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*` ou `DR-n`). Un blocker sans preuve
+   recevable est rétrogradé en warning « non prouvé » et ne déclenche aucun tour de correction
    ([runs.md](agents/runs.md#étapes-et-questions)).
+7 bis. **Design** : si `shots.kind` est `recipe` et que le diff touche `shots.uiPaths`, la recette
+   `shots` tourne dans la Cage (`SHOTS_DIR`, PNG récoltés), puis un relecteur frais et en lecture
+   seule compare les captures au `DESIGN.md` du projet, aux tokens et à sa grille
+   `design-review.md` (`DR-n`), sans voir les findings de code. Ses findings entrent dans le
+   registre (axe `design`) ; après `review-fix`, capture et relecture sont relancées. Docs
+   manquantes, diff non UI, `shots` absent ou run non sandboxé : passe sautée, raison journalisée.
+   Détail et preuve : [features/design-review.md](features/design-review.md).
 8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
    analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
    brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
    [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
 9. **PR** : corps (problème du ticket d'abord, modèles du run en pied, secrets évidents masqués),
+   captures jointes si `shots.publish: "pr-attach"` (GitHub `--attach`, GitLab uploads, repli texte),
    ouverture, puis label `agent:pr-open`
    ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
 10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
@@ -154,7 +162,7 @@ dit comment il est vérifié.
 | **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
 | **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
-| **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`). Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
+| **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; un blocker de design cite un point `DR-n` de la grille, avec la citation du point. Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
 | **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu et un modèle routé de `delegation.avoid`, sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`), [tests/home-template.test.sh](../tests/home-template.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
 
 ## 7. Prouvé ou en chantier
