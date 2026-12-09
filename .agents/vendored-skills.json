@@ -2,8 +2,8 @@
   "sources": [
     {
       "repo": "https://github.com/mattpocock/skills.git",
-      "ref": "58af1d77d729302e277e034758973e42561a63f8",
-      "date": "2026-12-03",
+      "ref": "9169c92c5e536f285f006f878095963b4afc675e",
+      "date": "2026-12-08",
       "license": "MIT",
       "licenseFile": ".agents/licenses/mattpocock-skills.txt",
       "skills": {
