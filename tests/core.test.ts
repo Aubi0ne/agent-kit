@@ -277,10 +277,12 @@ type FakeSchema = {
   inner?: FakeSchema;
   value?: FakeSchema;
   values?: ReadonlyArray<unknown>;
+  members?: ReadonlyArray<FakeSchema>;
 };
 const fakeSchema = {
   Struct: (fields: Record<string, FakeSchema>): FakeSchema => ({ kind: "struct", fields }),
   Literals: (values: ReadonlyArray<unknown>): FakeSchema => ({ kind: "literals", values }),
+  Union: (members: ReadonlyArray<FakeSchema>): FakeSchema => ({ kind: "union", members }),
   optional: (inner: FakeSchema): FakeSchema => ({ kind: "optional", inner }),
   Array: (items: FakeSchema): FakeSchema => ({ kind: "array", items }),
   Record: (_key: FakeSchema, value: FakeSchema): FakeSchema => ({ kind: "record", value }),
@@ -313,6 +315,16 @@ const decodeFakeSchema = (schema: FakeSchema, value: unknown): unknown => {
     }
     case "any":
       return value;
+    case "union": {
+      for (const member of schema.members ?? []) {
+        try {
+          return decodeFakeSchema(member, value);
+        } catch {
+          // Membre suivant : une union Effect essaie chaque variante.
+        }
+      }
+      throw new Error("aucun membre de l'union ne décode la valeur");
+    }
     case "literals":
       assert.ok((schema.values ?? []).includes(value), `valeur hors littéraux : ${String(value)}`);
       return value;
@@ -371,6 +383,44 @@ test("schéma T3 : ReviewRecord accepte modèle/retries, et une entrée legacy s
       retries: { gate_fixes: 1, mutate_fixes: 0, verify_retries: 2, review_fixes: 0 },
     };
     assert.deepEqual(decodeFakeSchema(schemas.ReviewRecord, measured), measured, "modèle par rôle et compteurs conservés");
+  } finally {
+    if (previous === undefined) delete globals.Schema;
+    else globals.Schema = previous;
+  }
+});
+
+test("schéma T3 : Review porte une preuve run ou citation, et rejette une preuve inconnue", async () => {
+  const globals = globalThis as { Schema?: unknown };
+  const previous = globals.Schema;
+  globals.Schema = fakeSchema;
+  try {
+    const schemas = (await import("../.t3/workflows/lib/schemas.ts?review-proof")) as { Review: FakeSchema };
+    const finding = { id: "S1", severity: "blocker", bugClass: "logic", file: "src/x.ts", line: 12, rule: "STD-010", summary: "s" };
+    const run = { kind: "run", command: "just check", observed: "code 1", expected: "code 0" };
+    const citation = { kind: "citation", file: "tests/total.test.ts", line: 3, excerpt: "-  expect(total([1, 2])).toEqual(3);" };
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Review, {
+        standardsIssues: [{ ...finding, proof: run }],
+        specIssues: [{ ...finding, rule: "STD-040", proof: citation }],
+        resolvedIds: [],
+      }),
+      {
+        standardsIssues: [{ ...finding, proof: run }],
+        specIssues: [{ ...finding, rule: "STD-040", proof: citation }],
+        resolvedIds: [],
+      },
+      "les deux formes de preuve traversent le schéma",
+    );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Review, { standardsIssues: [finding], specIssues: [], resolvedIds: [] }),
+      { standardsIssues: [finding], specIssues: [], resolvedIds: [] },
+      "le schéma laisse le cœur rétrograder un blocker sans preuve (AC-2)",
+    );
+    assert.throws(
+      () => decodeFakeSchema(schemas.Review, { standardsIssues: [{ ...finding, proof: { kind: "vibes" } }], specIssues: [], resolvedIds: [] }),
+      /aucun membre de l'union/,
+      "une preuve hors des deux types est refusée",
+    );
   } finally {
     if (previous === undefined) delete globals.Schema;
     else globals.Schema = previous;
@@ -743,14 +793,127 @@ test("audit STD-034 : seul le diff des preuves existantes retouchées est audit�
   assert.doesNotMatch(diff, /src\/total\.ts|new\.test\.ts|README/);
   assert.match(brief.testAudit({ ticket: "AC-1 : total exact" } as core.Resolved, diff), /STD-034[\s\S]*toBeDefined[\s\S]*AC-1 : total exact/);
 
-  const audit: core.Review = { standardsIssues: [{ id: "a", severity: "blocker", bugClass: "test-gap", file: "tests/total.test.ts", line: 2, rule: "STD-034", summary: "s" }], specIssues: [], resolvedIds: [] };
+  const audit: core.Review = {
+    standardsIssues: [
+      {
+        id: "a",
+        severity: "blocker",
+        bugClass: "test-gap",
+        file: "tests/total.test.ts",
+        line: 2,
+        rule: "STD-034",
+        summary: "s",
+        proof: { kind: "citation", file: "tests/total.test.ts", line: 2, excerpt: "-  expect(total([1, 2])).toEqual(3);" },
+      },
+    ],
+    specIssues: [],
+    resolvedIds: [],
+  };
   const review: core.Review = { standardsIssues: [{ id: "b", severity: "warning", bugClass: "logic", file: "src/total.ts", line: 1, rule: "STD-002", summary: "s" }], specIssues: [], resolvedIds: ["R1-1"] };
   const ledger = core.mergeReview([], core.combineReviews(review, audit), 1);
   assert.deepEqual(ledger.map((t) => [t.id, t.rule]), [["R1-1", "STD-002"], ["R1-2", "STD-034"]], "un seul merge par tour : ids uniques");
+  assert.equal(ledger[1]?.severity, "blocker", "une citation STD-034 valide garde le blocker de l'audit");
+});
+
+test("review : un blocker n'existe que prouvé, sinon il devient un warning « non prouvé »", () => {
+  const f = (over: Partial<core.Finding>): core.Finding => ({
+    id: "x",
+    severity: "blocker",
+    bugClass: "logic",
+    file: "a.ts",
+    line: 1,
+    rule: "STD-010",
+    summary: "s",
+    ...over,
+  });
+  const run: core.FindingProof = { kind: "run", command: "just test -- a", observed: "1 failing", expected: "0 failing" };
+  const citation = (rule: string, file = "a.ts", line = 1): Partial<core.Finding> => ({
+    rule,
+    proof: { kind: "citation", file, line, excerpt: "-  expect(total([1, 2])).toEqual(3);" },
+  });
+  const cases: ReadonlyArray<[string, core.Finding, "blocker" | "warning"]> = [
+    ["preuve run complète", f({ proof: run }), "blocker"],
+    ["citation STD-034", f(citation("STD-034")), "blocker"],
+    ["citation STD-040", f(citation("STD-040")), "blocker"],
+    ["citation INV-08", f(citation("INV-08")), "blocker"],
+    ["preuve manquante", f({}), "warning"],
+    ["citation sur STD-010", f(citation("STD-010")), "warning"],
+    ["preuve run incomplète", f({ proof: { kind: "run", command: "", observed: "x", expected: "y" } }), "warning"],
+    ["preuve run sans champ", f({ proof: { kind: "run" } as core.FindingProof }), "warning"],
+    ["citation sans extrait", f({ rule: "STD-040", proof: { kind: "citation", file: "a.ts", line: 1 } as core.FindingProof }), "warning"],
+  ];
+  for (const [label, finding, severity] of cases) {
+    const ledger = core.mergeReview([], { standardsIssues: [finding], specIssues: [], resolvedIds: [] }, 1);
+    const tracked = ledger[0];
+    assert.equal(tracked?.severity, severity, label);
+    if (severity === "warning") assert.match(tracked?.summary ?? "", /non prouvé/, `${label} : mention exigée`);
+  }
+  const missing = core.mergeReview([], { standardsIssues: [f({})], specIssues: [], resolvedIds: [] }, 1);
+  assert.equal(core.openBlockers(missing).length, 0, "un blocker rétrogradé ne déclenche aucun tour de review-fix");
+  const next = core.mergeReview(missing, { standardsIssues: [], specIssues: [], resolvedIds: [missing[0]?.id ?? ""] }, 2);
+  assert.equal(next[0]?.status, "open", "un warning n'est pas résolvable comme un blocker");
+});
+
+test("prBody : la preuve de chaque blocker résolu est affichée", () => {
+  const merged = core.mergeReview(
+    [],
+    {
+      standardsIssues: [
+        {
+          id: "a",
+          severity: "blocker",
+          bugClass: "logic",
+          file: "src/x.ts",
+          line: 3,
+          rule: "STD-010",
+          summary: "addition fausse",
+          proof: { kind: "run", command: "just test -- tests/total", observed: "1 failing", expected: "0 failing" },
+        },
+        {
+          id: "b",
+          severity: "blocker",
+          bugClass: "security",
+          file: "src/auth.ts",
+          line: 42,
+          rule: "STD-040",
+          summary: "secret commité",
+          proof: { kind: "citation", file: "src/auth.ts", line: 42, excerpt: '+const token = "secret";' },
+        },
+      ],
+      specIssues: [],
+      resolvedIds: [],
+    },
+    1,
+  );
+  const resolved = merged.map((f) => ({ ...f, status: "resolved" as const }));
+  const body = core.prBody({
+    summary: "",
+    ticket: "x.md",
+    risk: "low",
+    rounds: 1,
+    ledger: resolved,
+    allowGuardChanges: false,
+    runRef: "r",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+  });
+  assert.match(body, /just test -- tests\/total/);
+  assert.match(body, /attendu : 0 failing/);
+  assert.match(body, /citation `src\/auth\.ts:42`/);
+  assert.match(body, /const token = "secret"/);
 });
 
 test("registre de review : résolution, anti-répétition, ids stables", () => {
-  const f = (over: Partial<core.Finding>): core.Finding => ({ id: "x", severity: "blocker", bugClass: "logic", file: "a.ts", line: 1, rule: "STD-010", summary: "s", ...over });
+  const f = (over: Partial<core.Finding>): core.Finding => ({
+    id: "x",
+    severity: "blocker",
+    bugClass: "logic",
+    file: "a.ts",
+    line: 1,
+    rule: "STD-010",
+    summary: "s",
+    proof: { kind: "run", command: "just check", observed: "rouge", expected: "vert" },
+    ...over,
+  });
   let ledger = core.mergeReview([], { standardsIssues: [f({})], specIssues: [f({ severity: "nit", bugClass: "spec-drift", rule: "AC-1" })], resolvedIds: [] }, 1);
   assert.deepEqual(ledger.map((t) => [t.id, t.axis, t.status]), [["R1-1", "standards", "open"], ["R1-2", "spec", "open"]]);
   assert.equal(core.openBlockers(ledger).length, 1);
@@ -1629,6 +1792,42 @@ test("briefs : review exige le critère test-signal (STD-038)", async () => {
   assert.match(prompt, /0 nouveau test/);
   assert.match(prompt, /tautologique/);
   assert.match(prompt, /bug métier/);
+});
+
+test("briefs : review et reviewFix portent la barre de preuve et de conservation des tests", async () => {
+  const { home } = fixture("briefs-review-proof");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const prompt = brief.review(r, 1, "main..HEAD", [], "");
+  assert.match(prompt, /Preuve obligatoire pour un blocker/i);
+  assert.match(prompt, /STD-034, STD-040, STD-041, STD-042, STD-044/);
+  assert.match(prompt, /INV-\*/);
+  assert.match(prompt, /concurrence sans reproduction sous charge observable reste un `warning`/);
+  assert.match(prompt, /style et les « risques futurs » ne sont jamais des blockers/);
+  assert.match(prompt, /redondant[\s\S]*sans conséquence/, "STD-038 signale les tests ajoutés redondants ou sans conséquence");
+  assert.match(brief.CAGE_REVIEW, /"proof":\{"kind":"run"/, "la forme Cage exige la preuve");
+
+  const fix = brief.reviewFix([
+    {
+      id: "R1-1",
+      severity: "blocker",
+      bugClass: "logic",
+      file: "a.ts",
+      line: 1,
+      rule: "STD-010",
+      summary: "s",
+      proof: { kind: "run", command: "just test", observed: "1 failing", expected: "0 failing" },
+      axis: "standards",
+      round: 1,
+      status: "open",
+    },
+  ]);
+  assert.match(fix, /test de régression tiré de sa repro/);
+  assert.match(fix, /STD-033/);
+  assert.match(fix, /warning ou d'un nit n'ajoute pas de test permanent/);
+  assert.match(fix, /couvre un AC/);
+  assert.match(fix, /mutant survivant/);
+  assert.match(fix, /ADR 0017/);
+  assert.match(fix, /\$VERIFY_ARTIFACTS_DIR/);
 });
 
 test("briefs : blastRadius demande le fait unique, le barème 1→5 et les non-prouvés, sans écrire", async () => {

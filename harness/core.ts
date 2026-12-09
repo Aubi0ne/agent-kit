@@ -18,7 +18,8 @@
  *       puis humain (renvoi à l'auteur borné ; re-vérifier sans commit seulement pour un défaut
  *       stable) ; incomplete ⇒ 1 re-vérification, puis PR avec raison si `just verify` est vert
  *   → review, 3 tours max : modifiedProofDiff non vide ⇒ agent « audit des preuves » (STD-034) ;
- *     agent frais → restoreIfTouched → combineReviews → mergeReview ;
+ *     agent frais → restoreIfTouched → combineReviews → mergeReview (blocker sans preuve
+ *     recevable ⇒ rétrogradé en warning « non prouvé ») ;
  *     tours 2-3 seulement si blocker ouvert : fix auteur + gate, review du seul nouveau diff
  *   → re-verify si HEAD a bougé → humain (gate PR) → openPullRequest
  *     échec en `pr.gate: auto` (`/verify`, review, gate, mutation) : aucune PR, commit de sauvegarde,
@@ -1737,7 +1738,66 @@ export interface Finding {
   readonly line: number;
   readonly rule: string; // STD-xxx | AGENTS.md#… | INV-xx (standards) — AC-n (spec)
   readonly summary: string;
+  /** Preuve obligatoire pour un `blocker` : `mergeReview` rétrograde un blocker sans preuve. */
+  readonly proof?: FindingProof;
 }
+
+/**
+ * Preuve d'un finding : une commande exécutée avec sa sortie observée (`run`), ou un extrait exact
+ * du diff (`citation`). La citation est réservée aux fautes graves qu'aucune commande ne prouve
+ * (secret, assertion affaiblie, invariant violé).
+ */
+export type FindingProof =
+  | { readonly kind: "run"; readonly command: string; readonly observed: string; readonly expected: string }
+  | { readonly kind: "citation"; readonly file: string; readonly line: number; readonly excerpt: string };
+
+/** Règles dont une citation suffit : fautes graves non prouvables par une commande. */
+export const CITABLE_PROOF_RULES = ["STD-034", "STD-040", "STD-041", "STD-042", "STD-044"] as const;
+
+/** Une citation n'est recevable que sur la liste fermée ci-dessus, ou sur un invariant `INV-*`. */
+export const citableProofRule = (rule: string): boolean =>
+  typeof rule === "string" &&
+  ((CITABLE_PROOF_RULES as ReadonlyArray<string>).includes(rule) || rule.startsWith("INV-"));
+
+const filledProofField = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+
+/** Ce qui manque à la preuve d'un finding : `undefined` si elle est recevable. */
+const proofProblem = (f: Finding): string | undefined => {
+  const proof = f.proof;
+  if (proof === undefined) return "aucune preuve fournie";
+  switch (proof.kind) {
+    case "run": {
+      const missing = [
+        ...(filledProofField(proof.command) ? [] : ["command"]),
+        ...(filledProofField(proof.observed) ? [] : ["observed"]),
+        ...(filledProofField(proof.expected) ? [] : ["expected"]),
+      ];
+      return missing.length === 0 ? undefined : `preuve run incomplète (${missing.join(", ")})`;
+    }
+    case "citation": {
+      if (!citableProofRule(f.rule)) {
+        return `citation interdite sur la règle ${f.rule} (réservée à ${CITABLE_PROOF_RULES.join(", ")} ou INV-*)`;
+      }
+      const missing = [
+        ...(filledProofField(proof.file) ? [] : ["file"]),
+        ...(Number.isInteger(proof.line) && proof.line > 0 ? [] : ["line"]),
+        ...(filledProofField(proof.excerpt) ? [] : ["excerpt"]),
+      ];
+      return missing.length === 0 ? undefined : `preuve citation incomplète (${missing.join(", ")})`;
+    }
+    default:
+      return "preuve de type inconnu";
+  }
+};
+
+/** « A finding survives only when a run proves it » : un blocker sans preuve recevable devient un
+ *  warning marqué « non prouvé », donc ne déclenche aucun tour de `review-fix`. */
+const provenOrWarning = (f: Finding): Finding => {
+  if (f.severity !== "blocker") return f;
+  const problem = proofProblem(f);
+  return problem === undefined ? f : { ...f, severity: "warning", summary: `${f.summary} (non prouvé : ${problem})` };
+};
+
 export interface Review {
   readonly standardsIssues: ReadonlyArray<Finding>;
   readonly specIssues: ReadonlyArray<Finding>;
@@ -1752,14 +1812,15 @@ export interface Tracked extends Finding {
 /**
  * Fusion déterministe d'une review dans le registre : seuls des blockers ouverts peuvent être résolus
  * (ids inconnus ignorés) ; un finding au même endroit (fichier, ligne, classe) qu'un finding connu est
- * écarté ; les nouveaux reçoivent un id stable `R<tour>-<n>`.
+ * écarté ; un blocker sans preuve recevable est rétrogradé en warning « non prouvé » ; les nouveaux
+ * reçoivent un id stable `R<tour>-<n>`.
  */
 export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, round: number): ReadonlyArray<Tracked> => {
   const resolved = new Set(review.resolvedIds);
   const updated = ledger.map((f) => (f.status === "open" && f.severity === "blocker" && resolved.has(f.id) ? { ...f, status: "resolved" as const } : f));
   const fresh = [
-    ...review.standardsIssues.map((f) => ({ ...f, axis: "standards" as const })),
-    ...review.specIssues.map((f) => ({ ...f, axis: "spec" as const })),
+    ...review.standardsIssues.map((f) => ({ ...provenOrWarning(f), axis: "standards" as const })),
+    ...review.specIssues.map((f) => ({ ...provenOrWarning(f), axis: "spec" as const })),
   ]
     .filter((f) => !ledger.some((k) => k.file === f.file && k.line === f.line && k.bugClass === f.bugClass))
     .map((f, i) => ({ ...f, id: `R${round}-${i + 1}`, round, status: "open" as const }));
@@ -1951,7 +2012,14 @@ const blastRadiusSection = (b: BlastVerdict | undefined): string => {
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const resolved = resolvedBlockers(p.ledger);
-  const line = (f: Tracked): string => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}`;
+  // La preuve d'un blocker voyage dans le registre : la PR montre la commande ou la citation.
+  const proof = (f: Tracked): string => {
+    if (f.proof === undefined) return "";
+    return f.proof.kind === "run"
+      ? ` — preuve : \`${f.proof.command}\` → observé : ${f.proof.observed} ; attendu : ${f.proof.expected}`
+      : ` — preuve : citation \`${f.proof.file}:${f.proof.line}\` « ${f.proof.excerpt} »`;
+  };
+  const line = (f: Tracked): string => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}${proof(f)}`;
   const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
   // Les blockers résolus restent listés (repliés) : `just guardrail-mine` y lit les corrections qui reviennent.
   const review = [

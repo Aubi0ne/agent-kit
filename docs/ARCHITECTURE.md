@@ -81,7 +81,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
    exige une capture au même viewport et une comparaison explicite. Un défaut persistant
    ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
 7. **Review** : trois tours max ; un agent frais (cartes de feature ciblées injectées dans son brief)
-   rend des blockers, et un tour de plus ne tourne que s'il en reste un ouvert
+   rend des blockers prouvés (`run` : commande exécutée, sortie observée, sortie attendue ; `citation`
+   réservée à STD-034, STD-040, STD-041, STD-042, STD-044 ou `INV-*`). Un blocker sans preuve recevable
+   est rétrogradé en warning « non prouvé » et ne déclenche aucun tour de correction
    ([runs.md](agents/runs.md#étapes-et-questions)).
 8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
    analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
@@ -143,6 +145,7 @@ dit comment il est vérifié.
 | **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
 | **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
+| **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`). Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
 
 ## 7. Prouvé ou en chantier
 
