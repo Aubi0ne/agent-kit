@@ -1,0 +1,86 @@
+{
+  "sections": [
+    {
+      "title": "Démarrer",
+      "entries": [
+        { "label": "Quick start", "path": "docs/quickstart.md" },
+        { "label": "README du Kit", "path": "README.md" }
+      ]
+    },
+    {
+      "title": "Comprendre",
+      "entries": []
+    },
+    {
+      "title": "Guides",
+      "entries": []
+    },
+    {
+      "title": "Référence",
+      "entries": [
+        { "label": "Architecture", "path": "docs/ARCHITECTURE.md" },
+        { "label": "Glossaire", "path": "GLOSSARY.md" },
+        { "label": "Standards de code", "path": "standards/CODING_STANDARDS.md" },
+        {
+          "label": "Contrats agents",
+          "entries": [
+            { "label": "Workflows", "path": "docs/agents/workflows.md" },
+            { "label": "Runs", "path": "docs/agents/runs.md" },
+            { "label": "Exécuteurs", "path": "docs/agents/executors.md" },
+            { "label": "Modèles", "path": "docs/agents/models.md" },
+            { "label": "Contrat harness.json", "path": "docs/agents/contract.md" },
+            { "label": "Environnement", "path": "docs/agents/env.md" },
+            { "label": "Skills", "path": "docs/agents/skills.md" },
+            { "label": "Tickets", "path": "docs/agents/issue-tracker.md" },
+            { "label": "Labels de triage", "path": "docs/agents/triage-labels.md" },
+            { "label": "Specs", "path": "docs/agents/specs.md" },
+            { "label": "Domaine", "path": "docs/agents/domain.md" },
+            { "label": "Outils retirés", "path": "docs/agents/retired-tools.md" }
+          ]
+        },
+        {
+          "label": "Features",
+          "entries": [
+            { "label": "Description de PR", "path": "docs/features/pr-description.md" },
+            { "label": "Revue de design", "path": "docs/features/design-review.md" },
+            { "label": "Outils retirés", "path": "docs/features/retired-tools.md" },
+            { "label": "Catalogue de modèles", "path": "docs/features/models-catalogue.md" },
+            { "label": "Règles UI", "path": "docs/features/ui-rules.md" },
+            { "label": "Diagnostics Effect", "path": "docs/features/effect-diagnostics.md" },
+            { "label": "Suivis", "path": "docs/features/followups.md" },
+            { "label": "Commentaires de ticket", "path": "docs/features/ticket-comments.md" }
+          ]
+        },
+        {
+          "label": "Ops",
+          "entries": [
+            { "label": "Site de documentation", "path": "docs/ops/docs-site.md" }
+          ]
+        },
+        {
+          "label": "Pour les agents",
+          "entries": [
+            {
+              "label": "AGENTS.md",
+              "path": "AGENTS.md",
+              "url": "https://github.com/Aubi0ne/agent-kit/blob/main/AGENTS.md"
+            },
+            {
+              "label": "Skills du kit",
+              "path": ".agents/skills",
+              "url": "https://github.com/Aubi0ne/agent-kit/tree/main/.agents/skills"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Décisions",
+      "entries": [
+        { "label": "Index des ADR", "path": "docs/adr/README.md" }
+      ]
+    }
+  ],
+  "subIndexes": ["docs/adr/README.md"],
+  "archives": ["docs/specs", "docs/spikes", "docs/research"]
+}

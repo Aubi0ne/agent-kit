@@ -25,6 +25,15 @@ Les fichiers Markdown restent servis localement ; seul le moteur de rendu est ex
 Le site ne contient que les fichiers **suivis** du Kit : `.scratch`, `node_modules` et `.git` sont
 exclus.
 
+## Navigation
+
+`docs/README.md` est **généré** depuis `docs/nav.json` par `just docs-index` : cinq sections
+(Démarrer, Comprendre, Guides, Référence, Décisions), sous-groupes, liens GitHub pour `AGENTS.md` et
+les skills, archives datées en pied. La sidebar docsify est dérivée de cet index. `just check-docs`
+échoue si l'index a été modifié à la main ou a dérivé du manifeste, si une page publiée n'appartient
+à aucune des trois classes (barre latérale, sous-index, archives) et si une entrée pointe un fichier
+absent.
+
 ## URL publiées et redirections
 
 `just docs-build` régénère `site/urls.txt` (une ligne par page et par ancre de `README.md`,
