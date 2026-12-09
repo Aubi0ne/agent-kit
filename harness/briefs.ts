@@ -42,7 +42,7 @@ conforme à cette forme, et rien après la balise.
 export const CAGE_IMPLEMENT = '{"summary":"ce qui a changé et pourquoi, 5 lignes max","prTitle":"type(scope): titre ≤ 72 caractères"}';
 export const CAGE_TEXT = '{"text":"ce que tu as corrigé (ou contesté), avec les ids concernés"}';
 export const CAGE_REVIEW =
-  '{"standardsIssues":[{"id":"S1","severity":"blocker","bugClass":"logic","file":"src/x.ts","line":12,"rule":"STD-000","summary":"problème + correction attendue"}],"specIssues":[],"resolvedIds":[]}';
+  '{"standardsIssues":[{"id":"S1","severity":"blocker","bugClass":"logic","file":"src/x.ts","line":12,"rule":"STD-040","proof":{"kind":"run","command":"just test","observed":"1 failing","expected":"0 failing"},"summary":"problème + correction attendue"}],"specIssues":[],"resolvedIds":[]}';
 export const CAGE_PROOF =
   '{"verdict":"pass|defect|incomplete","proofSummary":"ce que tu as observé, avec « Non prouvé : … »","artifacts":["/run/evidence/plan.md"],"defects":[{"ac":"AC-1","artifact":"/run/evidence/ac1.log","observed":"…"}],"unprovenIds":["AC-1"],"proofLevel":4,"before":"…","after":"…","unproven":"…"}';
 export const CAGE_BLAST = '{"fact":"le fait unique qui rend le changement sûr","proofLevel":4,"unproven":"l\'angle mort restant, vide si prouvé au niveau 4 ou 5"}';
@@ -138,9 +138,13 @@ Périmètre : \`git diff ${range}\`${round > 1 ? " — uniquement le NOUVEAU dif
 ${cardList(cards)}Deux axes, deux listes, et un critère dédié aux tests :
 - standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
-- test-signal (STD-038) : chaque test ajouté ou modifié doit échouer sur un vrai bug métier. Préfère 0 nouveau test à un test creux, redondant ou tautologique ; un tel test est un standardsIssues (bugClass test-gap, règle STD-038).
+- test-signal (STD-038) : signale chaque test ajouté ou modifié qui n'échoue pas sur un vrai bug métier (test creux, redondant avec un test existant au même seam, ou sans conséquence). Préfère 0 nouveau test à un test creux, redondant ou tautologique ; un tel test est un standardsIssues (bugClass test-gap, règle STD-038).
 - doc-signal (STD-027) : si le diff contredit factuellement docs/ARCHITECTURE.md, docs/features/*.md ou AGENTS.md, un standardsIssues (bugClass spec-drift, règle STD-027). Une doc simplement absente ou périmée hors du périmètre du ticket n'est pas un finding.
-Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases) — définitions dans ${STANDARDS}.
+Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases), et proof pour un blocker — définitions dans ${STANDARDS}.
+Preuve obligatoire pour un blocker (\`proof\`) :
+- \`run\` : \`{ "kind": "run", "command": "...", "observed": "...", "expected": "..." }\` — la commande exacte que tu as lancée (test qui échoue, script de repro, sortie de commande), la sortie obtenue et la sortie que le ticket exige. Un blocker sans sortie observée n'est pas un blocker.
+- \`citation\` : \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` — l'extrait exact du diff ; autorisé seulement pour une règle de la liste fermée STD-034, STD-040, STD-041, STD-042, STD-044, ou un invariant \`INV-*\`. Un blocker hors de cette liste sans preuve \`run\` sera rétrogradé en warning « non prouvé ».
+Un problème de concurrence sans reproduction sous charge observable reste un \`warning\`, jamais un blocker. Le style et les « risques futurs » ne sont jamais des blockers (au plus un nit ou un warning).
 Vérifie chaque finding dans le code avant de le rendre ; 3 findings vrais valent mieux que 10 plausibles.
 ${
   round === 1
@@ -157,7 +161,7 @@ ${r.ticket}`;
 export const testAudit = (r: Resolved, diff: string): string => `Tu audites, en contexte vierge et en lecture seule, les preuves EXISTANTES (tests, cartes de feature docs/features/) qu'un changement que tu n'as pas écrit a retouchées. Tu ne juges que ce diff au regard du ticket ; n'écris, ne modifie et ne commite rien.
 Cherche chaque affaiblissement (STD-034 ⛔ de ${STANDARDS}) : assertion supprimée ou prédicat élargi (toEqual(x) → toBeDefined()/toBeTruthy()), erreur attendue sans son type ou son message, cas retiré d'un it.each/parametrize, tolérance numérique élargie, timeout allongé pour masquer, snapshot régénéré, preuve d'une carte de feature retirée ou rendue moins exigeante.
 Un changement que le ticket demande (un critère AC-n qui modifie ce comportement) n'est PAS un affaiblissement : ne le signale pas.
-Forme : standardsIssues = un finding par affaiblissement non justifié (id, severity blocker, bugClass test-gap, rule STD-034, file et line dans la NOUVELLE version, summary = ce qui a été affaibli et l'assertion à rétablir) ; specIssues : [] ; resolvedIds : []. Aucun affaiblissement ⇒ listes vides.
+Forme : standardsIssues = un finding par affaiblissement non justifié (id, severity blocker, bugClass test-gap, rule STD-034, file et line dans la NOUVELLE version, proof = citation exacte \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` de la ligne retirée ou affaiblie, summary = ce qui a été affaibli et l'assertion à rétablir) ; specIssues : [] ; resolvedIds : []. Aucun affaiblissement ⇒ listes vides.
 
 --- DIFF DES PREUVES EXISTANTES ---
 ${diff}
@@ -183,6 +187,8 @@ ${r.ticket}`;
 export const reviewFix = (blockers: ReadonlyArray<Tracked>): string => `La review a laissé ces blockers ouverts :
 ${JSON.stringify(blockers, null, 2)}
 Corrige chacun (test d'abord si c'est un comportement), sans rien changer d'autre. Si un finding te semble faux, ne le contourne pas : dis pourquoi dans ta réponse, le reviewer suivant tranchera.
+- Un blocker prouvé laisse un test de régression tiré de sa repro (STD-033) : reprends la commande de sa preuve \`run\` et fais-en un test qui échoue sans la correction.
+- La correction d'un warning ou d'un nit n'ajoute pas de test permanent (STD-038), sauf s'il couvre un AC du ticket ou tue un mutant survivant (ADR 0017) ; sa preuve va dans \`$VERIFY_ARTIFACTS_DIR\`.
 ${RULES}
 Réponds : pour chaque id, corrigé (comment) ou contesté (pourquoi).`;
 

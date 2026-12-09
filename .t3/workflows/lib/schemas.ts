@@ -4,15 +4,6 @@
 import { PR_GATES, SANDBOX_NETWORKS } from "../../../harness/capabilities.ts";
 import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, RETRY_KEYS, RUN_MODEL_ROLES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
-const findingFields = {
-  id: Schema.String,
-  severity: Schema.Literals(SEVERITIES),
-  bugClass: Schema.Literals(BUG_CLASSES),
-  file: Schema.String,
-  line: Schema.Number,
-  rule: Schema.String,
-  summary: Schema.String,
-};
 const proofFields = {
   verdict: Schema.Literals(VERDICTS),
   proofSummary: Schema.String,
@@ -25,6 +16,33 @@ const proofFields = {
   before: Schema.optional(Schema.String),
   after: Schema.optional(Schema.String),
   unproven: Schema.optional(Schema.String),
+};
+/** Preuve d'un blocker : commande exécutée (`run`) ou extrait exact du diff (`citation`). */
+export const FindingProof = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["run"]),
+    command: Schema.String,
+    observed: Schema.String,
+    expected: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["citation"]),
+    file: Schema.String,
+    line: Schema.Number,
+    excerpt: Schema.String,
+  }),
+]);
+const findingFields = {
+  id: Schema.String,
+  severity: Schema.Literals(SEVERITIES),
+  bugClass: Schema.Literals(BUG_CLASSES),
+  file: Schema.String,
+  line: Schema.Number,
+  rule: Schema.String,
+  summary: Schema.String,
+  // Optionnel au schéma : le cœur rétrograde un blocker sans preuve recevable (AC-2), il ne
+  // rejette pas la review entière.
+  proof: Schema.optional(FindingProof),
 };
 
 /** Verdict de l'analyse `blast-radius` d'un rayon high : le fait unique, son niveau de preuve et ses angles morts. */
