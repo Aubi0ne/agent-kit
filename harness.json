@@ -18,6 +18,6 @@
   },
   "dispatch": {
     "every": "2 minutes",
-    "wip": 2
+    "wip": 3
   }
 }
