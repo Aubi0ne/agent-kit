@@ -5395,6 +5395,67 @@ test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)",
   assert.equal(serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: {} }), undefined);
 });
 
+test("rework : le workflow lit le contrat par capabilities.readCapabilities (R1-1)", async () => {
+  const { repo } = fixture("rework-contract");
+  const calls: Array<string> = [];
+  const stub = () => ({});
+  const complete = (value?: unknown) => (function* () { return value; })();
+  const resolved = {
+    name: "app",
+    repo,
+    remote: "",
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+    sandbox: { required: false, network: "open" },
+  };
+  const step = (name: string) => {
+    calls.push(`step:${name}`);
+    if (name === "worktree") throw new Error("stop-apres-capabilities");
+    return complete(undefined);
+  };
+  (step as unknown as { try: (name: string) => Generator }).try = (name: string) => {
+    calls.push(`try:${name}`);
+    return complete({ outcome: "done", value: resolved });
+  };
+  const slots = globalThis as Record<string, unknown>;
+  const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+  slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Record: stub, Any: stub };
+  slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, sync: (f: unknown) => f, tryPromise: stub };
+  slots.Schedule = { exponential: stub };
+  slots.T3 = {
+    workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+    step,
+    agent: stub,
+    stop: () => complete(),
+    title: () => complete(),
+    tags: () => complete(),
+  };
+  try {
+    const url = `../.t3/workflows/rework.ts?contract-test=${String(Date.now())}`;
+    const definition = (await import(url)).default as {
+      body: (input: unknown, run: unknown) => Generator;
+    };
+    assert.throws(
+      () =>
+        definition
+          .body(
+            { repoPath: "app", issue: "#1", pr: "1", url: "https://github.com/o/r/pull/1", branch: "agent/x", head: "aaaa1111", check: "ci" },
+            { id: "run-1" },
+          )
+          .next(),
+      /stop-apres-capabilities/,
+      "le workflow dépasse la lecture du contrat sans TypeError",
+    );
+    assert.ok(calls.includes("step:worktree"), "le corps atteint l'étape suivante");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete slots[key];
+      else slots[key] = value;
+    }
+  }
+});
+
 test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)", async () => {
   const { repo } = fixture("rework-worktree");
   const bare = join(root, "rework-worktree", "origin.git");

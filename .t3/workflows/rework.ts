@@ -8,6 +8,7 @@
  * (`ready-for-human`) sans jamais réécrire l'historique.
  */
 import * as core from "../../harness/core.ts";
+import * as capabilities from "../../harness/capabilities.ts";
 import * as brief from "../../harness/briefs.ts";
 import * as followups from "../../harness/followups.ts";
 import { agentModel } from "./lib/models.ts";
@@ -38,7 +39,7 @@ export default workflow(
     yield* title(`rework ${r.name} · PR #${input.pr} · ${input.check}`);
     yield* tags(["rework", r.name]);
 
-    const contract = core.readCapabilities(r.repo);
+    const contract = capabilities.readCapabilities(r.repo);
     if (!contract.ok || contract.capabilities === undefined) {
       return yield* stop(`contrat invalide : ${contract.errors.join(" ; ")}`);
     }
