@@ -41,6 +41,21 @@ export const agentModel = (role: WorkflowRole, project?: string, home?: string):
   return model === undefined ? {} : { model };
 };
 
+/** Modèle d'un rôle tel que T3 le rapporte : `provider` (instance), `model` s'il est connu. */
+export interface ReportedModel {
+  readonly provider: string;
+  readonly model?: string;
+}
+
+/**
+ * Projection lisible de `agentModel` pour le corps de PR : le nom du modèle vient du routage réel,
+ * jamais d'un texte libre. Un rôle sans modèle affiche le provider seul (AC-2).
+ */
+export const reportedModel = (role: WorkflowRole, project?: string, home?: string): ReportedModel => {
+  const { model } = agentModel(role, project, home);
+  return model === undefined ? { provider: "T3 Code" } : { provider: model.instanceId, model: model.model };
+};
+
 /**
  * Modèle principal et fallbacks T3 d'un rôle, prêts pour le secours sur `usage_limit` (issue #166).
  * `agentModel` reste l'API historique des workflows : ce PR n'en change pas le comportement.

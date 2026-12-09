@@ -228,6 +228,12 @@ docs/features/effect-diagnostics.md#ce-que-ça-fait
 docs/features/effect-diagnostics.md#preuves
 docs/features/effect-diagnostics.md#hors-périmètre
 docs/features/effect-diagnostics.md#risques-connus
+docs/features/pr-description.md
+docs/features/pr-description.md#description-de-pr-générée
+docs/features/pr-description.md#ce-que-ça-fait
+docs/features/pr-description.md#preuves
+docs/features/pr-description.md#hors-périmètre
+docs/features/pr-description.md#risques-connus
 docs/features/ui-rules.md
 docs/features/ui-rules.md#règles-uiux-du-template-ts-web
 docs/features/ui-rules.md#ce-que-ça-fait

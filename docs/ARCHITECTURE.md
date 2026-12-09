@@ -90,7 +90,8 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
    brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
    [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
-9. **PR** : corps, ouverture, puis label `agent:pr-open`
+9. **PR** : corps (problème du ticket d'abord, modèles du run en pied, secrets évidents masqués),
+   ouverture, puis label `agent:pr-open`
    ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
 10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `auto`, un run qui n'aboutit pas
     sauvegarde sa branche, commente l'issue et pose `agent:failed`

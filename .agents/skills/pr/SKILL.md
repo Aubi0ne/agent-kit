@@ -34,6 +34,8 @@ Use this template for writing the PR body:
 
 ## Sections
 
+Open the description with the problem in one or two sentences (from the ticket or the user's prompt), before the solution; never lead with an implementation inventory.
+
 Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
 
 ### Summary
