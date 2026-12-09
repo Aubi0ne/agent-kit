@@ -12,6 +12,9 @@
  *
  * `every("1 minute")` est le minimum T3 ; la cadence réelle de chaque dépôt (`dispatch.every`) est
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
+ *
+ * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
+ * un check requis en échec, `after-merge` sur une PR mergée) sous une clé idempotente (ADR 0025).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +22,7 @@ import * as core from "../../harness/core.ts";
 import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
+import * as followups from "../../harness/followups.ts";
 import * as machine from "../../harness/machine.ts";
 import * as notify from "../../harness/notify.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -78,7 +82,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 7, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 8, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, aucune lecture T3 n'est faite.
     const pause = core.readDispatchPause();
@@ -154,17 +158,99 @@ export default workflow(
               forge?.kind === "github" ? { slug: forge.slug } : {},
             );
             const candidates = await port.listReady(project.path);
-            const plan = dispatch.planDispatch(caps.dispatch, candidates, {
-              activeRuns: await t3cli.activeDispatchRuns(name),
-              openAgentPrs: await core.openAgentPrs(project.path, project.remote),
-              running: [],
-              pool: { free: poolFree, size: POOL_CONCURRENCY },
-              ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
+            // Les suivis (rework, after-merge) passent avant tout nouveau ticket (ADR 0025, AC-5).
+            const facts =
+              caps.tickets.kind === "github"
+                ? await followups.readFollowups(project.path, project.remote, caps.tickets.labels.prOpen)
+                : [];
+            const projectTick = dispatch.planProjectTick({
+              dispatch: caps.dispatch,
+              candidates,
+              followups: {
+                facts,
+                state: followups.readFollowupState(name),
+                activeReworkPrs: await t3cli.activeReworkPrs(name),
+              },
+              state: {
+                activeRuns: await t3cli.activeDispatchRuns(name),
+                openAgentPrs: await core.openAgentPrs(project.path, project.remote),
+                running: [],
+                pool: { free: poolFree, size: POOL_CONCURRENCY },
+                ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
+              },
             });
-            poolFree = plan.poolFree;
-            machineFree = plan.machineFree;
+            const started: Array<string> = [];
+            const skipped: Array<string> = projectTick.followups.skipped.map(
+              (entry) => `${entry.issue}: ${entry.reason}`,
+            );
+            const failed: Array<string> = [];
+            const failedKeys = new Set<string>();
+            for (const action of projectTick.followups.actions) {
+              try {
+                if (action.type === "after-merge") {
+                  await t3cli.startFollowupRun(
+                    "after-merge",
+                    `${name}/${action.key}`,
+                    {
+                      repoPath: name,
+                      issue: action.pr.issue,
+                      pr: action.pr.number,
+                      url: action.pr.url,
+                      ...(action.pr.mergedAt === undefined ? {} : { mergedAt: action.pr.mergedAt }),
+                    },
+                    home,
+                  );
+                  started.push(`after-merge ${action.pr.issue}`);
+                } else if (action.type === "rework") {
+                  await t3cli.startFollowupRun(
+                    "rework",
+                    `${name}/${action.key}`,
+                    {
+                      repoPath: name,
+                      issue: action.pr.issue,
+                      pr: action.pr.number,
+                      url: action.pr.url,
+                      branch: action.pr.branch,
+                      head: action.pr.head,
+                      check: action.check.name,
+                      ...(action.check.link === undefined ? {} : { checkLink: action.check.link }),
+                    },
+                    home,
+                  );
+                  started.push(`rework ${action.pr.issue} (${action.check.name})`);
+                } else if (action.type === "escalate") {
+                  await followups.reportHuman(
+                    project.path,
+                    project.remote,
+                    caps.tickets.labels.prOpen,
+                    { issue: action.pr.issue, comment: followups.escalationComment(action) },
+                  );
+                  skipped.push(`${action.pr.issue}: ready-for-human (${action.check.name})`);
+                } else {
+                  await followups.reportHuman(
+                    project.path,
+                    project.remote,
+                    caps.tickets.labels.prOpen,
+                    { issue: action.pr.issue, comment: followups.conflictComment(action) },
+                  );
+                  skipped.push(`${action.pr.issue}: ready-for-human (conflit avec ${action.pr.base})`);
+                }
+              } catch (error) {
+                failedKeys.add(action.key);
+                failed.push(
+                  `${action.type} ${action.pr.issue}: ${error instanceof Error ? error.message : String(error)}`,
+                );
+              }
+            }
+            // Une action en échec n'est pas marquée traitée : le tick suivant la rejoue.
+            followups.writeFollowupState(name, {
+              handled: projectTick.followups.state.handled.filter((key) => !failedKeys.has(key)),
+              attempts: projectTick.followups.state.attempts.filter((attempt) => !failedKeys.has(attempt.key)),
+            });
+            poolFree = projectTick.tickets.poolFree;
+            machineFree = projectTick.tickets.machineFree;
             const fetched = new Map<string, tickets.Ticket>();
-            const execution = await dispatch.executeDispatch(plan, {
+            const execution = await dispatch.executeDispatch(projectTick.tickets, {
               claim: async (ticket) => {
                 const full = await port.fetch(project.path, ticket.ref);
                 fetched.set(ticket.ref, full);
@@ -192,11 +278,12 @@ export default workflow(
             core.recordDispatch(name, tick.scheduledAt);
             out.push({
               project: name,
-              started: [...execution.started],
-              skipped: plan.skipped.map((skip) => `${skip.ref}: ${skip.reason}`),
-              failed: execution.failed.map(
-                (failure) => `${failure.ref} (${failure.step}): ${failure.error}`,
-              ),
+              started: [...started, ...execution.started],
+              skipped: [...skipped, ...projectTick.tickets.skipped.map((skip) => `${skip.ref}: ${skip.reason}`)],
+              failed: [
+                ...failed,
+                ...execution.failed.map((failure) => `${failure.ref} (${failure.step}): ${failure.error}`),
+              ],
             });
           } catch (error) {
             out.push({

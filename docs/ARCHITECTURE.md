@@ -43,7 +43,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
-| [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
+| [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
@@ -54,16 +54,20 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 ## 4. La boucle d'un ticket
 
 ```text
-T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
+T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de la forge)
+                                      ↓
+                                   ticket-to-pr
                                       ↓
                     harness/core.ts + briefs.ts ↔ agents (implement / verify / review)
 ```
 
 1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; le port de
    tickets la lit selon `tickets.kind` ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
-2. **Dispatch** : au tick de 1 minute, chaque Projet applique son `dispatch.every` et son WIP, bornés
-   par le Home (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale
-   coupe tout départ.
+2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
+   suivis dus — `rework` (check requis en échec) puis `after-merge` (PR mergée) — avant tout nouveau
+   ticket (ADR 0025). Puis il applique son `dispatch.every` et son WIP, bornés par le Home
+   (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale coupe tout
+   départ. Un run n'attend jamais un humain : il finit, et le tick suivant relit l'état.
 3. **Résolution** : le contrat du Projet est validé, puis un worktree hôte ou un clone de
    [Cage](agents/executors.md#cage) est créé.
 4. **Implement** : l'agent `implement` code en TDD ; un quota épuisé bascule sur le fallback du rôle
@@ -93,8 +97,12 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → ticket-to-pr
 9. **PR** : corps (problème du ticket d'abord, modèles du run en pied, secrets évidents masqués),
    ouverture, puis label `agent:pr-open`
    ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
-10. **Merge** : toujours humain. Rien ne suit le merge (#110). En `auto`, un run qui n'aboutit pas
-    sauvegarde sa branche, commente l'issue et pose `agent:failed`
+10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
+    retrait de `agent:pr-open`, journal et notification du prochain ticket prêt ; un check requis en
+    échec déclenche `rework` sur la tête de la PR. Ni l'un ni l'autre ne merge, n'active l'auto-merge
+    ou ne ferme une PR ([ADR 0025](adr/0025-un-run-n-attend-jamais-l-humain.md),
+    [runs.md](agents/runs.md#tâches-de-suivi-rework-et-after-merge)). En `auto`, un run qui
+    n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed`
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →

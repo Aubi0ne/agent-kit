@@ -2,8 +2,9 @@
  * CLI `t3` de l'adapter : le seul module du kit qui la lance (ADR 0001). Le cœur (`harness/`)
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
- * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool` et `startTicketRun` lisent
- * ou démarrent les runs ; `unfinishedRuns` / `outgoingRuns` / `drainStatus` gardent la bascule de
+ * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool`, `startTicketRun`,
+ * `startFollowupRun` et `activeReworkPrs` lisent ou démarrent les runs ; `unfinishedRuns` /
+ * `outgoingRuns` / `drainStatus` gardent la bascule de
  * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
  * a chargé au redémarrage.
  * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) : runner, Sandcastle installé, configuration
@@ -304,9 +305,10 @@ export interface HoldingSlots {
 export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
   let pool = 0;
   let machine = 0;
+  const slotWorkflows = new Set(["ticket-to-pr", "rework"]);
   for (const status of STATUSES) {
     for (const run of await listRuns(status)) {
-      if (run.workflow !== "ticket-to-pr") continue;
+      if (run.workflow === undefined || !slotWorkflows.has(run.workflow)) continue;
       const waiting = status === "waiting";
       if (waiting && (await queuedRun(String(run.runId)))) continue;
       pool++;
@@ -354,6 +356,42 @@ export const startTicketRun = async (
     if (!ENDED_RUN.has(String(run?.status))) return String(run?.runId);
   }
   throw new Error(`${base} : ${MAX_TICKET_RUNS} runs déjà finis pour ce ticket, aucun relancé`);
+};
+
+/**
+ * Démarre une tâche de suivi (`rework`, `after-merge`) sous sa clé `(PR, SHA, check)` ou
+ * `(PR mergée)`. Un rejeu de la même clé rend le run déjà fini : on ne le relance jamais, c'est la
+ * clé qui garantit un seul run par état de forge (ADR 0025).
+ */
+export const startFollowupRun = async (
+  workflow: "rework" | "after-merge",
+  key: string,
+  input: unknown,
+  home?: string,
+): Promise<string> => {
+  const out = await sh(
+    "t3",
+    ["workflow", "start", workflow, "--key", key, "--json", "--input", JSON.stringify(input)],
+    { cwd: agentHome(home), timeoutMs: T3_TIMEOUT_MS },
+  );
+  const run = (JSON.parse(out) as { run?: { runId?: unknown } }).run;
+  return String(run?.runId);
+};
+
+/**
+ * PR dont un `rework` tourne déjà : le titre du run porte `PR #<n>` (posé par le workflow). Le
+ * planificateur ne démarre jamais un second rework sur la même PR (AC-2).
+ */
+export const activeReworkPrs = async (project: string): Promise<ReadonlyArray<string>> => {
+  const prs: Array<string> = [];
+  for (const status of STATUSES) {
+    for (const run of await listRuns(status)) {
+      if (run.workflow !== "rework" || !Array.isArray(run.tags) || !run.tags.includes(project)) continue;
+      const number = /PR #(\d+)/.exec(String(run.title ?? ""))?.[1];
+      if (number !== undefined) prs.push(number);
+    }
+  }
+  return prs;
 };
 
 /**

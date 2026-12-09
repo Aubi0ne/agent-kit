@@ -20,6 +20,14 @@ Racine de l'état local. Lue par `harness/core.ts` (`stateDir`) : l'état partag
 `$XDG_STATE_HOME/home-repo/` (pause du dispatch, quotas, dernier dispatch). Défaut :
 `~/.local/state`.
 
+### NTFY_TOPIC_URL / NTFY_URL
+
+URL du sujet ntfy où `after-merge` notifie un merge. Lue par
+[`.t3/workflows/lib/service-env.ts`](../../.t3/workflows/lib/service-env.ts) (`ntfyTopicUrl`) dans
+l'environnement du serveur puis dans `~/.t3/service.env` (ou `T3CODE_SERVICE_ENV`) ; `NTFY_TOPIC_URL`
+prime sur `NTFY_URL`. Absente, la notification ne part que dans le journal local
+(`~/.local/state/home-repo/followups/merges.jsonl`). Défaut : vide.
+
 ### XDG_RUNTIME_DIR
 
 Répertoire des sockets du proxy de sortie. Lu par `executors/sandcastle/lib/proxy.mjs` ; le socket

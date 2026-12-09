@@ -10,6 +10,7 @@
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
 import type { DispatchCapabilities } from "./capabilities.ts";
+import { planFollowups, type FollowupPlan, type FollowupPr, type FollowupState } from "./followups.ts";
 import type { TicketRef } from "./tickets.ts";
 
 export interface DispatchState {
@@ -116,6 +117,63 @@ export const planDispatch = (
     used++;
   }
   return { actions, skipped, available, poolFree: poolFree - used, machineFree: machineFree - used };
+};
+
+/** Faits de suivi et mémoire locale d'un Projet pour un tick. */
+export interface FollowupTick {
+  readonly facts: ReadonlyArray<FollowupPr>;
+  readonly state: FollowupState;
+  /** PR dont un rework tourne déjà (T3) : jamais deux reworks sur la même PR. */
+  readonly activeReworkPrs?: ReadonlyArray<string>;
+}
+
+export interface ProjectTickInput {
+  readonly dispatch: DispatchCapabilities | undefined;
+  readonly candidates: ReadonlyArray<TicketRef>;
+  readonly followups: FollowupTick;
+  readonly state: DispatchState;
+}
+
+export interface ProjectTickPlan {
+  /** Suivis décidés avant tout nouveau ticket (AC-5). */
+  readonly followups: FollowupPlan;
+  readonly tickets: DispatchPlan;
+}
+
+/**
+ * Plan d'un Projet : les reworks passent avant les nouveaux `ticket-to-pr` et consomment une place
+ * du pool et du plafond machine (ainsi qu'un run actif du WIP). Un rework ne demande pas de place
+ * WIP pour lui-même : la PR qu'il corrige en occupe déjà une.
+ */
+export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
+  const poolFree = input.state.pool?.free ?? Number.POSITIVE_INFINITY;
+  const machineFree = input.state.machine?.free ?? Number.POSITIVE_INFINITY;
+  const slots = Math.max(0, Math.min(poolFree, machineFree));
+  const followups = planFollowups(input.followups.facts, input.followups.state, {
+    ...(Number.isFinite(slots) ? { slots } : {}),
+    ...(input.followups.activeReworkPrs === undefined
+      ? {}
+      : { activeReworkPrs: input.followups.activeReworkPrs }),
+  });
+  const reworks = followups.actions.filter((action) => action.type === "rework").length;
+  return {
+    followups,
+    tickets: planDispatch(input.dispatch, input.candidates, {
+      ...input.state,
+      activeRuns: input.state.activeRuns + reworks,
+      ...(input.state.pool === undefined
+        ? {}
+        : { pool: { free: Math.max(0, input.state.pool.free - reworks), size: input.state.pool.size } }),
+      ...(input.state.machine === undefined
+        ? {}
+        : {
+            machine: {
+              free: Math.max(0, input.state.machine.free - reworks),
+              limit: input.state.machine.limit,
+            },
+          }),
+    }),
+  };
 };
 
 export interface DispatchHandlers {

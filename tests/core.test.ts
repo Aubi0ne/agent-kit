@@ -13,6 +13,8 @@ import * as capabilities from "../harness/capabilities.ts";
 import * as ci from "../harness/ci.ts";
 import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
+import * as followups from "../harness/followups.ts";
+import * as serviceEnv from "../.t3/workflows/lib/service-env.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
 import * as models from "../harness/models.ts";
@@ -5166,6 +5168,355 @@ test("dispatch : dispatchIdleReason ignore seulement les ticks sans départ ni �
     ]),
     "a: pas dû (2 minutes) ; b: 1 en attente ; c: rien de prêt",
   );
+});
+
+const followupPr = (
+  overrides: Partial<followups.FollowupPr> = {},
+): followups.FollowupPr => ({
+  issue: "#110",
+  number: "120",
+  url: "https://github.com/o/r/pull/120",
+  branch: "agent/issue-110-fix",
+  base: "main",
+  head: "aaaa1111",
+  merged: false,
+  closed: false,
+  mergeable: "mergeable",
+  checks: [{ name: "ci / test", state: "fail" }],
+  ...overrides,
+});
+
+test("followups : check rouge → un rework par clé, puis rien au tick suivant (AC-2) (AC-6)", () => {
+  const pr = followupPr();
+  const first = followups.planFollowups([pr], followups.emptyFollowupState);
+  assert.deepEqual(
+    first.actions.map((action) => action.type),
+    ["rework"],
+    "le check requis en échec déclenche un rework",
+  );
+  const rework = first.actions[0];
+  assert.equal(rework?.type, "rework");
+  if (rework?.type !== "rework") return;
+  assert.equal(rework.key, "rework:120:aaaa1111:ci / test", "la clé est (PR, SHA de tête, check)");
+  assert.equal(rework.check.name, "ci / test");
+  assert.equal(first.state.attempts.length, 1, "la tentative est enregistrée avec la clé");
+
+  const second = followups.planFollowups([pr], first.state);
+  assert.deepEqual(second.actions, [], "deux ticks sur le même état ne lancent qu'un run");
+  assert.match(second.skipped[0]?.reason ?? "", /déjà tenté/);
+  followups.writeFollowupState("followups-test", first.state);
+  assert.deepEqual(
+    followups.readFollowupState("followups-test"),
+    first.state,
+    "la mémoire locale survit à un redémarrage de T3",
+  );
+
+  // Un nouveau commit sur la tête ouvre une nouvelle clé : le même échec peut être corrigé.
+  const moved = followupPr({ head: "bbbb2222" });
+  const third = followups.planFollowups([moved], first.state);
+  assert.deepEqual(third.actions.map((action) => action.type), ["rework"]);
+  assert.equal(third.state.attempts.length, 2);
+});
+
+test("followups : 3e échec sur le même check → ready-for-human, aucun run (AC-2)", () => {
+  const first = followups.planFollowups([followupPr()], followups.emptyFollowupState);
+  const second = followups.planFollowups(
+    [followupPr({ head: "bbbb2222" })],
+    first.state,
+  );
+  const third = followups.planFollowups(
+    [followupPr({ head: "cccc3333" })],
+    second.state,
+  );
+  assert.deepEqual(
+    [first, second].map((plan) => plan.actions[0]?.type),
+    ["rework", "rework"],
+    "les deux premiers échecs corrigent automatiquement",
+  );
+  const escalation = third.actions[0];
+  assert.equal(escalation?.type, "escalate", "le 3e échec ne lance aucun run");
+  if (escalation?.type !== "escalate") return;
+  assert.equal(escalation.attempts.length, 2, "les deux essais sont nommés");
+  const comment = followups.escalationComment(escalation);
+  assert.match(comment, /ci \/ test/, "le commentaire nomme le check");
+  assert.match(comment, /aaaa1111/, "le commentaire nomme le premier essai");
+  assert.match(comment, /bbbb2222/, "le commentaire nomme le second essai");
+  assert.deepEqual(followups.planFollowups([followupPr({ head: "cccc3333" })], third.state).actions, []);
+});
+
+test("followups : PR mergée → un after-merge, puis rien au tick suivant (AC-4) (AC-6)", () => {
+  const merged = followupPr({ merged: true, mergeable: "unknown", checks: [] });
+  const first = followups.planFollowups([merged], followups.emptyFollowupState);
+  assert.deepEqual(first.actions.map((action) => action.type), ["after-merge"]);
+  assert.equal(followups.planFollowups([merged], first.state).actions.length, 0);
+  assert.equal(followups.mergeMessage("#42"), "mergé, prochain ticket prêt : #42");
+  assert.equal(followups.mergeMessage(undefined), "mergé, rien de prêt");
+});
+
+test("followups : conflit avec la base → commentaire de rebase, aucun run (AC-3)", () => {
+  const conflicting = followupPr({ mergeable: "conflicting" });
+  const plan = followups.planFollowups([conflicting], followups.emptyFollowupState);
+  assert.deepEqual(
+    plan.actions.map((action) => action.type),
+    ["conflict"],
+    "un conflit ne démarre aucun rework",
+  );
+  const conflict = plan.actions[0];
+  if (conflict?.type !== "conflict") return;
+  const comment = followups.conflictComment(conflict);
+  assert.match(comment, /agent\/issue-110-fix/, "le commentaire nomme la branche à rebaser");
+  assert.match(comment, /main/, "le commentaire nomme la base");
+  assert.match(comment, /rebase/i);
+  assert.match(comment, /aucun force-push/i, "le commentaire interdit explicitement le force-push");
+});
+
+test("followups : un seul rework à la fois par PR (AC-2)", () => {
+  const plan = followups.planFollowups([followupPr()], followups.emptyFollowupState, {
+    activeReworkPrs: ["120"],
+  });
+  assert.deepEqual(plan.actions, [], "un rework déjà actif bloque un second run sur la même PR");
+  assert.match(plan.skipped[0]?.reason ?? "", /déjà en cours/);
+});
+
+test("followups : lecture de la forge, issues agent:pr-open et checks requis (AC-2)", async () => {
+  const calls: Array<string> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "issue" && args[1] === "list") {
+      return { code: 0, stdout: JSON.stringify([{ number: 110 }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          {
+            number: 120,
+            url: "https://github.com/o/r/pull/120",
+            headRefName: "agent/issue-110-fix",
+            headRefOid: "aaaa1111",
+            baseRefName: "main",
+            state: "OPEN",
+            mergeable: "MERGEABLE",
+            closingIssuesReferences: [{ number: 110 }],
+          },
+          {
+            number: 121,
+            url: "https://github.com/o/r/pull/121",
+            headRefName: "agent/issue-999-autre",
+            headRefOid: "bbbb2222",
+            baseRefName: "main",
+            state: "OPEN",
+            mergeable: "MERGEABLE",
+            closingIssuesReferences: [{ number: 999 }],
+          },
+        ]),
+        stderr: "",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "checks") {
+      return {
+        code: 1, // gh sort 1 quand un check échoue, le JSON reste lisible
+        stdout: JSON.stringify([
+          { name: "ci / test", state: "FAILURE", bucket: "fail", link: "https://ci/1" },
+          { name: "lint", state: "SUCCESS", bucket: "pass" },
+        ]),
+        stderr: "",
+      };
+    }
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+
+  const facts = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run,
+  });
+  assert.equal(facts.length, 1, "seule l'issue qui porte agent:pr-open est suivie");
+  assert.equal(facts[0]?.issue, "#110");
+  assert.deepEqual(facts[0]?.checks, [{ name: "ci / test", state: "fail", link: "https://ci/1" }]);
+  assert.match(calls.join("\n"), /issue list --repo o\/r --state all --label agent:pr-open/);
+  assert.match(calls.join("\n"), /pr checks https:\/\/github.com\/o\/r\/pull\/120 --required/);
+  assert.doesNotMatch(calls.join("\n"), /pr checks https:\/\/github.com\/o\/r\/pull\/121/);
+});
+
+test("followups : after-merge ferme l'issue, retire le label, journalise et notifie (AC-4)", async () => {
+  const calls: Array<string> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const closed = await followups.closeMergedIssue(
+    "/repo",
+    "https://github.com/o/r.git",
+    "#110",
+    "agent:pr-open",
+    { run },
+  );
+  assert.equal(closed.closed, true, "l'issue encore ouverte est fermée");
+  assert.match(calls.join("\n"), /issue close 110 --repo o\/r --reason completed/);
+  assert.match(calls.join("\n"), /issue edit 110 --repo o\/r --remove-label agent:pr-open/);
+
+  const posts: Array<{ url: string; body: string }> = [];
+  const channel = await followups.publishNtfy("https://ntfy.example/agent", "mergé, rien de prêt", {
+    fetch: async (url, init) => {
+      posts.push({ url: String(url), body: String(init?.body ?? "") });
+      return new Response("ok");
+    },
+  });
+  assert.equal(channel, "ntfy");
+  assert.deepEqual(posts, [{ url: "https://ntfy.example/agent", body: "mergé, rien de prêt" }]);
+  assert.equal(
+    await followups.publishNtfy(undefined, "mergé, rien de prêt"),
+    "journal",
+    "sans URL, la notification ne part que dans le journal",
+  );
+
+  const journal = join(root, "followups-journal.jsonl");
+  followups.recordMerge(
+    { at: "2026-12-09T10:00:00Z", issue: "#110", pr: "120", url: "https://github.com/o/r/pull/120", message: "mergé, rien de prêt", channel: "journal" },
+    journal,
+  );
+  const entry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.equal(entry.issue, "#110");
+  assert.equal(entry.channel, "journal");
+});
+
+test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)", () => {
+  const file = join(root, "service.env");
+  writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\n');
+  assert.equal(serviceEnv.ntfyTopicUrl({ file, env: {} }), "https://ntfy.example/agent");
+  assert.equal(
+    serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: { NTFY_URL: "https://ntfy.example/autre" } }),
+    "https://ntfy.example/autre",
+  );
+  assert.equal(serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: {} }), undefined);
+});
+
+test("rework : le workflow lit le contrat par capabilities.readCapabilities (R1-1)", async () => {
+  const { repo } = fixture("rework-contract");
+  const calls: Array<string> = [];
+  const stub = () => ({});
+  const complete = (value?: unknown) => (function* () { return value; })();
+  const resolved = {
+    name: "app",
+    repo,
+    remote: "",
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+    sandbox: { required: false, network: "open" },
+  };
+  const step = (name: string) => {
+    calls.push(`step:${name}`);
+    if (name === "worktree") throw new Error("stop-apres-capabilities");
+    return complete(undefined);
+  };
+  (step as unknown as { try: (name: string) => Generator }).try = (name: string) => {
+    calls.push(`try:${name}`);
+    return complete({ outcome: "done", value: resolved });
+  };
+  const slots = globalThis as Record<string, unknown>;
+  const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+  slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Record: stub, Any: stub };
+  slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, sync: (f: unknown) => f, tryPromise: stub };
+  slots.Schedule = { exponential: stub };
+  slots.T3 = {
+    workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+    step,
+    agent: stub,
+    stop: () => complete(),
+    title: () => complete(),
+    tags: () => complete(),
+  };
+  try {
+    const url = `../.t3/workflows/rework.ts?contract-test=${String(Date.now())}`;
+    const definition = (await import(url)).default as {
+      body: (input: unknown, run: unknown) => Generator;
+    };
+    assert.throws(
+      () =>
+        definition
+          .body(
+            { repoPath: "app", issue: "#1", pr: "1", url: "https://github.com/o/r/pull/1", branch: "agent/x", head: "aaaa1111", check: "ci" },
+            { id: "run-1" },
+          )
+          .next(),
+      /stop-apres-capabilities/,
+      "le workflow dépasse la lecture du contrat sans TypeError",
+    );
+    assert.ok(calls.includes("step:worktree"), "le corps atteint l'étape suivante");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete slots[key];
+      else slots[key] = value;
+    }
+  }
+});
+
+test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)", async () => {
+  const { repo } = fixture("rework-worktree");
+  const bare = join(root, "rework-worktree", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "FIXED", "ok");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-rework-1");
+  assert.equal(
+    await core.headOf(wt),
+    git(repo, "rev-parse", "agent/issue-1-fix"),
+    "le worktree part de la tête de la branche de la PR, sans la réécrire",
+  );
+  assert.equal(git(wt.path, "status", "--porcelain"), "", "arbre propre");
+  assert.equal(git(wt.path, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD", "tête détachée : aucun rebase de branche locale");
+
+  commit(wt.path, "correction.txt", "cause du check");
+  await core.pushNormal(wt, "agent/issue-1-fix");
+  assert.equal(
+    git(bare, "rev-parse", "refs/heads/agent/issue-1-fix"),
+    git(wt.path, "rev-parse", "HEAD"),
+    "le commit part en fast-forward sur la branche de la PR",
+  );
+
+  // La branche distante avance : un push non fast-forward échoue, preuve qu'aucun force n'est utilisé.
+  git(repo, "fetch", "-q", "origin");
+  git(repo, "checkout", "-q", "-B", "agent/issue-1-fix", "origin/agent/issue-1-fix");
+  commit(repo, "autre.txt", "commit concurrent");
+  git(repo, "push", "-q", "origin", "agent/issue-1-fix");
+  commit(wt.path, "encore.txt", "divergence");
+  await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
+});
+
+test("followups : un rework en attente passe avant un nouveau ticket (AC-5)", () => {
+  const plan = dispatch.planProjectTick({
+    dispatch: { every: "1 minute", wip: 1 },
+    candidates: [{ ref: "#9", title: "neuf", blockedBy: [] }],
+    followups: { facts: [followupPr()], state: followups.emptyFollowupState },
+    state: {
+      activeRuns: 0,
+      openAgentPrs: 0,
+      running: [],
+      pool: { free: 1, size: 3 },
+      machine: { free: 1, limit: 1 },
+    },
+  });
+  assert.deepEqual(plan.followups.actions.map((action) => action.type), ["rework"]);
+  assert.deepEqual(plan.tickets.actions, [], "la place passe au rework, pas au nouveau ticket");
+  assert.match(plan.tickets.skipped[0]?.reason ?? "", /WIP atteint/);
 });
 
 test("project-status : ordre des 8 étapes, repo, cadre, enregistre et dispatche (non bloquant)", async () => {
