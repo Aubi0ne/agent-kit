@@ -5,7 +5,9 @@
 Quand `harness.json` déclare `shots.kind: "recipe"` avec `shots.uiPaths` et que le diff d'un ticket
 touche un de ces globs, `ticket-to-pr` lance la recette `shots` **dans la Cage** (ADR 0019), récolte
 les PNG puis un relecteur frais et en lecture seule les compare au `DESIGN.md` du projet, aux
-fichiers `tokens.*` et à la grille `design-review.md`. Il ne reçoit jamais
+fichiers `tokens.*` et à la grille `design-review.md`. Le profil `ts-web` pose un squelette
+`DESIGN.md` à `[TODO: CUSTOMIZE]` et la grille `DR-n` (`docs/agents/design-review.md`) ;
+`/init-project` les spécialise. Il ne reçoit jamais
 les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
 le registre avec l'axe `design`, un blocker empêche la PR, et les corrections passent par
 `review-fix` puis une nouvelle capture. Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille
@@ -23,14 +25,16 @@ GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune c
 | Brief sans findings de code, captures + DESIGN + tokens + grille | `just check-core` | `ok` sur « briefs : le relecteur de design… » |
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
+| Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |
 | Version du workflow alignée | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
 
-Le contenu des grilles et du squelette `DESIGN.md` (#147), le diff de pixels (ADR 0004 du template
-`ts-web`), la migration de `maisonnee/harness.json` vers `"pr-attach"` (ticket de suivi) et le run T3
-réel de bout en bout (après merge : `just sync-workflows`, redémarrage T3).
+La migration du squelette et de la grille vers les projets existants (`compose.sh` n'écrase rien ;
+tickets de suivi), le diff de pixels (ADR 0004 du template `ts-web`), la migration de
+`maisonnee/harness.json` vers `"pr-attach"` (ticket de suivi) et le run T3 réel de bout en bout
+(après merge : `just sync-workflows`, redémarrage T3).
 
 ## Risques connus
 

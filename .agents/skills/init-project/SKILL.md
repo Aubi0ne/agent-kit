@@ -78,6 +78,12 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   conditionnel que la livraison. Si `AGENTS.md` est en `CONFLIT` (retrofit), ajouter cette ligne au
   `## Pointeurs` existant. Pas de skill UI/UX : `scripts/link-skills.sh` chargerait sa description
   dans toutes les sessions, backend compris.
+- Profil `ts-web`, contrat de design : `docs/design/DESIGN.md` (squelette, questions
+  `[TODO: CUSTOMIZE]`) et `docs/agents/design-review.md` (grille `DR-n`) sont posés en neuf et en
+  `--retrofit`. Trancher chaque question du `DESIGN.md` avec l'humain et retirer les marqueurs ; le
+  fichier de tokens exécutable du projet reste la source unique des valeurs (aucun YAML dans
+  `DESIGN.md`). En `--retrofit`, un `DESIGN.md` ou une grille déjà présents restent en `CONFLIT`, à
+  fusionner sans écraser.
 - Adapter T3 Code : si le dépôt cible a `.t3/workflows/` **et** oxlint, ajouter une règle custom
   `t3-workflow-options` (options littérales de `workflow(...)`) générée depuis
   `$KIT_ROOT/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le
@@ -109,7 +115,10 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
      `templates/stacks/<stack>/canaries/` et ceux des profils qu'il étend, fichier `.extends`) ;
   4. `ALLOW_GUARD_CHANGES=1 just debt-init` (lint, types, frontières, dépendances, code mort) puis
      `just coverage-raise` : décisions humaines, commitées avec la levée ;
-  5. avant de toucher du code non couvert : skill `characterize`.
+  5. avant de toucher du code non couvert : skill `characterize` ;
+  6. contrat de design (`ts-web`) : compléter `docs/design/DESIGN.md` avec l'humain, retirer les
+     `[TODO: CUSTOMIZE]` et créer le fichier de tokens exécutable ; ne pas écraser un `DESIGN.md`
+     existant (fusion explicite).
 - `.github/workflows/` (`ci`, `promote`, `release`) : branche, runner. Garder `fetch-depth: 0`.
 - Livraison `kit` (ADR 0002) : `deploy.just` (`build`, `deploy-to`, `smoke`) pour la vraie plateforme ;
   demander à l'humain de créer les environnements `dev`, `staging`, `prod` et leurs validateurs.
