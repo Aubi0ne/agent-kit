@@ -4,14 +4,23 @@
  * du Home (`machine.json`). La décision est dans `harness/dispatch.ts` ; ce fichier ne fait que
  * lire le contrat, compter et lancer les runs.
  *
+ * À chaque tick, qu'un projet soit dû ou non, il signale sur ntfy ce qui attend un humain (PR
+ * `agent` à merger, run en pause, question ouverte, étape figée, version sortante). La décision
+ * est pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
+ * enregistre les clés envoyées. Variable absente : les notifications vont seulement dans le
+ * rapport du tick, sans erreur. Un échec d'envoi n'échoue jamais le dispatch.
+ *
  * `every("1 minute")` est le minimum T3 ; la cadence réelle de chaque dépôt (`dispatch.every`) est
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as core from "../../harness/core.ts";
 import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
 import * as machine from "../../harness/machine.ts";
+import * as notify from "../../harness/notify.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
@@ -27,9 +36,52 @@ const ProjectReport = Schema.Struct({
 });
 const Report = Schema.Array(ProjectReport);
 
+const Notified = Schema.Struct({
+  key: Schema.String,
+  title: Schema.String,
+  body: Schema.String,
+  url: Schema.optional(Schema.String),
+  tags: Schema.Array(Schema.String),
+});
+const NotifyReport = Schema.Array(Notified);
+
+/** `workflow@version` attendus d'après `versions.json` (snapshot servi) ; illisible = aucun connu. */
+const knownWorkflows = (): Array<string> => {
+  try {
+    const versions = JSON.parse(readFileSync(join(core.KIT_ROOT, ".t3/workflows/versions.json"), "utf8")) as Record<
+      string,
+      { readonly version?: unknown }
+    >;
+    return t3cli.expectedWorkflows(versions);
+  } catch {
+    return [];
+  }
+};
+
+/** Envoi ntfy best-effort : `false` quand l'envoi a échoué (la clé n'est pas enregistrée). */
+const postNtfy = async (
+  topic: string,
+  message: { readonly title: string; readonly body: string; readonly url?: string; readonly tags: ReadonlyArray<string> },
+): Promise<boolean> => {
+  try {
+    const response = await fetch(topic, {
+      method: "POST",
+      body: message.body,
+      headers: {
+        Title: message.title.slice(0, 200),
+        ...(message.url === undefined ? {} : { Click: message.url }),
+        Tags: message.tags.join(","),
+      },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
 export default workflow(
   "dispatch",
-  { version: 6, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 7, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, aucune lecture T3 n'est faite.
     const pause = core.readDispatchPause();
@@ -163,9 +215,162 @@ export default workflow(
       }),
     );
 
+    // Notifications humaines à chaque tick, que les projets soient dus ou non. Un échec de
+    // lecture ou d'envoi n'échoue jamais le dispatch : il est rendu dans le rapport.
+    const notified = yield* step(
+      "notify",
+      {
+        returns: NotifyReport,
+        retry: { times: 0 },
+      },
+      io(async () => {
+        const delivered: Array<{
+          key: string;
+          title: string;
+          body: string;
+          url?: string;
+          tags: Array<string>;
+        }> = [];
+        try {
+          const home = core.agentHome();
+          const names = core.readDispatchProjects(home);
+          const prs: Array<notify.NotifyPr> = [];
+          const projects: Array<notify.NotifyProjectState> = [];
+          for (const name of names) {
+            try {
+              const project = core.resolveProject(name, home);
+              const contract = capabilities.readCapabilities(project.path);
+              const wip =
+                contract.ok && contract.capabilities?.dispatch !== undefined
+                  ? contract.capabilities.dispatch.wip
+                  : 0;
+              const details = await core.listOpenAgentPrs(project.path, project.remote);
+              for (const pr of details) {
+                prs.push({
+                  project: name,
+                  number: pr.number,
+                  title: pr.title,
+                  url: pr.url,
+                  isDraft: pr.isDraft,
+                  headSha: pr.headSha,
+                  reasons: notify.parseWatchReasons(pr.body),
+                });
+              }
+              const activeRuns = await t3cli.activeDispatchRuns(name).catch(() => 0);
+              let retainedReady = 0;
+              if (wip - activeRuns - details.length <= 0 && contract.ok && contract.capabilities !== undefined) {
+                try {
+                  const forge = core.forgeOf(project.remote);
+                  const port = tickets.ticketPort(
+                    contract.capabilities.tickets,
+                    forge?.kind === "github" ? { slug: forge.slug } : {},
+                  );
+                  const ready = await port.listReady(project.path);
+                  retainedReady = ready.filter((ticket) => ticket.blockedBy.length === 0).length;
+                } catch {
+                  retainedReady = 0;
+                }
+              }
+              projects.push({ name, wip, activeRuns, openAgentPrs: details.length, retainedReady });
+            } catch {
+              // Projet illisible : déjà signalé dans le rapport dispatch, ignoré ici.
+            }
+          }
+
+          const runs: Array<notify.NotifyRun> = [];
+          const byId = new Map<string, { readonly updatedAt?: string; readonly subjectUrl?: string }>();
+          for (const status of ["running", "paused", "waiting"] as const) {
+            let listed: ReadonlyArray<t3cli.RunSummary> = [];
+            try {
+              listed = await t3cli.listRuns(status);
+            } catch {
+              listed = [];
+            }
+            for (const summary of listed) {
+              if (!summary.workflow) continue;
+              const runId = String(summary.runId);
+              if (runs.some((run) => run.runId === runId)) continue;
+              let steps: Array<notify.NotifyStep> = [];
+              try {
+                const shown = await t3cli.showRun(runId);
+                steps = (shown.steps ?? []).map((step, index) => ({
+                  name: typeof step.name === "string" && step.name !== "" ? step.name : `étape-${String(index)}`,
+                  kind: String(step.kind ?? ""),
+                  status: String(step.status ?? ""),
+                  ...(step.detail == null || String(step.detail) === "" ? {} : { detail: String(step.detail) }),
+                  ...(typeof step.startedAt === "string" ? { startedAt: step.startedAt } : {}),
+                  ...(typeof step.endedAt === "string" ? { endedAt: step.endedAt } : {}),
+                }));
+              } catch {
+                steps = [];
+              }
+              const updatedAt =
+                typeof summary.updatedAt === "string" ? summary.updatedAt : tick.scheduledAt;
+              const subjectUrl = core.webUrl(summary.subject?.url);
+              runs.push({
+                runId,
+                workflow: String(summary.workflow),
+                version: typeof summary.version === "number" ? summary.version : -1,
+                title: String(summary.title ?? runId),
+                status: summary.status === "paused" ? "paused" : summary.status === "waiting" ? "waiting" : "running",
+                ...(summary.detail == null || String(summary.detail) === "" ? {} : { detail: String(summary.detail) }),
+                ...(subjectUrl === undefined ? {} : { subjectUrl }),
+                updatedAt,
+                steps,
+              });
+              byId.set(runId, { updatedAt, ...(subjectUrl === undefined ? {} : { subjectUrl }) });
+            }
+          }
+
+          let questions: Array<notify.NotifyQuestion> = [];
+          try {
+            const open = await t3cli.openQuestions();
+            questions = open
+              .filter((question) => typeof question.name === "string" && question.name !== "")
+              .map((question) => {
+                const runId = String(question.runId);
+                const fallback = byId.get(runId);
+                return {
+                  runId,
+                  name: String(question.name),
+                  title: String(question.request?.title ?? question.name ?? "question"),
+                  ...((typeof question.createdAt === "string" || typeof question.askedAt === "string" || fallback?.updatedAt !== undefined)
+                    ? { createdAt: String(question.createdAt ?? question.askedAt ?? fallback?.updatedAt) }
+                    : {}),
+                  ...((question as { subjectUrl?: unknown }).subjectUrl !== undefined || fallback?.subjectUrl !== undefined
+                    ? { subjectUrl: String((question as { subjectUrl?: unknown }).subjectUrl ?? fallback?.subjectUrl) }
+                    : {}),
+                };
+              });
+          } catch {
+            questions = [];
+          }
+
+          const sent = core.readNotifyJournal();
+          const messages = notify.computeNotifications(
+            { prs, projects, runs, questions, known: knownWorkflows(), now: tick.scheduledAt },
+            sent,
+          );
+          const topic = (process.env.NTFY_TOPIC_URL ?? "").trim();
+          if (topic === "") return messages.map((message) => ({ ...message, tags: [...message.tags] }));
+          for (const message of messages) {
+            const ok = await postNtfy(topic, message);
+            if (ok) {
+              core.recordNotifySent(message.key, tick.scheduledAt);
+              delivered.push({ ...message, tags: [...message.tags] });
+            }
+          }
+          return delivered;
+        } catch {
+          return delivered;
+        }
+      }),
+    );
+
     yield* tags(["dispatch"]);
     const idle = dispatch.dispatchIdleReason(report);
-    if (idle !== undefined) return yield* skip(idle);
-    return report;
+    if (idle !== undefined && notified.length === 0) return yield* skip(idle);
+    if (notified.length === 0) return report;
+    return { projects: report, notifications: notified };
   }),
 );

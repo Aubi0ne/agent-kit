@@ -80,6 +80,34 @@ export const recordDispatch = (project: string, at: string): void => {
   writeFileSync(file, JSON.stringify({ at }));
 };
 
+/** Journal des notifications déjà envoyées (clés de `harness/notify.ts` → ISO), hors dépôt. */
+const notifyJournalFile = (): string => join(stateDir(), "dispatch", "notify.json");
+
+/** Clés déjà notifiées ; fichier absent ou illisible = aucune (un doublon ponctuel vaut mieux qu'un tick rouge). */
+export const readNotifyJournal = (): Record<string, string> => {
+  const file = notifyJournalFile();
+  if (!existsSync(file)) return {};
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value === "string" && value.trim() !== "") out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+};
+
+/** Enregistre une clé après un envoi réussi ; un seul appel par notification envoyée. */
+export const recordNotifySent = (key: string, at: string): void => {
+  const file = notifyJournalFile();
+  mkdirSync(dirname(file), { recursive: true });
+  const current = readNotifyJournal();
+  current[key] = at;
+  writeFileSync(file, JSON.stringify(current));
+};
+
 /** Sentinelle de pause du dispatch : un fichier local, jamais un état T3 (le cœur reste indépendant).
  *  Hors du dossier `dispatch/` : un projet nommé « pause » y aurait le même chemin que son état. */
 const dispatchPauseFile = (): string => join(stateDir(), "dispatch-pause.json");
@@ -2165,27 +2193,74 @@ export const mergedPullRequests = async (remote: string, since: string): Promise
   return prs;
 };
 
-/** PR/MR ouvertes dont la branche commence par `agent/` : elles comptent dans le WIP du dispatch. */
-export const openAgentPrs = async (repo: string, remote: string): Promise<number> => {
+/** PR/MR ouverte dont la branche commence par `agent/` : elle retient une place de WIP. */
+export interface AgentPr {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly isDraft: boolean;
+  /** SHA de tête (GitHub `headRefOid`, GitLab `sha`) : la clé de dédoublonnage est (PR, SHA). */
+  readonly headSha: string;
+  /** Corps brut, pour la section `## À regarder` (`harness/notify.ts`). */
+  readonly body: string;
+  /** Branche de tête (`headRefName` / `source_branch`). */
+  readonly headRef: string;
+}
+
+/** PR/MR `agent/` ouvertes, avec le détail utile aux notifications ; `openAgentPrs` en est le compte. */
+export const listOpenAgentPrs = async (repo: string, remote: string): Promise<Array<AgentPr>> => {
   const forge = forgeOf(remote);
   if (forge?.kind === "github") {
     const raw: Array<Record<string, unknown>> = JSON.parse(
-      await sh("gh", ["pr", "list", "--repo", forge.slug, "--state", "open", "--json", "headRefName"], {
-        cwd: repo,
-        timeoutMs: 60_000,
-      }),
+      await sh(
+        "gh",
+        ["pr", "list", "--repo", forge.slug, "--state", "open", "--limit", "100", "--json", "number,title,url,isDraft,headRefName,headRefOid,body"],
+        { cwd: repo, timeoutMs: 60_000 },
+      ),
     );
-    return raw.filter((pr) => String(pr.headRefName ?? "").startsWith("agent/")).length;
+    return raw
+      .filter((pr) => String(pr.headRefName ?? "").startsWith("agent/"))
+      .map((pr) => ({
+        number: Number(pr.number),
+        title: String(pr.title ?? ""),
+        url: String(pr.url ?? ""),
+        isDraft: pr.isDraft === true,
+        headSha: String(pr.headRefOid ?? ""),
+        body: String(pr.body ?? ""),
+        headRef: String(pr.headRefName ?? ""),
+      }));
   }
   if (forge?.kind === "gitlab") {
     const raw: Array<Record<string, unknown>> = await glabApi(
       forge.host,
       `${project(forge.path)}/merge_requests?state=opened&per_page=100`,
     );
-    return raw.filter((mr) => String(mr.source_branch ?? "").startsWith("agent/")).length;
+    return raw
+      .filter((mr) => String(mr.source_branch ?? "").startsWith("agent/"))
+      .map((mr) => {
+        const title = String((mr as { title?: unknown }).title ?? "");
+        const draft =
+          (mr as { draft?: unknown }).draft === true ||
+          (mr as { work_in_progress?: unknown }).work_in_progress === true ||
+          /^\s*draft:/i.test(title);
+        const diffRefs = (mr as { diff_refs?: { head_sha?: unknown } }).diff_refs;
+        return {
+          number: Number((mr as { iid?: unknown }).iid),
+          title,
+          url: String((mr as { web_url?: unknown }).web_url ?? ""),
+          isDraft: draft,
+          headSha: String((mr as { sha?: unknown }).sha ?? diffRefs?.head_sha ?? ""),
+          body: String((mr as { description?: unknown }).description ?? ""),
+          headRef: String(mr.source_branch ?? ""),
+        };
+      });
   }
-  return 0;
+  return [];
 };
+
+/** PR/MR ouvertes dont la branche commence par `agent/` : elles comptent dans le WIP du dispatch. */
+export const openAgentPrs = async (repo: string, remote: string): Promise<number> =>
+  (await listOpenAgentPrs(repo, remote)).length;
 
 // ── weekly-retro ──────────────────────────────────────────────────────────────
 
