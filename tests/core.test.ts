@@ -268,62 +268,76 @@ test("levée bornée : un guard de projet qui ne la comprend pas est signalé ex
   assert.deepEqual(plain.soft?.files, ["justfile"]);
 });
 
-test("schéma T3 : un Gate décodé conserve lifted et outdatedGuard", async () => {
-  type FakeSchema = {
-    kind: string;
-    fields?: Record<string, FakeSchema>;
-    items?: FakeSchema;
-    inner?: FakeSchema;
-    values?: ReadonlyArray<unknown>;
-  };
-  const fakeSchema = {
-    Struct: (fields: Record<string, FakeSchema>): FakeSchema => ({ kind: "struct", fields }),
-    Literals: (values: ReadonlyArray<unknown>): FakeSchema => ({ kind: "literals", values }),
-    optional: (inner: FakeSchema): FakeSchema => ({ kind: "optional", inner }),
-    Array: (items: FakeSchema): FakeSchema => ({ kind: "array", items }),
-    String: { kind: "string" } as FakeSchema,
-    Number: { kind: "number" } as FakeSchema,
-    Boolean: { kind: "boolean" } as FakeSchema,
-  };
-  // Même contrat qu'Effect : un Schema.Struct ne garde que les clés déclarées.
-  const decode = (schema: FakeSchema, value: unknown): unknown => {
-    switch (schema.kind) {
-      case "optional":
-        return value === undefined ? undefined : decode(schema.inner as FakeSchema, value);
-      case "struct": {
-        const source = (value ?? {}) as Record<string, unknown>;
-        const out: Record<string, unknown> = {};
-        for (const [key, field] of Object.entries(schema.fields ?? {})) {
-          const decoded = decode(field, source[key]);
-          if (decoded !== undefined) out[key] = decoded;
-        }
-        return out;
+// Décodeur minimal d'un schéma Effect T3 : même contrat observable (Struct ne garde que les clés
+// déclarées, optional absent, Record décode chaque valeur), sans dépendance à Effect.
+type FakeSchema = {
+  kind: string;
+  fields?: Record<string, FakeSchema>;
+  items?: FakeSchema;
+  inner?: FakeSchema;
+  value?: FakeSchema;
+  values?: ReadonlyArray<unknown>;
+};
+const fakeSchema = {
+  Struct: (fields: Record<string, FakeSchema>): FakeSchema => ({ kind: "struct", fields }),
+  Literals: (values: ReadonlyArray<unknown>): FakeSchema => ({ kind: "literals", values }),
+  optional: (inner: FakeSchema): FakeSchema => ({ kind: "optional", inner }),
+  Array: (items: FakeSchema): FakeSchema => ({ kind: "array", items }),
+  Record: (_key: FakeSchema, value: FakeSchema): FakeSchema => ({ kind: "record", value }),
+  Any: { kind: "any" } as FakeSchema,
+  String: { kind: "string" } as FakeSchema,
+  Number: { kind: "number" } as FakeSchema,
+  Boolean: { kind: "boolean" } as FakeSchema,
+};
+const decodeFakeSchema = (schema: FakeSchema, value: unknown): unknown => {
+  switch (schema.kind) {
+    case "optional":
+      return value === undefined ? undefined : decodeFakeSchema(schema.inner as FakeSchema, value);
+    case "struct": {
+      const source = (value ?? {}) as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [key, field] of Object.entries(schema.fields ?? {})) {
+        const decoded = decodeFakeSchema(field, source[key]);
+        if (decoded !== undefined) out[key] = decoded;
       }
-      case "array":
-        return (value as ReadonlyArray<unknown>).map((item) => decode(schema.items as FakeSchema, item));
-      case "literals":
-        assert.ok((schema.values ?? []).includes(value), `valeur hors littéraux : ${String(value)}`);
-        return value;
-      case "string":
-        assert.equal(typeof value, "string");
-        return value;
-      case "number":
-        assert.equal(typeof value, "number");
-        return value;
-      case "boolean":
-        assert.equal(typeof value, "boolean");
-        return value;
-      default:
-        throw new Error(`schéma inconnu : ${schema.kind}`);
+      return out;
     }
-  };
+    case "array":
+      return (value as ReadonlyArray<unknown>).map((item) => decodeFakeSchema(schema.items as FakeSchema, item));
+    case "record": {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries((value ?? {}) as Record<string, unknown>)) {
+        out[key] = decodeFakeSchema(schema.value as FakeSchema, item);
+      }
+      return out;
+    }
+    case "any":
+      return value;
+    case "literals":
+      assert.ok((schema.values ?? []).includes(value), `valeur hors littéraux : ${String(value)}`);
+      return value;
+    case "string":
+      assert.equal(typeof value, "string");
+      return value;
+    case "number":
+      assert.equal(typeof value, "number");
+      return value;
+    case "boolean":
+      assert.equal(typeof value, "boolean");
+      return value;
+    default:
+      throw new Error(`schéma inconnu : ${schema.kind}`);
+  }
+};
+
+test("schéma T3 : un Gate décodé conserve lifted et outdatedGuard", async () => {
   const globals = globalThis as { Schema?: unknown };
   const previous = globals.Schema;
   globals.Schema = fakeSchema;
   try {
     const schemas = (await import("../.t3/workflows/lib/schemas.ts")) as { Gate: FakeSchema };
     const soft = { findings: ["fichier protégé modifié : justfile"], files: ["justfile"] };
-    const decoded = decode(schemas.Gate, {
+    const decoded = decodeFakeSchema(schemas.Gate, {
       ok: false,
       stderr: "guard rouge",
       head: "abc123",
@@ -333,6 +347,30 @@ test("schéma T3 : un Gate décodé conserve lifted et outdatedGuard", async () 
       inconnu: "éliminé comme par Effect",
     });
     assert.deepEqual(decoded, { ok: false, stderr: "guard rouge", head: "abc123", soft, lifted: soft, outdatedGuard: true });
+  } finally {
+    if (previous === undefined) delete globals.Schema;
+    else globals.Schema = previous;
+  }
+});
+
+test("schéma T3 : ReviewRecord accepte modèle/retries, et une entrée legacy sans ces champs", async () => {
+  const globals = globalThis as { Schema?: unknown };
+  const previous = globals.Schema;
+  globals.Schema = fakeSchema;
+  try {
+    const schemas = (await import("../.t3/workflows/lib/schemas.ts?review-record")) as { ReviewRecord: FakeSchema };
+    const legacy = { repo: "app", ticket: "#98", finishedAt: "2026-11-01T00:00:00.000Z", rounds: 2, findings: [] };
+    assert.deepEqual(decodeFakeSchema(schemas.ReviewRecord, legacy), legacy, "champs absents acceptés");
+    const measured = {
+      ...legacy,
+      modelByRole: {
+        implement: { provider: "opencode", model: "impl", options: { variant: "max", zdr: true } },
+        verify: { provider: "claudeAgent", model: "ver" },
+        review: { provider: "claudeAgent", model: "rev" },
+      },
+      retries: { gate_fixes: 1, mutate_fixes: 0, verify_retries: 2, review_fixes: 0 },
+    };
+    assert.deepEqual(decodeFakeSchema(schemas.ReviewRecord, measured), measured, "modèle par rôle et compteurs conservés");
   } finally {
     if (previous === undefined) delete globals.Schema;
     else globals.Schema = previous;
@@ -718,6 +756,106 @@ test("registre de review : résolution, anti-répétition, ids stables", () => {
   assert.equal(core.openBlockers(ledger).length, 1);
   ledger = core.mergeReview(ledger, { standardsIssues: [f({ summary: "répété" }), f({ line: 9 })], specIssues: [], resolvedIds: ["R1-1", "R1-2", "inconnu"] }, 2);
   assert.deepEqual(ledger.map((t) => [t.id, t.status]), [["R1-1", "resolved"], ["R1-2", "open"], ["R2-1", "open"]], "nit non « résolvable », doublon écarté");
+});
+
+test("rétro : compteurs de retries classés par étape réellement exécutée", () => {
+  const executed = [
+    "gate-fix/implement/1",
+    "gate-fix/implement/2",
+    "mutate-fix/final/1",
+    "verify-fix/implement",
+    "verify-fix/implement/2",
+    "review-fix/2",
+    "gate/implement/0",
+    "verify/implement/1",
+    "review/1",
+  ];
+  const counts = executed.reduce(core.countRetry, core.zeroRetries);
+  assert.deepEqual(counts, { gate_fixes: 2, mutate_fixes: 1, verify_retries: 2, review_fixes: 1 });
+  assert.equal(core.countRetry(core.zeroRetries, "gate/implement/0"), core.zeroRetries, "une étape ordinaire ne compte pas");
+});
+
+test("rétro : modèle résolu par rôle (`models.json`) pour journaliser le run", () => {
+  const { home } = fixture("retro-role-models");
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      roles: {
+        implement: { provider: "opencode", model: "impl", options: { variant: "max" } },
+        verify: { provider: "claudeAgent", model: "ver" },
+        review: { provider: "claudeAgent", model: "rev" },
+        analyse: { provider: "x", model: "y" },
+      },
+    }),
+  );
+  assert.deepEqual(core.modelsByRole("app", home), {
+    implement: { provider: "opencode", model: "impl", options: { variant: "max" } },
+    verify: { provider: "claudeAgent", model: "ver" },
+    review: { provider: "claudeAgent", model: "rev" },
+  }, "seuls les rôles de ticket-to-pr sont journalisés");
+  assert.deepEqual(core.modelsByRole("app", fixture("retro-no-models").home), {}, "sans models.json : aucune mesure de modèle");
+});
+
+test("rétro : faits par rôle et modèle — médianes/totaux de retries, legacy non mesuré", async () => {
+  const { home } = fixture("retro-models");
+  const model = (provider: string, name: string, options?: Record<string, string | boolean>) => ({
+    provider,
+    model: name,
+    ...(options === undefined ? {} : { options }),
+  });
+  const retries = (gate: number, mutate: number, verify: number, review: number) => ({
+    gate_fixes: gate,
+    mutate_fixes: mutate,
+    verify_retries: verify,
+    review_fixes: review,
+  });
+  const records = [
+    {
+      repo: "app",
+      ticket: "#1",
+      finishedAt: "2026-11-29T10:00:00.000Z",
+      rounds: 1,
+      findings: [],
+      modelByRole: { implement: model("opencode", "impl", { variant: "max" }), verify: model("claudeAgent", "ver"), review: model("claudeAgent", "rev") },
+      retries: retries(1, 0, 0, 0),
+    },
+    {
+      repo: "app",
+      ticket: "#2",
+      finishedAt: "2026-11-28T10:00:00.000Z",
+      rounds: 3,
+      findings: [],
+      modelByRole: { implement: model("opencode", "impl", { variant: "max" }), verify: model("other", "ver2"), review: model("claudeAgent", "rev") },
+      retries: retries(3, 1, 2, 1),
+    },
+    { repo: "app", ticket: "legacy", finishedAt: "2026-11-27T10:00:00.000Z", rounds: 2, findings: [] },
+  ];
+  const facts = await core.collectRetroFacts("2026-11-30T09:00:00.000Z", records, home);
+  const written = JSON.parse(readFileSync(facts.file, "utf8"));
+  assert.equal(written.models.unmeasured_runs, 1, "un run legacy est non mesuré");
+  const groups: Array<any> = written.models.by_role_model;
+  const group = (role: string, name: string) => groups.find((g) => g.role === role && g.model === name);
+  const impl = group("implement", "impl");
+  assert.deepEqual(
+    [impl.runs, impl.retries.gate_fixes.median, impl.retries.gate_fixes.total, impl.retries.mutate_fixes.total, impl.review_rounds.median, impl.review_rounds.total],
+    [2, 2, 4, 1, 2, 4],
+    "agrégat du modèle d'implémentation",
+  );
+  assert.deepEqual(impl.options, { variant: "max" }, "les options font partie du modèle mesuré");
+  const ver = group("verify", "ver");
+  assert.deepEqual([ver.runs, ver.retries.verify_retries.total, ver.review_rounds.median], [1, 0, 1]);
+  const ver2 = group("verify", "ver2");
+  assert.deepEqual([ver2.runs, ver2.retries.verify_retries.total, ver2.review_rounds.median], [1, 2, 3]);
+  const rev = group("review", "rev");
+  assert.deepEqual(
+    [rev.runs, rev.retries.review_fixes.median, rev.retries.review_fixes.total, rev.review_rounds.total],
+    [2, 0.5, 1, 4],
+    "médiane paire = moyenne des deux valeurs",
+  );
+  assert.equal(rev.options, undefined);
+  assert.equal(groups.length, 4, "un groupe par rôle et modèle ; le legacy n'apparaît pas comme 0");
+  assert.match(brief.analyse(facts, 5, home), /by_role_model/);
 });
 
 test("rétro : faits de la forge + findings de la semaine, ticket au format du template", async () => {
@@ -6604,6 +6742,8 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       Array: (item: unknown) => ({ array: item }),
       Literals: (values: unknown) => ({ literals: values }),
       optional: (value: unknown) => ({ optional: value }),
+      Record: (_key: unknown, value: unknown) => ({ record: value }),
+      Any: () => ({ any: true }),
     };
     const Effect: any = {
       fn: (f: unknown) => f,
@@ -6630,7 +6770,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     };
   };
 
-  const runMode = async (mode: "cage" | "local") => {
+  const runMode = async (mode: "cage" | "local", opts: { gateFix?: boolean } = {}) => {
     const { home, repo } = fixture(`workflow-${mode}`);
     writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, default: { provider: "opencode", model: "test" } }));
     const head = `${mode === "cage" ? "c" : "a"}`.repeat(40);
@@ -6638,6 +6778,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const steps: Array<string> = [];
     const agents: Array<string> = [];
     const asks: Array<string> = [];
+    const records: Array<{ key: string; value: any }> = [];
     const resolved = {
       name: "app",
       repo,
@@ -6656,6 +6797,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       step: async (name: string, _options: unknown, effect: unknown) => {
         steps.push(name);
         if (name === "resolve") return resolved;
+        if (name === "record-findings") return runEffect(effect, runtime);
         if (name === "worktree") {
           runtime.worktree = await runEffect(effect, runtime);
           return runtime.worktree;
@@ -6665,7 +6807,10 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
           return runtime.dir;
         }
         if (name === "implement" && mode === "cage") return { summary: "fait", prTitle: "feat: test", head, sessionId: "sess-1" };
-        if (name.startsWith("gate/") || name.startsWith("mutate/")) return { ok: true, stderr: "", head };
+        if (name.startsWith("gate/") || name.startsWith("mutate/")) {
+          if (opts.gateFix === true && name === "gate/implement/0") return { ok: false, stderr: "check rouge", head };
+          return { ok: true, stderr: "", head };
+        }
         if (name.startsWith("verify-machine/")) return { outcome: "pass", code: 0, log: join(runtime.dir ?? "", "verify.log"), tail: "", sha: head };
         if (name.startsWith("verify-check/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], problems: [], passed: true, sha: head, machine: "pass" };
         if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
@@ -6681,6 +6826,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       agent: async (name: string) => {
         agents.push(name);
         if (name.startsWith("implement")) return { summary: "fait", prTitle: "feat: test" };
+        if (name.startsWith("gate-fix/")) return { summary: "corrigé", prTitle: "feat: test" };
         if (name.startsWith("verify/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [] };
         if (name.startsWith("review/")) return { standardsIssues: [], specIssues: [], resolvedIds: [] };
         throw new Error(`agent inattendu : ${name}`);
@@ -6700,7 +6846,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       title: () => effectMarker({ kind: "noop" }),
       tags: () => effectMarker({ kind: "noop" }),
       subject: () => effectMarker({ kind: "noop" }),
-      store: { entry: () => ({ set: () => syncEffect(() => undefined) }) },
+      store: { entry: (key: string) => ({ set: (value: unknown) => syncEffect(() => { records.push({ key, value }); }) }) },
       daily: () => effectMarker({ kind: "noop" }),
       every: () => effectMarker({ kind: "noop" }),
       Tick: effectMarker({ kind: "noop" }),
@@ -6733,7 +6879,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       // Un import distinct par mode : la définition capture les globals T3 au chargement.
       const definition: any = (await import(`${stepUrl}?${mode}-${Date.now()}`)).default;
       const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}` }), runtime);
-      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime };
+      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime, records };
     } finally {
       Object.assign(globalThis as any, previous);
       for (const [key, value] of Object.entries(previousEnv)) {
@@ -6744,7 +6890,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
   };
 
   try {
-    const local = await runMode("local");
+    const local = await runMode("local", { gateFix: true });
     assert.equal((local.result as { pr: string }).pr, "https://github.com/o/app/pull/183", "hors Cage : PR ouverte");
     assert.equal((local.result as { branch: string }).branch.startsWith("agent/"), true);
     assert.equal(local.worktree.cage, undefined, "hors Cage : worktree local");
@@ -6752,6 +6898,22 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     assert.equal(local.steps.includes("finish-cage"), false, "hors Cage : aucune fin de Cage");
     assert.ok(local.agents.includes("implement/try"), "hors Cage : implémentation par un agent T3");
     assert.ok(local.asks.includes("open-pr"), "le gate PR passe par ask");
+    const localRecord = local.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.ok(localRecord !== undefined, "record-findings écrit le journal de rétro");
+    assert.deepEqual(
+      localRecord.value.retries,
+      { gate_fixes: 1, mutate_fixes: 0, verify_retries: 0, review_fixes: 0 },
+      "une correction de gate réellement exécutée est comptée, les autres mesures restent zéro",
+    );
+    assert.deepEqual(
+      localRecord.value.modelByRole,
+      {
+        implement: { provider: "opencode", model: "test" },
+        verify: { provider: "opencode", model: "test" },
+        review: { provider: "opencode", model: "test" },
+      },
+      "modèle résolu par rôle depuis models.json",
+    );
 
     const cage = await runMode("cage");
     assert.equal((cage.result as { pr: string }).pr, "https://github.com/o/app/pull/184", "Cage : PR ouverte");
@@ -6761,6 +6923,13 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     assert.ok(cage.steps.includes("finish-cage"), "Cage : clone supprimé après succès");
     assert.deepEqual(cage.agents, [], "Cage : aucun agent T3 dans l'arbre de l'hôte");
     assert.equal(cage.steps.some((name) => name.includes("quota-state")), false, "Cage : pas de bascule de quota T3");
+    assert.ok(cage.records.some((entry) => entry.key.startsWith("review-findings/app/")), "Cage : le journal de rétro est écrit aussi");
+    const cageRecord = cage.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.deepEqual(
+      cageRecord?.value.retries,
+      { gate_fixes: 0, mutate_fixes: 0, verify_retries: 0, review_fixes: 0 },
+      "Cage sans correction : compteurs mesurés à zéro",
+    );
 
     // Canary : le piège mord bien un `.value` sur un résultat d'étape, sans casser un `.value`
     // porté par `step.try` (propriété propre).

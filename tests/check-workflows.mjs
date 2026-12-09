@@ -62,7 +62,7 @@ const poolProblems = (definition, pool) =>
     ? [`ticket-to-pr : concurrency ${String(definition.options.concurrency)} ≠ POOL_CONCURRENCY ${pool} (une seule source)`]
     : [];
 const stub = () => ({});
-globalThis.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub };
+globalThis.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Record: stub, Any: stub, Void: stub };
 globalThis.Effect = { fn: (f) => f, gen: (f) => f, sync: (f) => f, suspend: (f) => f, tryPromise: (o) => o };
 globalThis.Option = { isNone: () => false };
 globalThis.Schedule = { exponential: stub };
