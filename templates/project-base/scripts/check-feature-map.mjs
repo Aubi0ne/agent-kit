@@ -24,8 +24,133 @@ const SEPARATOR = /^\|[\s:|-]+\|$/;
 const TOKEN = /"([^"]*)"|'([^']*)'|(\S+)/g;
 const OPTION = /^-/;
 const GLOB = /[*?[\]{}]/;
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const GLOBS_KEY = /^globs\s*:\s*(.*)$/;
+const LIST_ITEM = /^\s*-\s*(.*?)\s*$/;
+const COMMENT = /^\s*#/;
+const VISUAL_LINE = /^\s*-\s*référence\s+visuelle\s*:/i;
+const VIEWPORT = /(\d{2,5})\s*[x×]\s*(\d{2,5})/;
+const IMAGE_PATH = /\.(png|jpe?g|webp|gif|svg|mp4|webm)$/i;
+const EXAMPLE_CARDS = new Set(["_TEMPLATE.md", "README.md"]);
 const FILE_EXTENSION =
   /\.(test|spec)\.[a-z0-9]+$|\.(py|sh|bash|mjs|cjs|js|jsx|ts|tsx|json|jsonc|md|toml|ya?ml|sql|html?|css|scss|go|rs|rb|php|java|kt|kts|c|cc|cpp|h|hpp|swift|cs|dart|lua|ex|exs|erl|hs|scala|clj|vue|svelte|astro|txt|csv|tsv|lock)$/i;
+
+function unquote(value) {
+  const trimmed = value.trim();
+  const match = /^(["'])(.*)\1$/.exec(trimmed);
+  return match === null ? trimmed : match[2];
+}
+
+/** Découpe une liste YAML en ligne (`[a, b]`) sans casser un motif `{ts,tsx}`. */
+function splitFlowList(value) {
+  const items = [];
+  let current = "";
+  let quote = "";
+  let depth = 0;
+  for (const char of value) {
+    if (quote !== "") {
+      current += char;
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === "[" || char === "{") depth++;
+    if (char === "]" || char === "}") depth--;
+    if (char === "," && depth === 0) {
+      items.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current.trim() !== "") items.push(current);
+  return items.map(unquote).filter((item) => item !== "");
+}
+
+/** Frontmatter `globs:` optionnel : liste non vide de motifs, ou aucun frontmatter. */
+export function parseGlobs(markdown) {
+  const front = FRONTMATTER.exec(markdown);
+  if (front === null) return { globs: [], globErrors: [] };
+  const lines = (front[1] ?? "").split(/\r?\n/);
+  const index = lines.findIndex((line) => GLOBS_KEY.test(line));
+  if (index === -1) return { globs: [], globErrors: [] };
+  const value = GLOBS_KEY.exec(lines[index] ?? "")?.[1]?.trim() ?? "";
+  let globs;
+  if (value !== "") {
+    if (!value.startsWith("[") || !value.endsWith("]")) {
+      return {
+        globs: [],
+        globErrors: ['globs doit être une liste de motifs (YAML : globs: ["src/**"])'],
+      };
+    }
+    globs = splitFlowList(value.slice(1, -1));
+  } else {
+    globs = [];
+    for (const line of lines.slice(index + 1)) {
+      if (COMMENT.test(line) || line.trim() === "") continue;
+      const item = LIST_ITEM.exec(line);
+      if (item === null) break;
+      const glob = unquote(item[1] ?? "");
+      if (glob !== "") globs.push(glob);
+    }
+  }
+  return globs.length === 0
+    ? { globs: [], globErrors: ["globs vide : lister au moins un motif"] }
+    : { globs, globErrors: [] };
+}
+
+function sectionLines(markdown, name) {
+  const lines = markdown.split(/\r?\n/);
+  const body = [];
+  let current = "";
+  for (const line of lines) {
+    const match = SECTION.exec(line);
+    if (match?.[1]) {
+      current = match[1];
+      continue;
+    }
+    if (current === name) body.push(line);
+  }
+  return body;
+}
+
+/** Chemin d'image cité entre backticks, sinon nu dans la ligne. */
+function visualPath(line) {
+  const quoted = [...line.matchAll(/`([^`]+)`/g)]
+    .map((match) => match[1].trim())
+    .find((path) => IMAGE_PATH.test(path));
+  if (quoted !== undefined) return quoted;
+  return line
+    .split(/\s+/)
+    .map((token) => token.replace(/^[("'`]+|[)"'`,.;:]+$/g, ""))
+    .find((token) => IMAGE_PATH.test(token));
+}
+
+/** Référence visuelle `## Pilotage et pièges` : chemin versionné + viewport de comparaison. */
+export function parseVisual(markdown) {
+  const lines = sectionLines(markdown, "Pilotage et pièges");
+  const errors = [];
+  let visual;
+  for (const line of lines) {
+    if (!VISUAL_LINE.test(line)) continue;
+    const reference = visualPath(line);
+    const viewport = VIEWPORT.exec(line);
+    if (reference === undefined) {
+      errors.push("référence visuelle sans chemin de capture (ex. `docs/features/assets/<carte>.png`)");
+    }
+    if (viewport === null) {
+      errors.push("référence visuelle sans viewport de comparaison (ex. `1280x800`)");
+    }
+    if (reference !== undefined && viewport !== null && visual === undefined) {
+      visual = { reference, viewport: `${viewport[1]}x${viewport[2]}` };
+    }
+  }
+  return { visual, visualErrors: errors };
+}
 
 function cells(line) {
   return line
@@ -69,7 +194,9 @@ export function parseFeatureMap(file, markdown) {
     .map((line) => BULLET.exec(line.trim())?.[1])
     .filter(Boolean)
     .map((text) => BACKTICK.exec(text)?.[1] ?? text);
-  return { file, title, sections: [...sections.keys()], proofs, screens };
+  const { globs, globErrors } = parseGlobs(markdown);
+  const { visual, visualErrors } = parseVisual(markdown);
+  return { file, title, sections: [...sections.keys()], proofs, screens, globs, globErrors, visual, visualErrors };
 }
 
 export function screensFromRegistry(source) {
@@ -117,6 +244,19 @@ export function validateFeatureMap(map, world) {
   check(map.title ? null : "titre « # Nom » absent");
   for (const section of REQUIRED_SECTIONS) {
     check(map.sections.includes(section) ? null : `section « ## ${section} » absente`);
+  }
+  const example = EXAMPLE_CARDS.has(map.file.split("/").pop() ?? "");
+  for (const reason of map.globErrors ?? []) check(reason);
+  for (const glob of map.globs ?? []) {
+    check(example || world.fileExists(glob) ? null : `glob sans fichier correspondant : ${glob}`);
+  }
+  for (const reason of map.visualErrors ?? []) check(reason);
+  if (map.visual !== undefined) {
+    check(
+      example || world.fileExists(map.visual.reference)
+        ? null
+        : `référence visuelle introuvable : ${map.visual.reference}`,
+    );
   }
   check(map.proofs.length > 0 ? null : "aucune preuve dans « ## Preuves »");
   for (const proof of map.proofs) {

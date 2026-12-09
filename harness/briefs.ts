@@ -10,6 +10,7 @@ import {
   projectsFile,
   ticketRelative,
   type Checked,
+  type FeatureCardVisual,
   type MachineVerify,
   type Resolved,
   type RetroFacts,
@@ -82,12 +83,32 @@ const machineLine = (m: MachineVerify | undefined): string =>
     ? "Le projet n'a pas de recette `just verify` : le harnais n'a rien lancé pour toi."
     : `Le harnais a DÉJÀ lancé \`just verify\` sur ce commit (vert, code 0) : journal complet ${m.log}. Lis-le (et les journaux qu'il cite, dans le même dossier) au lieu de le relancer, et liste-le dans artifacts.`;
 
-export const verify = (r: Resolved, dir: string, machine?: MachineVerify): string => {
+const cardList = (cards: ReadonlyArray<string>): string =>
+  cards.length === 0
+    ? ""
+    : `
+Cartes de feature ciblées par le diff (à lire en priorité) :
+${cards.map((card) => `- \`${card}\``).join("\n")}
+`;
+
+const visualProof = (dir: string, visuals: ReadonlyArray<FeatureCardVisual>): string =>
+  visuals.length === 0
+    ? ""
+    : `Preuves visuelles exigées par les cartes ciblées :
+${visuals
+  .map(
+    (visual) =>
+      `- \`${visual.card}\` : référence \`${visual.reference}\`, viewport ${visual.viewport}. Produis une capture (ou vidéo) du parcours à ce viewport dans ${dir}, compare-la explicitement à la référence et liste les écarts. Référence absente ou comparaison impossible ⇒ « Non prouvé » ; un build vert ne vaut jamais preuve visuelle.`,
+  )
+  .join("\n")}
+`;
+
+export const verify = (r: Resolved, dir: string, machine?: MachineVerify, cards: ReadonlyArray<string> = [], visuals: ReadonlyArray<FeatureCardVisual> = []): string => {
   const postMerge = postMergeIds(r.ticket);
   return `Tu es le vérificateur indépendant d'un changement que tu n'as pas écrit (worktree courant). Tu vérifies en boîte noire : ce que l'utilisateur observe, pas ce que le code dit faire.
 ${machineLine(machine)}
-1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, docs/features/ et .agents/skills/verify/SKILL.md. Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits).${postMerge.length > 0 ? ` Critères marqués ${POST_MERGE_MARK} par le ticket : ${postMerge.join(", ")}. Ils ne s'observent pas en direct (T3 exécute la base jusqu'au merge) : leur preuve est le test qui les rejoue, dans le journal de \`just verify\`. Ne lance pas de run réel pour eux.` : ""}
-2. Sondes : joue le plan et la section « Preuve /verify attendue » du ticket, en complément du journal machine. Ne relance pas \`just verify\` ni \`just check\`. Toutes les sondes tournent avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Capture stdout et stderr (\`2>&1\`) : un artefact vide n'est pas une preuve et invalide tout le retour. Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
+1. Plan, AVANT toute sonde : lis UNIQUEMENT le ticket ci-dessous, les cartes de feature ciblées (à défaut docs/features/README.md) et .agents/skills/verify/SKILL.md.${cardList(cards)}Écris ${dir}/${VERIFY_PLAN} : pour chaque critère AC-n (cite son identifiant), le cas nominal, au moins un cas limite ou d'erreur, et comment l'observer depuis l'extérieur (CLI, HTTP, navigateur, fichiers produits).${postMerge.length > 0 ? ` Critères marqués ${POST_MERGE_MARK} par le ticket : ${postMerge.join(", ")}. Ils ne s'observent pas en direct (T3 exécute la base jusqu'au merge) : leur preuve est le test qui les rejoue, dans le journal de \`just verify\`. Ne lance pas de run réel pour eux.` : ""}
+${visualProof(dir, visuals)}2. Sondes : joue le plan et la section « Preuve /verify attendue » du ticket, en complément du journal machine. Ne relance pas \`just verify\` ni \`just check\`. Toutes les sondes tournent avec VERIFY_ARTIFACTS_DIR=${dir} (dossier déjà créé). Capture stdout et stderr (\`2>&1\`) : un artefact vide n'est pas une preuve et invalide tout le retour. Fais-le sans lire \`src/\` ni \`git diff\` : si démarrer l'app t'oblige à lire du code, dis lequel et pourquoi dans proofSummary.
 - N'écris, ne modifie et ne commite rien dans le worktree : il serait restauré et ta preuve invalidée.
 - Chaque artefact listé doit exister et être non vide : une commande sans sortie attendue (ex. \`rg\` sans match) consigne sa commande et son code de sortie (\`{ rg ...; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/x.log" 2>&1\`).
 - Une sonde longue tourne en arrière-plan avec sa sortie dans un fichier, et tu attends sa fin (\`wait\`, ou relis le fichier) : ne soumets jamais pendant qu'une sonde tourne.
@@ -111,10 +132,10 @@ ${RULES}
 Réponds en une phrase : ce que tu as corrigé.`;
 };
 
-export const review = (r: Resolved, round: number, range: string, ledger: ReadonlyArray<Tracked>, authorNote: string): string =>
+export const review = (r: Resolved, round: number, range: string, ledger: ReadonlyArray<Tracked>, authorNote: string, cards: ReadonlyArray<string> = []): string =>
   `Tu es reviewer, en contexte vierge, d'un changement que tu n'as pas écrit. Lecture seule : n'écris, ne modifie et ne commite rien.
 Périmètre : \`git diff ${range}\`${round > 1 ? " — uniquement le NOUVEAU diff (corrections depuis la review précédente)" : ""}.
-Deux axes, deux listes, et un critère dédié aux tests :
+${cardList(cards)}Deux axes, deux listes, et un critère dédié aux tests :
 - standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
 - test-signal (STD-038) : chaque test ajouté ou modifié doit échouer sur un vrai bug métier. Préfère 0 nouveau test à un test creux, redondant ou tautologique ; un tel test est un standardsIssues (bugClass test-gap, règle STD-038).

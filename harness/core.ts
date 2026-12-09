@@ -29,10 +29,10 @@
  *
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
-import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
@@ -1457,6 +1457,212 @@ export const verifyRoute = (c: Checked, tried: VerifyTried, answer?: VerifyBlock
   }
   if (!tried.reverified) return "reverify";
   return machineGreen(c.machine) ? "accept" : "blocked";
+};
+
+// ── Cartes de feature ciblées par le diff ──────────────────────────────────────
+
+const CARD_FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const CARD_GLOBS_KEY = /^globs\s*:\s*(.*)$/;
+const CARD_LIST_ITEM = /^\s*-\s*(.*?)\s*$/;
+const CARD_COMMENT = /^\s*#/;
+const CARD_VISUAL_LINE = /^\s*-\s*référence\s+visuelle\s*:/i;
+const CARD_VIEWPORT = /(\d{2,5})\s*[x×]\s*(\d{2,5})/;
+const CARD_IMAGE = /\.(png|jpe?g|webp|gif|svg|mp4|webm)$/i;
+const CARD_FILE = /^docs\/features\/[^/]+\.md$/;
+
+const unquoteCard = (value: string): string => {
+  const trimmed = value.trim();
+  const match = /^(["'])(.*)\1$/.exec(trimmed);
+  return match === null ? trimmed : (match[2] as string);
+};
+
+/** Découpe une liste YAML en ligne (`[a, b]`) sans casser un motif `{ts,tsx}`. */
+const splitCardFlowList = (value: string): ReadonlyArray<string> => {
+  const items: Array<string> = [];
+  let current = "";
+  let quote = "";
+  let depth = 0;
+  for (const char of value) {
+    if (quote !== "") {
+      current += char;
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === "[" || char === "{") depth++;
+    if (char === "]" || char === "}") depth--;
+    if (char === "," && depth === 0) {
+      items.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current.trim() !== "") items.push(current);
+  return items.map(unquoteCard).filter((item) => item !== "");
+};
+
+/** Motifs `globs:` du frontmatter d'une carte, liste vide si absent. La validation est celle de `just features`. */
+export const featureCardGlobs = (markdown: string): ReadonlyArray<string> => {
+  const front = CARD_FRONTMATTER.exec(markdown);
+  if (front === null) return [];
+  const lines = (front[1] ?? "").split(/\r?\n/);
+  const index = lines.findIndex((line) => CARD_GLOBS_KEY.test(line));
+  if (index === -1) return [];
+  const value = CARD_GLOBS_KEY.exec(lines[index] ?? "")?.[1]?.trim() ?? "";
+  if (value !== "") {
+    if (!value.startsWith("[") || !value.endsWith("]")) return [];
+    return splitCardFlowList(value.slice(1, -1));
+  }
+  const globs: Array<string> = [];
+  for (const line of lines.slice(index + 1)) {
+    if (CARD_COMMENT.test(line) || line.trim() === "") continue;
+    const item = CARD_LIST_ITEM.exec(line);
+    if (item?.[1] === undefined) break;
+    globs.push(unquoteCard(item[1]));
+  }
+  return globs.filter((glob) => glob !== "");
+};
+
+/** Lignes d'une section `## <nom>` d'une carte, sans le titre. */
+const cardSection = (markdown: string, name: string): ReadonlyArray<string> => {
+  const body: Array<string> = [];
+  let current = "";
+  for (const line of markdown.split(/\r?\n/)) {
+    const match = /^##\s+(.+?)\s*$/.exec(line);
+    if (match?.[1] !== undefined) {
+      current = match[1];
+      continue;
+    }
+    if (current === name) body.push(line);
+  }
+  return body;
+};
+
+/** Chemin d'image cité entre backticks, sinon nu dans la ligne. */
+const visualPath = (line: string): string | undefined => {
+  const quoted = [...line.matchAll(/`([^`]+)`/g)]
+    .map((match) => (match[1] ?? "").trim())
+    .find((path) => CARD_IMAGE.test(path));
+  if (quoted !== undefined) return quoted;
+  return line
+    .split(/\s+/)
+    .map((token) => token.replace(/^[("'`]+|[)"'`,.;:]+$/g, ""))
+    .find((token) => CARD_IMAGE.test(token));
+};
+
+/** Référence visuelle déclarée dans `## Pilotage et pièges` : chemin versionné + viewport. */
+export const featureCardVisual = (markdown: string): { readonly reference: string; readonly viewport: string } | undefined => {
+  for (const line of cardSection(markdown, "Pilotage et pièges")) {
+    if (!CARD_VISUAL_LINE.test(line)) continue;
+    const reference = visualPath(line);
+    const viewport = CARD_VIEWPORT.exec(line);
+    if (reference !== undefined && viewport !== null) return { reference, viewport: `${viewport[1]}x${viewport[2]}` };
+  }
+  return undefined;
+};
+
+const gitText = (repo: string, args: ReadonlyArray<string>): string | undefined => {
+  try {
+    return execFileSync("git", [...args], {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 16 * 1024 * 1024,
+    }).trim();
+  } catch {
+    return undefined;
+  }
+};
+
+/** Cartes d'un commit (`ref`), ou de l'arbre de travail si `ref` est omis. */
+const featureCardNames = (repo: string, ref?: string): ReadonlyArray<string> => {
+  if (ref === undefined) {
+    const dir = join(repo, "docs/features");
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".md") && name !== "README.md" && name !== "_TEMPLATE.md")
+      .map((name) => `docs/features/${name}`)
+      .toSorted((a, b) => a.localeCompare(b));
+  }
+  const listed = gitText(repo, ["ls-tree", "--name-only", "-r", ref, "--", "docs/features"]);
+  if (listed === undefined) return [];
+  return listed
+    .split("\n")
+    .filter((name) => CARD_FILE.test(name) && !name.endsWith("/README.md") && !name.endsWith("/_TEMPLATE.md"))
+    .toSorted((a, b) => a.localeCompare(b));
+};
+
+const featureCardText = (repo: string, file: string, ref?: string): string => {
+  if (ref === undefined) {
+    try {
+      return readFileSync(join(repo, file), "utf8");
+    } catch {
+      return "";
+    }
+  }
+  return gitText(repo, ["show", `${ref}:${file}`]) ?? "";
+};
+
+const fileAt = (repo: string, file: string, ref?: string): boolean =>
+  ref === undefined ? existsSync(join(repo, file)) : gitText(repo, ["cat-file", "-e", `${ref}:${file}`]) !== undefined;
+
+const diffFiles = (repo: string, baseRef: string, headRef?: string): ReadonlyArray<string> => {
+  const listed = gitText(
+    repo,
+    headRef === undefined
+      ? ["diff", "--name-only", "--no-renames", baseRef]
+      : ["diff", "--name-only", "--no-renames", `${baseRef}..${headRef}`],
+  );
+  return listed === undefined ? [] : listed.split("\n").filter((file) => file !== "");
+};
+
+const matchesCardGlob = (file: string, pattern: string): boolean => {
+  try {
+    return matchesGlob(file, pattern.replace(/^\.\//, ""));
+  } catch {
+    return false;
+  }
+};
+
+/** Références visuelles des cartes ciblées, lues dans l'arbre de travail ou au commit `ref`. */
+export interface FeatureCardVisual {
+  readonly card: string;
+  readonly reference: string;
+  readonly viewport: string;
+}
+
+export const featureCardVisuals = (repoPath: string, cards: ReadonlyArray<string>, ref?: string): ReadonlyArray<FeatureCardVisual> => {
+  const repo = resolve(repoPath);
+  const visuals: Array<FeatureCardVisual> = [];
+  for (const card of cards) {
+    const visual = featureCardVisual(featureCardText(repo, card, ref));
+    if (visual !== undefined) visuals.push({ card, ...visual });
+  }
+  return visuals;
+};
+
+/**
+ * Cartes de feature dont un glob `globs:` matche un fichier du diff (`baseRef..headRef`, ou arbre de
+ * travail si `headRef` est omis). Lecture seule et fermée par défaut : sans carte concernée, sans
+ * frontmatter ou diff illisible, rend `docs/features/README.md` s'il existe.
+ */
+export const matchFeatureCards = (repoPath: string, baseRef: string, headRef?: string): ReadonlyArray<string> => {
+  const repo = resolve(repoPath);
+  const files = diffFiles(repo, baseRef, headRef);
+  const matched = featureCardNames(repo, headRef)
+    .filter((card) =>
+      featureCardGlobs(featureCardText(repo, card, headRef)).some((pattern) =>
+        files.some((file) => matchesCardGlob(file, pattern)),
+      ),
+    );
+  if (matched.length > 0) return matched;
+  const readme = "docs/features/README.md";
+  return fileAt(repo, readme, headRef) || existsSync(join(repo, readme)) ? [readme] : [];
 };
 
 // ── Audit des preuves existantes (STD-034) ──────────────────────────────────────

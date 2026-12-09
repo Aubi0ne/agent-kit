@@ -1,11 +1,27 @@
+---
+# Optionnel : fichiers couverts par cette carte. /verify et review lisent en priorité les cartes
+# dont un glob matche le diff ; `just features` refuse un glob qui ne matche aucun fichier.
+globs: ["src/[TODO: CUSTOMIZE]/**"]
+---
+
 # <Nom de la capacité>
 
 <!-- Copier vers docs/features/<feature>.md. Les quatre sections obligatoires sont vérifiées par
-     `just features` (inclus dans `just check`). -->
+     `just features` (inclus dans `just check`). Le frontmatter `globs:` est optionnel. -->
 
 ## Ce que ça fait
 
 3 à 5 lignes du point de vue de l'utilisateur. Pas de composants, pas de routes, pas de fichiers.
+
+## Pilotage et pièges
+
+Comment atteindre et piloter la capacité du point de vue utilisateur (commande, route, écran), puis
+les pièges connus : données à préparer, état à éviter, limite déjà observée. Pas de fichiers ni de
+composants internes.
+
+<!-- Carte UI : déclarer la référence visuelle versionnée et son viewport, pour que /verify produise
+     une capture au même viewport et liste les écarts avec la référence :
+- Référence visuelle : `docs/features/assets/<feature>.png` — viewport `1280x800`. -->
 
 ## Preuves
 
