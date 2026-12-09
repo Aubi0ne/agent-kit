@@ -1,8 +1,8 @@
 # Site de documentation (Dokploy, tailnet-only)
 
-Rendu docsify du dépôt : `site/` + `scripts/docs-site.mjs` (archive des fichiers suivis +
-sidebar générée depuis `docs/README.md`). Le site est **privé** : `docs.fabertools.app`, middleware
-`tailscale-only@file`.
+Rendu docsify du dépôt : `site/` + `scripts/docs-site.mjs` (archive de l'arbre de travail filtré par
+`.gitignore` + sidebar générée depuis `docs/README.md`). Le site est **privé** :
+`docs.fabertools.app`, middleware `tailscale-only@file`.
 
 Déploiement actuel : **app Dokploy `Docs`** (projet `Agent Kit`, env `production`), build Dockerfile
 depuis `Aubi0ne/agent-kit` (`main`), service Swarm `app-reboot-solid-state-card-2mwlko`, labels Swarm
@@ -16,14 +16,15 @@ just docs-check        # archive filtrée + sidebar, sans écrire
 ```
 
 Le `Dockerfile` construit `dist/` puis sert avec nginx. Il a besoin de `.git` dans le contexte
-(`git archive HEAD`) ; `.git` n'est jamais dans l'image finale. Ne pas ajouter `.git` à un
-`.dockerignore`.
+(index temporaire et objets git, jamais `.git/index` n'est écrit) ; `.git` n'est jamais dans l'image
+finale. Ne pas ajouter `.git` à un `.dockerignore`.
 
 docsify v5.1.0 est chargé depuis jsDelivr (MIT) : le site a besoin d'internet en plus de Tailscale.
 Les fichiers Markdown restent servis localement ; seul le moteur de rendu est externe.
 
-Le site ne contient que les fichiers **suivis** du Kit : `.scratch`, `node_modules` et `.git` sont
-exclus.
+Le site contient l'arbre de travail du Kit, filtré par `.gitignore` : `.scratch`, `node_modules`,
+`dist` et `.git` sont exclus. `just docs-check` voit donc les pages non trackées ou modifiées, comme
+la CI.
 
 ## URL publiées et redirections
 

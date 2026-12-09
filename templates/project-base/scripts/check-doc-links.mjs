@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Liens Markdown et pointeurs locaux de la documentation du socle : la doc ne pourrit pas en
 // silence. Étape de `just check`, sans réseau ni dépendance externe (git sert seulement à lister
-// les fichiers suivis, avec repli sur les motifs du socle).
+// les fichiers suivis et les fichiers non ignorés, avec repli sur les motifs du socle).
 //
 // Vérifie, dans `AGENTS.md`, `README.md`, `docs/**/*.md` et `.agents/skills/**/SKILL.md` :
 //   - chaque lien Markdown relatif `[...](chemin#ancre)` : le fichier existe, et l'ancre existe dans
@@ -94,11 +94,13 @@ export function anchorsOf(markdown) {
   return anchors;
 }
 
-/** Fichiers Markdown suivis, limités au périmètre documentaire du socle. */
+/** Fichiers Markdown suivis ou non ignorés, limités au périmètre documentaire du socle. */
 export function markdownFiles(root) {
-  const listed = spawnSync("git", ["-C", root, "ls-files", "-z", "--", "*.md"], {
-    encoding: "utf8",
-  });
+  const listed = spawnSync(
+    "git",
+    ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+    { encoding: "utf8" },
+  );
   if (listed.status === 0) {
     return listed.stdout
       .split("\0")

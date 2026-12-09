@@ -858,6 +858,27 @@ test("le canary lien mort échoue puis passe après correction", () => {
   assert.match(fixed.out, /PASS/);
 });
 
+test("un Markdown non tracké et non ignoré est vérifié (#272, AC-1)", () => {
+  const dir = docRepo("non-tracke", { "docs/a.md": "# A\n" });
+  writeFileSync(
+    join(dir, "docs/nouveau.md"),
+    "# Nouveau\n\n[loin](absent.md)\n\nVoir `docs/inexistant.md`.\n",
+  );
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /docs\/nouveau\.md:3 : cible introuvable : absent\.md/);
+  assert.match(out, /docs\/nouveau\.md:5 : cible introuvable : docs\/inexistant\.md/);
+});
+
+test("un Markdown ignoré par .gitignore reste hors du contrôle (#272, AC-2)", () => {
+  const dir = docRepo("ignore", { ".gitignore": ".scratch/\n", "docs/a.md": "# A\n" });
+  mkdirSync(join(dir, ".scratch"), { recursive: true });
+  writeFileSync(join(dir, ".scratch/absent.md"), "# Ignoré\n\n[cassé](absent.md)\n");
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
 test("les blocs conditionnels de composition ne sont pas vérifiés dans le template brut", () => {
   const dir = docRepo("conditionnel", {
     "AGENTS.md": [
