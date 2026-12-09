@@ -1,7 +1,9 @@
 // Briefs des étapes agentiques, indépendants du moteur. Un agent ne voit que son brief et son projet :
 // chaque brief est donc autosuffisant et borné (rôle, périmètre, interdits, forme de la sortie).
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
+  DESIGN_FILE,
+  DESIGN_REVIEW_FILE,
   KIT_ROOT,
   POST_MERGE_MARK,
   VERIFY_PLAN,
@@ -14,6 +16,7 @@ import {
   type MachineVerify,
   type Resolved,
   type RetroFacts,
+  type ShotCapture,
   type Tracked,
   type Worktree,
 } from "./core.ts";
@@ -46,6 +49,8 @@ export const CAGE_REVIEW =
 export const CAGE_PROOF =
   '{"verdict":"pass|defect|incomplete","proofSummary":"ce que tu as observé, avec « Non prouvé : … »","artifacts":["/run/evidence/plan.md"],"defects":[{"ac":"AC-1","artifact":"/run/evidence/ac1.log","observed":"…"}],"unprovenIds":["AC-1"],"proofLevel":4,"before":"…","after":"…","unproven":"…"}';
 export const CAGE_BLAST = '{"fact":"le fait unique qui rend le changement sûr","proofLevel":4,"unproven":"l\'angle mort restant, vide si prouvé au niveau 4 ou 5"}';
+export const CAGE_DESIGN =
+  '{"standardsIssues":[],"specIssues":[],"designIssues":[{"id":"D1","severity":"blocker","bugClass":"design","file":"src/web/app.tsx","line":12,"rule":"DR-1","proof":{"kind":"citation","file":"docs/agents/design-review.md","line":8,"excerpt":"1. Texte tronqué"},"summary":"texte tronqué sur la capture mobile ; prévoir un retour à la ligne"}],"resolvedIds":[]}';
 
 export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
@@ -177,6 +182,44 @@ ${
 ${JSON.stringify(ledger, null, 2)}
 Note de l'auteur sur ses corrections : ${authorNote}
 resolvedIds : ids des blockers ouverts ci-dessus que ce nouveau diff corrige réellement (vérifie-le). Les listes ne contiennent que des problèmes NOUVEAUX introduits par ce diff.`
+}
+
+--- TICKET ---
+${r.ticket}`;
+
+/**
+ * Brief du relecteur de design (passe `shots`, #150) : contexte vierge, lecture seule, uniquement
+ * des captures et les documents du contrat de design. Il ne reçoit JAMAIS les findings de la review
+ * de code (anti-ancrage) ; seuls les findings de design d'un tour précédent reviennent pour
+ * `resolvedIds`.
+ */
+export const designReview = (
+  r: Resolved,
+  dir: string,
+  captures: ReadonlyArray<ShotCapture>,
+  tokens: ReadonlyArray<string> = [],
+  previous: ReadonlyArray<Tracked> = [],
+  authorNote = "",
+): string => `Tu es le relecteur de design, en contexte vierge et en lecture seule, d'un changement que tu n'as pas écrit. Tu ne reçois PAS la review de code : juge uniquement ce que les captures montrent. N'écris, ne modifie et ne commite rien ; les corrections appartiennent à l'auteur.
+Captures du commit livré (ouvre chaque PNG, outil Read) :
+${captures.map((capture) => `- \`${dir}/${basename(capture.path)}\` — ${capture.caption}`).join("\n")}
+Documents de référence (lis-les avant de juger) :
+- \`${DESIGN_FILE}\` : le système visuel du projet, seule autorité sur le goût et les valeurs.
+- ${tokens.length === 0 ? "`docs/design/tokens.*` (aucun fichier trouvé : signale-le en warning, ne devine pas de valeurs)" : tokens.map((token) => `\`${token}\``).join(", ")} : les tokens exécutables, source unique des couleurs, rayons, espacements et typographies.
+- \`${DESIGN_REVIEW_FILE}\` : la grille, dont chaque point porte un identifiant \`DR-n\` citable.
+Méthode :
+- Compare chaque capture à \`${DESIGN_FILE}\`, aux tokens et à la grille \`${DESIGN_REVIEW_FILE}\`.
+- Un finding n'existe que s'il cite un point \`DR-n\` de la grille dans \`rule\`. Seuls les points objectifs, observables sur la capture, de la section BLOQUANT de la grille peuvent être \`blocker\` (rendu cassé, chevauchement, safe-area, thème sombre manquant, état vide/chargement/erreur absent, composant du design system réinventé, violation explicite de \`${DESIGN_FILE}\`). Les angles de jugement (hiérarchie, rythme, goût) sont \`warning\` ou \`nit\`, jamais \`blocker\`.
+- Preuve obligatoire pour un \`blocker\` : \`{ "kind": "citation", "file": "${DESIGN_REVIEW_FILE}", "line": <ligne du point DR-n>, "excerpt": "<texte exact du point>" }\`. Sans preuve, il sera rétrogradé en warning.
+- N'invente aucun écart : 3 findings vrais valent mieux que 10 plausibles. Aucun écart ⇒ \`designIssues: []\`.
+Forme de sortie : \`standardsIssues\` et \`specIssues\` restent vides ; \`designIssues\` porte les findings (\`id\`, \`severity\`, \`bugClass: "design"\`, \`file\`, \`line\`, \`rule: "DR-n"\`, \`summary\` = problème + correction attendue, \`proof\` pour un blocker).
+${
+  previous.length === 0
+    ? "resolvedIds : []."
+    : `Findings de design déjà émis (aucun finding de code) — n'en répète AUCUN, même reformulé :
+${JSON.stringify(previous, null, 2)}
+Note de l'auteur sur ses corrections : ${authorNote}
+resolvedIds : ids des blockers de design ouverts ci-dessus que les nouvelles captures corrigent réellement (vérifie-le sur les captures).`
 }
 
 --- TICKET ---

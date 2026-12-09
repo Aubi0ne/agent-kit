@@ -10,7 +10,7 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob, relative, sep } from "node:path";
 
 export const CAPABILITIES_FILE = "harness.json";
 export const CAPABILITIES_VERSION = 1;
@@ -40,6 +40,7 @@ export const CAPABILITIES_KEYS = [
   "shots.kind",
   "shots.run",
   "shots.publish",
+  "shots.uiPaths",
   "ci",
   "ci.kind",
   "ci.status",
@@ -61,7 +62,7 @@ export type TicketKind = (typeof TICKET_KINDS)[number];
 export const SHOTS_KINDS = ["none", "recipe"] as const;
 export type ShotsKind = (typeof SHOTS_KINDS)[number];
 
-export const SHOTS_PUBLISH = ["none", "orphan-branch", "pr-comment"] as const;
+export const SHOTS_PUBLISH = ["none", "orphan-branch", "pr-comment", "pr-attach"] as const;
 export type ShotsPublish = (typeof SHOTS_PUBLISH)[number];
 
 export const CI_KINDS = ["none", "github-actions", "gitlab-ci", "recipe"] as const;
@@ -122,7 +123,13 @@ export type TicketsCapabilities =
 
 export type ShotsCapabilities =
   | { readonly kind: "none" }
-  | { readonly kind: "recipe"; readonly run: string; readonly publish: ShotsPublish };
+  | {
+      readonly kind: "recipe";
+      readonly run: string;
+      readonly publish: ShotsPublish;
+      /** Globs des chemins UI : un diff qui les touche déclenche la passe de design. */
+      readonly uiPaths?: ReadonlyArray<string>;
+    };
 
 export type CiCapabilities =
   | { readonly kind: "none" }
@@ -289,7 +296,29 @@ const parseShots = (value: unknown, errors: Array<string>): ShotsCapabilities =>
       `harness.json : "shots.publish": "${String(value.publish)}" inconnu ; valeurs : ${SHOTS_PUBLISH.join(", ")}`,
     );
   }
-  return { kind: "recipe", run: run ?? "", publish: (rawPublish as ShotsPublish | undefined) ?? "none" };
+  let uiPaths: ReadonlyArray<string> | undefined;
+  if (value.uiPaths !== undefined) {
+    if (!Array.isArray(value.uiPaths)) {
+      errors.push('harness.json : "shots.uiPaths" doit être une liste de chaînes (globs)');
+    } else {
+      const parsed: Array<string> = [];
+      value.uiPaths.forEach((entry, index) => {
+        const glob = text(entry);
+        if (glob === undefined) {
+          errors.push(`harness.json : "shots.uiPaths[${index}]" doit être un glob non vide`);
+        } else {
+          parsed.push(glob);
+        }
+      });
+      if (parsed.length > 0) uiPaths = parsed;
+    }
+  }
+  return {
+    kind: "recipe",
+    run: run ?? "",
+    publish: (rawPublish as ShotsPublish | undefined) ?? "none",
+    ...(uiPaths === undefined ? {} : { uiPaths }),
+  };
 };
 
 const parseCi = (value: unknown, errors: Array<string>): CiCapabilities => {
@@ -577,6 +606,44 @@ const hasGithubWorkflows = (repo: string): boolean => {
   });
 };
 
+/** Fichiers du dépôt, chemins relatifs en `/`, hors `.git` et `node_modules` (assez pour les globs UI). */
+const repoFiles = (repo: string): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) out.push(relative(repo, full).split(sep).join("/"));
+    }
+  };
+  walk(repo);
+  return out;
+};
+
+/** Un glob `shots.uiPaths` matche-t-il au moins un fichier du dépôt (mêmes règles que le trigger) ? */
+export const matchesUiPath = (file: string, pattern: string): boolean => {
+  try {
+    return matchesGlob(file, pattern.replace(/^\.\//, ""));
+  } catch {
+    return false;
+  }
+};
+
+const uiPathWarnings = (repo: string, shots: ShotsCapabilities): ReadonlyArray<string> => {
+  if (shots.kind !== "recipe" || shots.uiPaths === undefined) return [];
+  const files = repoFiles(repo);
+  const warnings: Array<string> = [];
+  for (const glob of shots.uiPaths) {
+    if (!files.some((file) => matchesUiPath(file, glob))) {
+      warnings.push(
+        `harness.json : "shots.uiPaths" : le glob « ${glob} » ne correspond à aucun fichier du dépôt — la passe de design serait sautée en silence ; corriger le glob (cf. maisonnee#70)`,
+      );
+    }
+  }
+  return warnings;
+};
+
 interface RecipeRef {
   readonly field: string;
   readonly recipe: string;
@@ -698,5 +765,8 @@ export const validateProjectContract = async (
     }
   }
 
-  return errors.length === 0 ? base : { ok: false, source: base.source, errors, warnings: [] };
+  const warnings = [...base.warnings, ...uiPathWarnings(repo, caps.shots)];
+  return errors.length === 0
+    ? { ...base, warnings }
+    : { ok: false, source: base.source, errors, warnings: [] };
 };

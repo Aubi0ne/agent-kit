@@ -925,6 +925,97 @@ test("registre de review : résolution, anti-répétition, ids stables", () => {
   assert.deepEqual(ledger.map((t) => [t.id, t.status]), [["R1-1", "resolved"], ["R1-2", "open"], ["R2-1", "open"]], "nit non « résolvable », doublon écarté");
 });
 
+test("review design : axe design, DR-n citable, blocker qui bloque puis se résout (AC-4, AC-5)", () => {
+  const finding: core.Finding = {
+    id: "D1",
+    severity: "blocker",
+    bugClass: "design",
+    file: "src/web/app.tsx",
+    line: 12,
+    rule: "DR-1",
+    summary: "texte tronqué sur la capture mobile",
+    proof: {
+      kind: "citation",
+      file: "docs/agents/design-review.md",
+      line: 8,
+      excerpt: "1. Texte tronqué, chevauchement, débordement horizontal",
+    },
+  };
+  assert.equal((core.BUG_CLASSES as ReadonlyArray<string>).includes("design"), true, "design est une bugClass fermée");
+  assert.equal(core.citableProofRule("DR-1"), true, "un point de grille DR-n est citable");
+  assert.equal(core.citableProofRule("DR-12"), true);
+  assert.equal(core.citableProofRule("DR-"), false);
+
+  const codeReview: core.Review = { standardsIssues: [], specIssues: [], resolvedIds: [] };
+  const designReview: core.Review = { standardsIssues: [], specIssues: [], designIssues: [finding], resolvedIds: [] };
+  const combined = core.combineReviews(codeReview, designReview);
+  assert.equal(combined.designIssues?.length, 1);
+  let ledger = core.mergeReview([], combined, 1);
+  assert.equal(ledger[0]?.axis, "design");
+  assert.equal(core.openBlockers(ledger).length, 1, "un blocker de design empêche la PR");
+
+  ledger = core.mergeReview(ledger, { standardsIssues: [], specIssues: [], resolvedIds: [ledger[0]?.id ?? ""] }, 2);
+  assert.equal(ledger[0]?.status, "resolved", "la review suivante peut le résoudre après review-fix");
+  assert.equal(core.openBlockers(ledger).length, 0);
+});
+
+test("passe de design : déclenchement sur uiPaths, sauts journalisables, docs et Cage exigés (AC-2, AC-6)", () => {
+  const repo = join(root, "design-plan");
+  mkdirSync(join(repo, "docs/design"), { recursive: true });
+  mkdirSync(join(repo, "docs/agents"), { recursive: true });
+  writeFileSync(join(repo, "docs/design/DESIGN.md"), "# Design\n");
+  writeFileSync(join(repo, "docs/agents/design-review.md"), "1. DR-1 : texte tronqué\n");
+  const shots: capabilities.ShotsCapabilities = {
+    kind: "recipe",
+    run: "shots",
+    publish: "pr-attach",
+    uiPaths: ["src/modules/*/web.tsx"],
+  };
+  const plan = (over: Partial<Parameters<typeof core.designPassPlan>[0]>) =>
+    core.designPassPlan({ shots, sandboxed: true, repo, files: ["src/modules/todo/web.tsx"], ...over });
+
+  assert.deepEqual(plan({}), { run: true, reason: "" }, "un diff UI déclenche la passe");
+  assert.match(plan({ files: ["src/core/db.ts"] }).reason, /ne touche aucun shots\.uiPaths/);
+  assert.equal(plan({ files: ["src/core/db.ts"] }).run, false);
+  assert.match(plan({ shots: { kind: "none" } }).reason, /shots\.kind.*none/);
+  assert.match(plan({ shots: { kind: "recipe", run: "shots", publish: "none" } }).reason, /shots\.uiPaths absent/);
+  assert.match(plan({ sandboxed: false }).reason, /Exécuteur.*ADR 0019/);
+
+  rmSync(join(repo, "docs/design/DESIGN.md"));
+  assert.match(plan({}).reason, /DESIGN\.md absent/);
+  rmSync(join(repo, "docs/agents/design-review.md"));
+  assert.match(plan({}).reason, /design-review\.md absent/);
+});
+
+test("captures : PNG triés, légendes déterministes, section ## Captures dans la PR (AC-8)", () => {
+  const dir = join(root, "captures");
+  mkdirSync(join(dir, "shots"), { recursive: true });
+  writeFileSync(join(dir, "shots/02-liste-sombre.png"), "png");
+  writeFileSync(join(dir, "shots/01-accueil.png"), "png");
+  writeFileSync(join(dir, "shots/notes.txt"), "pas une capture");
+  const captures = core.shotCaptures(dir);
+  assert.deepEqual(
+    captures.map((capture) => [capture.path.split("/").pop(), capture.caption]),
+    [
+      ["01-accueil.png", "01-accueil"],
+      ["02-liste-sombre.png", "02-liste-sombre"],
+    ],
+  );
+
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "x.md",
+    risk: "low",
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "r",
+    captures,
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+  });
+  assert.match(body, /## Captures\n!\[01-accueil\]\(\.\/01-accueil\.png\)\n!\[02-liste-sombre\]\(\.\/02-liste-sombre\.png\)/);
+});
+
 test("rétro : compteurs de retries classés par étape réellement exécutée", () => {
   const executed = [
     "gate-fix/implement/1",
@@ -1216,6 +1307,122 @@ esac\n`);
       `une PR existante non brouillon repasse en brouillon au rejeu ; appels : ${calls.join(" | ")}`,
     );
     assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("forge GitHub : shots.publish pr-attach passe --attach et retombe en texte si l'attachement échoue (AC-8)", async () => {
+  const { home, repo } = fixture("github-attach");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n");
+  const bin = join(root, "github-attach", "bin");
+  const log = join(root, "github-attach", "gh.log");
+  const created = join(root, "github-attach", "pr-created");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view")
+    if [ -f ${created} ]; then printf 'https://github.com/o/app/pull/8\\n'; else exit 1; fi ;;
+  "pr create")
+    touch ${created}
+    printf 'https://github.com/o/app/pull/8\\n'
+    case "$*" in *--attach*) exit 1 ;; esac ;;
+  "pr edit") exit 0 ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "github-attach", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const wt = await core.createWorktree(r, "run_ghattach");
+    const capture = join(root, "github-attach", "01-accueil.png");
+    writeFileSync(capture, "png");
+    const body = core.prBody({
+      summary: "ok",
+      ticket: "docs/tickets/0001-hello.md",
+      risk: "low",
+      rounds: 0,
+      ledger: [],
+      allowGuardChanges: false,
+      runRef: "r",
+      captures: [{ path: capture, caption: "01-accueil" }],
+      proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    });
+    const url = await core.openPullRequest(r, wt, "feat: captures", body, {
+      shots: { publish: "pr-attach", captures: [{ path: capture, caption: "01-accueil" }] },
+    });
+    assert.equal(url, "https://github.com/o/app/pull/8", "une PR créée avant l'échec d'attachement est rendue");
+    const calls = readFileSync(log, "utf8").trim().split("\n");
+    const create = calls.find((line) => line.startsWith("pr create ")) ?? "";
+    assert.ok(create.includes(`--attach ${capture}#01-accueil`), `--attach avec légende attendu : ${create}`);
+    const edit = calls.find((line) => line.startsWith("pr edit https://github.com/o/app/pull/8 --body-file ")) ?? "";
+    assert.ok(edit !== "", `repli texte attendu ; appels : ${calls.join(" | ")}`);
+    const fallback = readFileSync(/--body-file (\S+)/.exec(edit)?.[1] ?? "", "utf8");
+    assert.match(fallback, /## Captures/);
+    assert.match(fallback, /01-accueil — capture non publiée \(échec d'attachement/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("forge GitLab : shots.publish pr-attach téléverse via projects/:id/uploads, repli texte si l'upload échoue (AC-8)", async () => {
+  const { home, repo } = fixture("gitlab-attach");
+  writeFileSync(join(home, "AGENTS.md"), "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://gitlab.example.com/grp/app.git | main | actif |\n");
+  const bin = join(root, "gitlab-attach", "bin");
+  const log = join(root, "gitlab-attach", "glab.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "glab"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$2" in
+  *uploads*)
+    case "$*" in *ko.png*) exit 1 ;; *) echo '{"url":"/uploads/abc/01-accueil.png","markdown":"![01-accueil](/uploads/abc/01-accueil.png)"}' ;; esac ;;
+  *"state=opened"*) echo '[]' ;;
+  *merge_requests*) echo '{"iid":9,"web_url":"https://gitlab.example.com/grp/app/-/merge_requests/9"}' ;;
+  *) exit 1 ;;
+esac\n`);
+  chmodSync(join(bin, "glab"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "gitlab-attach", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const wt = await core.createWorktree(r, "run_glattach");
+    const ok = join(root, "gitlab-attach", "01-accueil.png");
+    const ko = join(root, "gitlab-attach", "02-ko.png");
+    writeFileSync(ok, "png");
+    writeFileSync(ko, "png");
+    const captures = [
+      { path: ok, caption: "01-accueil" },
+      { path: ko, caption: "02-ko" },
+    ];
+    const body = core.prBody({
+      summary: "ok",
+      ticket: "docs/tickets/0001-hello.md",
+      risk: "low",
+      rounds: 0,
+      ledger: [],
+      allowGuardChanges: false,
+      runRef: "r",
+      captures,
+      proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    });
+    const url = await core.openPullRequest(r, wt, "feat: captures", body, {
+      shots: { publish: "pr-attach", captures },
+    });
+    assert.equal(url, "https://gitlab.example.com/grp/app/-/merge_requests/9");
+    const calls = readFileSync(log, "utf8");
+    assert.match(calls, /api projects\/grp%2Fapp\/uploads --method POST -F file=@.*01-accueil\.png/);
+    assert.match(calls, /-f description=[\s\S]*!\[01-accueil\]\(\/uploads\/abc\/01-accueil\.png\)/);
+    assert.match(calls, /02-ko — capture non publiée \(échec d'attachement/, "un upload en échec ne bloque pas la MR");
   } finally {
     process.env.PATH = oldPath;
   }
@@ -1841,6 +2048,39 @@ test("briefs : review exige le critère test-signal (STD-038)", async () => {
   assert.match(prompt, /bug métier/);
 });
 
+test("briefs : le relecteur de design reçoit captures, DESIGN, tokens et grille, jamais la review de code (AC-2, AC-5)", async () => {
+  const { home } = fixture("briefs-design");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const captures = [{ path: "/tmp/shots/01-accueil.png", caption: "01-accueil" }];
+  const prompt = brief.designReview(r, "/run/evidence/shots", captures, ["docs/design/tokens.css"]);
+  assert.match(prompt, /\/run\/evidence\/shots\/01-accueil\.png/);
+  assert.match(prompt, /docs\/design\/DESIGN\.md/);
+  assert.match(prompt, /docs\/design\/tokens\.css/);
+  assert.match(prompt, /docs\/agents\/design-review\.md/);
+  assert.match(prompt, /DR-n/);
+  assert.match(prompt, /designIssues/);
+  assert.match(prompt, /anti-ancrage|ne reçois PAS la review de code/);
+  assert.doesNotMatch(prompt, /standardsIssues[\s\S]*R1-1/, "aucun finding de code injecté");
+  assert.match(brief.CAGE_DESIGN, /"designIssues"/);
+
+  const previous: core.Tracked[] = [
+    {
+      id: "R1-2",
+      severity: "blocker",
+      bugClass: "design",
+      file: "src/web/app.tsx",
+      line: 4,
+      rule: "DR-1",
+      summary: "texte tronqué",
+      axis: "design",
+      round: 1,
+      status: "open",
+    },
+  ];
+  assert.match(brief.designReview(r, "/run/evidence/shots", captures, [], previous, "ligne repliée"), /ligne repliée/);
+  assert.match(brief.designReview(r, "/run/evidence/shots", captures, [], previous, "ligne repliée"), /R1-2/);
+});
+
 test("briefs : review et reviewFix portent la barre de preuve et de conservation des tests", async () => {
   const { home } = fixture("briefs-review-proof");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
@@ -2293,6 +2533,44 @@ test("cage : clone déterministe et SHA de base figé, aucun worktree de l'agent
   const replayed = await cage.createCageRun(r, "run_cage01", config);
   assert.equal(replayed.baseSha, base, "un rejeu garde le SHA de base figé, même si main a bougé");
   assert.deepEqual(replayed.cage, wt.cage);
+});
+
+test("cage : shots et diff UI lus par l'Exécuteur, captures récoltées comme fichiers réguliers (AC-2, AC-8)", async () => {
+  const { home, repo } = fixture("cage-shots");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage_shots", cageConfig("cage-shots"));
+  const head = "b".repeat(40);
+  const dir = core.proofDir(wt, "design/1");
+  const calls: Array<cage.CageRequest> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    if (request.op === "exec" && request.step === "design-files-1") {
+      return { ok: true, head, exitCode: 0, stdout: "src/modules/todo/web.tsx\nsrc/core/db.ts\n", stderr: "" };
+    }
+    if (request.op === "exec" && request.step === "shots-1") {
+      mkdirSync(join(request.evidenceOut ?? "", "shots"), { recursive: true });
+      writeFileSync(join(request.evidenceOut ?? "", "shots/01-accueil.png"), "png");
+      writeFileSync(join(request.evidenceOut ?? "", "shots.log"), "captures ok\n");
+      return { ok: true, head, exitCode: 0, stdout: "", stderr: "" };
+    }
+    return { ok: true, head };
+  };
+
+  const files = await cage.cageChangedFiles(fake, wt, wt.baseSha, head, "design-files-1");
+  assert.deepEqual(files, ["src/modules/todo/web.tsx", "src/core/db.ts"]);
+  assert.equal(cage.shotsCommand("shots"), "just shots");
+  assert.equal(cage.shotsCommand("just shots --all"), "just shots --all");
+
+  const shots = await cage.cageShots(fake, wt, { step: "shots-1", run: "shots", dir });
+  assert.equal(shots.ok, true);
+  assert.equal(shots.captures.length, 1);
+  assert.equal(shots.captures[0]?.caption, "01-accueil");
+  assert.equal(shots.captures[0]?.path, join(dir, "shots/01-accueil.png"));
+  assert.equal(shots.log.trim(), "captures ok");
+  const call = calls.find((request) => request.step === "shots-1");
+  assert.match(call?.command ?? "", /SHOTS_DIR=\/run\/evidence\/shots/);
+  assert.match(call?.command ?? "", /just shots/);
+  assert.equal(call?.evidenceOut, dir, "les captures sortent de la Cage comme fichiers réguliers");
 });
 
 test("cage : implement, gate, gate-fix, mutate et verify passent par l'Exécuteur, jamais par l'arbre de l'agent", async () => {
@@ -3176,6 +3454,71 @@ test("capacités : recettes complètes, labels fusionnés et dispatch validé", 
   if (read.capabilities?.ci.kind === "recipe") {
     assert.equal(read.capabilities.ci.status, "just ci-status {sha} {out}");
   }
+});
+
+test("shots.uiPaths : optionnel, globs validés, avertissement pour un glob sans fichier (AC-1)", async () => {
+  const dir = join(root, "shots-uipaths");
+  mkdirSync(join(dir, "src/web"), { recursive: true });
+  writeFileSync(join(dir, "src/web/app.tsx"), "export {};\n");
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  writeFileSync(join(dir, "docs/note.md"), "# Note\n");
+
+  // Absent : le comportement actuel est intact (`shots.kind: "none"` sans erreur).
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1 }));
+  const absent = capabilities.readCapabilities(dir);
+  assert.equal(absent.ok, true);
+  assert.equal(absent.capabilities?.shots.kind, "none");
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      shots: { kind: "recipe", run: "shots", publish: "pr-attach", uiPaths: ["src/**/*.tsx", "src/modules/*/web.tsx"] },
+    }),
+  );
+  const read = capabilities.readCapabilities(dir);
+  assert.equal(read.ok, true);
+  if (read.capabilities?.shots.kind === "recipe") {
+    assert.deepEqual(read.capabilities.shots.uiPaths, ["src/**/*.tsx", "src/modules/*/web.tsx"]);
+    assert.equal(read.capabilities.shots.publish, "pr-attach", "SHOTS_PUBLISH accepte pr-attach (AC-8)");
+  } else {
+    assert.fail("shots recipe attendu");
+  }
+  assert.equal(capabilities.SHOTS_PUBLISH.includes("pr-attach"), true);
+  assert.equal(capabilities.SHOTS_PUBLISH.includes("orphan-branch"), true, "les valeurs existantes restent acceptées");
+  assert.equal(capabilities.SHOTS_PUBLISH.includes("pr-comment"), true);
+
+  // Un glob qui ne correspond à aucun fichier est un avertissement, pas un échec : la passe serait
+  // sautée en silence (cf. maisonnee#70).
+  const contract = await capabilities.validateProjectContract(dir, {
+    recipes: ["shots"],
+    remote: "https://github.com/o/r.git",
+  });
+  assert.equal(contract.ok, true);
+  assert.match(contract.warnings.join(" "), /shots\.uiPaths.*src\/modules\/\*\/web\.tsx.*aucun fichier/);
+  assert.doesNotMatch(contract.warnings.join(" "), /src\/\*\*\/\*\.tsx.*aucun fichier/, "un glob qui matche ne produit pas d'avertissement");
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      shots: { kind: "recipe", run: "shots", publish: "none", uiPaths: ["src/web/*.tsx", "src/**"] },
+    }),
+  );
+  const matched = await capabilities.validateProjectContract(dir, {
+    recipes: ["shots"],
+    remote: "https://github.com/o/r.git",
+  });
+  assert.equal(matched.ok, true);
+  assert.doesNotMatch(matched.warnings.join(" "), /shots\.uiPaths/, "des globs qui matchent ne produisent aucun avertissement");
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, shots: { kind: "recipe", run: "shots", uiPaths: "src" } }),
+  );
+  const bad = capabilities.readCapabilities(dir);
+  assert.equal(bad.ok, false);
+  assert.match(bad.errors.join(" "), /shots\.uiPaths.*liste de chaînes/);
 });
 
 test("capacités : une recette incomplète ou un dispatch invalide est refusé avant le worktree", () => {
@@ -6190,6 +6533,38 @@ test("models.json : v1 encore lu, champs v2 refusés en v1, versions inconnues",
   assert.match(models.parseModelsConfig({ version: 2, extra: true }).errors[0] ?? "", /clé racine "extra" inconnue/);
 });
 
+test("models.json : rôle design-review optionnel, repli automatique sur review (AC-3)", () => {
+  const withRole = models.parseModelsConfig({
+    version: 2,
+    roles: {
+      review: { provider: "p", model: "vision" },
+      "design-review": { provider: "p", model: "ui", fallback: [{ provider: "p", model: "ui-secours" }] },
+    },
+  });
+  assert.equal(withRole.ok, true, "design-review est un rôle connu");
+  const dedicated = models.resolveDesignReviewModels(withRole.config);
+  assert.equal(dedicated.primary?.model, "ui");
+  assert.deepEqual(dedicated.fallback.map((spec) => spec.model), ["ui-secours"]);
+
+  const withoutRole = models.parseModelsConfig({ version: 2, roles: { review: { provider: "p", model: "vision" } } });
+  assert.equal(withoutRole.ok, true, "les models.json existants restent valides sans design-review");
+  assert.equal(models.resolveDesignReviewModels(withoutRole.config).primary?.model, "vision", "repli sur review");
+
+  const projectOverride = models.parseModelsConfig({
+    version: 2,
+    roles: { review: { provider: "p", model: "vision" } },
+    projects: { app: { roles: { "design-review": { provider: "p", model: "app-ui" } } } },
+  });
+  assert.equal(models.resolveDesignReviewModels(projectOverride.config, "app").primary?.model, "app-ui");
+
+  const defaultOnly = models.parseModelsConfig({ version: 2, default: { provider: "p", model: "defaut" } });
+  assert.equal(
+    models.resolveDesignReviewModels(defaultOnly.config).primary?.model,
+    "defaut",
+    "sans rôle design-review explicite, le repli suit la résolution de review (default compris)",
+  );
+});
+
 test("models.json : validation stricte des fallbacks et de la délégation", () => {
   const errors = (raw: unknown): string => models.parseModelsConfig(raw).errors.join("\n");
   assert.match(
@@ -7697,6 +8072,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       Void: () => ({ void: true }),
       Array: (item: unknown) => ({ array: item }),
       Literals: (values: unknown) => ({ literals: values }),
+      Union: (members: unknown) => ({ union: members }),
       optional: (value: unknown) => ({ optional: value }),
       Record: (_key: unknown, value: unknown) => ({ record: value }),
       Any: () => ({ any: true }),
@@ -7726,9 +8102,31 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     };
   };
 
-  const runMode = async (mode: "cage" | "local", opts: { gateFix?: boolean } = {}) => {
-    const { home, repo } = fixture(`workflow-${mode}`);
+  const runMode = async (
+    mode: "cage" | "local",
+    opts: { gateFix?: boolean; design?: { ui: boolean; blockerRound1?: boolean; missingDocs?: boolean }; label?: string } = {},
+  ) => {
+    const label = opts.label ?? "";
+    const { home, repo } = fixture(`workflow-${mode}${label}`);
     writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, default: { provider: "opencode", model: "test" } }));
+    if (opts.design !== undefined) {
+      mkdirSync(join(repo, "docs/design"), { recursive: true });
+      mkdirSync(join(repo, "docs/agents"), { recursive: true });
+      writeFileSync(join(repo, "docs/design/tokens.css"), ":root { --space: 4px; }\n");
+      if (opts.design.missingDocs !== true) {
+        writeFileSync(join(repo, "docs/design/DESIGN.md"), "# Design\n");
+        writeFileSync(join(repo, "docs/agents/design-review.md"), "**Bloquant**\n1. DR-1 : texte tronqué ou débordement\n");
+      }
+      writeFileSync(
+        join(repo, "harness.json"),
+        JSON.stringify({
+          version: 1,
+          shots: { kind: "recipe", run: "shots", publish: "pr-attach", uiPaths: ["src/**/*.tsx"] },
+          sandbox: { required: mode === "cage", network: "none" },
+        }),
+      );
+      writeFileSync(join(repo, "justfile"), `${readFileSync(join(repo, "justfile"), "utf8")}shots:\n    true\n`);
+    }
     const head = `${mode === "cage" ? "c" : "a"}`.repeat(40);
     const prUrl = `https://github.com/o/app/pull/${mode === "cage" ? 184 : 183}`;
     const steps: Array<string> = [];
@@ -7747,6 +8145,25 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       prGate: "human",
       allowGuardLabel: "allow-guard-changes",
       ...(mode === "cage" ? { sandbox: { required: true, network: "none" } } : {}),
+      ...(opts.design === undefined
+        ? {}
+        : { shots: { kind: "recipe", run: "shots", publish: "pr-attach", uiPaths: ["src/**/*.tsx"] } }),
+    };
+
+    const designFinding = {
+      id: "D1",
+      severity: "blocker",
+      bugClass: "design",
+      file: "src/web/app.tsx",
+      line: 12,
+      rule: "DR-1",
+      summary: "texte tronqué sur la capture mobile",
+      proof: {
+        kind: "citation",
+        file: "docs/agents/design-review.md",
+        line: 2,
+        excerpt: "1. DR-1 : texte tronqué ou débordement",
+      },
     };
 
     const runtime: { step: Function; agent: Function; ask: Function; worktree?: any; dir?: string } = {
@@ -7771,10 +8188,33 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         if (name.startsWith("verify-check/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], problems: [], passed: true, sha: head, machine: "pass" };
         if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
         if (name.startsWith("review/") && mode === "cage") return { standardsIssues: [], specIssues: [], resolvedIds: [], head };
+        if (name.startsWith("review-fix/") && mode === "cage") return { text: "corrigé", head, sessionId: "sess-1" };
         if (name.startsWith("proof-diff/")) return "";
         if (name.startsWith("review-untouched/")) return [];
         if (name === "harvest") return { head };
         if (name === "blast-radius") return "low";
+        if (name === "design-tokens") return runEffect(effect, runtime);
+        if (name.startsWith("design-files/")) return opts.design?.ui === true ? ["src/web/app.tsx"] : ["src/core/db.ts"];
+        if (name.startsWith("design-plan/")) return runEffect(effect, runtime);
+        if (name.startsWith("shots/")) {
+          const dir = join(root, `shots-${mode}${label}-${name.replace(/\//g, "-")}`);
+          mkdirSync(join(dir, "shots"), { recursive: true });
+          writeFileSync(join(dir, "shots/01-accueil.png"), "png");
+          return { ok: true, dir, captures: [{ path: join(dir, "shots/01-accueil.png"), caption: "01-accueil" }], log: "" };
+        }
+        if (name.startsWith("design-skip/")) return runEffect(effect, runtime);
+        if (name.startsWith("design-review/")) {
+          const round = Number(name.split("/")[1] ?? "0");
+          const resolve = opts.design?.blockerRound1 === true && round > 1;
+          return {
+            standardsIssues: [],
+            specIssues: [],
+            designIssues: opts.design?.blockerRound1 === true && round === 1 ? [designFinding] : [],
+            resolvedIds: resolve ? ["R1-1"] : [],
+            head,
+          };
+        }
+        if (name.startsWith("design-untouched/")) return [];
         if (name === "push-and-pr") return prUrl;
         if (name.includes("quota-state")) return [];
         return undefined;
@@ -7833,9 +8273,9 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     process.env.AGENT_KIT_RUNS = join(home, "cage-runs");
     try {
       // Un import distinct par mode : la définition capture les globals T3 au chargement.
-      const definition: any = (await import(`${stepUrl}?${mode}-${Date.now()}`)).default;
-      const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}` }), runtime);
-      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime, records };
+      const definition: any = (await import(`${stepUrl}?${mode}${label}-${Date.now()}`)).default;
+      const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}${label}` }), runtime);
+      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime, records, repo, home };
     } finally {
       Object.assign(globalThis as any, previous);
       for (const [key, value] of Object.entries(previousEnv)) {
@@ -7886,6 +8326,37 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       { gate_fixes: 0, mutate_fixes: 0, verify_retries: 0, review_fixes: 0 },
       "Cage sans correction : compteurs mesurés à zéro",
     );
+
+    // Passe de design (AC-2, AC-4, AC-6) : déclenchée sur un diff UI, relancée après review-fix,
+    // puis sautée avec une raison journalisée quand le diff n'est pas UI ou que les docs manquent.
+    const design = await runMode("cage", { design: { ui: true, blockerRound1: true }, label: "-design" });
+    assert.equal((design.result as { pr: string }).pr, "https://github.com/o/app/pull/184");
+    const designContract = capabilities.readCapabilities(design.repo);
+    assert.equal(designContract.ok, true, "le dépôt jetable porte un harness.json shots/uiPaths valide");
+    if (designContract.capabilities?.shots.kind === "recipe") {
+      assert.deepEqual(designContract.capabilities.shots.uiPaths, ["src/**/*.tsx"]);
+    } else {
+      assert.fail("shots recipe attendu dans le dépôt jetable");
+    }
+    assert.deepEqual(
+      design.steps.filter((name) => name.startsWith("shots/")),
+      ["shots/1", "shots/2"],
+      "shots relancé dans la boucle après review-fix",
+    );
+    assert.deepEqual(design.steps.filter((name) => name.startsWith("design-review/")), ["design-review/1", "design-review/2"]);
+    assert.equal(design.agents.length, 0, "le relecteur de design tourne dans la Cage, pas sur l'hôte");
+    const designRecord = design.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    const designFindings = designRecord?.value.findings ?? [];
+    assert.equal(designFindings.length, 1, "le blocker de design entre dans le registre");
+    assert.deepEqual([designFindings[0]?.axis, designFindings[0]?.status], ["design", "resolved"], "résolu au tour suivant");
+
+    const nonUi = await runMode("cage", { design: { ui: false }, label: "-nonui" });
+    assert.equal(nonUi.steps.some((name) => name.startsWith("shots/")), false, "aucun chemin UI touché : passe sautée");
+    assert.ok(nonUi.steps.some((name) => name.startsWith("design-skip/")), "le saut est journalisé");
+
+    const noDocs = await runMode("cage", { design: { ui: true, missingDocs: true }, label: "-nodocs" });
+    assert.equal(noDocs.steps.some((name) => name.startsWith("shots/")), false, "DESIGN.md absent : passe sautée");
+    assert.ok(noDocs.steps.some((name) => name.startsWith("design-skip/")), "le saut est journalisé");
 
     // Canary : le piège mord bien un `.value` sur un résultat d'étape, sans casser un `.value`
     // porté par `step.try` (propriété propre).

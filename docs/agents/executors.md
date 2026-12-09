@@ -8,10 +8,12 @@ logique pure. Le code vit dans `executors/sandcastle/`.
 ## Dans les runs
 
 Un Projet qui déclare `"sandbox": { "required": true, "network": "allowlist" }` envoie `implement`,
-`gate`, `gate-fix`, `mutate`, `verify`, `review`, `blast-radius` et les corrections au contrat JSON ;
-`harness/cage.ts` porte la séquence et les verdicts, l'adapter ne lance que `runner.mjs`. Le gate
-reçoit le **SHA de base figé** ; le risque d'un `pr.gate: auto` est recalculé sur l'hôte, après
-import du bundle, par le `scripts/risk.mjs` du commit de base.
+`gate`, `gate-fix`, `mutate`, `verify`, `review`, `blast-radius`, la recette `shots` (passe de design,
+#150) et les corrections au contrat JSON ; `harness/cage.ts` porte la séquence et les verdicts,
+l'adapter ne lance que `runner.mjs`. Le gate reçoit le **SHA de base figé** ; le risque d'un
+`pr.gate: auto` est recalculé sur l'hôte, après import du bundle, par le `scripts/risk.mjs` du commit
+de base. La recette `shots` tourne par `exec` avec `SHOTS_DIR=/run/evidence/shots` et ses PNG sont
+récoltés comme fichiers réguliers.
 
 Aucune cage ne survit à un `ask` : le `sessionId` et le clone sont journalisés avant la question,
 puis une nouvelle cage reprend la session. Un succès supprime le clone (`finish`), les preuves

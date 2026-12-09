@@ -6,9 +6,9 @@ le fallback de quota dans [models.md §Fallback à l'exécution](models.md#fallb
 
 ## Étapes et questions
 
-Un run traverse `resolve`, `worktree`, `implement`, les gates, la preuve, la review, le gate PR puis
-l'ouverture. T3 n'affiche comme question que les étapes `ask` ; les autres se lisent dans
-`t3 workflow show --json`.
+Un run traverse `resolve`, `worktree`, `implement`, les gates, la preuve, la review, la passe de
+design (si `shots` + UI), le gate PR puis l'ouverture. T3 n'affiche comme question que les étapes
+`ask` ; les autres se lisent dans `t3 workflow show --json`.
 
 T3 regroupe les questions sous deux catégories : `blocked` (« Bloqué : décision humaine ») et `gate`
 (« PR à valider »). Répondre ou annuler :
@@ -28,6 +28,8 @@ t3 workflow cancel <runId>
 | `mutate/<label>/<attempt>`, `mutate-blocked/<label>/<attempt>` | `just mutate` (optionnel, [ADR 0017](../adr/0017-mutation-testing-incremental.md)) échoue après 3 corrections. | « Re-tester » ou « Abandonner » |
 | `verify-machine/<label>`, `verify/<label>`, `verify-blocked/<label>/<blocked>` | preuve machine puis verdict d'un agent `verify` frais ; la question s'ouvre sur un défaut qui persiste. | « Renvoyer à l'auteur » (avec raison, borné à `core.MAX_VERIFY_SENDS` = 2), « Re-vérifier » ou « Abandonner » ; voir [Vérification bloquée](#vérification-bloquée) |
 | `review/<round>`, `review-blocked` | les blockers restent ouverts après `MAX_REVIEW_ROUNDS` (3) tours. | « Abandonner » ou « Continuer vers le gate PR » |
+| `design-files/<round>`, `design-plan/<round>`, `design-skip/<round>` | déclenchement de la passe de design sur un diff UI (`shots.uiPaths`) ; `design-skip` journalise la raison d'un saut (non-UI, docs absentes, run non sandboxé). | aucune |
+| `shots/<round>`, `design-review/<round>`, `design-untouched/<round>` | recette `shots` dans la Cage, puis relecteur `design-review` frais (repli `review`) sur les PNG, `DESIGN.md`, les tokens et la grille `DR-n` ; lecture seule, restauration du clone ensuite. | aucune (blockers dans le registre `design`, corrigés par `review-fix`) |
 | `quota-wait/<round>` | le principal et tous les fallbacks du rôle sont refroidis ; le run se met en pause avec « quotas épuisés : … ». | aucune : `resume` après la libération d'un compartiment, ou [models.md](models.md#fallback-à-lexécution) |
 | `blast-radius`, `blast-radius-agent` | rayon d'impact du commit livré ; `high` déclenche une analyse fraîche en lecture seule, `low`/`medium`/`unknown` non. | aucune |
 | `open-pr` | en `pr.gate: human`, la PR attend une validation : « Ouvrir la PR « … » sur … ? ». | « Créer la PR » ou « Abandonner » |

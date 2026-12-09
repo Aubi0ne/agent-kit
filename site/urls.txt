@@ -117,6 +117,7 @@ docs/agents/contract.md#shots
 docs/agents/contract.md#shotskind
 docs/agents/contract.md#shotsrun
 docs/agents/contract.md#shotspublish
+docs/agents/contract.md#shotsuipaths
 docs/agents/contract.md#ci
 docs/agents/contract.md#cikind
 docs/agents/contract.md#cistatus
@@ -193,6 +194,7 @@ docs/agents/models.md#modèles-et-matrice-de-délégation-modelsjson
 docs/agents/models.md#schéma-version-2
 docs/agents/models.md#catalogue-t3-et-modèles-évités
 docs/agents/models.md#résolution
+docs/agents/models.md#rôle-design-review-optionnel
 docs/agents/models.md#fallback-à-lexécution
 docs/agents/models.md#versions
 docs/agents/models.md#rendu
@@ -234,6 +236,12 @@ docs/agents/workflows.md#garde-fou-anti-runs-orphelins
 docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#portée
+docs/features/design-review.md
+docs/features/design-review.md#revue-de-design-sur-captures
+docs/features/design-review.md#ce-que-ça-fait
+docs/features/design-review.md#preuves
+docs/features/design-review.md#hors-périmètre
+docs/features/design-review.md#risques-connus
 docs/features/effect-diagnostics.md
 docs/features/effect-diagnostics.md#diagnostics-effect-du-profil-ts-effect
 docs/features/effect-diagnostics.md#ce-que-ça-fait

@@ -99,12 +99,24 @@ vérifie que la recette `just` existe.
 
 ### shots.run
 
-Chaîne non vide, obligatoire en `recipe`. Nom (ou commande `just`) de la recette de captures.
+Chaîne non vide, obligatoire en `recipe`. Nom (ou commande `just`) de la recette de captures. Elle
+tourne **dans la Cage** (ADR 0019), jamais sur l'hôte, avec `SHOTS_DIR=/run/evidence/shots` ; ses PNG
+sortent comme fichiers réguliers et alimentent le relecteur de design puis la PR.
 
 ### shots.publish
 
-`"none"`, `"orphan-branch"` ou `"pr-comment"`. Défaut : `"none"`. Destination des captures déclarée
-au contrat.
+`"none"`, `"orphan-branch"`, `"pr-comment"` ou `"pr-attach"`. Défaut : `"none"`. Destination des
+captures déclarée au contrat. `"pr-attach"` joint les PNG à la PR GitHub (`gh pr create --attach`,
+`gh >= 2.99`) ou les téléverse sur GitLab (`projects/:id/uploads`) et ajoute une section
+`## Captures` ; un upload en échec écrit un repli texte sans bloquer la PR. Aucune capture n'est
+jamais commitée (règle 10 du guard).
+
+### shots.uiPaths
+
+Liste de globs, optionnelle. Absente, la passe de design reste sautée (comportement historique).
+Présente, un diff qui touche au moins un fichier correspondant déclenche capture + revue de design ;
+`just check-contract` avertit si un glob ne correspond à aucun fichier du dépôt (sinon la passe
+serait sautée en silence, cf. maisonnee#70).
 
 ### ci
 

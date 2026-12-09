@@ -27,7 +27,7 @@ export const MODELS_VERSION = 2;
 export const SUPPORTED_MODELS_VERSIONS = [1, 2] as const;
 export type ModelsVersion = (typeof SUPPORTED_MODELS_VERSIONS)[number];
 
-export const WORKFLOW_ROLES = ["implement", "verify", "review", "analyse"] as const;
+export const WORKFLOW_ROLES = ["implement", "verify", "review", "design-review", "analyse"] as const;
 export type WorkflowRole = (typeof WORKFLOW_ROLES)[number];
 
 export type ModelOptionValue = string | boolean;
@@ -558,6 +558,22 @@ export const resolveModels = (
   return {
     ...(spec === undefined ? {} : { primary: bareSpec(spec) }),
     fallback: spec?.fallback ?? [],
+  };
+};
+
+/**
+ * Résout le relecteur de design : rôle `design-review` explicite (projet puis global) s'il existe,
+ * sinon repli automatique sur `review`. Les `models.json` existants restent valides (AC-3) : le
+ * fallback du rôle retenu est celui de sa spec, jamais hérité d'un niveau moins spécifique.
+ */
+export const resolveDesignReviewModels = (config: ModelsConfig | undefined, project?: string): ResolvedModels => {
+  const projectSpec = project === undefined ? undefined : config?.projects?.[project]?.roles?.["design-review"];
+  const globalSpec = config?.roles?.["design-review"];
+  const spec = projectSpec ?? globalSpec;
+  if (spec === undefined) return resolveModels(config, "review", project);
+  return {
+    ...(bareSpec(spec) === undefined ? {} : { primary: bareSpec(spec) }),
+    fallback: spec.fallback ?? [],
   };
 };
 

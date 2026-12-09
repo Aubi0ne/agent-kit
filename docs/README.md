@@ -37,6 +37,7 @@ leur index généré.
 ## Features
 
 - [pr-description.md](features/pr-description.md) — problème d'abord, modèles en pied, secrets masqués.
+- [design-review.md](features/design-review.md) — captures `shots` en Cage, relecteur `DR-n` distinct, publication PR.
 - [retired-tools.md](features/retired-tools.md) — liste noire versionnée et canary du contrôle.
 - [models-catalogue.md](features/models-catalogue.md) — modèles routés validés contre le catalogue T3 hors-ligne.
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.

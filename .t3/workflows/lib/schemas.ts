@@ -1,7 +1,7 @@
 // Schémas Effect de l'adapter T3 : la validation que T3 applique aux sorties d'agents et au journal.
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
-import { PR_GATES, SANDBOX_NETWORKS } from "../../../harness/capabilities.ts";
+import { PR_GATES, SANDBOX_NETWORKS, SHOTS_KINDS, SHOTS_PUBLISH } from "../../../harness/capabilities.ts";
 import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, RETRY_KEYS, RUN_MODEL_ROLES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const proofFields = {
@@ -56,11 +56,13 @@ export const Finding = Schema.Struct(findingFields);
 export const Review = Schema.Struct({
   standardsIssues: Schema.Array(Finding),
   specIssues: Schema.Array(Finding),
+  // Absent des sorties de code review : seul le relecteur de design le remplit.
+  designIssues: Schema.optional(Schema.Array(Finding)),
   resolvedIds: Schema.Array(Schema.String),
 });
 export const Tracked = Schema.Struct({
   ...findingFields,
-  axis: Schema.Literals(["standards", "spec"]),
+  axis: Schema.Literals(["standards", "spec", "design"]),
   round: Schema.Number,
   status: Schema.Literals(["open", "resolved"]),
 });
@@ -99,6 +101,15 @@ export const Resolved = Schema.Struct({
       required: Schema.Boolean,
       network: Schema.Literals(SANDBOX_NETWORKS),
       profile: Schema.optional(Schema.String),
+    }),
+  ),
+  // Capacité de captures (absent des runs journalisés avant #150 = aucune passe de design).
+  shots: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(SHOTS_KINDS),
+      run: Schema.optional(Schema.String),
+      publish: Schema.optional(Schema.Literals(SHOTS_PUBLISH)),
+      uiPaths: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
 });
@@ -148,11 +159,21 @@ export const CageProof = Schema.Struct({ ...proofFields, head: Schema.String, se
 export const CageReview = Schema.Struct({
   standardsIssues: Schema.Array(Finding),
   specIssues: Schema.Array(Finding),
+  designIssues: Schema.optional(Schema.Array(Finding)),
   resolvedIds: Schema.Array(Schema.String),
   head: Schema.String,
   sessionId: Schema.optional(Schema.String),
 });
 export const CageHarvest = Schema.Struct({ head: Schema.String });
+/** Décision de la passe de design ; une raison non vide est journalisée quand elle est sautée. */
+export const DesignPlan = Schema.Struct({ run: Schema.Boolean, reason: Schema.String });
+export const ShotCapture = Schema.Struct({ path: Schema.String, caption: Schema.String });
+export const CageShots = Schema.Struct({
+  ok: Schema.Boolean,
+  dir: Schema.String,
+  captures: Schema.Array(ShotCapture),
+  log: Schema.String,
+});
 export const CageBlast = Schema.Struct({
   fact: Schema.String,
   proofLevel: Schema.Literals([1, 2, 3, 4, 5]),
