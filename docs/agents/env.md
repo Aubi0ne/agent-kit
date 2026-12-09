@@ -128,8 +128,9 @@ Défaut : `$XDG_STATE_HOME/home-repo/cages`.
 
 ### AGENT_KIT_EXECUTOR
 
-Chemin du `runner.mjs` de l'Exécuteur. Lue par `.t3/workflows/lib/executor.ts`. Défaut :
-`<KIT_ROOT>/executors/sandcastle/runner.mjs`.
+Override du chemin du `runner.mjs` de l'Exécuteur (tests, diagnostic). Lue par
+`.t3/workflows/lib/executor.ts`. Défaut : `<KIT_ROOT>/executors/sandcastle/runner.mjs` ; en prod,
+`KIT_ROOT` est le snapshot servi ([executors.md](executors.md#en-production)).
 
 ### AGENT_KIT_CAGE
 

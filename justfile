@@ -9,7 +9,7 @@ guard_script := "templates/project-base/scripts/agent-guard.sh"
 default:
     @just --list
 
-# Extrait `.t3/`, `harness/`, `standards/` en snapshot immuable et lie T3 dessus (#107, #163).
+# Extrait `.t3/`, `harness/`, `standards/` et `executors/` en snapshot immuable et lie T3 dessus (#107, #163, #230).
 sync-workflows:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -81,17 +81,27 @@ sync-workflows:
       exit 1
     fi
     rm -f "$versions"
-    # Snapshot immuable du commit : liens et KIT_ROOT résolus vers .t3/, harness/ et standards/.
+    # Snapshot immuable du commit : liens et KIT_ROOT résolus vers .t3/, harness/, standards/ et
+    # executors/ (l'Exécuteur suit le même commit que les workflows, INV-04).
     snapshot="$releases/$head"
     if [ ! -d "$snapshot" ]; then
       mkdir -p "$releases"
       tmp=$(mktemp -d "$releases/.tmp.XXXXXX")
       trap 'rm -rf "$tmp"' EXIT
       paths=(.t3)
-      for extra in harness standards; do
+      for extra in harness standards executors; do
         if git -C "$dir" cat-file -e "$head:$extra" 2>/dev/null; then paths+=("$extra"); fi
       done
       git -C "$dir" archive --format=tar "$head" -- "${paths[@]}" | tar -xf - -C "$tmp"
+      # Dépendances de l'Exécuteur installées dans le temporaire : le snapshot les porte et le mv
+      # reste atomique. Un échec npm ne bascule aucun lien.
+      if [ -f "$tmp/executors/sandcastle/package-lock.json" ]; then
+        if ! (cd "$tmp/executors/sandcastle" && npm ci --ignore-scripts --prefer-offline); then
+          echo "refus : npm ci --ignore-scripts --prefer-offline a échoué dans $tmp/executors/sandcastle ;" >&2
+          echo "        snapshot non extrait, liens inchangés : $dest" >&2
+          exit 1
+        fi
+      fi
       mv "$tmp" "$snapshot"
       trap - EXIT
       echo "extrait $snapshot"

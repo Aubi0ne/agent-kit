@@ -37,6 +37,20 @@ qui exécute cette commande. Sans elle, `just verify-host` échoue sur `check-ex
 (« Sandcastle absent ») avec le code réservé 69 : le harness le classe `env` et va directement à
 l'humain, sans `verify-fix` (ADR 0023).
 
+## En production
+
+L'Exécuteur n'est jamais lu depuis le checkout : `just sync-workflows` archive `executors/` dans le
+snapshot immuable du commit (`~/.t3/workflow-releases/<sha>/`), puis lance
+`npm ci --ignore-scripts --prefer-offline` dans `<snapshot>/executors/sandcastle` **avant** le
+renommage atomique du snapshot. Les workflows liés et le runner viennent donc du même commit ; un
+échec npm supprime le temporaire, laisse les liens et le snapshot précédent intacts (preuve :
+`tests/sync-workflows.test.sh`).
+
+Sans `AGENT_KIT_EXECUTOR`, `.t3/workflows/lib/executor.ts` résout
+`<KIT_ROOT>/executors/sandcastle/runner.mjs` ; en prod, `KIT_ROOT` est la racine du snapshot servi.
+La variable reste un override de test ou de diagnostic. Bascule et redémarrage :
+[workflows.md](workflows.md).
+
 Le paquet `@ai-hero/sandcastle` est épinglé à la version exacte (`0.19.0`, sans `^`, `~` ni `*`) :
 `package-lock.json` est versionné. Un test de `just check` échoue si la version flotte, si le verrou
 manque ou si un `package.json` de dépendances apparaît à la racine du kit. Les images par profil et

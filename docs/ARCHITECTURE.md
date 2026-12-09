@@ -112,8 +112,9 @@ Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle d
 de l'Exécuteur ; `ticket-to-pr` branche les deux modes quand `sandbox.required` est vrai. État
 d'activation et reste à faire : §7.
 
-Le harness est servi depuis un **snapshot immuable** (`~/.t3/workflow-releases/<sha>`), versionné par
-`.t3/workflows/versions.json`. `just sync-workflows` le pose, `just deploy-workflows` le bascule,
+Le harness et l'Exécuteur sont servis depuis un **snapshot immuable**
+(`~/.t3/workflow-releases/<sha>`), versionné par `.t3/workflows/versions.json`. `just sync-workflows`
+le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
 coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 
