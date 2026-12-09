@@ -1,7 +1,7 @@
 # Règles UI/UX de la stack `ts-web` (`UI-01`…`UI-13`)
 
 Contrat UI/UX des projets `ts-web`, pointé par `AGENTS.md#pointeurs`. Il ne remplace pas ce que
-`axe`/`jsx-a11y` vérifient déjà (#144), les choix de design (`docs/design/DESIGN.md`, #147, quand il est
+`axe`/`jsx-a11y` vérifient déjà (#144), les choix de design (`DESIGN.md`, #147, quand il est
 posé) ni les budgets de performance (#145). Il garde les **normes WCAG 2.2 qu'axe ne voit pas** et les
 **écarts observés** qui justifient une règle. Chaque règle a une autorité, une preuve rejouable et ses
 pièges. Un thème de consensus sans écart observé n'entre pas ici : il va dans
@@ -187,7 +187,7 @@ testée sans mouvement de pointeur ; sonde `/verify` `press Tab` puis `press Ent
 ## Ce que ce fichier ne fait pas
 
 - Pas de définition de composant, de pattern ou de propriété CSS : le modèle les connaît.
-- Pas de choix esthétique (couleurs, rayons, typographie, valeurs d'easing) : `docs/design/DESIGN.md` (#147).
+- Pas de choix esthétique (couleurs, rayons, typographie, valeurs d'easing) : `DESIGN.md` (#147).
 - Pas de seuil de performance (LCP, bundle, virtualisation) : #145.
 - Pas de règle déjà mécanisée par `axe`/`jsx-a11y` : #144.
 - Pas de règle de consensus sans écart observé : `docs/agents/ui-references/consensus-interaction.md`.

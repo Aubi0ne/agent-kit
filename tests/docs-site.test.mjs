@@ -147,6 +147,23 @@ test("--check échoue sur un lien cassé", () => {
   }
 });
 
+test("--check ignore les liens des canaries, volontairement cassés", () => {
+  const root = fixture();
+  try {
+    write(
+      root,
+      "templates/project-base/canaries/doc-link/files/docs/canary-lien-mort.md",
+      "# Canary\n\n[cassé](cible-absente.md)\n",
+    );
+    commit(root);
+    syncUrls(root);
+    const result = run(root, "--check");
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("--check échoue sur une ancre cassée", () => {
   const root = fixture();
   try {

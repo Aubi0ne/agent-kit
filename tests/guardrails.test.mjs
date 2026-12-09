@@ -737,6 +737,137 @@ const bashPattern = (rule) => {
 };
 const isDenied = (deny, command) => deny.some((rule) => bashPattern(rule)?.test(command) ?? false);
 
+// ── Liens Markdown et pointeurs locaux : la doc ne pourrit pas en silence ─────────────────────
+const DOC_LINKS_SCRIPT = resolve(
+  import.meta.dirname,
+  "../templates/project-base/scripts/check-doc-links.mjs",
+);
+const docLinksSandbox = mkdtempSync(join(tmpdir(), "doc-links-test-"));
+after(() => rmSync(docLinksSandbox, { recursive: true, force: true }));
+
+/** Dépôt jetable : les fichiers sont suivis (git add) pour que le vérificateur les voie. */
+function docRepo(name, files) {
+  const dir = join(docLinksSandbox, name);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  return dir;
+}
+
+const docCheck = (cwd) => {
+  const run = spawnSync(process.execPath, [DOC_LINKS_SCRIPT], { cwd, encoding: "utf8" });
+  return { code: run.status, out: `${run.stdout}${run.stderr}` };
+};
+
+test("liens relatifs valides, ancres, URLs externes et blocs de code ne produisent aucun faux positif", () => {
+  const dir = docRepo("valides", {
+    "AGENTS.md": [
+      "# Guide",
+      "",
+      "- [doc](docs/guide.md)",
+      "- [section](docs/guide.md#première-section)",
+      "- [web](https://example.com/page)",
+      "- [courriel](mailto:equipe@example.com)",
+      "",
+      "```md",
+      "[lien cassé ignoré](docs/absent.md)",
+      "`docs/absent.md`",
+      "```",
+      "",
+      "Voir `docs/guide.md` et `docs/`.",
+      "",
+    ].join("\n"),
+    "README.md": "# Racine\n",
+    "docs/guide.md": "# Guide\n\n## Première section\n",
+    ".agents/skills/demo/SKILL.md": "# Skill\n\n- [guide](../../../docs/guide.md)\n",
+  });
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
+test("un lien relatif cassé est refusé en nommant le fichier, la ligne et la cible", () => {
+  const dir = docRepo("casse", {
+    "docs/a.md": "# A\n\nVoir [la cible absente](../absent.md) pour la suite.\n",
+  });
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /docs\/a\.md:3 : cible introuvable : \.\.\/absent\.md/);
+});
+
+test("une ancre absente du fichier cible est refusée", () => {
+  const dir = docRepo("ancre", {
+    "docs/a.md": "# A\n\nVoir [la section absente](b.md#section-absente).\n",
+    "docs/b.md": "# B\n\n## Section présente\n",
+  });
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 1, out);
+  assert.match(out, /docs\/a\.md:3 : ancre introuvable : b\.md#section-absente/);
+});
+
+test("les pointeurs `docs/...` et `See ...` sont vérifiés, hors placeholders et blocs de code", () => {
+  const dir = docRepo("pointeurs", {
+    "AGENTS.md": [
+      "# Guide",
+      "",
+      "Voir `docs/guide.md` et `See docs/guide.md`.",
+      "",
+      "`See docs/absent.md`.",
+      "",
+      "`docs/features/<feature>.md` et `[TODO: docs/absent.md]` sont des placeholders.",
+      "",
+      "```text",
+      "`docs/absent.md` dans un bloc de code clôturé.",
+      "```",
+      "",
+    ].join("\n"),
+    "docs/guide.md": "# Guide\n",
+  });
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 1, out);
+  assert.equal((out.match(/✘/g) ?? []).length, 1, out);
+  assert.match(out, /AGENTS\.md:5 : cible introuvable : docs\/absent\.md/);
+});
+
+test("le canary lien mort échoue puis passe après correction", () => {
+  const canary = readFileSync(
+    resolve(
+      import.meta.dirname,
+      "../templates/project-base/canaries/doc-link/files/docs/canary-lien-mort.md",
+    ),
+    "utf8",
+  );
+  const dir = docRepo("canary", {
+    "docs/canary-lien-mort.md": canary,
+    "docs/cible.md": "# Cible\n",
+  });
+  const broken = docCheck(dir);
+  assert.equal(broken.code, 1, broken.out);
+  assert.match(broken.out, /docs\/canary-lien-mort\.md:3 : cible introuvable : cible-absente\.md/);
+  writeFileSync(join(dir, "docs/canary-lien-mort.md"), canary.replace("(cible-absente.md)", "(cible.md)"));
+  const fixed = docCheck(dir);
+  assert.equal(fixed.code, 0, fixed.out);
+  assert.match(fixed.out, /PASS/);
+});
+
+test("les blocs conditionnels de composition ne sont pas vérifiés dans le template brut", () => {
+  const dir = docRepo("conditionnel", {
+    "AGENTS.md": [
+      "# Guide",
+      "",
+      "<!-- >>> profil -->",
+      "- Pointeur posé par un autre profil : `docs/agents/absent.md`.",
+      "<!-- <<< profil -->",
+      "",
+    ].join("\n"),
+  });
+  const { code, out } = docCheck(dir);
+  assert.equal(code, 0, out);
+});
+
 test("les sessions interactives refusent git reset --hard, git clean -f* et docker system prune", () => {
   const destructive = [
     "git reset --hard",

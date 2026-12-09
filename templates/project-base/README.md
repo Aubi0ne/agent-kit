@@ -6,7 +6,7 @@
 
 ```sh
 just setup   # une fois : active le pre-commit
-just check   # lint, types, tests unitaires, canaries
+just check   # lint, types, tests unitaires, docs, canaries
 [TODO: CUSTOMIZE] commande de lancement local
 ```
 

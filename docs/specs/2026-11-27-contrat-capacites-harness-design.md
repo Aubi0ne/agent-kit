@@ -22,7 +22,7 @@ Le harness suppose aujourd'hui qu'un ticket est un fichier, ignore les captures 
 ## Arbitrages validés (2026-11-27)
 
 - **WIP et gates** : un run qui attend un humain libère sa place (plafond relâché avant `ask`) ; seuls les runs actifs comptent.
-- **Tickets du projet pilote** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `docs/tickets/06-foyer-passkey.md` disparaît au profit de l'issue et de son URL dans la PR.
+- **Tickets du projet pilote** : migration vers les issues GitHub (`tickets.kind: github`) ; le ticket fichier `06-foyer-passkey` disparaît au profit de l'issue et de son URL dans la PR.
 - **Emplacement du contrat** : `harness.json` versionné dans chaque dépôt cible, jamais dans le Home Repo (`$AGENT_HOME/AGENTS.md`).
 - **Ordre** : run #6 terminé et ADR 0010 posé ; implémentation après la séparation `agent-kit` / `home-perso`.
 

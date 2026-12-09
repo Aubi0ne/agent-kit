@@ -121,7 +121,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
 | un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`) |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
-| une carte ou un guide humain | [docs/](.) (cette carte, guides) ; un contrat agent reste dans [docs/agents/](agents/) | liens + revue |
+| une carte ou un guide humain | [docs/](.) (cette carte, guides) ; un contrat agent reste dans [docs/agents/](agents/) | `just check-docs` (liens, ancres, pointeurs locaux) + revue |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
 
 Les chemins protégés sont définis par `just guard` et

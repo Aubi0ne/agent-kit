@@ -26,7 +26,7 @@ guard:
 
 # Exigé avant tout commit agentique. `contract` (dérive des artefacts générés) si le projet le définit.
 check:
-    @./scripts/check.sh lint typecheck unit ?contract ?features canaries
+    @./scripts/check.sh lint typecheck unit ?contract ?features check-docs canaries
 
 # Retour rapide pendant le travail : limité aux fichiers modifiés vs la base. Finir par `just check`.
 check-changed:
@@ -41,6 +41,10 @@ prove *args:
 # Cartes de feature : chaque capacité visible a ses preuves exécutables (docs/features/).
 features:
     @node scripts/check-feature-map.mjs
+
+# Liens Markdown et pointeurs locaux : chaque cible et ancre existe, sans réseau.
+check-docs:
+    @node scripts/check-doc-links.mjs
 
 # Blast radius depuis <base> (défaut : AGENT_GUARD_BASE, sinon origin/HEAD, sinon main) : high / medium / low.
 risk base="":
