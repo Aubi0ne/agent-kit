@@ -1,4 +1,8 @@
 {
+  "docs/tickets/01-check-home-dispatch-and-contract-validation.md": "docs/agents/issue-tracker.md",
+  "docs/tickets/02-project-status-recipe.md": "docs/agents/issue-tracker.md",
+  "docs/tickets/03-init-project-harness-and-forge.md": "docs/agents/issue-tracker.md",
+  "docs/tickets/04-new-project-skill.md": "docs/agents/issue-tracker.md",
   "anchors": {
     "docs/agents/workflows.md#fallback-de-quota-166": "docs/agents/models.md#fallback-à-lexécution",
     "docs/agents/workflows.md#vérification-bloquée-187": "docs/agents/runs.md#vérification-bloquée",
