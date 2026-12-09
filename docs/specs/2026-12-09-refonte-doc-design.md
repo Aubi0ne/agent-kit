@@ -100,14 +100,14 @@ Tickets atomiques, sans issue chapeau (`docs/agents/specs.md`) :
 
 | # | Ticket | Bloqué par | Label |
 | :--- | :--- | :--- | :--- |
-| T1 | Manifeste de navigation, `docs/README.md` généré, contrôle de synchro et des orphelins, cinq sections | #198, PR de cette spec | `ready-for-agent` |
-| T2 | Guide : reprendre un run échoué | T1 | `ready-for-agent` |
-| T3 | Guide : lever le guard sur une PR de harnais | T1 | `ready-for-agent` |
-| T4 | Guide : changer le modèle d'un rôle | T1 | `ready-for-agent` |
-| T5 | ADR Blume et migration du site | T1, #239 | `needs-triage` |
-| T6 | Learn : les 3 couches (D2) | T5 | `needs-triage` |
-| T7 | Learn : la boucle d'un ticket (island) | T5 | `needs-triage` |
-| T8 | Learn : garde-fous et preuves | T6, T7 | `needs-triage` |
+| #250 | Manifeste de navigation, `docs/README.md` généré, contrôle de synchro et des orphelins, cinq sections | #198, #249 (cette spec) | `ready-for-agent` |
+| #251 | Guide : reprendre un run échoué | #250 | `ready-for-agent` |
+| #252 | Guide : lever le guard sur une PR de harnais | #250 | `ready-for-agent` |
+| #253 | Guide : changer le modèle d'un rôle | #250 | `ready-for-agent` |
+| #254 | ADR Blume et migration du site | #250, #239 | `needs-triage` |
+| #255 | Learn : les 3 couches (D2) | #254 | `needs-triage` |
+| #256 | Learn : la boucle d'un ticket (island) | #254 | `needs-triage` |
+| #257 | Learn : garde-fous et preuves | #255, #256 | `needs-triage` |
 
 ## Hors périmètre
 
