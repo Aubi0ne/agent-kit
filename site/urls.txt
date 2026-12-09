@@ -518,5 +518,6 @@ standards/CODING_STANDARDS.md#classes-de-bugs-bugclass
 standards/CODING_STANDARDS.md#clarté
 standards/CODING_STANDARDS.md#gestion-derreurs
 standards/CODING_STANDARDS.md#frontières-de-modules
+standards/CODING_STANDARDS.md#documentation
 standards/CODING_STANDARDS.md#testabilité
 standards/CODING_STANDARDS.md#sécurité-de-base

@@ -1490,6 +1490,24 @@ test("briefs : implement n'embarque pas CODING_STANDARDS.md et recommande check-
   assert.doesNotMatch(withMachine, /`just verify` d'abord/, "le vérificateur ne lance plus la commande longue");
 });
 
+test("briefs : doc-signal (STD-027) borne la mise à jour documentaire à la contradiction factuelle", async () => {
+  const { home } = fixture("briefs-doc-signal");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_brief_doc");
+  const impl = brief.implement(r, wt);
+  assert.match(impl, /docs\/ARCHITECTURE\.md si une frontière ou un invariant change/);
+  assert.match(impl, /docs\/features\//, "une capacité visible met à jour sa carte");
+  assert.match(impl, /capacité (visible|nouvelle)/);
+  const reviewBrief = brief.review(r, 1, "main..HEAD", [], "");
+  assert.match(reviewBrief, /doc-signal/);
+  assert.match(reviewBrief, /STD-027/);
+  assert.match(reviewBrief, /spec-drift/);
+  assert.match(reviewBrief, /n'est pas un finding/, "une doc absente ou périmée hors périmètre n'est pas un finding");
+  const standards = readFileSync(join(core.KIT_ROOT, "standards/CODING_STANDARDS.md"), "utf8");
+  assert.match(standards, /\*\*STD-027\*\* ⛔/, "la règle citée existe et bloque");
+  assert.match(standards, /STD-027[\s\S]*spec-drift/);
+});
+
 test("briefs : verify/review injectent les cartes ciblées et exigent la comparaison visuelle", async () => {
   const { home } = fixture("briefs-feature-cards");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);

@@ -50,7 +50,7 @@ export const CAGE_BLAST = '{"fact":"le fait unique qui rend le changement sûr",
 export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
 - Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
-- Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change.
+- Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change, et la carte docs/features/ de toute capacité visible qui change (une capacité nouvelle a sa carte). Sinon, ne touche pas à la doc.
 ${RULES}
 Rends : summary (ce qui a changé et pourquoi, 5 lignes max) et prTitle (Conventional Commits, ≤ 72 caractères).
 
@@ -139,6 +139,7 @@ ${cardList(cards)}Deux axes, deux listes, et un critère dédié aux tests :
 - standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
 - test-signal (STD-038) : chaque test ajouté ou modifié doit échouer sur un vrai bug métier. Préfère 0 nouveau test à un test creux, redondant ou tautologique ; un tel test est un standardsIssues (bugClass test-gap, règle STD-038).
+- doc-signal (STD-027) : si le diff contredit factuellement docs/ARCHITECTURE.md, docs/features/*.md ou AGENTS.md, un standardsIssues (bugClass spec-drift, règle STD-027). Une doc simplement absente ou périmée hors du périmètre du ticket n'est pas un finding.
 Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases) — définitions dans ${STANDARDS}.
 Vérifie chaque finding dans le code avant de le rendre ; 3 findings vrais valent mieux que 10 plausibles.
 ${
