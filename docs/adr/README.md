@@ -28,3 +28,4 @@ Index généré par `just adr-index` ; ne pas éditer à la main.
 | 0022 | [Le fallback de `models.json` s'arme à l'exécution (#166)](0022-fallback-quota-a-l-execution.md) | accepted | 2026-12-09 |
 | 0023 | [/verify : un code de sortie réservé pour une panne d'environnement](0023-verify-code-sortie-environnement.md) | accepted | 2026-12-07 |
 | 0024 | [Workflows T3 servis depuis un snapshot immuable](0024-workflows-servis-depuis-un-snapshot-immuable.md) | — | 2026-12-08 |
+| 0025 | [Un run n'attend jamais un humain : il finit, l'état suivant déclenche un nouveau run](0025-un-run-n-attend-jamais-l-humain.md) | accepted | 2026-12-09 |

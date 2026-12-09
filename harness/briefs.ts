@@ -57,6 +57,30 @@ Rends : summary (ce qui a changé et pourquoi, 5 lignes max) et prTitle (Convent
 --- TICKET ${ticketRelative(r)} ---
 ${r.ticket}`;
 
+/**
+ * Brief d'un `rework` : corriger UNIQUEMENT le check requis en échec d'une PR existante, sans
+ * rebase, sans changer la base et sans force-push (ADR 0025).
+ */
+export const rework = (
+  r: Resolved,
+  wt: Worktree,
+  target: {
+    readonly check: string;
+    readonly prUrl: string;
+    readonly head: string;
+    readonly link?: string;
+  },
+): string => `Tu corriges UNIQUEMENT le check requis en échec d'une PR déjà ouverte, dans le worktree où tu te trouves (branche ${wt.branch}, tête ${target.head.slice(0, 8)}).
+- PR : ${target.prUrl}
+- Check requis en échec : « ${target.check} »${target.link === undefined ? "" : ` (${target.link})`}
+Lis d'abord ses logs (\`gh pr checks ${target.prUrl}\`, puis \`gh run view <run> --log-failed\`), corrige la cause dans le code et ajoute le test de régression s'il manque.
+Interdits (vérifiés mécaniquement) : rebaser, changer la base de la PR, force-pousser, toucher à un autre check ou élargir le périmètre. Un conflit avec la base n'est jamais résolu ici : arrête-toi et dis-le.
+${RULES}
+Réponds en une phrase : la cause du check et ce que tu as corrigé.
+
+--- TICKET ${ticketRelative(r)} ---
+${r.ticket}`;
+
 export const gateFix = (stderr: string): string => `La barrière mécanique a échoué sur ton travail. Voici uniquement son stderr :
 <stderr>
 ${stderr}

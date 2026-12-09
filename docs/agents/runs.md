@@ -192,12 +192,46 @@ L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il
 fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
 suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
 
+## Tâches de suivi : `rework` et `after-merge`
+
+Un run n'attend jamais un humain (ADR 0025). Avant de démarrer un nouveau ticket, le tick de
+`dispatch` relit la forge : issues qui portent `agent:pr-open`, PR rattachées, tête, mergeabilité et
+checks requis. Il démarre au plus une tâche courte par état, sous une clé idempotente, puis laisse
+le tick suivant relire l'état. Aucune des deux ne merge, n'active l'auto-merge ni ne ferme une PR.
+
+`rework` (check requis en échec sur la tête) :
+
+- Clé `(PR, SHA de tête, check)`, un seul run par clé et un seul rework à la fois par PR. Dans le
+  WIP du Projet, il passe avant un nouveau `ticket-to-pr` (finir une PR avant d'en ouvrir une autre).
+- Le run corrige seulement cet échec, repasse `just guard && just check` puis `just verify` machine,
+  et pousse un commit normal. Il ne rebase jamais, ne change jamais la base et ne force-pushe jamais.
+- Un conflit avec la base n'est pas résolu : commentaire qui nomme la branche à rebaser, puis
+  `ready-for-human`.
+- Au 3e échec du même check (deux tentatives automatiques déjà faites), aucun run : label
+  `ready-for-human` et commentaire qui nomme le check et les deux essais (SHA de tête de chacun).
+- Une gate ou un `/verify` rouge après la correction escalade aussi à `ready-for-human`, sans push.
+
+`after-merge` (PR mergée d'une issue `agent:pr-open`) :
+
+- Ferme l'issue si elle est encore ouverte, retire `agent:pr-open`, journalise le merge et notifie
+  « mergé, prochain ticket prêt : #N » ou « mergé, rien de prêt ». Le retrait du label rend la tâche
+  idempotente : le tick suivant ne la revoit plus.
+- La notification part sur ntfy quand l'hôte fournit l'URL du sujet (`NTFY_TOPIC_URL` ou `NTFY_URL`
+  dans `~/.t3/service.env`, ou l'environnement du serveur) ; sinon elle ne part que dans le journal
+  local (`~/.local/state/home-repo/followups/merges.jsonl`).
+
+Après un redémarrage de T3, rien n'est à reprendre : le tick suivant relit l'état et les clés déjà
+traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/core.test.ts`
+(`followups : …`, `rework : worktree …`) et [docs/features/followups.md](../features/followups.md).
+
 ## Labels du cycle de vie
 
 - `ready-for-agent` : ticket prêt à dispatcher.
 - `agent:in-progress` : run en cours (posé par le `claim` du tracker).
 - `agent:pr-open` : PR ouverte (`core.linkTicketPr`).
 - `agent:failed` : run en échec en `pr.gate: auto` (voir [Run qui n'aboutit pas](#run-qui-naboutit-pas)).
+- `ready-for-human` : une tâche de suivi escalade (3e échec d'un check, conflit avec la base, gate
+  ou `/verify` rouge après correction) ; `agent:pr-open` est retiré pour ne pas boucler.
 - `allow-guard-changes` : levée humaine du guard, lue au dispatch (voir [Levée du guard](#levée-du-guard)).
 
 `listReady` écarte `agent:in-progress`, `agent:pr-open` et `agent:failed` : une PR ouverte ne se

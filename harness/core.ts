@@ -906,6 +906,49 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
 };
 
+/**
+ * Worktree d'un `rework` sur la branche existante d'une PR : fetch de la branche et de la base, puis
+ * tête détachée sur `origin/<branche>` (aucun rebase, aucune réécriture de branche locale). Un
+ * `pushNormal` ne peut donc que fast-forward la branche de la PR.
+ */
+export const createBranchWorktree = async (
+  r: Resolved,
+  branch: string,
+  runId: string,
+): Promise<Worktree> => {
+  if (r.sandbox?.required === true) {
+    throw new Error("run sandboxé (sandbox.required: true) : le rework n'a pas de Cage, refuser plutôt que sortir de l'isolation");
+  }
+  const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
+  const slug = branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(-40);
+  const path = join(dirname(r.repo), ".worktrees", r.name, `${slug}-${id}`);
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
+  if (hasOrigin) {
+    await sh("git", ["fetch", "--quiet", "origin", r.base], { cwd: r.repo, timeoutMs: 120_000 });
+    await sh("git", ["fetch", "--quiet", "origin", branch], { cwd: r.repo, timeoutMs: 120_000 });
+  }
+  const start = hasOrigin ? `origin/${branch}` : branch;
+  const listed = await sh("git", ["worktree", "list", "--porcelain"], { cwd: r.repo });
+  if (!listed.split("\n").includes(`worktree ${path}`)) {
+    await sh("git", ["worktree", "add", "--detach", path, start], { cwd: r.repo });
+  }
+  const recipes = (await sh("just", ["--summary"], { cwd: path })).split(/\s+/);
+  if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
+  const base = hasOrigin ? `origin/${r.base}` : r.base;
+  const artifacts = join(stateDir(), "runs", id);
+  mkdirSync(artifacts, { recursive: true });
+  return { path, branch, baseSha: await sh("git", ["merge-base", base, "HEAD"], { cwd: path }), artifacts };
+};
+
+/** Pousse un commit normal sur la branche d'une PR : jamais `--force`, le non-fast-forward échoue. */
+export const pushNormal = async (wt: Worktree, branch: string): Promise<void> => {
+  assertLocalWorktree(wt);
+  await sh("git", ["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], {
+    cwd: wt.path,
+    timeoutMs: 120_000,
+  });
+};
+
 /** Borne du diff de reprise : un brief doit rester lisible par l'agent qui reprend. */
 export const MAX_RESUME_DIFF = 20_000;
 
