@@ -40,7 +40,7 @@ import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { readT3Catalogue, validateModelsAgainstCatalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
-import { ticketPort, type CommandRunner } from "./tickets.ts";
+import { ticketPort, type CommandRunner, type TicketComment } from "./tickets.ts";
 
 export { VERIFY_ENV_EXIT_CODE };
 
@@ -577,6 +577,11 @@ export interface Resolved {
   readonly ticketUrl?: string;
   readonly ticket: string;
   readonly ticketTitle: string;
+  /**
+   * Commentaires allowlistés du ticket, figés à la résolution (`fetch` unique) : les briefs les
+   * lisent tels quels, un commentaire posté pendant le run ne les modifie pas (AC-4 de #195).
+   */
+  readonly comments?: ReadonlyArray<TicketComment>;
   /** `pr.gate` du contrat ; absent dans les runs journalisés avant son ajout = `human`. */
   readonly prGate?: PrGate;
   /** Label de levée du guard du contrat (`tickets.labels.allowGuardChanges`, défaut `allow-guard-changes`). */
@@ -657,6 +662,9 @@ const loadTicketFromContract = async (
     ...(ticket.url === undefined ? {} : { ticketUrl: ticket.url }),
     ticket: ticket.body,
     ticketTitle: ticket.title,
+    ...(ticket.comments === undefined || ticket.comments.length === 0
+      ? {}
+      : { comments: ticket.comments }),
   };
 };
 
@@ -907,6 +915,28 @@ export const worktreeIdentity = (r: Resolved, runId: string): WorktreeIdentity =
   };
 };
 
+/**
+ * Preuve du run : le jeu de commentaires figé à la résolution, avec ses IDs (AC-4 de #195). Écrit
+ * hors dépôt, dans le dossier d'artefacts du run ; les corps restent dans le brief et le journal T3,
+ * la preuve ne garde que l'identité (id, auteur, association) pour l'audit.
+ */
+export const recordTicketComments = (artifacts: string, r: Resolved): void => {
+  const comments = r.comments ?? [];
+  if (comments.length === 0) return;
+  writeFileSync(
+    join(artifacts, "ticket-comments.json"),
+    `${JSON.stringify(
+      {
+        ticket: ticketRelative(r),
+        ids: comments.map((comment) => comment.id),
+        comments: comments.map(({ id, author, association }) => ({ id, author, association })),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+};
+
 /** Crée (ou retrouve, si l'étape est rejouée) le worktree du run : `<parent du repo>/.worktrees/<projet>/<slug>-<id>`. */
 export const createWorktree = async (r: Resolved, runId: string): Promise<Worktree> => {
   if (r.sandbox?.required === true) {
@@ -922,6 +952,7 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
+  recordTicketComments(artifacts, r);
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
 };
 
@@ -956,6 +987,7 @@ export const createBranchWorktree = async (
   const base = hasOrigin ? `origin/${r.base}` : r.base;
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
+  recordTicketComments(artifacts, r);
   return { path, branch, baseSha: await sh("git", ["merge-base", base, "HEAD"], { cwd: path }), artifacts };
 };
 

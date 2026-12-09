@@ -670,6 +670,7 @@ test("recipeTicketPort : les recettes just tickets-* exécutent la recette de bo
     label: "ready-for-agent",
     blockedBy: "Bloqué par :",
     labels: { inProgress: "agent:in-progress", prOpen: "agent:pr-open", failed: "agent:failed" },
+    comments: { associations: ["OWNER", "MEMBER", "COLLABORATOR"] },
     recipe: {
       list: "just tickets-list {out}",
       fetch: "just tickets-fetch {ref} {out}",

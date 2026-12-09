@@ -13,7 +13,10 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
   libre (non `#N`) bloque toujours.
 - Cycle de vie des labels (dispatch, `agent:failed`, `allow-guard-changes`, remise en file) :
   [runs.md](runs.md#labels-du-cycle-de-vie).
-- Les échanges s'ajoutent en commentaires de l'issue.
+- Les échanges s'ajoutent en commentaires de l'issue. Seuls les commentaires d'un `OWNER`, `MEMBER`
+  ou `COLLABORATOR` entrent dans le brief (allowlist `tickets.comments` de `harness.json`) ; les
+  autres sont ignorés et le rejet est journalisé. Le corps seul porte `**Blocked by:**` : un blocker
+  ne s'obtient jamais en commentaire ([carte](../features/ticket-comments.md)).
 
 ## Migration
 

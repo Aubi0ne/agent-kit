@@ -54,6 +54,22 @@ Chaîne non vide. Défaut : `"agent:failed"`. Posé par `ticketPort.fail` quand 
 Chaîne non vide, optionnelle. Défaut : `"allow-guard-changes"`. Label humain lu par `dispatch` et
 transmis comme `allowGuardChanges` ([Levée du guard](runs.md#levée-du-guard)).
 
+### tickets.comments
+
+Objet, optionnel. Absent, seules les associations sûres de GitHub entrent dans le brief :
+`{ associations: ["OWNER", "MEMBER", "COLLABORATOR"] }`. Un commentaire d'un autre auteur est
+ignoré et son rejet est journalisé (id, auteur, raison). Les commentaires du harness — lien de PR et
+note d'échec — ne sont jamais des instructions : le lien est écarté, la note d'échec va dans
+« tentatives précédentes ». Le jeu est figé à la résolution du run, et ses IDs sont écrits dans les
+preuves du run ([carte](../features/ticket-comments.md)).
+
+### tickets.comments.associations
+
+Tableau de `"OWNER"`, `"MEMBER"` ou `"COLLABORATOR"`. Défaut : les trois. La configuration ne peut
+que restreindre cette allowlist stricte (`NONE` et `CONTRIBUTOR` sont refusés) ; un tableau vide
+désactive tous les commentaires. `blockedByOf` ne lit jamais les commentaires : un blocker
+s'obtient uniquement dans le corps du ticket.
+
 ### tickets.recipe
 
 Objet, exigé quand `tickets.kind` vaut `"recipe"`. Porte les commandes du protocole recette ; chacune
@@ -65,7 +81,9 @@ Chaîne non vide, obligatoire en `recipe`. Commande qui liste les tickets prêts
 
 ### tickets.recipe.fetch
 
-Chaîne non vide, obligatoire en `recipe`. Commande qui rend un ticket complet.
+Chaîne non vide, obligatoire en `recipe`. Commande qui rend un ticket complet. Le JSON peut porter
+`comments` : un tableau d'objets `{ id, author, author_association, body }`, filtré par la même
+allowlist que GitHub ([tickets.comments](#ticketscomments)).
 
 ### tickets.recipe.isDone
 

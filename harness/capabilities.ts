@@ -28,6 +28,8 @@ export const CAPABILITIES_KEYS = [
   "tickets.labels.prOpen",
   "tickets.labels.failed",
   "tickets.labels.allowGuardChanges",
+  "tickets.comments",
+  "tickets.comments.associations",
   "tickets.recipe",
   "tickets.recipe.list",
   "tickets.recipe.fetch",
@@ -110,10 +112,27 @@ export interface TicketRecipe {
   readonly fail?: string;
 }
 
+/**
+ * Allowlist des commentaires qui entrent dans un brief (AC-1 de #195). Fermée par défaut :
+ * seules les trois associations sûres de GitHub sont acceptées, et la config ne peut que les
+ * restreindre (jamais ajouter `NONE` ou `CONTRIBUTOR`). Tableau vide = aucun commentaire.
+ */
+export const COMMENT_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"] as const;
+export type CommentAssociation = (typeof COMMENT_ASSOCIATIONS)[number];
+
+export interface TicketCommentsCapabilities {
+  readonly associations: ReadonlyArray<CommentAssociation>;
+}
+
+export const DEFAULT_TICKET_COMMENTS: TicketCommentsCapabilities = {
+  associations: COMMENT_ASSOCIATIONS,
+};
+
 interface TicketBase {
   readonly label: string;
   readonly blockedBy: string;
   readonly labels: TicketLabels;
+  readonly comments: TicketCommentsCapabilities;
 }
 
 export type TicketsCapabilities =
@@ -177,7 +196,13 @@ const DEFAULT_LABELS: TicketLabels = {
 
 export const DEFAULT_CAPABILITIES: Capabilities = {
   version: CAPABILITIES_VERSION,
-  tickets: { kind: "files", label: "ready-for-agent", blockedBy: "Bloqué par :", labels: DEFAULT_LABELS },
+  tickets: {
+    kind: "files",
+    label: "ready-for-agent",
+    blockedBy: "Bloqué par :",
+    labels: DEFAULT_LABELS,
+    comments: DEFAULT_TICKET_COMMENTS,
+  },
   shots: { kind: "none" },
   ci: { kind: "none" },
   pr: { gate: "human" },
@@ -251,6 +276,39 @@ const parseTicketRecipe = (value: Record<string, unknown>, errors: Array<string>
   return { ...recipe, ...(fail === undefined ? {} : { fail }) };
 };
 
+const parseTicketComments = (
+  value: unknown,
+  errors: Array<string>,
+): TicketCommentsCapabilities => {
+  if (value === undefined) return DEFAULT_TICKET_COMMENTS;
+  if (!isRecord(value)) {
+    errors.push('harness.json : "tickets.comments" doit être un objet');
+    return DEFAULT_TICKET_COMMENTS;
+  }
+  if (value.associations === undefined) return DEFAULT_TICKET_COMMENTS;
+  if (!Array.isArray(value.associations)) {
+    errors.push('harness.json : "tickets.comments.associations" doit être un tableau');
+    return DEFAULT_TICKET_COMMENTS;
+  }
+  const associations: Array<CommentAssociation> = [];
+  for (const entry of value.associations) {
+    const parsed = text(entry)?.toUpperCase();
+    if (
+      parsed === undefined ||
+      !COMMENT_ASSOCIATIONS.includes(parsed as CommentAssociation)
+    ) {
+      errors.push(
+        `harness.json : "tickets.comments.associations" : "${String(entry)}" inconnue ; valeurs : ${COMMENT_ASSOCIATIONS.join(", ")}`,
+      );
+      continue;
+    }
+    if (!associations.includes(parsed as CommentAssociation)) {
+      associations.push(parsed as CommentAssociation);
+    }
+  }
+  return { associations };
+};
+
 const parseTickets = (value: unknown, errors: Array<string>): TicketsCapabilities => {
   if (value === undefined) return DEFAULT_CAPABILITIES.tickets;
   if (!isRecord(value)) {
@@ -269,6 +327,7 @@ const parseTickets = (value: unknown, errors: Array<string>): TicketsCapabilitie
     label: text(value.label) ?? "ready-for-agent",
     blockedBy: text(value.blockedBy) ?? "Bloqué par :",
     labels: parseLabels(value.labels, errors),
+    comments: parseTicketComments(value.comments, errors),
   };
   if (kind === "recipe") return { ...base, kind, recipe: parseTicketRecipe(value, errors) };
   return { ...base, kind };
