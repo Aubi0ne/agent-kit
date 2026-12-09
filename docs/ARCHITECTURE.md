@@ -154,9 +154,10 @@ dit comment il est vérifié.
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
 (`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
-kit/home, guardrails. **Dans `just verify` (Cage, sans Docker)** : `just check` et le guard du
-template. **Dans `just verify-host` seulement (Docker requis)** : `check-cage` et `check-executor`,
-contrôles d'hôte jamais sautés par variable d'environnement.
+kit/home, outils retirés (`check-retired-tools`), guardrails. **Dans `just verify` (Cage, sans
+Docker)** : `just check` et le guard du template. **Dans `just verify-host` seulement (Docker
+requis)** : `check-cage` et `check-executor`, contrôles d'hôte jamais sautés par variable
+d'environnement.
 
 **Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
 `just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du

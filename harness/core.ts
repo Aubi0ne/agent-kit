@@ -3,7 +3,7 @@
  *
  * Un moteur n'apporte que la durabilité : journal des étapes, threads d'agents, questions à
  * l'humain, stockage. Tous les verdicts sont calculés ici. Adapter fourni : T3 Code (.t3/workflows/).
- * Un autre moteur (Archon, Temporal, CI, simple boucle shell…) réimplémente seulement la séquence :
+ * Un autre système (Temporal, CI, simple boucle shell…) réimplémente seulement la séquence :
  *
  * ticket-to-pr
  *   resolveTicket → createWorktree → agent « implement » (TDD, dans le worktree)
