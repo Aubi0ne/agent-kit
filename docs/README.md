@@ -43,6 +43,7 @@ leur index généré.
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.
 - [effect-diagnostics.md](features/effect-diagnostics.md) — diagnostics Effect du profil `ts-effect`.
 - [followups.md](features/followups.md) — `rework` et `after-merge`, déclenchés par le tick de `dispatch`.
+- [ticket-comments.md](features/ticket-comments.md) — commentaires d'issue allowlistés, en bloc de données figé.
 
 ## Ops
 

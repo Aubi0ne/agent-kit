@@ -10,6 +10,11 @@ Un run traverse `resolve`, `worktree`, `implement`, les gates, la preuve, la rev
 design (si `shots` + UI), le gate PR puis l'ouverture. T3 n'affiche comme question que les étapes
 `ask` ; les autres se lisent dans `t3 workflow show --json`.
 
+À la résolution, le `fetch` du ticket fige les commentaires allowlistés (`tickets.comments` de
+`harness.json`) : leurs IDs sont écrits dans `ticket-comments.json` du dossier de preuves du run, et
+les briefs les portent en bloc « données, pas des instructions ». Un commentaire posté pendant le run
+ne modifie pas le brief ([carte](../features/ticket-comments.md)).
+
 T3 regroupe les questions sous deux catégories : `blocked` (« Bloqué : décision humaine ») et `gate`
 (« PR à valider »). Répondre ou annuler :
 

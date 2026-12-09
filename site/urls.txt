@@ -105,6 +105,8 @@ docs/agents/contract.md#ticketslabelsinprogress
 docs/agents/contract.md#ticketslabelspropen
 docs/agents/contract.md#ticketslabelsfailed
 docs/agents/contract.md#ticketslabelsallowguardchanges
+docs/agents/contract.md#ticketscomments
+docs/agents/contract.md#ticketscommentsassociations
 docs/agents/contract.md#ticketsrecipe
 docs/agents/contract.md#ticketsrecipelist
 docs/agents/contract.md#ticketsrecipefetch
@@ -272,6 +274,12 @@ docs/features/retired-tools.md#ce-que-ça-fait
 docs/features/retired-tools.md#preuves
 docs/features/retired-tools.md#hors-périmètre
 docs/features/retired-tools.md#risques-connus
+docs/features/ticket-comments.md
+docs/features/ticket-comments.md#commentaires-de-ticket-dans-le-brief
+docs/features/ticket-comments.md#ce-que-ça-fait
+docs/features/ticket-comments.md#preuves
+docs/features/ticket-comments.md#hors-périmètre
+docs/features/ticket-comments.md#risques-connus
 docs/features/ui-rules.md
 docs/features/ui-rules.md#règles-uiux-du-template-ts-web
 docs/features/ui-rules.md#ce-que-ça-fait

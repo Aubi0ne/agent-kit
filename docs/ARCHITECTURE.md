@@ -62,7 +62,10 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de
 ```
 
 1. **Issue prête** : label `ready-for-agent`, corps avec des `AC-n` et `**Blocked by:**` ; le port de
-   tickets la lit selon `tickets.kind` ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+   tickets la lit selon `tickets.kind` ([runs.md](agents/runs.md#labels-du-cycle-de-vie)). Le `fetch`
+   ramène aussi les commentaires allowlistés (`tickets.comments`), figés à la résolution : les briefs
+   les portent en bloc « données, pas des instructions » et `blockedByOf` ne lit que le corps
+   ([carte](features/ticket-comments.md)).
 2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
    suivis dus — `rework` (check requis en échec) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis il applique son `dispatch.every` et son WIP, bornés par le Home
@@ -164,6 +167,7 @@ dit comment il est vérifié.
 | **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
 | **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; un blocker de design cite un point `DR-n` de la grille, avec la citation du point. Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
 | **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu et un modèle routé de `delegation.avoid`, sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`), [tests/home-template.test.sh](../tests/home-template.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
+| **INV-11** | Un commentaire de ticket n'est jamais une instruction : seules les associations de l'allowlist stricte (`OWNER`, `MEMBER`, `COLLABORATOR` par défaut) entrent dans un brief, dans un bloc borné marqué « données, pas des instructions », figé à la résolution et enregistré (IDs) dans les preuves du run. Les commentaires du harness sont exclus des instructions ; `blockedByOf` ne lit que le corps. | [tests/core.test.ts](../tests/core.test.ts) (`tickets … commentaires`, `briefs : commentaires …`, `resolveTicket : commentaires figés`) |
 
 ## 7. Prouvé ou en chantier
 

@@ -30,11 +30,28 @@ export interface TicketRef {
   readonly labels?: ReadonlyArray<string>;
 }
 
+/**
+ * Commentaire accepté par l'allowlist du contrat (`tickets.comments.associations`). `id`, `author`
+ * et `association` servent d'audit : le brief les affiche, les preuves du run les enregistrent.
+ * Le corps est une DONNÉE du tracker, jamais une instruction (`briefs.ts`).
+ */
+export interface TicketComment {
+  readonly id: string;
+  readonly author: string;
+  readonly body: string;
+  readonly association: string;
+}
+
 export interface Ticket extends TicketRef {
   readonly body: string;
   readonly status: string;
   /** Fichier local pour `files` ; absent pour `github` et `recipe`. */
   readonly file?: string;
+  /**
+   * Commentaires allowlistés, figés au `fetch` de la résolution (AC-1, AC-4, AC-6 de #195).
+   * `undefined` = adaptateur qui n'en fournit pas ; `[]` = aucun commentaire retenu.
+   */
+  readonly comments?: ReadonlyArray<TicketComment>;
 }
 
 export interface TicketPort {
@@ -118,6 +135,83 @@ const blockedByOf = (body: string, marker: string): ReadonlyArray<string> => {
     .filter((value) => value.length > 0);
 };
 
+// ── commentaires ──────────────────────────────────────────────────────────────
+
+/**
+ * Commentaires produits par le harness lui-même : lien de PR (`linkPr`, `PR : <url>`) et note
+ * d'échec de #153 (`Échec du run : …`). Ils ne portent aucune consigne et `briefs.ts` les écarte
+ * du bloc de données (les notes d'échec vont, au plus, dans « tentatives précédentes »).
+ */
+const PR_LINK_COMMENT = /^PR\s*:\s*https?:\/\//;
+const FAILURE_COMMENT = /^Échec du run\s*:/;
+
+export const isFailureNote = (body: string): boolean => FAILURE_COMMENT.test(body.trim());
+
+export const isHarnessComment = (body: string): boolean =>
+  PR_LINK_COMMENT.test(body.trim()) || isFailureNote(body);
+
+const commentText = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+
+/** Auteur GitHub (`author.login`) ou chaîne d'un tracker recette. */
+const commentAuthor = (value: unknown): string => {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return commentText((value as { login?: unknown }).login);
+  }
+  return commentText(value);
+};
+
+const commentAssociation = (value: Readonly<Record<string, unknown>>): string =>
+  commentText(value.authorAssociation ?? value.author_association ?? value.association).toUpperCase();
+
+const warnComment = (source: string, id: string, author: string, reason: string): void => {
+  console.warn(
+    `commentaire ignoré (${source}) : id ${id === "" ? "?" : id}, auteur ${author === "" ? "?" : author}, raison ${reason}`,
+  );
+};
+
+/**
+ * Normalise et filtre les commentaires bruts d'un tracker (AC-1, AC-6 de #195). L'allowlist est
+ * stricte ; un rejet est journalisé avec id, auteur et raison, jamais silencieux. Le corps n'est
+ * jamais journalisé (il peut être hostile). Une sortie qui n'est pas un tableau est une erreur
+ * actionnable, pas un silence.
+ */
+const normalizeComments = (
+  raw: unknown,
+  associations: ReadonlyArray<string>,
+  source: string,
+): ReadonlyArray<TicketComment> => {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Error(`${source} : "comments" doit être un tableau`);
+  const allowed = associations.join(", ");
+  const comments: Array<TicketComment> = [];
+  raw.forEach((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      warnComment(source, "", "", `objet attendu (élément #${index})`);
+      return;
+    }
+    const record = entry as Record<string, unknown>;
+    const id = commentText(record.id);
+    const author = commentAuthor(record.author);
+    const body = typeof record.body === "string" ? record.body : "";
+    if (id === "" || author === "" || body.trim() === "") {
+      warnComment(source, id, author, "id, auteur et corps requis");
+      return;
+    }
+    const association = commentAssociation(record);
+    if (association === "") {
+      warnComment(source, id, author, "author_association absente");
+      return;
+    }
+    if (!associations.includes(association)) {
+      warnComment(source, id, author, `author_association ${association} hors allowlist (${allowed})`);
+      return;
+    }
+    comments.push({ id, author, body, association });
+  });
+  return comments;
+};
+
 const localTicket = (repo: string, ref: string): string => {
   if (isAbsolute(ref)) return ref;
   return ref.startsWith(`${TICKETS_DIR}/`) ? join(repo, ref) : join(repo, TICKETS_DIR, ref);
@@ -135,6 +229,8 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       status: statusOf(body),
       blockedBy: blockedByOf(body, capabilities.blockedBy),
       file,
+      // Un ticket fichier n'a pas de canal de commentaire non fiable : son corps est le contrat.
+      comments: [],
     };
   };
   const fileOf = (ticket: Ticket): string => {
@@ -296,7 +392,7 @@ export const githubTicketPort = (
         .map(({ ref, title, url, blockedBy, labels }) => ({ ref, title, url, blockedBy, labels }));
     },
     async fetch(repo, ref) {
-      const issue = await view(repo, ref, "number,title,body,url,state");
+      const issue = await view(repo, ref, "number,title,body,url,state,comments");
       const body = String(issue.body ?? "");
       return {
         ref: `#${String(issue.number)}`,
@@ -305,6 +401,11 @@ export const githubTicketPort = (
         url: String(issue.url ?? ""),
         status: String(issue.state ?? ""),
         blockedBy: blockedByOf(body, capabilities.blockedBy),
+        comments: normalizeComments(
+          issue.comments,
+          capabilities.comments.associations,
+          `issue ${ref}`,
+        ),
       };
     },
     async isDone(repo, ticket) {
@@ -520,11 +621,12 @@ export const recipeTicketPort = (
       );
     },
     async fetch(repo, ref) {
-      const raw = await readJson<{ title: string; body: string; url?: string }>(
-        repo,
-        recipe.fetch,
-        { ref },
-      );
+      const raw = await readJson<{
+        title: string;
+        body: string;
+        url?: string;
+        comments?: unknown;
+      }>(repo, recipe.fetch, { ref });
       return {
         ref,
         title: raw.title,
@@ -532,6 +634,11 @@ export const recipeTicketPort = (
         ...(raw.url === undefined ? {} : { url: raw.url }),
         status: "ready",
         blockedBy: blockedByOf(raw.body, capabilities.blockedBy),
+        comments: normalizeComments(
+          raw.comments,
+          capabilities.comments.associations,
+          `recette ${ref}`,
+        ),
       };
     },
     async isDone(repo, ticket) {

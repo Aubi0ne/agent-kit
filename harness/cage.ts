@@ -22,6 +22,7 @@ import {
   VERIFY_TIMEOUT_MS,
   exec,
   modifiedProofFiles,
+  recordTicketComments,
   shotCaptures,
   softGuardFailure,
   stateDir,
@@ -267,6 +268,7 @@ export const createCageRun = async (r: Resolved, runId: string, config: CageConf
   const { branch, slug, id } = worktreeIdentity(r, runId);
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
+  recordTicketComments(artifacts, r);
   const metaFile = join(artifacts, "cage.json");
   const cage: CageRef = existsSync(metaFile)
     ? parseCageRef(metaFile)
