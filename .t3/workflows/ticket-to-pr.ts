@@ -35,7 +35,7 @@ import * as brief from "../../harness/briefs.ts";
 import * as cage from "../../harness/cage.ts";
 import * as quota from "../../harness/quota.ts";
 import { join } from "node:path";
-import { agentModels, cageModel } from "./lib/models.ts";
+import { agentModels, cageModel, reportedModel } from "./lib/models.ts";
 import type { T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -244,7 +244,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 18, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 19, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -798,6 +798,12 @@ export default workflow(
 
     const body = core.prBody({
       summary: implSummary,
+      problem: core.ticketProblem(r.ticket),
+      models: {
+        implement: reportedModel("implement", r.name),
+        verify: reportedModel("verify", r.name),
+        review: reportedModel("review", r.name),
+      },
       ticket: core.ticketRelative(r),
       ticketUrl: r.ticketUrl,
       risk,

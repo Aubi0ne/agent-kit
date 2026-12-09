@@ -35,6 +35,7 @@ leur index généré.
 
 ## Features
 
+- [pr-description.md](features/pr-description.md) — problème d'abord, modèles en pied, secrets masqués.
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.
 - [effect-diagnostics.md](features/effect-diagnostics.md) — diagnostics Effect du profil `ts-effect`.
 

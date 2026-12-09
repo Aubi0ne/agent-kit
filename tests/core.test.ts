@@ -20,7 +20,7 @@ import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import * as notify from "../harness/notify.ts";
-import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
+import { agentFallbackModels, agentModel, agentModels, reportedModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
@@ -1351,6 +1351,49 @@ esac\n`);
     assert.match(bodies[1] ?? "", /- levée du guard/);
     assert.match(bodies[1] ?? "", /## Levée de guard\n[^\n]*\n\n- `justfile`/);
     assert.ok(calls.includes("pr edit https://github.com/o/app/pull/7 --add-label allow-guard-changes"));
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("openPullRequest : titre, corps et fichier de corps masquent les secrets avant publication (AC-4)", async () => {
+  const { home, repo } = fixture("pr-secrets");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  const bin = join(root, "pr-secrets", "bin");
+  const log = join(root, "pr-secrets", "gh.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "pr view") exit 1 ;;
+  "pr create") printf 'https://github.com/o/app/pull/9\\n' ;;
+  *) exit 0 ;;
+esac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const bare = join(root, "pr-secrets", "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-q", "origin", "main");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    const wt = await core.createWorktree(r, "run_pr_secrets");
+    commit(wt.path, "docs/note.md", "# Note\n");
+
+    const token = `ghp_${"A".repeat(36)}`;
+    await core.openPullRequest(r, wt, `feat: ${token}`, `Corps ${token}`);
+    const calls = readFileSync(log, "utf8");
+    assert.doesNotMatch(calls, new RegExp(token), "le titre publié ne recopie jamais le secret");
+    assert.match(calls, /--title feat: \[secret masqué\]/);
+    const bodyFile = /--body-file (\S+)/.exec(calls)?.[1] ?? "";
+    assert.notEqual(bodyFile, "");
+    const published = readFileSync(bodyFile, "utf8");
+    assert.doesNotMatch(published, new RegExp(token), "le corps publié ne recopie jamais le secret");
+    assert.match(published, /\[secret masqué\]/);
   } finally {
     process.env.PATH = oldPath;
   }
@@ -6033,6 +6076,11 @@ test("adaptation T3 : fallbacks résolus, agentModel inchangé", () => {
     model: { instanceId: "p-global", model: "m-global" },
     fallback: [{ instanceId: "p-global", model: "m-global-fallback" }],
   });
+  assert.deepEqual(reportedModel("review", "futur", home), { provider: "p-review", model: "m-review" });
+  const noRouting = join(root, "models-no-routing-home");
+  mkdirSync(noRouting, { recursive: true });
+  writeFileSync(join(noRouting, "models.json"), JSON.stringify({ version: 2 }));
+  assert.deepEqual(reportedModel("verify", "futur", noRouting), { provider: "T3 Code" }, "sans routage : le provider seul, aucun modèle deviné");
 
   writeFileSync(join(home, "models.json"), "{ invalid");
   assert.throws(() => core.resolveWorkflowModel("implement", "app", home), /models\.json illisible/);
@@ -6690,6 +6738,104 @@ test("prBody : le verdict blast-radius rend le fait unique, son niveau et les no
 
   const low = core.prBody({ ...input, risk: "low" });
   assert.doesNotMatch(low, /## Rayon d'impact|blast-radius/, "low et medium ne portent pas de verdict");
+});
+
+test("prBody : la dernière ligne nomme les modèles du routage, provider seul si le modèle est inconnu (AC-1, AC-2)", () => {
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+    problem: "La rétro a relevé seize confusions sur le modèle qui a fait quoi.",
+    models: {
+      implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      verify: { provider: "muse" },
+      review: { provider: "claudeAgent", model: "claude-opus-5-5" },
+    },
+  });
+  const lines = body.trimEnd().split("\n");
+  const last = lines.at(-1) ?? "";
+  assert.equal(
+    last,
+    "Écrit par opencode-go/deepseek-v4.1-flash (opencode), vérifié par muse, relu par claude-opus-5-5 (claudeAgent)",
+    "chaque rôle porte le modèle du routage ; un rôle sans modèle affiche le provider seul",
+  );
+  assert.doesNotMatch(last, /inconnu|devine|guess/i, "aucun nom de modèle n'est inventé");
+});
+
+test("ticketProblem : le contexte du ticket, deux phrases au plus, sans markdown (AC-3)", () => {
+  const ticket = [
+    "# feat(pr): nommer les modèles",
+    "",
+    "**Status:** needs-triage",
+    "**Blocked by:** #86",
+    "",
+    "## Contexte",
+    "La rétro a relevé **16 messages** de confusion. La description cite le run T3 mais aucun modèle. Elle commence aussi par un inventaire.",
+    "",
+    "## Critères d'acceptation",
+    "- [ ] AC-1 : la ligne des modèles",
+  ].join("\n");
+  assert.equal(
+    core.ticketProblem(ticket),
+    "La rétro a relevé 16 messages de confusion. La description cite le run T3 mais aucun modèle.",
+  );
+
+  const withoutContext = "# titre\n\n**Status:** ready-for-agent\n\nPremière phrase du problème. Deuxième phrase. Troisième phrase.\n\n## Suite\n";
+  assert.equal(core.ticketProblem(withoutContext), "Première phrase du problème. Deuxième phrase.");
+});
+
+test("prBody : le problème du ticket ouvre la description avant la solution (AC-3)", () => {
+  const input = {
+    summary: "Le corps porte le changement.",
+    ticket: "docs/tickets/x.md",
+    risk: "low" as const,
+    proof: { verdict: "pass" as const, passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+    problem: "La rétro a relevé seize messages de confusion. Personne ne sait quel modèle a fait quoi.",
+  };
+  const body = core.prBody(input);
+  assert.ok(body.startsWith("## Problème\nLa rétro a relevé seize messages de confusion."), "le problème ouvre la description");
+  assert.ok(body.indexOf("## Problème") < body.indexOf("## Changement"), "le problème précède la solution");
+
+  // ADR 0020 : une PR en brouillon garde `## À regarder` en tête ; le problème vient juste après.
+  const draft = core.prBody({ ...input, draftReasons: ["rayon d'impact high"] });
+  assert.ok(draft.startsWith("## À regarder\n"), "le signal de brouillon reste en tête");
+  assert.ok(draft.indexOf("## Problème") < draft.indexOf("## Changement"));
+});
+
+test("texte publié : les secrets évidents sont masqués dans le corps et les commentaires (AC-4)", () => {
+  const rocToken = `ghp_${"A".repeat(36)}`;
+  const apiKey = `sk-${"B".repeat(32)}`;
+  const body = core.prBody({
+    summary: `Jeton de test : ${apiKey}`,
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+    problem: `La CI expose ${rocToken} dans son journal.`,
+  });
+  assert.doesNotMatch(body, new RegExp(rocToken), "le jeton GitHub n'est jamais recopié");
+  assert.doesNotMatch(body, new RegExp(apiKey), "la clé API n'est jamais recopiée");
+  assert.match(body, /\[secret masqué\]/);
+
+  const note = core.failureNote(
+    { reason: "verify", step: "verify", detail: `Authorization: Bearer ${"C".repeat(40)}` },
+    "agent/x",
+    "",
+  );
+  assert.doesNotMatch(note, /C{40}/, "le commentaire d'échec passe par le même filtre");
+  assert.match(note, /\[secret masqué\]/);
 });
 
 // ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home, sans réseau.

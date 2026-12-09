@@ -12,7 +12,9 @@ valide le frontmatter et le manifeste.
 - **Vendorisés** : les skills de `mattpocock/skills` (MIT), copiés à un commit précis. La source, le
   ref, la date et la licence vivent dans
   [.agents/vendored-skills.json](../../.agents/vendored-skills.json) ; les licences dans
-  [.agents/licenses/](../../.agents/licenses/). On ne les édite pas sur place.
+  [.agents/licenses/](../../.agents/licenses/). On ne les édite pas sans surcouche locale
+  documentée (`CREDITS.md` du skill) : `just update-skills` réinstalle le dossier, donc la montée se
+  relit et la surcouche se rétablit.
 
 ## Mettre à jour les skills tiers
 

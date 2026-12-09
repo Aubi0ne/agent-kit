@@ -962,15 +962,17 @@ export const failureCommitMessage = (runId: string, reason: FailureReason): stri
 /** Commentaire d'issue (AC-5c) : raison, étape, preuve ou blockers, lien compare. */
 export const failureNote = (failure: RunFailure, branch: string, compare: string): string => {
   const detail = failure.detail.trim();
-  return [
-    `Échec du run : ${FAILURE_TITLES[failure.reason]}`,
-    `Étape : ${failure.step}`,
-    detail === "" ? "" : tail(detail, 6_000),
-    `Branche : \`${branch}\``,
-    compare === "" ? "" : `Comparaison : ${compare}`,
-  ]
-    .filter((line) => line !== "")
-    .join("\n\n");
+  return redactSecrets(
+    [
+      `Échec du run : ${FAILURE_TITLES[failure.reason]}`,
+      `Étape : ${failure.step}`,
+      detail === "" ? "" : tail(detail, 6_000),
+      `Branche : \`${branch}\``,
+      compare === "" ? "" : `Comparaison : ${compare}`,
+    ]
+      .filter((line) => line !== "")
+      .join("\n\n"),
+  );
 };
 
 export interface SaveFailureOptions {
@@ -1932,6 +1934,8 @@ export interface GuardOverride {
 
 export interface PrBodyInput {
   readonly summary: string;
+  /** Problème du ticket (1-2 phrases) : ouvre la description avant la solution (AC-3). */
+  readonly problem?: string;
   readonly ticket: string;
   readonly ticketUrl?: string;
   /** Remote git du dépôt cible : permet de n'abréger une URL d'issue GitHub en Closes #N que pour le même dépôt. */
@@ -1948,6 +1952,8 @@ export interface PrBodyInput {
   readonly draftReasons?: ReadonlyArray<string>;
   /** Fichiers protégés couverts par la levée du guard, et son origine. */
   readonly guardOverride?: GuardOverride;
+  /** Modèles du run par rôle, projetés du routage réel (`agentModel`) : dernière ligne (AC-1/AC-2). */
+  readonly models?: PrModels;
   readonly runRef: string; // ex. « T3 run_123 »
 }
 
@@ -2037,6 +2043,111 @@ const blastRadiusSection = (b: BlastVerdict | undefined): string => {
     .join("\n");
 };
 
+// ── Texte publié : attribution des modèles, problème d'abord, secrets ──────────
+
+/** Modèle d'un rôle tel que le provider T3 le rapporte : le provider seul quand le modèle est inconnu. */
+export interface RoleModel {
+  readonly provider: string;
+  readonly model?: string;
+}
+/** Attribution par rôle d'un run (`implement`, `verify`, `review`), lue au routage `agentModel`. */
+export type PrModels = Partial<Record<RunModelRole, RoleModel>>;
+
+const roleModelLabel = (m: RoleModel | undefined): string => {
+  const provider = m?.provider.trim() ?? "";
+  const model = m?.model?.trim() ?? "";
+  if (model === "") return provider === "" ? "provider inconnu" : provider;
+  return provider === "" ? model : `${model} (${provider})`;
+};
+
+/** Dernière ligne du corps de PR : les modèles du run, jamais un nom deviné (AC-1, AC-2). */
+export const modelAttribution = (models: PrModels | undefined): string | undefined => {
+  if (models === undefined) return undefined;
+  return `Écrit par ${roleModelLabel(models.implement)}, vérifié par ${roleModelLabel(models.verify)}, relu par ${roleModelLabel(models.review)}`;
+};
+
+const INLINE_MARKDOWN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<!--[\s\S]*?-->/g, " "],
+  [/!\[[^\]]*\]\([^)]*\)/g, " "],
+  [/\[([^\]]+)\]\([^)]*\)/g, "$1"],
+  [/`([^`]+)`/g, "$1"],
+  [/\*\*([^*]+)\*\*/g, "$1"],
+  [/__([^_]+)__/g, "$1"],
+  [/\*([^*]+)\*/g, "$1"],
+  [/<\/?[a-z][^>]*>/gi, " "],
+];
+
+/** Texte courant d'un fragment Markdown : balises, liens et emphases retirés, espaces normalisés. */
+const plainProse = (text: string): string => {
+  let out = text.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s*>\s?/gm, "");
+  for (const [pattern, replacement] of INLINE_MARKDOWN) out = out.replace(pattern, replacement);
+  return out.replace(/\s+/g, " ").trim();
+};
+
+const proseParagraph = (text: string): string | undefined => {
+  for (const chunk of text.split(/\n[ \t]*\n/)) {
+    const lines = chunk
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*(\*\*)?(?:Status|Statut|Blocked by|Bloqué par)\s*:?/i.test(line))
+      .filter((line) => !/^\s*Source\s*:/i.test(line))
+      .filter((line) => !/^\s*#{1,6}\s+/.test(line));
+    const paragraph = lines.join("\n").trim();
+    if (paragraph !== "") return paragraph;
+  }
+  return undefined;
+};
+
+/** Jusqu'à `max` phrases : la ponctuation ne coupe pas un nombre (`v4.1`) sans espace après le point. */
+const firstSentences = (text: string, max = 2): string => {
+  const sentences = text.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|$)/g) ?? [];
+  const picked = (sentences.slice(0, max).length === 0 ? text : sentences.slice(0, max).join(" "))
+    .replace(/\s+/g, " ")
+    .trim();
+  return picked.length > 600 ? `${picked.slice(0, 597).trimEnd()}…` : picked;
+};
+
+/**
+ * Problème d'un ticket pour ouvrir la PR : première ou deuxième phrase du `## Contexte`, sinon du
+ * premier paragraphe du corps, sinon du titre. Le markdown est retiré (AC-3).
+ */
+export const ticketProblem = (ticket: string): string => {
+  const lines = ticket.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^##\s+(?:contexte|context)\s*$/i.test(line));
+  let context: string | undefined;
+  if (start >= 0) {
+    const rest = lines.slice(start + 1);
+    const end = rest.findIndex((line) => /^#{1,6}\s+/.test(line));
+    context = (end < 0 ? rest : rest.slice(0, end)).join("\n");
+  }
+  const paragraph = proseParagraph(context ?? ticket) ?? proseParagraph(ticket);
+  const title = /^#\s+(.+)$/m.exec(ticket)?.[1] ?? "";
+  return firstSentences(plainProse(paragraph ?? title));
+};
+
+/**
+ * Motifs de secrets assez spécifiques pour ne pas mordre la prose : jetons de forge, clés cloud,
+ * credentials dans une URL, clé privée. #111 portera le scan complet ; en attendant, aucun texte
+ * publié (titre, corps, commentaire) ne recopie un secret évident (AC-4).
+ */
+const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{35}\b/g,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/g,
+  /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s@/]+@[^\s/]+/g,
+  /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g,
+];
+
+export const REDACTED_SECRET = "[secret masqué]";
+
+/** Masque les secrets évidents d'un texte avant publication (AC-4). */
+export const redactSecrets = (text: string): string =>
+  SECRET_PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED_SECRET), text);
+
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const resolved = resolvedBlockers(p.ledger);
@@ -2074,19 +2185,24 @@ export const prBody = (p: PrBodyInput): string => {
       ? ""
       : `<details><summary>Artefacts (machine du run, ${p.proof.artifacts.length})</summary>\n\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}\n</details>`;
   const watch = p.draftReasons ?? [];
-  return [
-    watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
-    `## Ticket\n${ticketTarget}${closes}`,
-    `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
-    blastRadiusSection(p.blastRadius),
-    p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
-    `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
-    p.rounds > 0 || p.ledger.length > 0 ? review : "",
-    guardOverrideSection(p),
-    `## Assistance IA\n${p.runRef} · \`ticket-to-pr\``,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const problem = p.problem?.trim() ?? "";
+  const attribution = modelAttribution(p.models);
+  return redactSecrets(
+    [
+      watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
+      problem === "" ? "" : `## Problème\n${problem}`,
+      `## Ticket\n${ticketTarget}${closes}`,
+      `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
+      blastRadiusSection(p.blastRadius),
+      p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
+      `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
+      p.rounds > 0 || p.ledger.length > 0 ? review : "",
+      guardOverrideSection(p),
+      `## Assistance IA\n${p.runRef} · \`ticket-to-pr\`${attribution === undefined ? "" : `\n\n${attribution}`}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  );
 };
 
 // ── Forges : GitHub (`gh`) et GitLab (`glab`, gitlab.com ou auto-hébergé) ─────────
@@ -2184,6 +2300,9 @@ export const openPullRequest = async (
 ): Promise<string> => {
   const forge = forgeOrFail(r.remote);
   const labels = options.labels ?? [];
+  // AC-4 : tout texte publié passe le filtre anti-secrets (le corps est aussi filtré par `prBody`).
+  const safeTitle = redactSecrets(title);
+  const safeBody = redactSecrets(body);
   // Cage : le commit vient du bundle importé (refs/agent-kit/…), jamais d'un arbre de l'agent.
   await sh(
     "git",
@@ -2199,14 +2318,14 @@ export const openPullRequest = async (
     const open: Array<any> = await glabApi(forge.host, `${project(forge.path)}/merge_requests?state=opened&source_branch=${encodeURIComponent(wt.branch)}`);
     if (open.length > 0) {
       const fields: Record<string, string> = {};
-      if (options.draft === true && open[0].draft !== true) fields.title = draftMrTitle(title);
+      if (options.draft === true && open[0].draft !== true) fields.title = draftMrTitle(safeTitle);
       if (labels.length > 0) fields.add_labels = labels.join(",");
       if (Object.keys(fields).length > 0) {
         await glabApi(forge.host, `${project(forge.path)}/merge_requests/${String(open[0].iid)}`, fields, "PUT");
       }
       return String(open[0].web_url);
     }
-    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(title) : title, description: body, remove_source_branch: "true", squash: "true" }, "POST");
+    const mr = await glabApi(forge.host, `${project(forge.path)}/merge_requests`, { source_branch: wt.branch, target_branch: r.base, title: options.draft === true ? draftMrTitle(safeTitle) : safeTitle, description: safeBody, remove_source_branch: "true", squash: "true" }, "POST");
     await addPullRequestLabels(forge, wt.path, { iid: mr.iid }, labels);
     return String(mr.web_url);
   }
@@ -2218,8 +2337,8 @@ export const openPullRequest = async (
     return url;
   }
   const bodyFile = join(wt.artifacts, "pr-body.md");
-  writeFileSync(bodyFile, body);
-  const args = ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", title, "--body-file", bodyFile];
+  writeFileSync(bodyFile, safeBody);
+  const args = ["pr", "create", "--base", r.base, "--head", wt.branch, "--title", safeTitle, "--body-file", bodyFile];
   if (options.draft === true) args.push("--draft");
   const url = await sh("gh", args, { cwd: wt.path });
   await addPullRequestLabels(forge, wt.path, { url }, labels);
