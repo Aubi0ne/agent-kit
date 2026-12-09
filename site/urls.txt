@@ -198,6 +198,7 @@ docs/agents/runs.md#run-qui-naboutit-pas
 docs/agents/runs.md#levée-du-guard
 docs/agents/runs.md#preuves-mécaniques-des-chemins
 docs/agents/runs.md#quota-épuisé
+docs/agents/runs.md#notifications-ntfy
 docs/agents/runs.md#labels-du-cycle-de-vie
 docs/agents/skills.md
 docs/agents/skills.md#skills-maison-vendorisés-mise-à-jour
