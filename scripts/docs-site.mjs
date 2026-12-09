@@ -93,40 +93,58 @@ const blankInlineCode = (line) => {
   return out;
 };
 
-/** Parcourt les lignes hors blocs de code ; `visit(line, blank)` voit une ligne nettoyée. */
-const scanLines = (markdown, visit) => {
+/** Parcourt les lignes hors blocs de code ; `visit(line, blank)` voit une ligne nettoyée,
+ *  `copy(line, closing)` recopie chaque ligne d'un bloc (marqueurs compris, `closing` pour la clôture). */
+const scanLines = (markdown, visit, copy = () => {}) => {
   let fence;
   for (const line of markdown.split("\n")) {
     const marker = FENCE.exec(line);
     if (fence !== undefined) {
-      if (marker !== null && marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = undefined;
+      const closing = marker !== null && marker[1][0] === fence[0] && marker[1].length >= fence.length;
+      if (closing) fence = undefined;
+      copy(line, closing);
       continue;
     }
     if (marker !== null) {
       fence = marker[1];
+      copy(line, false);
       continue;
     }
     visit(line, blankInlineCode(line));
   }
 };
 
-/** Applique `fn(href)` aux liens Markdown hors code (images et liens externes laissés tels quels). */
+/** Nombre de lignes de clôture reconnues, avec la même règle que `scanLines`. */
+const closingFences = (markdown) => {
+  let count = 0;
+  scanLines(markdown, () => {}, (_, closing) => {
+    if (closing) count += 1;
+  });
+  return count;
+};
+
+/** Applique `fn(href)` aux liens Markdown hors code (images et liens externes laissés tels quels),
+ *  en recopiant les blocs de code à l'identique. */
 const mapLinks = (markdown, fn) => {
   const lines = [];
-  scanLines(markdown, (line, blank) => {
-    let result = "";
-    let last = 0;
-    for (const match of blank.matchAll(LINK)) {
-      if (match[1] === "!") continue;
-      const offset = match.index ?? 0;
-      const href = match[3];
-      const next = fn(href);
-      if (next === undefined || next === href) continue;
-      result += line.slice(last, offset) + `${match[1]}[${match[2]}](${next}${match[4]})`;
-      last = offset + match[0].length;
-    }
-    lines.push(result + line.slice(last));
-  });
+  scanLines(
+    markdown,
+    (line, blank) => {
+      let result = "";
+      let last = 0;
+      for (const match of blank.matchAll(LINK)) {
+        if (match[1] === "!") continue;
+        const offset = match.index ?? 0;
+        const href = match[3];
+        const next = fn(href);
+        if (next === undefined || next === href) continue;
+        result += line.slice(last, offset) + `${match[1]}[${match[2]}](${next}${match[4]})`;
+        last = offset + match[0].length;
+      }
+      lines.push(result + line.slice(last));
+    },
+    (line) => lines.push(line),
+  );
   return lines.join("\n");
 };
 
@@ -410,6 +428,33 @@ export const checkLinks = (out) => {
   return errors;
 };
 
+/** Une page publiée garde les lignes de clôture de sa source HEAD. */
+export const checkCodeBlocks = (root, out) => {
+  const errors = [];
+  const pages = readdirSync(out, { recursive: true })
+    .filter((path) => typeof path === "string" && path.endsWith(".md"))
+    .map((path) => path.split("\\").join("/"));
+  for (const page of pages) {
+    let source;
+    try {
+      source = execFileSync("git", ["show", `HEAD:${page}`], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      continue; // page générée (`_sidebar.md`) ou atteinte par un lien symbolique
+    }
+    const expected = closingFences(source);
+    const published = closingFences(readFileSync(join(out, page), "utf8"));
+    if (published !== expected) {
+      errors.push(`blocs de code tronqués : ${page} (${published}/${expected} lignes de clôture)`);
+    }
+  }
+  return errors;
+};
+
 export const build = (root, out) => {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -468,6 +513,7 @@ const main = () => {
     build(root, out);
     if (!check) writeUrls(root, out);
     const errors = verify(out);
+    errors.push(...checkCodeBlocks(root, out));
     errors.push(...checkUrls(root, out));
     if (errors.length > 0) {
       for (const error of errors) console.error(`docs-site : ${error}`);
