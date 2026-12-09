@@ -19,6 +19,7 @@ import * as models from "../harness/models.ts";
 import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
+import * as notify from "../harness/notify.ts";
 import { agentFallbackModels, agentModel, agentModels, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
@@ -4773,7 +4774,7 @@ test("dispatch : la pause locale sort en skip avant le step, sans démarrer de r
     assert.throws(() => core.dispatchPause("   "), /raison requise/);
 
     const resumed = await runWorkflow();
-    assert.deepEqual(resumed.calls, ["step:dispatch", "skip:aucun projet en dispatch"], "hors pause, le step de dispatch est atteint");
+    assert.deepEqual(resumed.calls, ["step:dispatch", "step:notify", "skip:aucun projet en dispatch"], "hors pause, les steps dispatch puis notify sont atteints");
 
     mkdirSync(dirname(sentinel), { recursive: true });
     writeFileSync(sentinel, "{cassé");
@@ -4846,6 +4847,37 @@ esac
       readFileSync(log, "utf8"),
       /workflow start ticket-to-pr --key app\/#7 --json --input \{"repoPath":"app","ticketPath":"#7","allowGuardChanges":true\}/,
     );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("dispatch : listOpenAgentPrs expose numéro, titre, url, brouillon, SHA et corps (openAgentPrs compatible)", async () => {
+  const { repo } = fixture("dispatch-prs");
+  const bin = join(root, "dispatch-prs", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+if [ "$1 $2" = "pr list" ]; then echo '[{"number":229,"title":"feat(docs)","url":"https://example.invalid/pr/229","isDraft":true,"headRefName":"agent/issue-93-x","headRefOid":"${"a".repeat(40)}","body":"## À regarder\\n\\n- rayon high"},{"number":7,"title":"feat(y)","url":"https://example.invalid/pr/7","isDraft":false,"headRefName":"feat/y","headRefOid":"${"b".repeat(40)}","body":""}]'; else exit 1; fi
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const prs = await core.listOpenAgentPrs(repo, "https://github.com/o/app.git");
+    assert.equal(prs.length, 1, "seule la branche agent/ compte, comme openAgentPrs");
+    assert.deepEqual({ ...prs[0] }, {
+      number: 229,
+      title: "feat(docs)",
+      url: "https://example.invalid/pr/229",
+      isDraft: true,
+      headSha: "a".repeat(40),
+      body: "## À regarder\n\n- rayon high",
+      headRef: "agent/issue-93-x",
+    });
+    assert.equal(await core.openAgentPrs(repo, "https://github.com/o/app.git"), 1, "openAgentPrs reste le compte");
   } finally {
     process.env.PATH = oldPath;
   }
@@ -7129,4 +7161,251 @@ test("cage : blast-radius rend le fait, le niveau de preuve et l'angle mort vali
 
   const invalid: cage.CageExecutor = async () => ({ ok: true, head, output: { fact: "x", proofLevel: 9, unproven: "" } });
   await assert.rejects(cage.cageBlast(invalid, wt, { step: "blast-radius-agent", prompt: "p", model: "opencode/model" }), /proofLevel invalide/);
+});
+
+test("notify : ## À regarder est extrait du corps de PR, sans la section rien n'est listé", () => {
+  assert.deepEqual(
+    notify.parseWatchReasons("## À regarder\n\n- rayon high\n- levée du guard\n\n## Résumé\nok\n"),
+    ["rayon high", "levée du guard"],
+  );
+  assert.deepEqual(notify.parseWatchReasons("## Résumé\nrien à voir\n"), []);
+  assert.deepEqual(notify.parseWatchReasons(undefined), []);
+});
+
+const notifyBase = (now: string): notify.NotifyObserved => ({
+  prs: [],
+  projects: [],
+  runs: [],
+  questions: [],
+  known: ["ticket-to-pr@15", "dispatch@6"],
+  now,
+});
+
+test("notify : PR agent ouverte → une notification, même SHA au tick suivant → rien, nouveau SHA → une", () => {
+  const pr: notify.NotifyPr = {
+    project: "agent-kit",
+    number: 229,
+    title: "feat(docs): vérifier les liens",
+    url: "https://example.invalid/pr/229",
+    isDraft: true,
+    headSha: "a".repeat(40),
+    reasons: ["rayon high"],
+  };
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    prs: [pr],
+    projects: [{ name: "agent-kit", wip: 2, activeRuns: 0, openAgentPrs: 1, retainedReady: 0 }],
+  };
+  const first = notify.computeNotifications(observed, {});
+  assert.equal(first.length, 1, "PR ouverte → une notification");
+  assert.match(first[0]?.key ?? "", /229/);
+  assert.match(first[0]?.title ?? "", /#229/);
+  assert.match(first[0]?.title ?? "", /brouillon/);
+  assert.match(first[0]?.body ?? "", /rayon high/);
+  assert.equal(first[0]?.url, "https://example.invalid/pr/229");
+
+  const sent: Record<string, string> = { [String(first[0]?.key)]: "2026-12-09T08:00:00.000Z" };
+  const second = notify.computeNotifications(observed, sent);
+  assert.equal(second.length, 0, "même SHA au tick suivant → rien");
+
+  const rotated: notify.NotifyObserved = {
+    ...observed,
+    prs: [{ ...pr, headSha: "b".repeat(40) }],
+  };
+  const third = notify.computeNotifications(rotated, sent);
+  assert.equal(third.length, 1, "nouveau SHA → une notification");
+});
+
+test("notify : PR prête nomme prête, raisons et tickets retenus ; rappel WIP plein à 24 h seulement", () => {
+  const pr: notify.NotifyPr = {
+    project: "agent-kit",
+    number: 230,
+    title: "feat(x)",
+    url: "https://example.invalid/pr/230",
+    isDraft: false,
+    headSha: "c".repeat(40),
+    reasons: [],
+  };
+  const full: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    prs: [pr],
+    projects: [{ name: "agent-kit", wip: 2, activeRuns: 1, openAgentPrs: 1, retainedReady: 3 }],
+  };
+  const first = notify.computeNotifications(full, {});
+  assert.equal(first.length, 1);
+  assert.match(first[0]?.title ?? "", /prête/);
+  assert.match(first[0]?.body ?? "", /3 ticket\(s\) prêt\(s\)/);
+  const key = String(first[0]?.key);
+  const sent: Record<string, string> = { [key]: "2026-12-09T08:00:00.000Z" };
+
+  const early: notify.NotifyObserved = { ...full, now: "2026-12-09T12:00:00.000Z" };
+  assert.equal(notify.computeNotifications(early, sent).length, 0, "rappel avant 24 h → rien");
+
+  const late: notify.NotifyObserved = { ...full, now: "2026-12-10T08:00:01.000Z" };
+  const reminder = notify.computeNotifications(late, sent);
+  assert.equal(reminder.length, 1, "WIP plein 24 h plus tard → un rappel");
+  assert.match(reminder[0]?.title ?? "", /Rappel/);
+
+  const notFull: notify.NotifyObserved = {
+    ...full,
+    now: "2026-12-10T08:00:01.000Z",
+    projects: [{ name: "agent-kit", wip: 2, activeRuns: 0, openAgentPrs: 1, retainedReady: 0 }],
+  };
+  assert.equal(notify.computeNotifications(notFull, sent).length, 0, "sans WIP plein ni retenu, pas de rappel");
+});
+
+test("notify : run en pause → une seule notification, sur la dernière étape en échec, avec resume/cancel", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [
+      {
+        runId: "run1",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(y)",
+        status: "paused",
+        detail: "implement/try/again: boom",
+        subjectUrl: "https://example.invalid/issues/108",
+        updatedAt: "2026-12-09T07:19:24.676Z",
+        steps: [
+          { name: "implement/try", kind: "agent", status: "failed", detail: "boom", startedAt: "2026-12-09T07:18:34.660Z", endedAt: "2026-12-09T07:18:35.898Z" },
+          { name: "implement/try/again", kind: "agent", status: "failed", detail: "boom", startedAt: "2026-12-09T07:19:08.287Z", endedAt: "2026-12-09T07:19:24.675Z" },
+        ],
+      },
+    ],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "les essais précédents de la chaîne de reprise ne notifient pas");
+  assert.equal(messages[0]?.key, "paused:run1:implement/try/again", "l'étape qui a mis le run en pause");
+  assert.match(messages[0]?.body ?? "", /t3 workflow resume run1/);
+  assert.match(messages[0]?.body ?? "", /t3 workflow cancel run1/);
+  const sent: Record<string, string> = Object.fromEntries(messages.map((m) => [m.key, "2026-12-09T08:00:00.000Z"]));
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "second tick → rien");
+});
+
+test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué), utilisables par fetch", () => {
+  const headers = notify.ntfyHeaders({
+    title: "PR #229 attend un humain — brouillon — feat(docs) ✨",
+    url: "https://example.invalid/pull/229",
+    tags: ["hourglass", "warning"],
+  });
+  assert.match(headers.Title ?? "", /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+  const decoded = Buffer.from(/^=\?UTF-8\?B\?(.+)\?=$/.exec(headers.Title ?? "")?.[1] ?? "", "base64").toString("utf8");
+  assert.equal(decoded, "PR #229 attend un humain — brouillon — feat(docs) ✨");
+  assert.equal(headers.Click, "https://example.invalid/pull/229");
+  assert.equal(headers.Tags, "hourglass,warning");
+  assert.doesNotThrow(() => new Headers(headers), "fetch accepte les en-têtes");
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Title, "PR 1 ok", "titre ASCII inchangé");
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Click, undefined);
+});
+
+test("notify : question de 3 h → une notification, question récente → rien", () => {
+  const run: notify.NotifyRun = {
+    runId: "runQ",
+    workflow: "ticket-to-pr",
+    version: 15,
+    title: "agent-kit · feat(q)",
+    status: "waiting",
+    subjectUrl: "https://example.invalid/issues/1",
+    updatedAt: "2026-12-09T05:00:00.000Z",
+    steps: [],
+  };
+  const old: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [run],
+    questions: [{ runId: "runQ", name: "gate-blocked", title: "gate bloquée", subjectUrl: "https://example.invalid/issues/1" }],
+  };
+  const messages = notify.computeNotifications(old, {});
+  assert.equal(messages.length, 1, "question de 3 h (updatedAt du run) → une notification");
+  assert.match(messages[0]?.body ?? "", /t3 workflow signal --run runQ --wait gate-blocked/);
+
+  const recent: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [{ ...run, updatedAt: "2026-12-09T07:30:00.000Z" }],
+    questions: [{ runId: "runQ", name: "gate-blocked", title: "gate bloquée" }],
+  };
+  assert.equal(notify.computeNotifications(recent, {}).length, 0, "question de 30 min → rien");
+
+  const dated: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [{ ...run, updatedAt: "2026-12-09T07:59:00.000Z" }],
+    questions: [{ runId: "runQ", name: "gate-blocked", title: "gate bloquée", createdAt: "2026-12-09T04:00:00.000Z" }],
+  };
+  assert.equal(notify.computeNotifications(dated, {}).length, 1, "date de création exposée → elle prime sur updatedAt");
+});
+
+test("notify : étape running sans activité depuis plus de 2 h → une notification", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [
+      {
+        runId: "runS",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(s)",
+        status: "running",
+        subjectUrl: "https://example.invalid/issues/2",
+        updatedAt: "2026-12-09T08:00:00.000Z",
+        steps: [{ name: "implement/try", kind: "agent", status: "running", startedAt: "2026-12-09T05:00:00.000Z" }],
+      },
+      {
+        runId: "runFresh",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(f)",
+        status: "running",
+        updatedAt: "2026-12-09T08:00:00.000Z",
+        steps: [{ name: "implement/try", kind: "agent", status: "running", startedAt: "2026-12-09T07:30:00.000Z" }],
+      },
+    ],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "seule l'étape figée notifie");
+  assert.match(messages[0]?.key ?? "", /runS/);
+});
+
+test("notify : version sortante signalée une fois, avec l'action de drainage", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [
+      {
+        runId: "runOld",
+        workflow: "ticket-to-pr",
+        version: 14,
+        title: "agent-kit · feat(old)",
+        status: "running",
+        subjectUrl: "https://example.invalid/issues/3",
+        updatedAt: "2026-12-09T07:00:00.000Z",
+        steps: [{ name: "implement/try", kind: "agent", status: "running", startedAt: "2026-12-09T07:00:00.000Z" }],
+      },
+    ],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "run sortant → une notification");
+  assert.match(messages[0]?.body ?? "", /just drain-workflows/);
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-09T08:00:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0);
+});
+
+test("notify : rien à signaler → aucune notification", () => {
+  assert.deepEqual(notify.computeNotifications(notifyBase("2026-12-09T08:00:00.000Z"), {}), []);
+});
+
+test("notify : journal local des clés envoyées, hors dépôt", () => {
+  const previous = process.env.XDG_STATE_HOME;
+  const dir = join(root, "notify-journal");
+  process.env.XDG_STATE_HOME = dir;
+  try {
+    assert.deepEqual(core.readNotifyJournal(), {});
+    core.recordNotifySent("pr:agent-kit:1:abc", "2026-12-09T08:00:00.000Z");
+    assert.deepEqual(core.readNotifyJournal(), { "pr:agent-kit:1:abc": "2026-12-09T08:00:00.000Z" });
+    core.recordNotifySent("paused:r:s", "2026-12-09T09:00:00.000Z");
+    assert.deepEqual(core.readNotifyJournal(), {
+      "pr:agent-kit:1:abc": "2026-12-09T08:00:00.000Z",
+      "paused:r:s": "2026-12-09T09:00:00.000Z",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
 });

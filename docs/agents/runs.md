@@ -156,6 +156,42 @@ Sur `usage_limit`, le rôle bascule sur son premier fallback disponible, sans ch
 place du pool. Classification, compartiments, refroidissement et reprise :
 [models.md §Fallback à l'exécution](models.md#fallback-à-lexécution).
 
+## Notifications (ntfy)
+
+À chaque tick, que les projets soient dus ou non, le `dispatch` signale sur ntfy ce qui attend
+un humain — le dispatch ne merge, ne ferme et ne relance jamais rien, l'humain agit. Décision
+pure dans `harness/notify.ts` (testée dans `tests/core.test.ts` sur des faux états), envoi dans
+l'adapter `.t3/workflows/dispatch.ts` (step `notify`, `dispatch@7`).
+
+Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
+
+- PR `agent/` ouverte (`PR, SHA de tête`) : numéro, titre, brouillon ou prête, raisons de
+  `## À regarder` et tickets prêts retenus par le WIP. Tant que le WIP est plein et retient au
+  moins un ticket prêt, rappel au plus toutes les 24 h par PR.
+- Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
+  `t3 workflow resume <run>` ou `t3 workflow cancel <run>`.
+- Question ouverte depuis plus de 2 h (`run, question`, date de création de la question ou
+  `updatedAt` du run) : titre et `t3 workflow signal --run … --wait …` ou `cancel`.
+- Étape `running` sans activité depuis plus de 2 h (`run, étape`, `ask` et `queue` exclus) :
+  `t3 workflow show <run> --json`.
+- Run non terminé dont `workflow@version` n'est plus dans `versions.json` (`run`, une fois) :
+  version et `just drain-workflows`, réponse à la question ou `t3 workflow cancel`.
+
+Rien à signaler : aucune notification. Deux ticks sur le même état n'envoient rien de plus au
+second (journal local des clés envoyées, hors dépôt, à côté de l'état du dispatch :
+`~/.local/state/home-repo/dispatch/notify.json` ; le rappel PR 24 h y compare les dates).
+
+Configuration : poser le sujet dans `~/.t3/service.env`, puis redémarrer T3 pour qu'il le charge :
+
+```bash
+NTFY_TOPIC_URL=https://ntfy.exemple/…
+```
+
+L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il n'est pas ASCII,
+`Click` quand le sujet porte une URL, `Tags`). Variable absente : chaque notification apparaît une
+fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
+suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
+
 ## Labels du cycle de vie
 
 - `ready-for-agent` : ticket prêt à dispatcher.

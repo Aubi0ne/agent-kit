@@ -23,11 +23,20 @@ export interface RunSummary {
   readonly version?: number;
   readonly tags?: ReadonlyArray<string>;
   readonly title?: string;
+  readonly status?: string;
+  readonly detail?: string | null;
+  readonly startedAt?: string;
+  readonly updatedAt?: string;
+  readonly subject?: { readonly url?: string };
 }
 
 export interface RunStep {
+  readonly name?: string;
   readonly kind: string;
   readonly status: string;
+  readonly detail?: string | null;
+  readonly startedAt?: string;
+  readonly endedAt?: string | null;
 }
 
 export interface RunDetails {
@@ -101,6 +110,9 @@ export interface RunQuestion {
   /** Nom de la question, celui que `t3 workflow signal` attend. */
   readonly name?: string;
   readonly request?: { readonly title?: string; readonly choices?: ReadonlyArray<string> };
+  /** Date de création quand la CLI l'expose ; sinon l'adapter recopie `updatedAt` du run. */
+  readonly createdAt?: string;
+  readonly askedAt?: string;
 }
 
 /** Questions ouvertes : un run `waiting` qui en porte une attend une réponse humaine (`ask`). */
