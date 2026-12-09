@@ -169,7 +169,7 @@ serveur n'existe dans le kit.
 - **Budget** : contrôle de taille du build dans `just check`, avec un message qui donne la mesure et
   le seuil.
 - **Adapter** : test de conformité partagé entre le port de base et l'adapter Sentry.
-- **Carte de feature** : `docs/features/observabilite-navigateur.md` déclare la commande qui prouve le
+- **Carte de feature** : une carte dans `docs/features/` déclare la commande qui prouve le
   comportement.
 
 ## Hors périmètre

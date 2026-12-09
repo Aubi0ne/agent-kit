@@ -79,7 +79,7 @@ runs, et pour voir les runs échoués ou annulés, que `record-findings` n'enreg
 
 | Source | Date | Ce qu'elle établit |
 | :--- | :--- | :--- |
-| [T3 Code, `docs/operations/04_observability.md`](https://github.com/pingdotgg/t3code/blob/main/docs/operations/04_observability.md) | consulté 2026-12-09 | stdout + NDJSON local toujours actif, OTLP optionnel, `t3 trace summary`, kill switches, sampling, données sensibles. |
+| [T3 Code, Observability](https://github.com/pingdotgg/t3code/blob/main/docs/operations/04_observability.md) | consulté 2026-12-09 | stdout + NDJSON local toujours actif, OTLP optionnel, `t3 trace summary`, kill switches, sampling, données sensibles. |
 | [OpenTelemetry, JavaScript](https://opentelemetry.io/docs/languages/js/) | consulté 2026-12-09 | Node stable, navigateur expérimental et non spécifié. |
 | [OTel JS SDK 3.0](https://opentelemetry.io/blog/2026/otel-js-sdk-3-0/) | 2026-11-05 | 3.x stable Node, 0.300.x expérimental. |
 | [Semantic Conventions GenAI](https://github.com/open-telemetry/semantic-conventions-genai) | commit du 2026-12-04 | `gen_ai.*` et agent spans au statut **Development**. |

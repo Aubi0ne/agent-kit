@@ -164,7 +164,7 @@ Aucun second système de mesure : `weekly-retro` est enrichi avec le même agré
 - **Canary de schéma** : un test échoue si les champs attendus de `workflow_runs`/`workflow_steps`
   disparaissent du contrat de l'adapter.
 - **Journal** : test d'idempotence, de rotation, de purge et de masquage (motifs secrets).
-- **Carte de feature** : `docs/features/runs.md` déclare la commande qui prouve le comportement, et
+- **Carte de feature** : une carte dans `docs/features/` déclare la commande qui prouve le comportement, et
   `just features` la refuse si elle n'est pas exécutable.
 - **Preuve manuelle** : `just runs --project agent-kit --since 7d` sur les données réelles, puis
   `just run <id>` sur un run `waiting`, doit expliquer l'attente sans ouvrir T3.
