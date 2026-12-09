@@ -29,6 +29,36 @@ if [ ! -e "$work/legacy/src" ] && [ ! -e "$work/legacy/index.html" ] && [ ! -e "
   ok "ts-web --retrofit : exemples de toute la chaîne retirés, ADR du socle et recettes posées"
 else ko "retrofit ts-web"; fi
 
+# ── Contrat de design ts-web (#147) : budgets, sections, DR-n, pose en retrofit ──
+design="$work/web/docs/design/DESIGN.md"
+review="$work/web/docs/agents/design-review.md"
+sections='Avertissements de subjectivité
+Aperçu
+Couleur
+Typographie
+Mise en page
+Profondeur et surfaces
+Mouvement
+Iconographie
+Écriture
+Accessibilité
+Tokens
+Vérification
+Règles nommées / À faire, à éviter'
+if [ -f "$design" ] && [ -f "$review" ] \
+  && [ "$(wc -l <"$design")" -le 150 ] && [ "$(wc -l <"$review")" -le 60 ] \
+  && [ "$(grep -E '^## ' "$design" | sed -E 's/^## //')" = "$sections" ] \
+  && grep -q '\[TODO: CUSTOMIZE\]' "$design" \
+  && ! grep -q '^---$' "$design" && ! grep -q '```yaml' "$design" \
+  && grep -q '^## Bloquant' "$review" && grep -q '^## Angles de jugement' "$review" \
+  && grep -Eq 'DR-[0-9]+' "$review" && grep -qi 'clair' "$review" && grep -qi 'sombre' "$review"; then
+  ok "contrat de design : DESIGN.md ≤ 150 lignes, sections attendues, marqueurs, sans YAML ; grille ≤ 60 lignes avec DR-n et captures clair/sombre"
+else ko "contrat de design"; fi
+if [ -f "$work/legacy/docs/design/DESIGN.md" ] && [ -f "$work/legacy/docs/agents/design-review.md" ] \
+  && ! grep -q 'docs/design/DESIGN.md\|docs/agents/design-review.md' "$repo/templates/stacks/ts-web/.example-files"; then
+  ok "ts-web --retrofit : DESIGN.md et grille posés, hors .example-files"
+else ko "contrat de design en retrofit"; fi
+
 # ── Cas limites, sur une copie du kit avec des profils factices ──
 kit="$work/kit"
 mkdir -p "$kit/scripts" && cp "$repo/scripts/compose.sh" "$kit/scripts/" && cp -r "$repo/templates" "$kit/"
