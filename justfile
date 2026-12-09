@@ -165,6 +165,7 @@ deploy-workflows:
     err=$(mktemp)
     trap 'rm -f "$err"' EXIT
     attempts="${DEPLOY_WORKFLOWS_ATTEMPTS:-240}"
+    last=3
     for _ in $(seq 1 "$attempts"); do
       if out=$(node "$cli" check-registration "$versions" "$log" "$offset" 2>"$err"); then
         echo "✓ workflows : $out"
@@ -172,15 +173,26 @@ deploy-workflows:
       else
         code=$?
       fi
-      if [ "$code" != 3 ]; then
-        cat "$err" >&2
-        echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
-        exit 1
-      fi
+      # 4 = enregistrement observé mais non conforme, 3 = pas encore d'enregistrement : l'ancien
+      # serveur peut journaliser avant le nouveau (#246). On retente jusqu'à l'échéance ; tout autre
+      # code est une erreur de lecture, refusée aussitôt.
+      case "$code" in
+        3|4) last=$code ;;
+        *)
+          cat "$err" >&2
+          echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
+          exit 1
+          ;;
+      esac
       sleep 0.5
     done
     cat "$err" >&2 || true
-    echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2
+    # À l'échéance, seul le dernier enregistrement observé fait foi.
+    if [ "$last" = 4 ]; then
+      echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
+    else
+      echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2
+    fi
     exit 1
 
 # Pose la pause du dispatch : le workflow `dispatch` sort en skip avant tout démarrage de run.

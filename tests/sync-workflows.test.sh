@@ -4,10 +4,11 @@
 # 2026-12-06 (#163) : snapshot immuable par commit, bascule refusée tant qu'un run non terminé dépend
 # d'une `workflow@version` sortante, rétention courant + précédent, et redémarrage vérifié.
 # Prouve aussi #230 : l'Exécuteur et ses dépendances épinglées voyagent dans le snapshot, et un
-# `npm ci` en échec ne bascule aucun lien.
+# `npm ci` en échec ne bascule aucun lien. Et #246 : un enregistrement de l'ancien serveur, puis
+# celui du nouveau avant l'échéance, sont acceptés ; seul le dernier observé fait foi.
 set -euo pipefail
 # Les variables du guard et de l'hôte ne doivent pas influencer ce dépôt jetable.
-unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS FAKE_NPM_FAIL FAKE_NPM_CALLS || true
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS FAKE_NPM_FAIL FAKE_NPM_CALLS FAKE_T3_PREVIOUS_REGISTERED FAKE_T3_LATE_DELAY || true
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -60,17 +61,29 @@ set -euo pipefail
 printf 'restart t3code\n' >> "${FAKE_SYSTEMCTL_CALLS:?}"
 log="${T3CODE_HOME:?}/userdata/logs/boot-service.log"
 mkdir -p "$(dirname "$log")"
-{
-  printf '[00:00:00.000] INFO (#1): Workflows registered\n'
-  printf "  {\n    directory: '%s',\n    workflows: [ " "${T3CODE_WORKFLOWS:-}"
-  sep=
-  while IFS= read -r workflow; do
-    [ -n "$workflow" ] || continue
-    printf "%s'%s'" "$sep" "$workflow"
-    sep=', '
-  done < "${FAKE_T3_REGISTERED:?}"
-  printf " ]\n  }\n"
-} >> "$log"
+write_registration() { # write_registration <fichier de name@version>
+  {
+    printf '[00:00:00.000] INFO (#1): Workflows registered\n'
+    printf "  {\n    directory: '%s',\n    workflows: [ " "${T3CODE_WORKFLOWS:-}"
+    sep=
+    while IFS= read -r workflow; do
+      [ -n "$workflow" ] || continue
+      printf "%s'%s'" "$sep" "$workflow"
+      sep=', '
+    done < "$1"
+    printf " ]\n  }\n"
+  } >> "$log"
+}
+# #246 : l'ancien serveur journalise son enregistrement en s'arrêtant ; le nouveau n'écrit le sien
+# qu'après quelques secondes. FAKE_T3_LATE_DELAY rejoue cette course pour la preuve.
+if [ -n "${FAKE_T3_PREVIOUS_REGISTERED:-}" ]; then
+  write_registration "$FAKE_T3_PREVIOUS_REGISTERED"
+fi
+if [ -n "${FAKE_T3_LATE_DELAY:-}" ]; then
+  ( sleep "$FAKE_T3_LATE_DELAY"; write_registration "${FAKE_T3_REGISTERED:?}" ) &
+else
+  write_registration "${FAKE_T3_REGISTERED:?}"
+fi
 EOF
 chmod +x "$bin/t3" "$bin/systemctl"
 # Faux npm : `npm ci --ignore-scripts --prefer-offline` de la recette, sans réseau. Il n'installe
@@ -259,13 +272,28 @@ expect 0 "AC-4 : deploy-workflows vert quand T3 enregistre versions.json" deploy
 contains "T3 a enregistré : ping@3" "AC-4 : la vérification post-démarrage cite les name@version"
 grep -qx "restart t3code" "$calls" && ok "AC-4 : le serveur a été redémarré" || ko "AC-4 : le serveur a été redémarré"
 
-# T3 enregistre autre chose que versions.json : le déploiement échoue, journal à l'appui.
+# ── #246 AC-1 : l'ancien serveur journalise un enregistrement non conforme, le nouveau le bon
+#    quelques secondes plus tard ; le dernier enregistrement observé à l'échéance fait foi. ──
+old_registered="$state/registered-old"
+printf 'ping@2\n' > "$old_registered"
+home_late="$work/t3-late"
+: > "$calls"
+expect 0 "#246 AC-1 : ancien enregistrement puis le bon avant l'échéance : deploy accepté" \
+  deploy_at "$main" "$home_late" FAKE_T3_PREVIOUS_REGISTERED="$old_registered" FAKE_T3_LATE_DELAY=2 DEPLOY_WORKFLOWS_ATTEMPTS=10
+contains "T3 a enregistré : ping@3" "#246 AC-1 : seul le dernier enregistrement fait foi"
+[ "$(grep -cF 'Workflows registered' "$home_late/userdata/logs/boot-service.log")" = 2 ] \
+  && ok "#246 AC-1 : le journal porte l'ancien puis le nouvel enregistrement" \
+  || ko "#246 AC-1 : le journal porte l'ancien puis le nouvel enregistrement"
+
+# #246 AC-2 : T3 n'enregistre que l'ancien bloc jusqu'à l'échéance : le déploiement échoue, journal
+# à l'appui.
 printf 'ping@2\n' > "$registered"
 : > "$calls"
-expect 1 "AC-4 : enregistrement inattendu : deploy refusé" deploy_at "$main" "$home_ok"
-contains "manquant : ping@3" "AC-4 : l'écart d'enregistrement est affiché"
-contains "en trop   : ping@2" "AC-4 : l'enregistrement en trop est affiché"
-[ -s "$calls" ] && ok "AC-4 : le redémarrage a eu lieu avant la vérification" || ko "AC-4 : le redémarrage a eu lieu avant la vérification"
+expect 1 "#246 AC-2 : enregistrement non conforme jusqu'à l'échéance : deploy refusé" deploy_at "$main" "$home_ok"
+contains "manquant : ping@3" "#246 AC-2 : l'écart d'enregistrement est affiché"
+contains "en trop   : ping@2" "#246 AC-2 : l'enregistrement en trop est affiché"
+contains "la bascule est incomplète" "#246 AC-2 : le refus conclut à une bascule incomplète"
+[ -s "$calls" ] && ok "#246 AC-2 : le redémarrage a eu lieu avant la vérification" || ko "#246 AC-2 : le redémarrage a eu lieu avant la vérification"
 
 # Un run sortant refuse la synchro : deploy-workflows ne redémarre pas (la garde passe d'abord).
 printf '[{"runId":"run-out","workflow":"ping","version":2,"status":"running"}]\n' > "$state/list-running.json"
