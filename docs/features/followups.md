@@ -25,7 +25,7 @@ Décision : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md).
 | Check rouge → un rework par clé, deux ticks sur le même état n'en lancent qu'un ; 3e échec → `ready-for-human` sans run ; merge → un `after-merge` ; conflit → commentaire sans rebase | `just check-core` | `followups : …` verts dans `tests/core.test.ts` |
 | Worktree sur la branche de la PR, push normal : un non-fast-forward échoue, aucun force | `just check-core` | `rework : worktree sur la branche de la PR, push normal sans force` |
 | Un rework en attente passe avant un nouveau ticket | `just check-core` | `followups : un rework en attente passe avant un nouveau ticket` |
-| Versions `rework@1`, `after-merge@1`, `dispatch@7` alignées | `just check-workflows` | `ok` sur les trois workflows |
+| Versions `rework@1`, `after-merge@1`, `dispatch@8` alignées | `just check-workflows` | `ok` sur les trois workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre

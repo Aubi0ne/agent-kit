@@ -161,7 +161,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 À chaque tick, que les projets soient dus ou non, le `dispatch` signale sur ntfy ce qui attend
 un humain — le dispatch ne merge, ne ferme et ne relance jamais rien, l'humain agit. Décision
 pure dans `harness/notify.ts` (testée dans `tests/core.test.ts` sur des faux états), envoi dans
-l'adapter `.t3/workflows/dispatch.ts` (step `notify`, `dispatch@7`).
+l'adapter `.t3/workflows/dispatch.ts` (step `notify`, `dispatch@8`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
