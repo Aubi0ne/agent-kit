@@ -17,8 +17,8 @@ Règles des specs (statut, préséance, jamais d'issue chapeau) : `docs/agents/s
 
 ## Migration
 
-Les anciens tickets `docs/tickets/01…04` ont été migrés vers les issues #28 à #31 (2026-11-29). Les
-fichiers restent dans le dépôt comme historique et ne sont plus la source de vérité.
+Les anciens tickets Markdown `01…04` ont été migrés vers les issues #28 à #31 (2026-11-29), puis
+retirés du dépôt (#198) : l'historique git les conserve, et leurs anciennes URL redirigent ici.
 
 ## Passer à un autre tracker
 
