@@ -2,7 +2,7 @@
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
 import { PR_GATES, SANDBOX_NETWORKS } from "../../../harness/capabilities.ts";
-import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
+import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, RETRY_KEYS, RUN_MODEL_ROLES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const findingFields = {
   id: Schema.String,
@@ -46,12 +46,22 @@ export const Tracked = Schema.Struct({
   round: Schema.Number,
   status: Schema.Literals(["open", "resolved"]),
 });
+const ModelRef = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  // Options déjà validées par `models.json` : le journal conserve la valeur telle quelle.
+  options: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
+});
+const RetryCounts = Schema.Struct(Object.fromEntries(RETRY_KEYS.map((key) => [key, Schema.Number])));
 export const ReviewRecord = Schema.Struct({
   repo: Schema.String,
   ticket: Schema.String,
   finishedAt: Schema.String,
   rounds: Schema.Number,
   findings: Schema.Array(Tracked),
+  // Absents des runs journalisés avant #98 : « non mesuré » pour la rétro, jamais zéro.
+  modelByRole: Schema.optional(Schema.Struct(Object.fromEntries(RUN_MODEL_ROLES.map((role) => [role, Schema.optional(ModelRef)])))),
+  retries: Schema.optional(RetryCounts),
 });
 
 export const Resolved = Schema.Struct({

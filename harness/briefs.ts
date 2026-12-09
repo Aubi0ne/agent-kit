@@ -189,6 +189,7 @@ export const analyse = (facts: RetroFacts, maxProposals: number, home?: string):
   const table = projectsFile(agentHome(home));
   return `Tu es l'analyste de la rétro hebdomadaire. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier, dans aucun dépôt.
 Faits de la semaine (PRs mergées, reviews, commentaires inline, findings de ticket-to-pr avec bugClass) : ${facts.file}
+Coût par modèle (section \`models\` du même fichier) : \`by_role_model\` agrège, par rôle et \`{provider, model, options}\`, le nombre de runs, la médiane et le total de \`gate_fixes\`, \`mutate_fixes\`, \`verify_retries\`, \`review_fixes\` et de \`review_rounds\`. \`unmeasured_runs\` compte les runs journalisés avant ces champs : « non mesuré », jamais zéro. Ne compare qu'un rôle à la fois, à modèles et nombres de runs cités ; ces faits ne déclenchent aucune escalade automatique de modèle.
 Projets et chemins : table « ## Projets » de ${table} (chemins relatifs au Home Repo). Standards : ${STANDARDS}.
 
 Cherche les problèmes RÉCURRENTS (≥ 2 occurrences, ou 1 blocker sécurité/données) et les no-ops (consignes redondantes ou périmées), puis propose au plus ${maxProposals} actions concrètes, du plus mécanique au moins mécanique :

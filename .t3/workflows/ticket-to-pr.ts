@@ -244,7 +244,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 16, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 17, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -332,6 +332,9 @@ export default workflow(
     let author: AgentOptions["thread"] = sandboxed ? undefined : impl.thread;
     let authorModel: T3Model | undefined = sandboxed ? undefined : impl.model;
     let authorSession: string | undefined = sandboxed ? impl.sessionId : undefined;
+    // Compteurs du banc (#71), incrémentés à chaque correction réellement exécutée ; zéro est une
+    // mesure, pas une absence (les runs journalisés avant #98 n'ont pas le champ).
+    let retries: core.RetryCounts = core.zeroRetries;
 
     // Une correction de l'auteur : reprise de session dans une nouvelle Cage, ou thread T3 local.
     const stageFix = (stepName: string, prompt: string, timeoutMs = 60 * 60_000) =>
@@ -348,10 +351,12 @@ export default workflow(
           }),
         ),
       );
-    const fixAuthor = (stepName: string, prompt: string, timeout: "1 hour" | "2 hours" = "1 hour") =>
-      sandboxed
+    const fixAuthor = (stepName: string, prompt: string, timeout: "1 hour" | "2 hours" = "1 hour") => {
+      retries = core.countRetry(retries, stepName);
+      return sandboxed
         ? stageFix(stepName, prompt, timeout === "2 hours" ? 2 * 60 * 60_000 : 60 * 60_000)
         : agentRetry(stepName, { role: "implement", project: r.name, where, worktree: wt, threadModel: authorModel }, { thread: author, brief: prompt, timeout });
+    };
     const recordFix = (fixed: { readonly sessionId?: string; readonly thread?: AgentOptions["thread"]; readonly model?: T3Model }) => {
       if (sandboxed) authorSession = fixed.sessionId;
       else {
@@ -715,15 +720,19 @@ export default workflow(
     yield* step(
       "record-findings",
       { returns: Schema.Void },
-      Effect.suspend(() =>
-        store.entry(`review-findings/${r.name}/${run.id}`, ReviewRecord).set({
+      Effect.suspend(() => {
+        const modelByRole = core.modelsByRole(r.name);
+        return store.entry(`review-findings/${r.name}/${run.id}`, ReviewRecord).set({
           repo: r.name,
           ticket: core.ticketRelative(r),
           finishedAt: new Date().toISOString(), // horloge lue dans le step : journalisée
           rounds,
           findings: ledger,
-        }),
-      ),
+          // Absents d'un run sans routage : la rétro les comptera « non mesuré », jamais zéro.
+          ...(Object.keys(modelByRole).length === 0 ? {} : { modelByRole }),
+          retries,
+        });
+      }),
     );
 
     // 5. Gate avant tout effet externe. En `pr.gate: human`, l'humain valide. En `auto`, aucune

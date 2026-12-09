@@ -489,6 +489,23 @@ export const resolveWorkflowModels = (
 export const resolveWorkflowModel = (role: WorkflowRole, project?: string, home?: string): ModelSpec | undefined =>
   resolveWorkflowModels(role, project, home).primary;
 
+/** Rôles d'un run `ticket-to-pr` journalisés dans la rétro (le rôle `analyse` n'y intervient pas). */
+export const RUN_MODEL_ROLES = ["implement", "verify", "review"] as const;
+export type RunModelRole = (typeof RUN_MODEL_ROLES)[number];
+
+/**
+ * Modèle configuré par rôle pour un run, tel que `models.json` le résout au moment de
+ * `record-findings` : la spec principale, pas le fallback effectivement utilisé sur quota.
+ */
+export const modelsByRole = (project?: string, home?: string): Partial<Record<RunModelRole, ModelSpec>> => {
+  const out: Partial<Record<RunModelRole, ModelSpec>> = {};
+  for (const role of RUN_MODEL_ROLES) {
+    const spec = resolveWorkflowModel(role, project, home);
+    if (spec !== undefined) out[role] = spec;
+  }
+  return out;
+};
+
 /** Un nom de la table, ou un chemin (absolu ou relatif au Home Repo). */
 export const resolveProject = (nameOrPath: string, home?: string, fileName?: string): Project => {
   const dir = agentHome(home);
@@ -2170,7 +2187,37 @@ export const openAgentPrs = async (repo: string, remote: string): Promise<number
   return 0;
 };
 
-// ── weekly-retro ───────────────────────────────────────────────────────────────
+// ── weekly-retro ──────────────────────────────────────────────────────────────
+
+/**
+ * Compteurs de corrections d'un run `ticket-to-pr`, nommés comme les métriques du banc (#71) :
+ * chaque étape `gate-fix/*`, `mutate-fix/*`, `verify-fix/*`, `review-fix/*` réellement exécutée
+ * incrémente le sien. Zéro est une mesure (« aucune correction ») ; absent ne l'est pas (run legacy).
+ */
+export const RETRY_KEYS = ["gate_fixes", "mutate_fixes", "verify_retries", "review_fixes"] as const;
+export type RetryKey = (typeof RETRY_KEYS)[number];
+export type RetryCounts = Readonly<Record<RetryKey, number>>;
+export const zeroRetries: RetryCounts = { gate_fixes: 0, mutate_fixes: 0, verify_retries: 0, review_fixes: 0 };
+
+const RETRY_PREFIXES: ReadonlyArray<readonly [string, RetryKey]> = [
+  ["gate-fix/", "gate_fixes"],
+  ["mutate-fix/", "mutate_fixes"],
+  ["verify-fix/", "verify_retries"],
+  ["review-fix/", "review_fixes"],
+];
+
+/** Compteur visé par une étape de correction (`gate-fix/…`), ou `undefined` pour une étape ordinaire. */
+export const retryKind = (stepName: string): RetryKey | undefined =>
+  RETRY_PREFIXES.find(([prefix]) => stepName.startsWith(prefix))?.[1];
+
+/** Incrémente le compteur de l'étape de correction exécutée ; toute autre étape rend les compteurs inchangés. */
+export const countRetry = (counts: RetryCounts, stepName: string): RetryCounts => {
+  const kind = retryKind(stepName);
+  if (kind === undefined) return counts;
+  const next: Record<RetryKey, number> = { ...counts };
+  next[kind] += 1;
+  return next;
+};
 
 export interface RecordedReview {
   readonly repo: string;
@@ -2178,6 +2225,10 @@ export interface RecordedReview {
   readonly finishedAt: string;
   readonly rounds: number;
   readonly findings: ReadonlyArray<Tracked>;
+  /** Modèles configurés par rôle au moment du run ; absents des runs journalisés avant #98. */
+  readonly modelByRole?: Partial<Record<RunModelRole, ModelSpec>>;
+  /** Corrections réellement exécutées ; absent (non mesuré) pour les runs journalisés avant #98. */
+  readonly retries?: RetryCounts;
 }
 export interface RetroFacts {
   readonly since: string;
@@ -2187,6 +2238,99 @@ export interface RetroFacts {
   readonly findings: number;
   readonly skipped: ReadonlyArray<string>;
 }
+
+export interface RetryStat {
+  readonly median: number;
+  readonly total: number;
+}
+
+/** Agrégat d'un couple `{rôle, provider/model}` sur les runs mesurés de la semaine. */
+export interface RoleModelFacts {
+  readonly role: RunModelRole;
+  readonly provider: string;
+  readonly model: string;
+  readonly options?: NonNullable<ModelSpec["options"]>;
+  readonly runs: number;
+  readonly retries: Readonly<Record<RetryKey, RetryStat>>;
+  readonly review_rounds: RetryStat;
+}
+
+export interface ModelFacts {
+  /** Runs dont le modèle ou les compteurs manquent : jamais comptés comme zéro. */
+  readonly unmeasured_runs: number;
+  readonly by_role_model: ReadonlyArray<RoleModelFacts>;
+}
+
+type MeasuredReview = RecordedReview & {
+  readonly retries: RetryCounts;
+  readonly modelByRole: Partial<Record<RunModelRole, ModelSpec>>;
+};
+
+const isMeasured = (record: RecordedReview): record is MeasuredReview =>
+  record.retries !== undefined && record.modelByRole !== undefined;
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const optionEntries = (options: ModelSpec["options"]): ReadonlyArray<readonly [string, string | boolean]> =>
+  Object.entries(options ?? {}).sort(([a], [b]) => compareText(a, b));
+
+const modelGroupKey = (role: RunModelRole, spec: ModelSpec): string =>
+  [role, spec.provider, spec.model, JSON.stringify(optionEntries(spec.options))].join("\u0000");
+
+const medianOf = (values: ReadonlyArray<number>): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+};
+
+const statOf = (values: ReadonlyArray<number>): RetryStat => ({
+  median: medianOf(values),
+  total: values.reduce((sum, value) => sum + value, 0),
+});
+
+/**
+ * Agrège les runs mesurés par `{rôle, provider/model, options}` : nombre de runs, médiane et total
+ * de chaque compteur de retries, et rounds de review. Un run legacy (champs absents) n'entre dans
+ * aucun groupe et alimente `unmeasured_runs` : il ne compte jamais comme zéro.
+ */
+const modelFacts = (recorded: ReadonlyArray<RecordedReview>): ModelFacts => {
+  const groups = new Map<string, { role: RunModelRole; spec: ModelSpec; records: Array<MeasuredReview> }>();
+  let measured = 0;
+  for (const record of recorded) {
+    if (!isMeasured(record)) continue;
+    measured++;
+    for (const role of RUN_MODEL_ROLES) {
+      const spec = record.modelByRole[role];
+      if (spec === undefined) continue;
+      const key = modelGroupKey(role, spec);
+      const group = groups.get(key) ?? { role, spec, records: [] };
+      group.records.push(record);
+      groups.set(key, group);
+    }
+  }
+  const roleOrder = (role: RunModelRole): number => RUN_MODEL_ROLES.indexOf(role);
+  const by_role_model = [...groups.values()]
+    .sort(
+      (a, b) =>
+        roleOrder(a.role) - roleOrder(b.role) ||
+        compareText(a.spec.provider, b.spec.provider) ||
+        compareText(a.spec.model, b.spec.model) ||
+        compareText(JSON.stringify(optionEntries(a.spec.options)), JSON.stringify(optionEntries(b.spec.options))),
+    )
+    .map((group): RoleModelFacts => {
+      const options = Object.fromEntries(optionEntries(group.spec.options));
+      return {
+        role: group.role,
+        provider: group.spec.provider,
+        model: group.spec.model,
+        ...(Object.keys(options).length === 0 ? {} : { options }),
+        runs: group.records.length,
+        retries: Object.fromEntries(RETRY_KEYS.map((key) => [key, statOf(group.records.map((r) => r.retries[key]))])) as Record<RetryKey, RetryStat>,
+        review_rounds: statOf(group.records.map((r) => r.rounds)),
+      };
+    });
+  return { unmeasured_runs: recorded.length - measured, by_role_model };
+};
 
 /** Faits de la semaine pour les projets `actif`, écrits sur disque (le brief de l'analyste reste court). */
 export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<RecordedReview>, home?: string): Promise<RetroFacts> => {
@@ -2208,7 +2352,7 @@ export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<R
   const findings = recorded.filter((r) => r.finishedAt >= since);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "facts.json");
-  writeFileSync(file, JSON.stringify({ since, until, repos, findings }, null, 2));
+  writeFileSync(file, JSON.stringify({ since, until, repos, findings, models: modelFacts(findings) }, null, 2));
   return { since, dir, file, prs, findings: findings.length, skipped };
 };
 
