@@ -61,11 +61,21 @@ export interface NotifyQuestion {
   readonly subjectUrl?: string;
 }
 
+/** Pause du dispatch telle que lue par l'adapter (`core.readDispatchPause`). */
+export interface NotifyPause {
+  /** Raison de la pause (jamais vide). */
+  readonly reason: string;
+  /** Date de pose (ISO) ; absente ou illisible = âge inconnu, signalé tout de suite. */
+  readonly at?: string;
+}
+
 export interface NotifyObserved {
   readonly prs: ReadonlyArray<NotifyPr>;
   readonly projects: ReadonlyArray<NotifyProjectState>;
   readonly runs: ReadonlyArray<NotifyRun>;
   readonly questions: ReadonlyArray<NotifyQuestion>;
+  /** Pause du dispatch en cours ; absente quand le dispatch tourne. */
+  readonly pause?: NotifyPause;
   /** Entrées `workflow@version` attendues (d'après `versions.json`). */
   readonly known: ReadonlyArray<string>;
   /** Horloge du tick (ISO). */
@@ -90,6 +100,9 @@ export const STALE_MS = 2 * 3_600_000;
 
 /** Rappel PR tant que le WIP est plein et retient des tickets prêts : au plus toutes les 24 h. */
 export const PR_REMIND_MS = 24 * 3_600_000;
+
+/** Pause du dispatch posée depuis plus de 30 min : elle attend un humain, on le signale. */
+export const PAUSE_MS = 30 * 60_000;
 
 /** Clé d'une PR : une notification par (projet, PR, SHA de tête). */
 export const prKey = (project: string, number: number, headSha: string): string =>
@@ -198,6 +211,29 @@ export const computeNotifications = (
       url: pr.url,
       tags: ["hourglass"],
     });
+  }
+
+  const pause = observed.pause;
+  if (pause !== undefined) {
+    const key = `pause:${pause.reason}:${pause.at ?? "sans-date"}`;
+    if (sent[key] === undefined) {
+      const posedMs = ms(pause.at);
+      // Sans date lisible, impossible de prouver les 30 min : la sentinelle garde le dispatch fermé
+      // (fermé par défaut) et mérite un humain tout de suite.
+      if (posedMs === undefined || nowMs - posedMs >= PAUSE_MS) {
+        out.push({
+          key,
+          title: `Dispatch en pause — ${pause.reason}`,
+          body: [
+            posedMs === undefined
+              ? `Dispatch en pause (date inconnue) : ${pause.reason}`
+              : `Dispatch en pause depuis le ${pause.at} : ${pause.reason}`,
+            "Action : just dispatch-resume (traiter la cause d'abord).",
+          ].join("\n"),
+          tags: ["pause_button"],
+        });
+      }
+    }
   }
 
   for (const run of observed.runs) {

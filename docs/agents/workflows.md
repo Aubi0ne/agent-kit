@@ -94,9 +94,11 @@ drain-workflows` ferme cette course :
 
 1. `just dispatch-pause "<raison>"` pose une sentinelle locale
    (`~/.local/state/home-repo/dispatch-pause.json`, jamais un état T3). Le workflow `dispatch` lit
-   `core.readDispatchPause()` en tête de tick et sort en `skip("dispatch en pause : <raison>")`
-   avant toute lecture T3 ou tout démarrage de run. `just dispatch-resume` lève la pause (sans
-   pause, la recette ne fait rien).
+   `core.readDispatchPause()` en tête de tick : il ne démarre aucun run pendant la pause, mais son
+   step `notify` continue de lire T3 et de signaler ce qui attend un humain. Au-delà de 30 min, la
+   pause elle-même part sur ntfy avec `just dispatch-resume`
+   ([runs.md](runs.md#notifications-ntfy)). `just dispatch-resume` lève la pause (sans pause, la
+   recette ne fait rien).
 2. `just drain-workflows` pose la pause, puis attend que les runs non terminés d'une
    `workflow@version` sortante passent à `completed` (relecture toutes les
    `DRAIN_WORKFLOWS_INTERVAL` secondes, `DRAIN_WORKFLOWS_ATTEMPTS` tentatives ; défauts 5 s et
