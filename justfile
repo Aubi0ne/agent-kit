@@ -391,6 +391,10 @@ check-forges:
     bash tests/gitlab-ci.test.sh
     bash tests/release.test.sh
 
+# Outils retirés : aucune mention hors ADR, specs, archives datées et liste noire (#118).
+check-retired-tools:
+    node scripts/check-retired-tools.mjs
+
 # Modèle kit / home : contrat vérifié de bout en bout.
 check-kit:
     bash tests/home-template.test.sh
@@ -398,7 +402,7 @@ check-kit:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

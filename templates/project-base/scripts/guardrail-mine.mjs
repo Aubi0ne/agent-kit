@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `just guardrail-mine` : agrège les findings des runs (Archon et harness T3) pour repérer les
+// `just guardrail-mine` : agrège les findings des runs (harness T3) pour repérer les
 // corrections qui reviennent. Il ne propose pas de règle : il rend le corpus lisible ; l'humain ou
 // l'agent choisit l'étage de l'échelle (docs/architecture-contract.md).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Sévérités du harness T3 (`blocker`, harness/core.ts) ; `blocking` et `minor` (Archon) sont normalisés.
+// Sévérités du harness T3 (`blocker`, harness/core.ts) ; `blocking` et `minor` d'anciens corpus sont normalisés.
 const FINDING =
   /^-\s+`([^`]+)`\s+(blocker|blocking|warning|nit|minor)\s+·\s+(.+?)\s+·\s+`([^`]+)`\s+—\s+(.+)$/;
 const SEVERITIES = ["blocker", "warning", "nit"];
@@ -155,10 +155,7 @@ export function corpusFiles(dir) {
 }
 
 function defaultDirs() {
-  return [
-    process.env.ARCHON_HOME ?? join(homedir(), "data/archon"),
-    join(homedir(), ".local/state/home-repo"),
-  ];
+  return [join(homedir(), ".local/state/home-repo")];
 }
 
 function parseArgs(argv) {

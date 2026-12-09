@@ -28,6 +28,7 @@ leur index généré.
 - [triage-labels.md](agents/triage-labels.md) — rôles canoniques.
 - [specs.md](agents/specs.md) — specs dans `docs/specs/`.
 - [domain.md](agents/domain.md) — docs de domaine, ADR, glossaire.
+- [retired-tools.md](agents/retired-tools.md) — liste noire des outils retirés ; leur mention hors historique échoue.
 
 ## Décisions
 
@@ -36,6 +37,7 @@ leur index généré.
 ## Features
 
 - [pr-description.md](features/pr-description.md) — problème d'abord, modèles en pied, secrets masqués.
+- [retired-tools.md](features/retired-tools.md) — liste noire versionnée et canary du contrôle.
 - [ui-rules.md](features/ui-rules.md) — règles UI/UX du profil `ts-web`.
 - [effect-diagnostics.md](features/effect-diagnostics.md) — diagnostics Effect du profil `ts-effect`.
 - [followups.md](features/followups.md) — `rework` et `after-merge`, déclenchés par le tick de `dispatch`.

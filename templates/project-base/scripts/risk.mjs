@@ -75,7 +75,7 @@ export const RULES = [
     pattern:
       /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|bun\.lockb?|bunfig\.toml|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.npmrc|\.yarnrc(\.yml)?|deno\.lock|uv\.lock|poetry\.lock|Pipfile(\.lock)?|pyproject\.toml|requirements[^/]*\.txt|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock))$/,
   },
-  { risk: "high", label: "CI ou pipeline", pattern: /(^|\/)(\.github|\.gitlab|\.archon|\.t3)\/|(^|\/)\.gitlab-ci\.ya?ml$/ },
+  { risk: "high", label: "CI ou pipeline", pattern: /(^|\/)(\.github|\.gitlab|\.t3)\/|(^|\/)\.gitlab-ci\.ya?ml$/ },
   {
     risk: "high",
     label: "garde-fous ou gate",

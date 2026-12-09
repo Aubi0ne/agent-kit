@@ -20,6 +20,11 @@ import {
   renderReport,
   repeated,
 } from "../templates/project-base/scripts/guardrail-mine.mjs";
+import {
+  BLACKLIST_FILE,
+  checkRetiredTools,
+  parseRetiredTools,
+} from "../scripts/check-retired-tools.mjs";
 import kit from "../templates/stacks/ts/oxlint-plugin-kit.mjs";
 
 const MAP = `# Aujourd'hui
@@ -392,7 +397,7 @@ test("seul un rayon faible passe en auto-merge avec pr.gate auto", () => {
   assert.match(renderBlastRadius(low, "auto"), /RISK: low[\s\S]*AUTO-MERGE: yes/);
 });
 
-test("le mining lit la sévérité blocker du harness T3 et normalise blocking (Archon)", () => {
+test("le mining lit la sévérité blocker du harness T3 et normalise blocking (ancien corpus)", () => {
   const pr = `- \`R1-1\` blocker · STD-010 · \`src/a.ts:3\` — Erreur avalée.
 - \`F-2\` blocking · STD-011 · \`src/b.ts:7\` — Entrée non validée.
 `;
@@ -866,6 +871,47 @@ test("les blocs conditionnels de composition ne sont pas vérifiés dans le temp
   });
   const { code, out } = docCheck(dir);
   assert.equal(code, 0, out);
+});
+
+// ── Outils retirés : liste noire versionnée et canary (#118) ───────────────────────────────────
+
+const RETIRED_TERMS = parseRetiredTools(
+  readFileSync(resolve(import.meta.dirname, "../docs/agents/retired-tools.md"), "utf8"),
+);
+const retiredRepo = (name) => {
+  const dir = join(sandbox, name);
+  for (const path of [dirname(BLACKLIST_FILE), "docs/adr", "docs/specs", "src"]) {
+    mkdirSync(join(dir, path), { recursive: true });
+  }
+  writeFileSync(join(dir, BLACKLIST_FILE), `# Outils retirés\n\n- \`${RETIRED_TERMS[0]}\` — retiré.\n`);
+  git(dir, "init", "-q", "-b", "main");
+  return dir;
+};
+
+test("canary : une mention d'un outil retiré hors historique fait échouer le contrôle", () => {
+  assert.ok(RETIRED_TERMS.length >= 3, "la liste noire doit nommer les outils retirés");
+  const dir = retiredRepo("retired-canary");
+  writeFileSync(join(dir, "src/outil.ts"), `const home = process.env.${RETIRED_TERMS[0].toUpperCase()}_HOME;\n`);
+  git(dir, "add", "-A");
+  const { errors } = checkRetiredTools(dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /src\/outil\.ts:1/);
+  assert.match(errors[0], new RegExp(RETIRED_TERMS[0], "i"));
+});
+
+test("le contrôle des outils retirés ignore ADR, specs et archives datées", () => {
+  const dir = retiredRepo("retired-history");
+  const mention = `${RETIRED_TERMS[0]}\n`;
+  writeFileSync(join(dir, "docs/adr/0001-ancien.md"), mention);
+  writeFileSync(join(dir, "docs/specs/2026-01-01-ancien.md"), mention);
+  writeFileSync(join(dir, "CHANGELOG.md"), mention);
+  git(dir, "add", "-A");
+  assert.deepEqual(checkRetiredTools(dir).errors, []);
+});
+
+test("la liste noire réelle ne laisse aucune mention hors historique dans le kit", () => {
+  assert.ok(RETIRED_TERMS.length >= 3, "la liste noire doit nommer les outils retirés");
+  assert.deepEqual(checkRetiredTools(resolve(import.meta.dirname, "..")).errors, []);
 });
 
 test("les sessions interactives refusent git reset --hard, git clean -f* et docker system prune", () => {

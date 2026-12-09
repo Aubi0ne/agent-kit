@@ -50,7 +50,7 @@ check-docs:
 risk base="":
     @node scripts/risk.mjs {{ quote(base) }}
 
-# Agrège les findings des runs (Archon, harness T3) et propose les motifs récurrents.
+# Agrège les findings des runs (harness T3) et propose les motifs récurrents.
 guardrail-mine out="":
     @if [ -n "{{ out }}" ]; then node scripts/guardrail-mine.mjs --out "{{ out }}"; else node scripts/guardrail-mine.mjs; fi
 

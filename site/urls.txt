@@ -194,6 +194,9 @@ docs/agents/models.md#fallback-à-lexécution
 docs/agents/models.md#versions
 docs/agents/models.md#rendu
 docs/agents/models.md#exemple-de-home
+docs/agents/retired-tools.md
+docs/agents/retired-tools.md#outils-retirés
+docs/agents/retired-tools.md#liste
 docs/agents/runs.md
 docs/agents/runs.md#runs-ticket-to-pr-déroulé-questions-et-labels
 docs/agents/runs.md#étapes-et-questions
@@ -246,6 +249,12 @@ docs/features/pr-description.md#ce-que-ça-fait
 docs/features/pr-description.md#preuves
 docs/features/pr-description.md#hors-périmètre
 docs/features/pr-description.md#risques-connus
+docs/features/retired-tools.md
+docs/features/retired-tools.md#outils-retirés
+docs/features/retired-tools.md#ce-que-ça-fait
+docs/features/retired-tools.md#preuves
+docs/features/retired-tools.md#hors-périmètre
+docs/features/retired-tools.md#risques-connus
 docs/features/ui-rules.md
 docs/features/ui-rules.md#règles-uiux-du-template-ts-web
 docs/features/ui-rules.md#ce-que-ça-fait
