@@ -363,6 +363,16 @@ docs/research/databases-oltp-sota.md#_64-skill
 docs/research/databases-oltp-sota.md#_65-tickets-de-suite-proposés-non-créés
 docs/research/databases-oltp-sota.md#_7-sources-datées
 docs/research/databases-oltp-sota.md#_8-limites-de-ce-spike
+docs/research/doc-humaine-sota.md
+docs/research/doc-humaine-sota.md#recherche-documentation-humaine-dun-kit-dagents-état-de-lart-fin-2026
+docs/research/doc-humaine-sota.md#résumé
+docs/research/doc-humaine-sota.md#pourquoi-la-doc-est-devenue-illisible
+docs/research/doc-humaine-sota.md#fond
+docs/research/doc-humaine-sota.md#forme
+docs/research/doc-humaine-sota.md#outillage
+docs/research/doc-humaine-sota.md#vérification
+docs/research/doc-humaine-sota.md#recommandations-ordre-de-rentabilité
+docs/research/doc-humaine-sota.md#sources
 docs/research/observabilite-sota.md
 docs/research/observabilite-sota.md#recherche-observabilité-des-runs-dagents-et-des-spa
 docs/research/observabilite-sota.md#résumé
@@ -558,6 +568,7 @@ docs/specs/2026-12-09-observabilite-applicative-design.md#hors-périmètre
 docs/specs/2026-12-09-observabilite-applicative-design.md#questions-ouvertes
 docs/specs/2026-12-09-refonte-doc-design.md
 docs/specs/2026-12-09-refonte-doc-design.md#refonte-de-la-documentation-navigation-guides-blume-et-learn
+docs/specs/2026-12-09-refonte-doc-design.md#amendement-du-2026-12-10
 docs/specs/2026-12-09-refonte-doc-design.md#problème
 docs/specs/2026-12-09-refonte-doc-design.md#solution
 docs/specs/2026-12-09-refonte-doc-design.md#user-stories
