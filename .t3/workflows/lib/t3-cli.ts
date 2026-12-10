@@ -305,7 +305,7 @@ export interface HoldingSlots {
 export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
   let pool = 0;
   let machine = 0;
-  const slotWorkflows = new Set(["ticket-to-pr", "rework"]);
+  const slotWorkflows = new Set(["ticket-to-pr", "rework", "refresh"]);
   for (const status of STATUSES) {
     for (const run of await listRuns(status)) {
       if (run.workflow === undefined || !slotWorkflows.has(run.workflow)) continue;

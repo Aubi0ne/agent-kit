@@ -112,7 +112,7 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
 10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
     retrait de `agent:pr-open`, journal et notification du prochain ticket prêt ; un check requis en
     échec déclenche `rework` sur la tête de la PR, et une branche en retard sur sa base déclenche
-    `refresh`, qui fusionne la base dans la branche et pousse — la PR redevient mergée dès que sa CI
+    `refresh`, qui fusionne la base dans la branche et pousse — la PR redevient mergeable dès que sa CI
     est verte sur la nouvelle tête. Aucune des trois tâches ne merge, n'active l'auto-merge
     ou ne ferme une PR ([ADR 0025](adr/0025-un-run-n-attend-jamais-l-humain.md),
     [ADR 0028](adr/0028-refresh-mecanique-des-branches-en-retard.md),

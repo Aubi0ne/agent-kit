@@ -211,7 +211,7 @@ suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un te
 
 Un run n'attend jamais un humain (ADR 0025). Avant de démarrer un nouveau ticket, le tick de
 `dispatch` relit la forge : issues qui portent `agent:pr-open`, PR rattachées, tête, mergeabilité,
-checks requis et retard sur la base (compare `baseRefOid...headRefOid`). Il démarre au plus une
+checks requis et retard sur la base (compare `<branche de base>...<tête>`). Il démarre au plus une
 tâche courte par état, sous une clé idempotente, puis laisse le tick suivant relire l'état. Aucune
 des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
 

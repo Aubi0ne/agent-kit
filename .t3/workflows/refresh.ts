@@ -30,7 +30,10 @@ const MergeBase = Schema.Union([
   Schema.Struct({ outcome: Schema.Literals(["merged"]), sha: Schema.String }),
   Schema.Struct({ outcome: Schema.Literals(["up-to-date"]), sha: Schema.String }),
   Schema.Struct({ outcome: Schema.Literals(["conflict"]), detail: Schema.String }),
+  Schema.Struct({ outcome: Schema.Literals(["error"]), detail: Schema.String }),
 ]);
+const HeadCheck = Schema.Struct({ moved: Schema.Boolean, current: Schema.String });
+const PushResult = Schema.Struct({ pushed: Schema.Boolean, sha: Schema.String });
 
 export default workflow(
   "refresh",
@@ -80,17 +83,20 @@ export default workflow(
     const wt = yield* step(
       "worktree",
       { returns: Worktree, retry: { times: 1, schedule: Schedule.exponential("10 seconds") } },
-      io(() => core.createBranchWorktree(r, input.branch, run.id)),
+      io(() => core.createBranchWorktree(r, input.branch, run.id, { setup: false })),
     );
-    yield* step("head", { returns: Schema.String }, io(async () => {
+    // Une tête qui a bougé entre le plan et le run n'est pas un échec : le tick suivant repart sur
+    // la nouvelle tête. Arrêt propre (stop), jamais d'étape en throw — un run en pause bloquerait
+    // le refresh de cette PR et notifierait un humain pour une course attendue.
+    const head = yield* step("head", { returns: HeadCheck }, io(async () => {
       const current = await core.headOf(wt);
-      if (current !== input.head) {
-        throw new Error(
-          `la PR a bougé (${current.slice(0, 8)} ≠ ${input.head.slice(0, 8)}) : le tick suivant reprend la nouvelle tête`,
-        );
-      }
-      return current;
+      return { moved: current !== input.head, current };
     }));
+    if (head.moved) {
+      return yield* stop(
+        `la PR a bougé (${head.current.slice(0, 8)} ≠ ${input.head.slice(0, 8)}) : le tick suivant reprend la nouvelle tête`,
+      );
+    }
     const merged = yield* step("merge", { returns: MergeBase }, io(() => core.mergeBase(wt, input.base)));
     if (merged.outcome === "conflict") {
       return yield* markHuman(
@@ -98,13 +104,29 @@ export default workflow(
         `${followups.conflictComment({ type: "conflict", pr, key: "" })}\n\nLa fusion mécanique de « ${input.base} » a été tentée et avortée :\n${merged.detail}`,
       );
     }
+    if (merged.outcome === "error") {
+      return yield* markHuman(
+        "merge-error",
+        `refresh : la fusion de « ${input.base} » dans « ${input.branch} » a échoué sans conflit détecté ; aucun commit n'a été poussé.\n\n${merged.detail}\n\nPassage à un humain : corriger la cause (configuration de l'hôte ou état du dépôt), puis remettre l'issue en ready-for-agent.`,
+      );
+    }
     if (merged.outcome === "up-to-date") {
       return { summary: `refresh : la branche contenait déjà ${input.base}, rien à pousser.`, sha: merged.sha, branch: input.branch };
     }
-    const sha = yield* step("push", { returns: Schema.String }, io(async () => {
-      await core.pushNormal(wt, input.branch);
-      return core.headOf(wt);
+    const push = yield* step("push", { returns: PushResult }, io(async () => {
+      try {
+        await core.pushNormal(wt, input.branch);
+        return { pushed: true, sha: await core.headOf(wt) };
+      } catch {
+        return { pushed: false, sha: "" };
+      }
     }));
+    if (!push.pushed) {
+      return yield* stop(
+        `push refusé : la branche ${input.branch} a avancé entre-temps ; le tick suivant reprend la nouvelle tête`,
+      );
+    }
+    const sha = push.sha;
     yield* step.try("comment", { returns: Schema.Void }, io(() =>
       followups.commentIssue(
         r.repo,

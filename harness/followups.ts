@@ -45,7 +45,7 @@ export interface FollowupPr {
   readonly checks: ReadonlyArray<RequiredCheck>;
   /** Commits de la base absents de la tête (compare de la forge) ; absent = inconnu, aucun refresh. */
   readonly behindBy?: number;
-  /** SHA de base de la comparaison qui a mesuré le retard ; entre dans la clé de refresh. */
+  /** SHA de pointe de la branche de base résolue par la compare ; entre dans la clé de refresh. */
   readonly baseHead?: string;
 }
 
@@ -108,7 +108,7 @@ export const reworkKey = (pr: FollowupPr, check: RequiredCheck): string =>
 export const afterMergeKey = (pr: FollowupPr): string => `after-merge:${pr.number}`;
 
 export const refreshKey = (pr: FollowupPr): string =>
-  `refresh:${pr.number}:${pr.head}:${pr.baseHead ?? pr.behindBy ?? ""}`;
+  `refresh:${pr.number}:${pr.head}:${pr.baseHead ?? ""}`;
 
 export const conflictKey = (pr: FollowupPr): string => `conflict:${pr.number}:${pr.head}`;
 
@@ -165,7 +165,7 @@ export const planFollowups = (
     }
     const check = pr.checks.find((entry) => entry.state === "fail");
     if (check === undefined) {
-      if ((pr.behindBy ?? 0) <= 0) {
+      if ((pr.behindBy ?? 0) <= 0 || (pr.baseHead ?? "") === "") {
         skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucun check requis en échec" });
         continue;
       }
@@ -189,6 +189,10 @@ export const planFollowups = (
       actions.push({ type: "refresh", pr, key });
       handled.add(key);
       started++;
+      continue;
+    }
+    if (activeRefreshPrs.includes(pr.number)) {
+      skipped.push({ issue: pr.issue, pr: pr.number, reason: "refresh déjà en cours" });
       continue;
     }
     if (activeReworkPrs.includes(pr.number)) {
@@ -341,7 +345,7 @@ export const readGithubFollowups = async (
         "--limit",
         "100",
         "--json",
-        "number,url,headRefName,headRefOid,baseRefName,baseRefOid,state,mergedAt,mergeable,closingIssuesReferences",
+        "number,url,headRefName,headRefOid,baseRefName,state,mergedAt,mergeable,closingIssuesReferences",
       ]),
       "PR",
     ),
@@ -377,26 +381,39 @@ export const readGithubFollowups = async (
           .filter((check) => check.name !== "" && check.state === "fail");
       }
     }
-    // Retard sur la base (ADR 0028) : compare des SHA de base et de tête — best-effort, car un
-    // retard inconnu ne doit ni perdre la PR ni déclencher un refresh à l'aveugle. La clé porte
-    // la pointe courante de la base (`baseRefOid`), pas l'ancêtre commun de la compare : quand la
-    // base avance, la pointe change et un nouveau refresh redevient lançable sur la même tête.
+    // Retard sur la base (ADR 0028) : compare de la branche de base (résolue à l'appel, jamais un
+    // SHA de liste possiblement figé) à la tête — best-effort, et seulement quand elle peut servir :
+    // ni conflit, ni check rouge (le rework ou le conflit partent avant le refresh). Un retard
+    // inconnu ne doit ni perdre la PR ni déclencher un refresh à l'aveugle. La clé porte la pointe
+    // de base de la réponse (`base_commit.sha`) : quand la base avance, elle change et un nouveau
+    // refresh redevient lançable sur la même tête.
     let behindBy: number | undefined;
     let baseHead: string | undefined;
-    const baseOid = typeof pr.baseRefOid === "string" ? pr.baseRefOid : "";
     const headOid = String(pr.headRefOid ?? "");
-    if (!merged && !closed && baseOid !== "" && headOid !== "") {
-      const compared = await run("gh", ["api", `repos/${options.slug}/compare/${baseOid}...${headOid}`], repo);
+    const baseName = String(pr.baseRefName ?? "");
+    const mergeableValue = mergeability(pr.mergeable);
+    if (
+      !merged &&
+      !closed &&
+      mergeableValue !== "conflicting" &&
+      checks.length === 0 &&
+      baseName !== "" &&
+      headOid !== ""
+    ) {
+      const compared = await run("gh", ["api", `repos/${options.slug}/compare/${baseName}...${headOid}`], repo);
       if (compared.code === 0) {
         try {
-          const parsed = JSON.parse(compared.stdout) as { behind_by?: unknown };
+          const parsed = JSON.parse(compared.stdout) as {
+            behind_by?: unknown;
+            base_commit?: { sha?: unknown };
+          };
           if (typeof parsed.behind_by === "number") {
             behindBy = parsed.behind_by;
-            baseHead = baseOid;
+            const baseCommit = parsed.base_commit?.sha;
+            if (typeof baseCommit === "string" && baseCommit !== "") baseHead = baseCommit;
           }
         } catch {
-          behindBy = undefined;
-          baseHead = undefined;
+          // Réponse illisible : le retard reste inconnu, aucun refresh ne partira.
         }
       }
     }
@@ -410,7 +427,7 @@ export const readGithubFollowups = async (
       merged,
       ...(typeof pr.mergedAt === "string" && pr.mergedAt.trim() !== "" ? { mergedAt: pr.mergedAt } : {}),
       closed,
-      mergeable: mergeability(pr.mergeable),
+      mergeable: mergeableValue,
       checks,
       ...(behindBy === undefined ? {} : { behindBy }),
       ...(baseHead === undefined ? {} : { baseHead }),
