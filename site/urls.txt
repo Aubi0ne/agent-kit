@@ -92,6 +92,8 @@ docs/adr/0025-un-run-n-attend-jamais-l-humain.md#les-cinq-questions-de-toute-nou
 docs/adr/0025-un-run-n-attend-jamais-l-humain.md#dette-assumée
 docs/adr/0026-catalogue-t3-hors-ligne.md
 docs/adr/0026-catalogue-t3-hors-ligne.md#catalogue-t3-hors-ligne-pour-valider-modelsjson
+docs/adr/0027-merge-queue-pour-main.md
+docs/adr/0027-merge-queue-pour-main.md#une-merge-queue-pour-main-la-file-gère-le-retard-le-merge-reste-humain
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
