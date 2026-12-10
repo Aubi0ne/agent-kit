@@ -198,19 +198,9 @@ Le bloc se place dans `global/AGENTS.md` entre les marqueurs :
 <!-- models:end -->
 ```
 
-Depuis le Home Repo (recettes du template) :
-
-```bash
-just models        # régénère le bloc depuis models.json
-just check-models  # échoue si le bloc a dérivé (mode --check)
-```
-
-Depuis le kit, en passant la racine du home :
-
-```bash
-just --justfile "$AGENT_KIT_DIR/justfile" --working-directory "$AGENT_KIT_DIR" models "$AGENT_HOME"
-just --justfile "$AGENT_KIT_DIR/justfile" --working-directory "$AGENT_KIT_DIR" check-models "$AGENT_HOME"
-```
+Le pas-à-pas pour changer le modèle d'un rôle — modifier `models.json`, régénérer la table,
+valider, déployer les workflows et vérifier le snapshot déployé — est dans le guide
+[Changer le modèle d'un rôle](../guides/changer-le-modele-dun-role.md).
 
 Le script accepte aussi `--target <fichier>` (relatif au home), `--stdout` et `--check` :
 
@@ -229,6 +219,5 @@ contenu entre les marqueurs ; la prose laissée à l'extérieur doit être suppr
 ## Exemple de Home
 
 `templates/home/` contient les marqueurs dans `global/AGENTS.md`, les recettes `models` et
-`check-models` dans son `justfile`, et le rappel dans son `AGENTS.md`. Un Home réel remplit son
-`models.json` puis lance `just models` une première fois ; `just check-models` dans `just check`
-garde ensuite la matrice alignée.
+`check-models` dans son `justfile`, et le rappel dans son `AGENTS.md`. L'application au `models.json`
+d'un Home réel suit le guide [Changer le modèle d'un rôle](../guides/changer-le-modele-dun-role.md).
