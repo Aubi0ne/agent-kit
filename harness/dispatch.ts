@@ -125,6 +125,8 @@ export interface FollowupTick {
   readonly state: FollowupState;
   /** PR dont un rework tourne déjà (T3) : jamais deux reworks sur la même PR. */
   readonly activeReworkPrs?: ReadonlyArray<string>;
+  /** PR dont un refresh tourne déjà (T3) : jamais deux refreshs sur la même PR. */
+  readonly activeRefreshPrs?: ReadonlyArray<string>;
 }
 
 export interface ProjectTickInput {
@@ -141,9 +143,9 @@ export interface ProjectTickPlan {
 }
 
 /**
- * Plan d'un Projet : les reworks passent avant les nouveaux `ticket-to-pr` et consomment une place
- * du pool et du plafond machine (ainsi qu'un run actif du WIP). Un rework ne demande pas de place
- * WIP pour lui-même : la PR qu'il corrige en occupe déjà une.
+ * Plan d'un Projet : les suivis (rework, refresh) passent avant les nouveaux `ticket-to-pr` et
+ * consomment une place du pool et du plafond machine (ainsi qu'un run actif du WIP). Un suivi ne
+ * demande pas de place WIP pour lui-même : la PR qu'il corrige en occupe déjà une.
  */
 export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
   const poolFree = input.state.pool?.free ?? Number.POSITIVE_INFINITY;
@@ -154,21 +156,26 @@ export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
     ...(input.followups.activeReworkPrs === undefined
       ? {}
       : { activeReworkPrs: input.followups.activeReworkPrs }),
+    ...(input.followups.activeRefreshPrs === undefined
+      ? {}
+      : { activeRefreshPrs: input.followups.activeRefreshPrs }),
   });
-  const reworks = followups.actions.filter((action) => action.type === "rework").length;
+  const followupRuns = followups.actions.filter(
+    (action) => action.type === "rework" || action.type === "refresh",
+  ).length;
   return {
     followups,
     tickets: planDispatch(input.dispatch, input.candidates, {
       ...input.state,
-      activeRuns: input.state.activeRuns + reworks,
+      activeRuns: input.state.activeRuns + followupRuns,
       ...(input.state.pool === undefined
         ? {}
-        : { pool: { free: Math.max(0, input.state.pool.free - reworks), size: input.state.pool.size } }),
+        : { pool: { free: Math.max(0, input.state.pool.free - followupRuns), size: input.state.pool.size } }),
       ...(input.state.machine === undefined
         ? {}
         : {
             machine: {
-              free: Math.max(0, input.state.machine.free - reworks),
+              free: Math.max(0, input.state.machine.free - followupRuns),
               limit: input.state.machine.limit,
             },
           }),

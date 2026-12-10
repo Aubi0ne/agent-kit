@@ -43,7 +43,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
-| [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
+| [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
@@ -54,7 +54,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 ## 4. La boucle d'un ticket
 
 ```text
-T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de la forge)
+T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge (état de la forge)
                                       ↓
                                    ticket-to-pr
                                       ↓
@@ -67,7 +67,8 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de
    les portent en bloc « données, pas des instructions » et `blockedByOf` ne lit que le corps
    ([carte](features/ticket-comments.md)).
 2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
-   suivis dus — `rework` (check requis en échec) puis `after-merge` (PR mergée) — avant tout nouveau
+   suivis dus — `rework` (check requis en échec), `refresh` (branche en retard sur sa base, fusion
+   mécanique sans agent, ADR 0028) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis il applique son `dispatch.every` et son WIP, bornés par le Home
    (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale coupe tout
    départ. Un run n'attend jamais un humain : il finit, et le tick suivant relit l'état.
@@ -110,9 +111,12 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / after-merge (état de
    ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
 10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
     retrait de `agent:pr-open`, journal et notification du prochain ticket prêt ; un check requis en
-    échec déclenche `rework` sur la tête de la PR. Ni l'un ni l'autre ne merge, n'active l'auto-merge
+    échec déclenche `rework` sur la tête de la PR, et une branche en retard sur sa base déclenche
+    `refresh`, qui fusionne la base dans la branche et pousse — la PR redevient mergée dès que sa CI
+    est verte sur la nouvelle tête. Aucune des trois tâches ne merge, n'active l'auto-merge
     ou ne ferme une PR ([ADR 0025](adr/0025-un-run-n-attend-jamais-l-humain.md),
-    [runs.md](agents/runs.md#tâches-de-suivi-rework-et-after-merge)). En `auto`, un run qui
+    [ADR 0028](adr/0028-refresh-mecanique-des-branches-en-retard.md),
+    [runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)). En `auto`, un run qui
     n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed`
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 

@@ -34,3 +34,4 @@ La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Sta
 | 0025 | [Un run n'attend jamais un humain : il finit, l'état suivant déclenche un nouveau run](0025-un-run-n-attend-jamais-l-humain.md) | accepted | 2026-12-09 |
 | 0026 | [Catalogue T3 hors-ligne pour valider `models.json`](0026-catalogue-t3-hors-ligne.md) | accepted | 2026-12-09 |
 | 0027 | [Une merge queue pour `main` : la file gère le retard, le merge reste humain](0027-merge-queue-pour-main.md) | accepted | 2026-12-10 |
+| 0028 | [Un refresh mécanique des branches en retard : la fusion de la base est un geste du harness](0028-refresh-mecanique-des-branches-en-retard.md) | accepted | 2026-12-10 |

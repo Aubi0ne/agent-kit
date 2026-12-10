@@ -1000,6 +1000,32 @@ export const pushNormal = async (wt: Worktree, branch: string): Promise<void> =>
   });
 };
 
+export type MergeBaseResult =
+  | { readonly outcome: "merged"; readonly sha: string }
+  | { readonly outcome: "up-to-date"; readonly sha: string }
+  | { readonly outcome: "conflict"; readonly detail: string };
+
+/**
+ * Fusion mécanique de la base dans le worktree d'un refresh (ADR 0028) : `git merge --no-edit` de
+ * la base distante, jamais de rebase ni de résolution de conflit. Un conflit avorte la fusion et
+ * laisse l'arbre propre — l'appelant escalade à un humain. Le commit de merge reste local :
+ * `pushNormal` le publie en fast-forward, ce qui relance la CI de la PR sur la tête à jour.
+ */
+export const mergeBase = async (wt: Worktree, base: string): Promise<MergeBaseResult> => {
+  assertLocalWorktree(wt);
+  const before = await headOf(wt);
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: wt.path })).code === 0;
+  if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", base], { cwd: wt.path, timeoutMs: 120_000 });
+  const target = hasOrigin ? `origin/${base}` : base;
+  const merged = await exec("git", ["merge", "--no-edit", target], { cwd: wt.path, timeoutMs: 120_000 });
+  if (merged.code !== 0) {
+    await exec("git", ["merge", "--abort"], { cwd: wt.path });
+    return { outcome: "conflict", detail: tail(`${merged.stdout}\n${merged.stderr}`, 2_000) };
+  }
+  const sha = await headOf(wt);
+  return sha === before ? { outcome: "up-to-date", sha } : { outcome: "merged", sha };
+};
+
 /** Borne du diff de reprise : un brief doit rester lisible par l'agent qui reprend. */
 export const MAX_RESUME_DIFF = 20_000;
 
