@@ -6011,6 +6011,174 @@ test("followups : un seul rework à la fois par PR (AC-2)", () => {
   assert.match(plan.skipped[0]?.reason ?? "", /déjà en cours/);
 });
 
+test("followups : PR en retard sans check rouge → un refresh par clé (PR, tête, base), puis rien", () => {
+  const pr = followupPr({ checks: [], behindBy: 2, baseHead: "base9999" });
+  const first = followups.planFollowups([pr], followups.emptyFollowupState);
+  assert.deepEqual(
+    first.actions.map((action) => action.type),
+    ["refresh"],
+    "le retard sur la base déclenche un refresh quand aucun check n'est rouge",
+  );
+  const refresh = first.actions[0];
+  assert.equal(refresh?.type, "refresh");
+  if (refresh?.type !== "refresh") return;
+  assert.equal(refresh.key, "refresh:120:aaaa1111:base9999", "la clé est (PR, SHA de tête, SHA de base comparée)");
+
+  const second = followups.planFollowups([pr], first.state);
+  assert.deepEqual(second.actions, [], "deux ticks sur le même état ne lancent qu'un refresh");
+  assert.match(second.skipped[0]?.reason ?? "", /refresh déjà/);
+
+  const movedBase = followupPr({ checks: [], behindBy: 3, baseHead: "base8888" });
+  const third = followups.planFollowups([movedBase], first.state);
+  assert.deepEqual(
+    third.actions.map((action) => action.type),
+    ["refresh"],
+    "quand la base avance, le même retard de tête reçoit une nouvelle clé",
+  );
+});
+
+test("followups : check rouge prioritaire sur le retard ; retard nul ou inconnu → aucun refresh", () => {
+  const failingBehind = followupPr({ behindBy: 2, baseHead: "base9999" });
+  const plan = followups.planFollowups([failingBehind], followups.emptyFollowupState);
+  assert.deepEqual(
+    plan.actions.map((action) => action.type),
+    ["rework"],
+    "un check rouge passe avant le refresh : la tête va changer de toute façon",
+  );
+
+  assert.deepEqual(
+    followups.planFollowups([followupPr({ checks: [], behindBy: 0, baseHead: "base9999" })], followups.emptyFollowupState)
+      .actions,
+    [],
+    "une PR à jour avec la base ne reçoit aucun refresh",
+  );
+  assert.deepEqual(
+    followups.planFollowups([followupPr({ checks: [] })], followups.emptyFollowupState).actions,
+    [],
+    "un retard inconnu (autre forge, lecture partielle) ne déclenche rien",
+  );
+  assert.deepEqual(
+    followups.planFollowups([followupPr({ checks: [], behindBy: 2 })], followups.emptyFollowupState).actions,
+    [],
+    "un retard sans SHA de base comparée ne déclenche rien : la clé de refresh l'exige",
+  );
+});
+
+test("followups : conflit avec la base prioritaire sur le retard — aucun refresh", () => {
+  const plan = followups.planFollowups(
+    [followupPr({ checks: [], behindBy: 3, baseHead: "base9999", mergeable: "conflicting" })],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(
+    plan.actions.map((action) => action.type),
+    ["conflict"],
+    "un conflit se signale à un humain, il ne se fusionne jamais en douce",
+  );
+});
+
+test("followups : un rework est bloqué pendant qu'un refresh tourne sur la même PR", () => {
+  const plan = followups.planFollowups([followupPr({ behindBy: 1, baseHead: "base9999" })], followups.emptyFollowupState, {
+    activeRefreshPrs: ["120"],
+  });
+  assert.deepEqual(plan.actions, [], "jamais un agent et une fusion mécanique sur la même PR en même temps");
+  assert.match(plan.skipped[0]?.reason ?? "", /refresh déjà en cours/);
+});
+
+test("followups : refresh bloqué par un run actif sur la PR ou sans place au pool", () => {
+  const pr = followupPr({ checks: [], behindBy: 1, baseHead: "base9999" });
+  const activeRefresh = followups.planFollowups([pr], followups.emptyFollowupState, {
+    activeRefreshPrs: ["120"],
+  });
+  assert.deepEqual(activeRefresh.actions, [], "un refresh déjà actif bloque un second refresh sur la même PR");
+  assert.match(activeRefresh.skipped[0]?.reason ?? "", /refresh déjà en cours/);
+
+  const activeRework = followups.planFollowups([pr], followups.emptyFollowupState, {
+    activeReworkPrs: ["120"],
+  });
+  assert.deepEqual(activeRework.actions, [], "un rework actif (la tête va bouger) bloque le refresh");
+  assert.match(activeRework.skipped[0]?.reason ?? "", /rework déjà en cours/);
+
+  const noSlot = followups.planFollowups([pr], followups.emptyFollowupState, { slots: 0 });
+  assert.deepEqual(noSlot.actions, [], "sans place au pool, le refresh attend le tick suivant");
+  assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
+});
+
+test("followups : lecture de la forge, retard lu par compare base...tête, en best-effort", async () => {
+  const runner = (compareCode: number): tickets.CommandRunner =>
+    async (_command, args) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        return { code: 0, stdout: JSON.stringify([{ number: 110 }]), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            {
+              number: 120,
+              url: "https://github.com/o/r/pull/120",
+              headRefName: "agent/issue-110-fix",
+              headRefOid: "aaaa1111111111111111111111111111111111",
+              baseRefName: "main",
+              baseRefOid: "base0000000000000000000000000000000000",
+              state: "OPEN",
+              mergeable: "MERGEABLE",
+              closingIssuesReferences: [{ number: 110 }],
+            },
+          ]),
+          stderr: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return { code: 0, stdout: "[]", stderr: "" };
+      }
+      if (args[0] === "api" && String(args[1]).includes("/compare/")) {
+        assert.match(
+          String(args[1]),
+          /^repos\/o\/r\/compare\/main\.\.\.aaaa/,
+          "la comparaison résout la branche de base au moment de l'appel, jamais un SHA de liste possiblement figé",
+        );
+        if (compareCode === 2) return { code: 0, stdout: "pas du json", stderr: "" };
+        return compareCode === 0
+          ? {
+              code: 0,
+              stdout: JSON.stringify({
+                behind_by: 2,
+                ahead_by: 1,
+                status: "ahead",
+                base_commit: { sha: "base9999999999999999999999999999999999" },
+              }),
+              stderr: "",
+            }
+          : { code: 1, stdout: "", stderr: "boom" };
+      }
+      return { code: 0, stdout: "[]", stderr: "" };
+    };
+
+  const facts = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run: runner(0),
+  });
+  assert.equal(facts[0]?.behindBy, 2, "behind_by de la compare est le retard de la PR");
+  assert.equal(facts[0]?.baseHead, "base9999999999999999999999999999999999", "la pointe de base résolue par la compare entre dans la clé de refresh");
+
+  const degraded = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run: runner(1),
+  });
+  assert.equal(degraded.length, 1, "une compare illisible ne perd pas la PR");
+  assert.equal(degraded[0]?.behindBy, undefined, "le retard inconnu ne déclenche aucun refresh");
+
+  const garbled = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run: runner(2),
+  });
+  assert.equal(garbled.length, 1, "une compare en code 0 mais illisible ne perd pas la PR non plus");
+  assert.equal(garbled[0]?.behindBy, undefined, "une réponse sans behind_by ne déclenche aucun refresh");
+});
+
 test("followups : lecture de la forge, issues agent:pr-open et checks requis (AC-2)", async () => {
   const calls: Array<string> = [];
   const run: tickets.CommandRunner = async (_command, args) => {
@@ -6234,6 +6402,165 @@ test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)",
   await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
 });
 
+test("refresh : mergeBase fusionne la base à jour, puis déclare la branche à jour au second passage", async () => {
+  const { repo } = fixture("refresh-merge");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  const bare = join(root, "refresh-merge", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  commit(repo, "base.txt", "la base a avancé");
+  git(repo, "push", "-q", "origin", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-refresh-1");
+  const before = await core.headOf(wt);
+  const merged = await core.mergeBase(wt, "main");
+  assert.equal(merged.outcome, "merged", "une fusion propre rend un commit de merge local");
+  if (merged.outcome !== "merged") return;
+  assert.notEqual(merged.sha, before, "le merge crée un nouveau commit, la tête publiée ne bouge pas encore");
+  git(wt.path, "merge-base", "--is-ancestor", "origin/main", "HEAD");
+  assert.equal(git(wt.path, "status", "--porcelain"), "", "arbre propre après la fusion");
+  assert.equal(
+    await core.headOf(wt),
+    merged.sha,
+    "le SHA rendu est la tête du worktree, celle que pushNormal publiera",
+  );
+
+  const again = await core.mergeBase(wt, "main");
+  assert.deepEqual(again, { outcome: "up-to-date", sha: merged.sha }, "déjà fusionnée : aucun commit de plus");
+
+  await core.pushNormal(wt, "agent/issue-1-fix");
+  assert.equal(
+    git(bare, "rev-parse", "refs/heads/agent/issue-1-fix"),
+    merged.sha,
+    "le merge part en fast-forward sur la branche de la PR, sans force",
+  );
+});
+
+test("refresh : mergeBase en conflit avorte la fusion et laisse un arbre propre", async () => {
+  const { repo } = fixture("refresh-conflict");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  const bare = join(root, "refresh-conflict", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  commit(repo, "fichier.txt", "ligne de départ\n");
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fichier.txt", "ligne de la branche\n");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  commit(repo, "fichier.txt", "ligne de la base\n");
+  git(repo, "push", "-q", "origin", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-refresh-2");
+  const before = await core.headOf(wt);
+  const result = await core.mergeBase(wt, "main");
+  assert.equal(result.outcome, "conflict", "un conflit de contenu est rendu, jamais résolu en douce");
+  if (result.outcome !== "conflict") return;
+  assert.match(result.detail, /CONFLICT/, "le détail nomme le conflit pour le commentaire humain");
+  assert.equal(await core.headOf(wt), before, "la fusion avortée ne déplace pas la tête");
+  assert.equal(git(wt.path, "status", "--porcelain"), "", "arbre propre après l'avortement");
+  assert.throws(() => git(wt.path, "rev-parse", "-q", "--verify", "MERGE_HEAD"), "aucune fusion en cours ne subsiste");
+});
+
+test("refresh : mergeBase sans identité git rend une erreur distincte du conflit", async () => {
+  const { repo } = fixture("refresh-noident");
+  const bare = join(root, "refresh-noident", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  commit(repo, "base.txt", "la base a avancé");
+  git(repo, "push", "-q", "origin", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-refresh-noident");
+  const saved = {
+    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+    GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM,
+    GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+  };
+  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_SYSTEM = "/dev/null";
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  let result: Awaited<ReturnType<typeof core.mergeBase>>;
+  try {
+    result = await core.mergeBase(wt, "main");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.equal(result.outcome, "error", "un échec sans conflit n'est pas un conflit à rebaser");
+  if (result.outcome !== "error") return;
+  assert.match(result.detail, /identity|Committer|user\.name/i, "le détail nomme la cause pour l'humain");
+  assert.equal(git(wt.path, "status", "--porcelain"), "", "arbre propre après l'échec");
+  assert.throws(() => git(wt.path, "rev-parse", "-q", "--verify", "MERGE_HEAD"), "aucune fusion en cours ne subsiste");
+});
+
+test("refresh : createBranchWorktree sans setup ne lance pas ci-setup", async () => {
+  const { repo } = fixture("refresh-nosetup");
+  const justfile = readFileSync(join(repo, "justfile"), "utf8");
+  commit(repo, "justfile", `${justfile}\nci-setup:\n\t@touch ci-setup-ran\n`);
+  const bare = join(root, "refresh-nosetup", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-refresh-3", { setup: false });
+  assert.equal(
+    existsSync(join(wt.path, "ci-setup-ran")),
+    false,
+    "une fusion mécanique n'a pas besoin des dépendances du Projet",
+  );
+  assert.equal(await core.headOf(wt), git(repo, "rev-parse", "agent/issue-1-fix"), "le worktree part bien de la tête de la PR");
+});
+
 test("followups : un rework en attente passe avant un nouveau ticket (AC-5)", () => {
   const plan = dispatch.planProjectTick({
     dispatch: { every: "1 minute", wip: 1 },
@@ -6250,6 +6577,39 @@ test("followups : un rework en attente passe avant un nouveau ticket (AC-5)", ()
   assert.deepEqual(plan.followups.actions.map((action) => action.type), ["rework"]);
   assert.deepEqual(plan.tickets.actions, [], "la place passe au rework, pas au nouveau ticket");
   assert.match(plan.tickets.skipped[0]?.reason ?? "", /WIP atteint/);
+});
+
+test("followups : un refresh en attente passe avant un nouveau ticket et consomme la place", () => {
+  const plan = dispatch.planProjectTick({
+    dispatch: { every: "1 minute", wip: 1 },
+    candidates: [{ ref: "#9", title: "neuf", blockedBy: [] }],
+    followups: {
+      facts: [followupPr({ checks: [], behindBy: 2, baseHead: "base9999" })],
+      state: followups.emptyFollowupState,
+    },
+    state: {
+      activeRuns: 0,
+      openAgentPrs: 0,
+      running: [],
+      pool: { free: 1, size: 3 },
+      machine: { free: 1, limit: 1 },
+    },
+  });
+  assert.deepEqual(plan.followups.actions.map((action) => action.type), ["refresh"]);
+  assert.deepEqual(plan.tickets.actions, [], "la place passe au refresh, pas au nouveau ticket");
+
+  const blocked = dispatch.planProjectTick({
+    dispatch: { every: "1 minute", wip: 1 },
+    candidates: [],
+    followups: {
+      facts: [followupPr({ checks: [], behindBy: 2, baseHead: "base9999" })],
+      state: followups.emptyFollowupState,
+      activeRefreshPrs: ["120"],
+    },
+    state: { activeRuns: 0, openAgentPrs: 0, running: [] },
+  });
+  assert.deepEqual(blocked.followups.actions, [], "un refresh actif est transmis au planificateur des suivis");
+  assert.match(blocked.followups.skipped[0]?.reason ?? "", /refresh déjà en cours/);
 });
 
 test("project-status : ordre des 8 étapes, repo, cadre, enregistre et dispatche (non bloquant)", async () => {

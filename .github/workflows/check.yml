@@ -1,27 +1,58 @@
-# Même commandes qu'en local : `just guard`, `just check`, `just check-stacks`. Fichier protégé par le guard.
+# Jobs lourds : socle (`check`) et jobs `stacks` / `forges`, filtrés par le job `plan`.
+# Les contrôles légers (guard, actionlint, titre de PR) vivent dans pr-meta.yml : éditer une PR ou
+# poser un label ne relance plus `stacks`. Fichier protégé par le guard.
 name: check
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    # Ni edited ni labeled/unlabeled : ces événements ne changent pas le code, seulement pr-meta.
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  # File de merge (ADR 0027) : le groupe est construit sur le main courant, d'où plus besoin de
+  # mettre la branche à jour ni d'un `strict_required_status_checks_policy`.
+  merge_group:
+    types: [checks_requested]
 
-# Une PR déclenche plusieurs événements (opened, labeled, edited) : seule la dernière suite compte,
-# les précédentes sont annulées au lieu de tourner en parallèle et de laisser un FAILURE périmé.
+# Groupe propre aux jobs lourds : une modification de code annule la suite précédente sans être
+# annulée par une édition de PR ou un label. En file de merge, le groupe suit la ref du groupe pour
+# qu'une entrée n'annule pas le check d'une autre.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number || github.event.merge_group.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Calcule ce qui doit tourner avec `git diff --name-only`, sans action tierce. Le filtrage est
+  # appliqué au niveau des jobs (`if:`), jamais en `paths:` : les checks requis de main gardent leur
+  # nom et un job sauté vaut succès. Sur push main, tout tourne.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      stacks: ${{ steps.paths.outputs.stacks }}
+      forges: ${{ steps.paths.outputs.forges }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Plan d'impact
+        id: paths
+        env:
+          # PR : la base de la PR ; file de merge : la pointe de `main` sur laquelle le groupe est
+          # reconstruit (les deux donnent le diff propre à la PR).
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            node scripts/ci-plan.mjs --all --github-output "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
+          fi
+
+  # Socle : toujours, quel que soit le diff (docs-only compris). Le guard vit dans pr-meta.yml.
   check:
     runs-on: ubuntu-latest
-    env:
-      AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
-      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,51 +64,60 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: just guard
       - run: just check
 
-  # Chaque profil de stack, pour de vrai : projet neuf (check, canaries, check-changed, verify, test)
-  # puis retrofit d'un dépôt legacy (dette enregistrée, legacy vert, dette nouvelle refusée).
-  stacks:
+  # Chaque profil de stack est un job nommé comme le check requis (`stacks (<profil>)`) : sur un diff
+  # docs-only les quatre jobs existent et sont sautés (succès pour la protection de branche), et un
+  # diff ciblé ne réveille que le profil concerné et ses héritiers. Le corps commun vit dans
+  # .github/actions/check-stack.
+  stacks-python:
+    name: stacks (python)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stacks), 'python')
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        stack: [python, ts, ts-web, ts-effect]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check-stack
         with:
-          node-version: 24
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+          stack: python
+
+  stacks-ts:
+    name: stacks (ts)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stacks), 'ts')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/check-stack
         with:
-          version: 11.8.0
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install just
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      # Paquets système de Chromium pour les parcours Playwright (le navigateur, lui, est installé
-      # par stacks.test.sh dans le projet composé).
-      # L'image runner 20261207 n'a plus les sources apt de l'archive Ubuntu (seul
-      # packages.microsoft.com reste) : install-deps ne trouve alors aucune police de universe.
-      # Sans effet sur une image saine.
-      - if: matrix.stack == 'ts-web'
-        name: Restore Ubuntu apt sources
-        run: |
-          if ! grep -rqs "archive.ubuntu.com" /etc/apt/sources.list /etc/apt/sources.list.d/; then
-            . /etc/os-release
-            printf 'Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
-              "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu.sources
-          fi
-      - if: matrix.stack == 'ts-web'
-        run: npx -y playwright@1.65.1 install-deps chromium
-      - run: uvx --from actionlint-py actionlint .github/workflows/*.yml
-      - run: bash tests/stacks.test.sh ${{ matrix.stack }}
-      - run: bash tests/retrofit.test.sh ${{ matrix.stack }}
+          stack: ts
+
+  stacks-ts-web:
+    name: stacks (ts-web)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stacks), 'ts-web')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/check-stack
+        with:
+          stack: ts-web
+
+  stacks-ts-effect:
+    name: stacks (ts-effect)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.stacks), 'ts-effect')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/check-stack
+        with:
+          stack: ts-effect
 
   # Indépendance de la forge : pipelines GitLab structurellement valides, release.sh avec git-cliff.
   forges:
+    needs: plan
+    if: needs.plan.outputs.forges == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,12 +127,3 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: just check-forges
-
-  pr-title:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$TITLE" | ./templates/project-base/scripts/conventional.sh

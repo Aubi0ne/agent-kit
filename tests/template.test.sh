@@ -66,7 +66,7 @@ unpinned_uses() { # <fichier>… : affiche chaque `uses:` tiers non épinglé
     done <"$f"
   done
 }
-gh_files=("$repo"/.github/workflows/*.yml "$tpl"/.github/workflows/*.yml "$tpl"/.github/actions/*/action.yml "$repo"/templates/stacks/*/.github/actions/*/action.yml)
+gh_files=("$repo"/.github/workflows/*.yml "$repo"/.github/actions/*/action.yml "$tpl"/.github/workflows/*.yml "$tpl"/.github/actions/*/action.yml "$repo"/templates/stacks/*/.github/actions/*/action.yml)
 violations=$(unpinned_uses "${gh_files[@]}")
 if [ -z "$violations" ]; then ok "workflows : actions tierces épinglées (SHA complet + # vX.Y.Z)"
 else printf '%s\n' "$violations" >"$work/out"; ko "workflows : actions tierces non épinglées"; fi

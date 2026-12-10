@@ -1,11 +1,13 @@
 /**
- * Tâches de suivi d'une PR, déclenchées par le tick de `dispatch` : `rework` (check requis en échec)
- * et `after-merge` (PR mergée). La décision est pure et testable ; la lecture de la forge et les
- * effets (labels, commentaires, journal, ntfy) sont injectables.
+ * Tâches de suivi d'une PR, déclenchées par le tick de `dispatch` : `rework` (check requis en échec),
+ * `refresh` (branche en retard sur la base, ADR 0029) et `after-merge` (PR mergée). La décision est
+ * pure et testable ; la lecture de la forge et les effets (labels, commentaires, journal, ntfy) sont
+ * injectables.
  *
  * Un run n'attend jamais un humain (ADR 0025) : chaque tick relit l'état de la forge et ne relance
  * que ce qu'un changement d'état justifie. L'idempotence de `rework` est la clé (PR, SHA de tête,
- * check) ; celle d'`after-merge` est le retrait du label `agent:pr-open`, doublé d'un journal local.
+ * check) ; celle de `refresh` est (PR, SHA de tête, SHA de base comparée) ; celle d'`after-merge`
+ * est le retrait du label `agent:pr-open`, doublé d'un journal local.
  *
  * Aucune dépendance, aucun import d'adapter : TypeScript effaçable uniquement.
  */
@@ -41,6 +43,10 @@ export interface FollowupPr {
   readonly mergeable: Mergeability;
   /** Checks requis lus sur la tête ; seuls les `fail` déclenchent un rework. */
   readonly checks: ReadonlyArray<RequiredCheck>;
+  /** Commits de la base absents de la tête (compare de la forge) ; absent = inconnu, aucun refresh. */
+  readonly behindBy?: number;
+  /** SHA de pointe de la branche de base résolue par la compare ; entre dans la clé de refresh. */
+  readonly baseHead?: string;
 }
 
 export interface FollowupAttempt {
@@ -68,6 +74,7 @@ export interface FollowupSkip {
 export type FollowupAction =
   | { readonly type: "after-merge"; readonly pr: FollowupPr; readonly key: string }
   | { readonly type: "rework"; readonly pr: FollowupPr; readonly check: RequiredCheck; readonly key: string }
+  | { readonly type: "refresh"; readonly pr: FollowupPr; readonly key: string }
   | {
       readonly type: "escalate";
       readonly pr: FollowupPr;
@@ -85,10 +92,12 @@ export interface FollowupPlan {
 }
 
 export interface FollowupPlanOptions {
-  /** Nombre de reworks lançables ce tick (places libres du pool et du plafond machine). */
+  /** Nombre de suivis lançables ce tick (places libres du pool et du plafond machine). */
   readonly slots?: number;
   /** PR dont un rework tourne déjà : jamais deux reworks sur la même PR. */
   readonly activeReworkPrs?: ReadonlyArray<string>;
+  /** PR dont un refresh tourne déjà : jamais deux refreshs sur la même PR. */
+  readonly activeRefreshPrs?: ReadonlyArray<string>;
   /** Deux corrections automatiques ; le 3e échec du même check passe à un humain (AC-2). */
   readonly maxAttempts?: number;
 }
@@ -97,6 +106,9 @@ export const reworkKey = (pr: FollowupPr, check: RequiredCheck): string =>
   `rework:${pr.number}:${pr.head}:${check.name}`;
 
 export const afterMergeKey = (pr: FollowupPr): string => `after-merge:${pr.number}`;
+
+export const refreshKey = (pr: FollowupPr): string =>
+  `refresh:${pr.number}:${pr.head}:${pr.baseHead ?? ""}`;
 
 export const conflictKey = (pr: FollowupPr): string => `conflict:${pr.number}:${pr.head}`;
 
@@ -107,7 +119,9 @@ const prNumber = (pr: FollowupPr): number => Number(pr.number);
 
 /**
  * Plan déterministe des tâches de suivi. Un seul rework par PR et par tick, une clé déjà traitée ne
- * repart jamais, et le 3e échec du même check escalade sans run.
+ * repart jamais, et le 3e échec du même check escalade sans run. Un retard sur la base sans check
+ * rouge déclenche un refresh (fusion mécanique de la base, ADR 0029) ; un check rouge reste
+ * prioritaire, car le rework va changer la tête de toute façon.
  */
 export const planFollowups = (
   prs: ReadonlyArray<FollowupPr>,
@@ -120,8 +134,9 @@ export const planFollowups = (
   const skipped: Array<FollowupSkip> = [];
   const slots = options.slots ?? Number.POSITIVE_INFINITY;
   const activeReworkPrs = options.activeReworkPrs ?? [];
+  const activeRefreshPrs = options.activeRefreshPrs ?? [];
   const maxAttempts = options.maxAttempts ?? 2;
-  let reworks = 0;
+  let started = 0;
 
   for (const pr of [...prs].sort((a, b) => prNumber(a) - prNumber(b))) {
     if (pr.merged) {
@@ -150,7 +165,34 @@ export const planFollowups = (
     }
     const check = pr.checks.find((entry) => entry.state === "fail");
     if (check === undefined) {
-      skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucun check requis en échec" });
+      if ((pr.behindBy ?? 0) <= 0 || (pr.baseHead ?? "") === "") {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucun check requis en échec" });
+        continue;
+      }
+      if (activeReworkPrs.includes(pr.number)) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "rework déjà en cours" });
+        continue;
+      }
+      if (activeRefreshPrs.includes(pr.number)) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "refresh déjà en cours" });
+        continue;
+      }
+      const key = refreshKey(pr);
+      if (handled.has(key)) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "refresh déjà tenté pour cette tête et cette base" });
+        continue;
+      }
+      if (started >= slots) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucune place pour un refresh" });
+        continue;
+      }
+      actions.push({ type: "refresh", pr, key });
+      handled.add(key);
+      started++;
+      continue;
+    }
+    if (activeRefreshPrs.includes(pr.number)) {
+      skipped.push({ issue: pr.issue, pr: pr.number, reason: "refresh déjà en cours" });
       continue;
     }
     if (activeReworkPrs.includes(pr.number)) {
@@ -173,14 +215,14 @@ export const planFollowups = (
       handled.add(key);
       continue;
     }
-    if (reworks >= slots) {
+    if (started >= slots) {
       skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucune place pour un rework (rework prioritaire)" });
       continue;
     }
     actions.push({ type: "rework", pr, check, key });
     handled.add(key);
     attempts.push({ key, pr: pr.number, check: check.name, head: pr.head });
-    reworks++;
+    started++;
   }
   return { actions, skipped, state: { attempts, handled: [...handled] } };
 };
@@ -339,6 +381,42 @@ export const readGithubFollowups = async (
           .filter((check) => check.name !== "" && check.state === "fail");
       }
     }
+    // Retard sur la base (ADR 0029) : compare de la branche de base (résolue à l'appel, jamais un
+    // SHA de liste possiblement figé) à la tête — best-effort, et seulement quand elle peut servir :
+    // ni conflit, ni check rouge (le rework ou le conflit partent avant le refresh). Un retard
+    // inconnu ne doit ni perdre la PR ni déclencher un refresh à l'aveugle. La clé porte la pointe
+    // de base de la réponse (`base_commit.sha`) : quand la base avance, elle change et un nouveau
+    // refresh redevient lançable sur la même tête.
+    let behindBy: number | undefined;
+    let baseHead: string | undefined;
+    const headOid = String(pr.headRefOid ?? "");
+    const baseName = String(pr.baseRefName ?? "");
+    const mergeableValue = mergeability(pr.mergeable);
+    if (
+      !merged &&
+      !closed &&
+      mergeableValue !== "conflicting" &&
+      checks.length === 0 &&
+      baseName !== "" &&
+      headOid !== ""
+    ) {
+      const compared = await run("gh", ["api", `repos/${options.slug}/compare/${baseName}...${headOid}`], repo);
+      if (compared.code === 0) {
+        try {
+          const parsed = JSON.parse(compared.stdout) as {
+            behind_by?: unknown;
+            base_commit?: { sha?: unknown };
+          };
+          if (typeof parsed.behind_by === "number") {
+            behindBy = parsed.behind_by;
+            const baseCommit = parsed.base_commit?.sha;
+            if (typeof baseCommit === "string" && baseCommit !== "") baseHead = baseCommit;
+          }
+        } catch {
+          // Réponse illisible : le retard reste inconnu, aucun refresh ne partira.
+        }
+      }
+    }
     facts.push({
       issue: `#${issue}`,
       number: String(pr.number),
@@ -349,8 +427,10 @@ export const readGithubFollowups = async (
       merged,
       ...(typeof pr.mergedAt === "string" && pr.mergedAt.trim() !== "" ? { mergedAt: pr.mergedAt } : {}),
       closed,
-      mergeable: mergeability(pr.mergeable),
+      mergeable: mergeableValue,
       checks,
+      ...(behindBy === undefined ? {} : { behindBy }),
+      ...(baseHead === undefined ? {} : { baseHead }),
     });
   }
   return facts;

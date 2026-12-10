@@ -6,6 +6,10 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Quick start](quickstart.md)
 - [README du Kit](../README.md)
 
+## Guides
+- [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
+- [Lever le guard sur une PR de harnais](guides/lever-le-guard-sur-une-pr-de-harnais.md)
+
 ## Référence
 - [Architecture](ARCHITECTURE.md)
 - [Glossaire](../GLOSSARY.md)
@@ -34,6 +38,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Diagnostics Effect](features/effect-diagnostics.md)
 - [Suivis](features/followups.md)
 - [Commentaires de ticket](features/ticket-comments.md)
+- [CI par impact](features/ci-impact.md)
 - [Redémarrage T3](features/t3-restart.md)
 
 ### Ops

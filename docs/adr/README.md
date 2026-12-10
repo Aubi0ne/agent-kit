@@ -2,6 +2,9 @@
 
 Index généré par `just adr-index` ; ne pas éditer à la main.
 
+La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Statut` datée) ;
+à défaut, de la date déjà inscrite dans cet index. Aucun repli muet : un ADR sans date échoue.
+
 | N° | Titre | Statut | Date |
 | :--- | :--- | :--- | :--- |
 | 0001 | [Harness indépendant du moteur, adapters fins](0001-harness-independant-du-moteur.md) | — | 2026-11-26 |
@@ -30,3 +33,6 @@ Index généré par `just adr-index` ; ne pas éditer à la main.
 | 0024 | [Workflows T3 servis depuis un snapshot immuable](0024-workflows-servis-depuis-un-snapshot-immuable.md) | — | 2026-12-08 |
 | 0025 | [Un run n'attend jamais un humain : il finit, l'état suivant déclenche un nouveau run](0025-un-run-n-attend-jamais-l-humain.md) | accepted | 2026-12-09 |
 | 0026 | [Catalogue T3 hors-ligne pour valider `models.json`](0026-catalogue-t3-hors-ligne.md) | accepted | 2026-12-09 |
+| 0027 | [Une merge queue pour `main` : la file gère le retard, le merge reste humain](0027-merge-queue-pour-main.md) | accepted | 2026-12-10 |
+| 0028 | [La file de merge lit ses contrôles légers dans `pr-meta.yml`](0028-file-de-merge-controles-legers-dans-pr-meta.md) | accepted | 2026-12-10 |
+| 0029 | [Un refresh mécanique des branches en retard : la fusion de la base est un geste du harness](0029-refresh-mecanique-des-branches-en-retard.md) | accepted | 2026-12-10 |

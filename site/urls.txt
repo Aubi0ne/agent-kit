@@ -29,6 +29,7 @@ docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier
 docs/README.md
 docs/README.md#documentation
 docs/README.md#démarrer
+docs/README.md#guides
 docs/README.md#référence
 docs/README.md#contrats-agents
 docs/README.md#features
@@ -91,6 +92,12 @@ docs/adr/0025-un-run-n-attend-jamais-l-humain.md#les-cinq-questions-de-toute-nou
 docs/adr/0025-un-run-n-attend-jamais-l-humain.md#dette-assumée
 docs/adr/0026-catalogue-t3-hors-ligne.md
 docs/adr/0026-catalogue-t3-hors-ligne.md#catalogue-t3-hors-ligne-pour-valider-modelsjson
+docs/adr/0027-merge-queue-pour-main.md
+docs/adr/0027-merge-queue-pour-main.md#une-merge-queue-pour-main-la-file-gère-le-retard-le-merge-reste-humain
+docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md
+docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md#la-file-de-merge-lit-ses-contrôles-légers-dans-pr-metayml
+docs/adr/0029-refresh-mecanique-des-branches-en-retard.md
+docs/adr/0029-refresh-mecanique-des-branches-en-retard.md#un-refresh-mécanique-des-branches-en-retard-la-fusion-de-la-base-est-un-geste-du-harness
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
@@ -218,7 +225,7 @@ docs/agents/runs.md#levée-du-guard
 docs/agents/runs.md#preuves-mécaniques-des-chemins
 docs/agents/runs.md#quota-épuisé
 docs/agents/runs.md#notifications-ntfy
-docs/agents/runs.md#tâches-de-suivi-rework-et-after-merge
+docs/agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge
 docs/agents/runs.md#labels-du-cycle-de-vie
 docs/agents/skills.md
 docs/agents/skills.md#skills-maison-vendorisés-mise-à-jour
@@ -243,6 +250,12 @@ docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#redémarrage-seul
 docs/agents/workflows.md#portée
+docs/features/ci-impact.md
+docs/features/ci-impact.md#ci-par-impact
+docs/features/ci-impact.md#ce-que-ça-fait
+docs/features/ci-impact.md#preuves
+docs/features/ci-impact.md#hors-périmètre
+docs/features/ci-impact.md#risques-connus
 docs/features/design-review.md
 docs/features/design-review.md#revue-de-design-sur-captures
 docs/features/design-review.md#ce-que-ça-fait
@@ -256,7 +269,7 @@ docs/features/effect-diagnostics.md#preuves
 docs/features/effect-diagnostics.md#hors-périmètre
 docs/features/effect-diagnostics.md#risques-connus
 docs/features/followups.md
-docs/features/followups.md#tâches-de-suivi-dune-pr-rework-et-after-merge
+docs/features/followups.md#tâches-de-suivi-dune-pr-rework-refresh-et-after-merge
 docs/features/followups.md#ce-que-ça-fait
 docs/features/followups.md#preuves
 docs/features/followups.md#hors-périmètre
@@ -297,6 +310,14 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/guides/lever-le-guard-sur-une-pr-de-harnais.md
+docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#lever-le-guard-sur-une-pr-de-harnais
+docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#étapes
+docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#résultat
+docs/guides/reprendre-un-run-echoue.md
+docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
+docs/guides/reprendre-un-run-echoue.md#étapes
+docs/guides/reprendre-un-run-echoue.md#résultat
 docs/ops/docs-site.md
 docs/ops/docs-site.md#site-de-documentation-dokploy-tailnet-only
 docs/ops/docs-site.md#construire
