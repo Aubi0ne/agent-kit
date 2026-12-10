@@ -277,13 +277,24 @@ check-templates:
     bash tests/corporate.test.sh
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).
-check-stacks:
+# Hors Cage, jamais dans `just check` : /verify le lance sur l'hôte uniquement pour les stacks que
+# le diff impacte (source unique du périmètre : scripts/ci-plan.mjs, voir le skill verify).
+check-stacks stack="all":
     #!/usr/bin/env bash
     set -euo pipefail
-    for stack in templates/stacks/*/; do
-      bash tests/stacks.test.sh "$(basename "$stack")"
-      bash tests/retrofit.test.sh "$(basename "$stack")"
+    case "{{ stack }}" in
+      all) stacks="python ts ts-web ts-effect" ;;
+      python | ts | ts-web | ts-effect) stacks="{{ stack }}" ;;
+      *) echo "check-stacks: stack inconnu : {{ stack }} (python|ts|ts-web|ts-effect|all)" >&2; exit 1 ;;
+    esac
+    for name in $stacks; do
+      bash tests/stacks.test.sh "$name"
+      bash tests/retrofit.test.sh "$name"
     done
+
+# Validation de l'argument de `check-stacks` et calcul des stacks impactés, sur stubs (sans réseau).
+check-stacks-unit:
+    bash tests/check-stacks.test.sh
 
 # Sortie réseau des agents (#66) : proxy allowlist (liste vide = tout coupé) et canari réseau, sans Internet.
 check-egress:
@@ -419,7 +430,7 @@ check-kit:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

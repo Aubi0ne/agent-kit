@@ -23,7 +23,11 @@ tierce : `scripts/ci-plan.mjs` associe les chemins aux profils `python`, `ts`, `
 les stacks et la forge : le retrofit compose chaque stack avec `--forge gitlab`. Seules les
 dépendances de test propres à la forge (`tests/gitlab-ci.*`, `tests/release.test.sh`,
 `.gitlab-ci.yml`) ne réveillent aucun stack. Une modification de `ts` rejoue `ts`, `ts-web` et
-`ts-effect` (héritage, ADR 0011). Sur `push` vers `main`, tout tourne.
+`ts-effect` (héritage, ADR 0011). Sur `push` vers `main`, tout tourne. Source unique du périmètre,
+ce fichier est aussi celui que rejoue `/verify` : hors Cage, sur l'hôte, il lance
+`just check-stacks <stack>` pour chaque stack impacté par le diff — et rien quand la liste est
+vide (#275). `just check-stacks` sans argument (ou `all`) prouve les quatre profils ; un nom
+inconnu est refusé avant tout lancement. Ces preuves réseau ne rejoignent ni `just check` ni la Cage.
 
 Le filtrage est fait par les `if:` des quatre jobs `stacks (<profil>)`
 (`contains(fromJSON(needs.plan.outputs.stacks), '<profil>')`) et du job `forges`, jamais par
@@ -38,13 +42,13 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
 | Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` | `just check-ci-plan` | 12 lignes `✔`, `ℹ pass 12` |
+| `check-stacks` : stack inconnu refusé, un stack et `all` dispatchés vers `stacks` + `retrofit` (stubs), stacks impactés sur fixtures de diffs, consigne `/verify` hors Cage, absent de `just check` | `just check-stacks-unit` | `check-stacks : tous les cas passent` |
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
 
-Le label `allow-protected-changes` et l'exception Dependabot (ticket séparé), l'exécution locale de
-`check-stacks` dans `/verify` (ticket séparé). La levée de guard sur les fichiers protégés de ce
+Le label `allow-protected-changes` et l'exception Dependabot (ticket séparé). La levée de guard sur les fichiers protégés de ce
 changement (CI, `justfile`, `scripts/`, `tests/`) suit le circuit humain habituel.
 
 ## Risques connus
