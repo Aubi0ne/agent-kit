@@ -249,10 +249,11 @@ traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/
 `listReady` écarte `agent:in-progress`, `agent:pr-open` et `agent:failed` : une PR ouverte ne se
 relance pas, même si l'issue a gardé `ready-for-agent` (run lancé sans `claim`).
 
-Remise en file manuelle (PR fermée sans suite ou run à relancer) : en `github`, retirer
-`agent:pr-open` ou `agent:failed` et reposer `ready-for-agent` ; dans un dépôt en
-`tickets.kind: "files"`, repasser `**Status:** ready-for-agent` et retirer ou vider la ligne
-`**PR:**` (les valeurs `None`, `aucun`/`aucune`, `—`, `-` ou vide sont ignorées). Un échec de run
+Remise en file : le ticket repart quand son label d'état est retiré (`agent:failed` d'un run échoué,
+`agent:pr-open` d'une PR fermée sans suite) et `ready-for-agent` reposé ; dans un dépôt en
+`tickets.kind: "files"`, c'est `**Status:** ready-for-agent` et la ligne `**PR:**` retirée ou vidée
+(les valeurs `None`, `aucun`/`aucune`, `—`, `-` ou vide sont ignorées). Le pas-à-pas d'un run échoué
+est dans le guide [Reprendre un run échoué](../guides/reprendre-un-run-echoue.md). Un échec de run
 laisse `**Status:** failed` ; le harness ne remet jamais le ticket prêt de lui-même. Une recette
 `tickets.kind: "recipe"` peut fournir la commande optionnelle `fail` (clé `"fail"` sous `tickets`,
 raison dans `{reasonFile}`) ; absente, l'échec est seulement journalisé, jamais inventé.

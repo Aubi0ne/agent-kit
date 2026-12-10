@@ -235,6 +235,27 @@ test("le générateur écrit docs/README.md et --check refuse une dérive", () =
   }
 });
 
+test("le guide « Reprendre un run échoué » est classé dans Guides et lie ses faits à runs.md", () => {
+  const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
+  const guides = nav.sections.find((section) => section.title === "Guides");
+  const entry = guides?.entries?.find((candidate) => candidate.path === "docs/guides/reprendre-un-run-echoue.md");
+  assert.ok(entry, "guide absent de la section Guides");
+  assert.ok(
+    renderIndex(nav).includes("- [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)"),
+    "docs/README.md généré sans l'entrée du guide",
+  );
+
+  const page = readFileSync(join(kit, entry.path), "utf8");
+  for (const anchor of ["../agents/runs.md#run-qui-naboutit-pas", "../agents/runs.md#labels-du-cycle-de-vie"]) {
+    assert.ok(page.includes(`](${anchor})`), `lien de référence absent : ${anchor}`);
+  }
+  const runs = readFileSync(join(kit, "docs/agents/runs.md"), "utf8");
+  assert.ok(
+    runs.includes("[Reprendre un run échoué](../guides/reprendre-un-run-echoue.md)"),
+    "runs.md ne renvoie pas au guide pour la remise en file",
+  );
+});
+
 test("le manifeste du kit déclare les cinq sections et le placement attendu", () => {
   const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
   assert.deepEqual(validateNav(nav), []);

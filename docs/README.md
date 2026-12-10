@@ -6,6 +6,9 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Quick start](quickstart.md)
 - [README du Kit](../README.md)
 
+## Guides
+- [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
+
 ## Référence
 - [Architecture](ARCHITECTURE.md)
 - [Glossaire](../GLOSSARY.md)
