@@ -85,7 +85,7 @@ export const validateNav = (nav) => {
 
 const link = (entry) => `[${entry.label}](${entry.url ?? posix.relative("docs", entry.path)})`;
 
-/** Rendu Markdown de l'index : cinq sections, sous-groupes en `###`, archives en pied. */
+/** Rendu Markdown de l'index : sections peuplées, sous-groupes en `###`, archives en pied. */
 export const renderIndex = (nav) => {
   const lines = [
     "# Documentation",
@@ -93,9 +93,12 @@ export const renderIndex = (nav) => {
     "Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à la main. Les specs, spikes et research sont des archives datées ; les ADR ont leur index généré.",
   ];
   for (const section of nav.sections) {
+    const entries = section.entries ?? [];
+    if (entries.length === 0) continue;
     lines.push("", `## ${section.title}`);
-    for (const entry of section.entries ?? []) {
+    for (const entry of entries) {
       if (Array.isArray(entry.entries)) {
+        if (entry.entries.length === 0) continue;
         lines.push("", `### ${entry.label}`);
         for (const child of entry.entries) lines.push(`- ${link(child)}`);
       } else {

@@ -6,10 +6,6 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Quick start](quickstart.md)
 - [README du Kit](../README.md)
 
-## Comprendre
-
-## Guides
-
 ## Référence
 - [Architecture](ARCHITECTURE.md)
 - [Glossaire](../GLOSSARY.md)

@@ -27,9 +27,10 @@ exclus.
 
 ## Navigation
 
-`docs/README.md` est **généré** depuis `docs/nav.json` par `just docs-index` : cinq sections
-(Démarrer, Comprendre, Guides, Référence, Décisions), sous-groupes, liens GitHub pour `AGENTS.md` et
-les skills, archives datées en pied. La sidebar docsify est dérivée de cet index. `just check-docs`
+`docs/README.md` est **généré** depuis `docs/nav.json` par `just docs-index`. Le manifeste déclare
+les cinq sections (Démarrer, Comprendre, Guides, Référence, Décisions), les sous-groupes, les liens
+GitHub pour `AGENTS.md` et les skills, et les archives datées en pied ; une section sans entrée reste
+dans le manifeste mais n'est pas rendue. La sidebar docsify est dérivée de cet index. `just check-docs`
 échoue si l'index a été modifié à la main ou a dérivé du manifeste, si une page publiée n'appartient
 à aucune des trois classes (barre latérale, sous-index, archives) et si une entrée pointe un fichier
 absent.

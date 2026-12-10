@@ -201,13 +201,13 @@ test("validateNav refuse une entrée sans chemin, sans libellé ou avec une url 
   assert.match(errors, /url externe non https/);
 });
 
-test("renderIndex suit le manifeste : sections vides, sous-groupes et liens externes", () => {
+test("renderIndex omet les sections vides du manifeste", () => {
   const text = renderIndex(NAV);
-  assert.ok(text.indexOf("## Démarrer") < text.indexOf("## Comprendre"));
-  assert.ok(text.indexOf("## Comprendre") < text.indexOf("## Guides"));
-  assert.ok(text.indexOf("## Guides") < text.indexOf("## Référence"));
+  assert.ok(text.indexOf("## Démarrer") < text.indexOf("## Référence"));
   assert.ok(text.indexOf("## Référence") < text.indexOf("## Décisions"));
-  assert.match(text, /## Comprendre\n\n## Guides/);
+  assert.equal((text.match(/^## /gm) ?? []).length, 3);
+  assert.doesNotMatch(text, /## Comprendre/);
+  assert.doesNotMatch(text, /## Guides/);
   assert.match(text, /- \[README du Kit\]\(\.\.\/README\.md\)/);
   assert.match(text, /- \[Workflows\]\(agents\/workflows\.md\)/);
   assert.match(text, /- \[AGENTS\.md\]\(https:\/\/github\.com\/Aubi0ne\/agent-kit\/blob\/main\/AGENTS\.md\)/);

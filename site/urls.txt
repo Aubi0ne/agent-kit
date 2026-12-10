@@ -29,8 +29,6 @@ docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier
 docs/README.md
 docs/README.md#documentation
 docs/README.md#démarrer
-docs/README.md#comprendre
-docs/README.md#guides
 docs/README.md#référence
 docs/README.md#contrats-agents
 docs/README.md#features

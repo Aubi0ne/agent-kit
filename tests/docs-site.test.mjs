@@ -341,7 +341,7 @@ test("une ancre retirée exige une entrée anchors", () => {
   }
 });
 
-test("la sidebar suit les cinq sections, les sous-groupes et les liens externes", async () => {
+test("la sidebar suit les sections peuplées, les sous-groupes et les liens externes", async () => {
   const { renderSidebar } = await import("../scripts/docs-site.mjs");
   const sidebar = renderSidebar(
     [
@@ -372,10 +372,21 @@ test("la sidebar suit les cinq sections, les sous-groupes et les liens externes"
       "",
     ].join("\n"),
   );
-  assert.match(sidebar, /- \*\*Démarrer\*\*\n  - \[README du Kit\]\(\/README\.md\)/);
-  assert.match(sidebar, /- \*\*Comprendre\*\*\n- \*\*Guides\*\*\n- \*\*Référence\*\*/);
+  assert.match(sidebar, /- \*\*Démarrer\*\*\n  - \[README du Kit\]\(\/README\.md\)\n- \*\*Référence\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*/);
   assert.match(sidebar, /  - \*\*Contrats agents\*\*\n    - \[Workflows\]\(\/docs\/agents\/workflows\.md\)/);
   assert.match(sidebar, /    - \[AGENTS\.md\]\(https:\/\/github\.com\/Aubi0ne\/agent-kit\/blob\/main\/AGENTS\.md\)/);
   assert.match(sidebar, /- \*\*Décisions\*\*\n  - \[Index des ADR\]\(\/docs\/adr\/README\.md\)/);
   assert.doesNotMatch(sidebar, /specs\//);
+});
+
+test("la sidebar du kit n'affiche aucune section vide (R1-5)", async () => {
+  const { renderSidebar } = await import("../scripts/docs-site.mjs");
+  const sidebar = renderSidebar(readFileSync(join(kit, "docs/README.md"), "utf8"));
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*\n/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*\n/);
+  assert.match(sidebar, /- \*\*Démarrer\*\*/);
+  assert.match(sidebar, /- \*\*Référence\*\*/);
+  assert.match(sidebar, /- \*\*Décisions\*\*/);
 });

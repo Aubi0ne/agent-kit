@@ -45,14 +45,17 @@ const isExternal = (href) => /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
 export const renderSidebar = (markdown) => {
   // Routes absolues : avec `relativePath: true`, un lien relatif de la sidebar serait résolu
   // depuis la page courante (`/docs/agents/` + `docs/README.md` → 404).
-  // Les sections vides restent visibles (prêtes pour les guides et les pages Learn), les
+  // Les sections sans entrée sont omises (elles restent prêtes dans le manifeste), les
   // sous-groupes (`###`) deviennent des entrées imbriquées, les liens externes passent tels quels.
   const lines = ["- [Documentation](/docs/README.md)"];
   let section;
   let group;
   let entries = [];
   const flush = () => {
-    if (section === undefined) return;
+    if (section === undefined || entries.length === 0) {
+      entries = [];
+      return;
+    }
     lines.push(`- **${section}**`);
     let current;
     for (const entry of entries) {
