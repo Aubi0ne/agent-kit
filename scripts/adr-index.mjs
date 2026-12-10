@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Index généré des ADR (docs/adr/README.md) : numéro, titre, statut, date git.
+// Index généré des ADR (docs/adr/README.md) : numéro, titre, statut, date.
 // Usage : adr-index.mjs [racine] [--check]
 //   --check : échoue si l'index a dérivé, sans écrire.
-// La date est celle du dernier commit du fichier ; un fichier non commité prend la date du jour.
-import { execFileSync } from "node:child_process";
+// La date vient de l'en-tête de l'ADR (« **Date :** AAAA-MM-JJ », ou une ligne Statut datée) ;
+// un ADR antérieur sans date d'en-tête garde la date déjà inscrite dans l'index. Aucun repli
+// muet : un ADR sans aucune des deux fait échouer la génération et --check.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +14,28 @@ const INDEX = "docs/adr/README.md";
 
 const cell = (value) => value.replaceAll("|", "\\|");
 
+const isIsoDate = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+// Date explicite dans l'en-tête : ligne « Date : AAAA-MM-JJ » (gras Markdown toléré) ou ligne
+// « Statut/Status » datée. Une date de prose (« Le 2026-12-06, … ») ne compte pas.
+const dateFromText = (text) => {
+  const lines = text.split("\n").map((line) => line.replaceAll("*", "").trim());
+  for (const line of lines) {
+    const match = /^(?:Date(?: de décision)?|Décision le)\s*:\s*(\S+)\s*$/i.exec(line);
+    if (match !== null && isIsoDate(match[1])) return match[1];
+  }
+  for (const line of lines) {
+    const match = /^(?:Status|Statut)\s*:\s*(.+)$/i.exec(line);
+    const date = match === null ? undefined : /(\d{4}-\d{2}-\d{2})/.exec(match[1])?.[1];
+    if (date !== undefined && isIsoDate(date)) return date;
+  }
+  return undefined;
+};
+
 export const parseAdr = (file, text) => {
   const number = /^(\d{4})-/.exec(file)?.[1];
   const title = /^#\s+(.+)$/m.exec(text)?.[1]?.trim();
@@ -21,7 +44,7 @@ export const parseAdr = (file, text) => {
     /^\*\*\s*(?:Status|Statut)\s*:\s*\*\*\s*(.+)$/im.exec(text)?.[1]?.trim() ??
     /^(?:\*\*)?(?:Status|Statut)(?:\*\*)?\s*:\s*(.+)$/im.exec(text)?.[1]?.trim() ??
     "—";
-  return { file, number, title, status };
+  return { file, number, title, status, date: dateFromText(text) };
 };
 
 export const findDuplicateErrors = (adrs) => {
@@ -38,6 +61,11 @@ export const findDuplicateErrors = (adrs) => {
   return errors;
 };
 
+export const findDateErrors = (adrs) =>
+  adrs
+    .filter((adr) => adr.date === undefined)
+    .map((adr) => `${adr.file} n'a pas de date lisible (en-tête « **Date :** AAAA-MM-JJ » ou date de l'index)`);
+
 export const renderIndex = (adrs) => {
   const rows = [...adrs]
     .sort((a, b) => a.number.localeCompare(b.number) || a.file.localeCompare(b.file))
@@ -47,6 +75,9 @@ export const renderIndex = (adrs) => {
     "",
     "Index généré par `just adr-index` ; ne pas éditer à la main.",
     "",
+    "La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Statut` datée) ;",
+    "à défaut, de la date déjà inscrite dans cet index. Aucun repli muet : un ADR sans date échoue.",
+    "",
     "| N° | Titre | Statut | Date |",
     "| :--- | :--- | :--- | :--- |",
     ...rows,
@@ -54,30 +85,9 @@ export const renderIndex = (adrs) => {
   ].join("\n");
 };
 
-export const chooseDate = (shallow, git, index, today) =>
-  (shallow ? index ?? git : git ?? index) ?? today;
+export const chooseDate = (headerDate, indexDate) => headerDate ?? indexDate;
 
-const isShallow = (root) => {
-  try {
-    return execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" }).trim() === "true";
-  } catch {
-    return false;
-  }
-};
-
-const gitDate = (root, file) => {
-  try {
-    const date = execFileSync("git", ["log", "-1", "--format=%ad", "--date=short", "--", file], {
-      cwd: root,
-      encoding: "utf8",
-    }).trim();
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-// Repli pour les clones superficiels (CI) : les ADR inchangés gardent la date de l'index.
+// Repli pour les ADR antérieurs : les ADR sans date d'en-tête gardent la date de l'index.
 const indexDates = (root) => {
   const target = join(root, INDEX);
   const dates = new Map();
@@ -92,16 +102,13 @@ const indexDates = (root) => {
 export const readAdrs = (root) => {
   const dir = join(root, ADR_DIR);
   if (!existsSync(dir)) return [];
-  const shallow = isShallow(root);
   const previous = indexDates(root);
-  const today = new Date().toISOString().slice(0, 10);
   return readdirSync(dir)
     .filter((file) => file.endsWith(".md") && file !== "README.md")
     .map((file) => {
       const adr = parseAdr(file, readFileSync(join(dir, file), "utf8"));
       if (adr === undefined) return undefined;
-      const date = chooseDate(shallow, gitDate(root, join(ADR_DIR, file)), previous.get(file), today);
-      return { ...adr, date };
+      return { ...adr, date: chooseDate(adr.date, previous.get(file)) };
     })
     .filter((adr) => adr !== undefined);
 };
@@ -111,7 +118,7 @@ const main = () => {
   const check = args.includes("--check");
   const root = resolve(args.find((arg) => !arg.startsWith("-")) ?? process.cwd());
   const adrs = readAdrs(root);
-  const errors = findDuplicateErrors(adrs);
+  const errors = [...findDuplicateErrors(adrs), ...findDateErrors(adrs)];
   if (errors.length > 0) {
     for (const error of errors) console.error(`adr-index : ${error}`);
     process.exit(1);
