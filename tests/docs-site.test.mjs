@@ -449,7 +449,10 @@ test("la sidebar du kit n'affiche aucune section vide (R1-5)", async () => {
   const { renderSidebar } = await import("../scripts/docs-site.mjs");
   const sidebar = renderSidebar(readFileSync(join(kit, "docs/README.md"), "utf8"));
   assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*\n/);
-  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*\n/);
+  assert.match(
+    sidebar,
+    /- \*\*Guides\*\*\n  - \[Reprendre un run échoué\]\(\/docs\/guides\/reprendre-un-run-echoue\.md\)/,
+  );
   assert.match(sidebar, /- \*\*Démarrer\*\*/);
   assert.match(sidebar, /- \*\*Référence\*\*/);
   assert.match(sidebar, /- \*\*Décisions\*\*/);
