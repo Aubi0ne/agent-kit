@@ -29,12 +29,12 @@ docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier
 docs/README.md
 docs/README.md#documentation
 docs/README.md#démarrer
-docs/README.md#comprendre
+docs/README.md#référence
 docs/README.md#contrats-agents
-docs/README.md#décisions
 docs/README.md#features
 docs/README.md#ops
-docs/README.md#archives-datées
+docs/README.md#pour-les-agents
+docs/README.md#décisions
 docs/adr/0001-harness-independant-du-moteur.md
 docs/adr/0001-harness-independant-du-moteur.md#harness-indépendant-du-moteur-adapters-fins
 docs/adr/0002-garde-fous-shell-et-levee-humaine.md
@@ -300,6 +300,7 @@ docs/features/ui-rules.md#risques-connus
 docs/ops/docs-site.md
 docs/ops/docs-site.md#site-de-documentation-dokploy-tailnet-only
 docs/ops/docs-site.md#construire
+docs/ops/docs-site.md#navigation
 docs/ops/docs-site.md#url-publiées-et-redirections
 docs/ops/docs-site.md#déploiement-dokploy
 docs/ops/docs-site.md#preuves

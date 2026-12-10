@@ -293,6 +293,70 @@ test("--check échoue quand site/urls.txt dérive", () => {
   }
 });
 
+test("--check voit une page docs ajoutée non trackée et refuse site/urls.txt périmé (#272, AC-3)", () => {
+  const root = fixture();
+  try {
+    syncUrls(root);
+    write(root, "docs/nouvelle.md", "# Nouvelle\n");
+    const result = run(root, "--check");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /site\/urls\.txt désynchronisé/);
+    assert.match(result.stderr, /\+ docs\/nouvelle\.md\n/);
+    assert.match(result.stderr, /\+ docs\/nouvelle\.md#nouvelle/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--check voit une page docs modifiée non commitée et refuse site/urls.txt périmé (#272, AC-3)", () => {
+  const root = fixture();
+  try {
+    write(root, "docs/evolue.md", "# Évolue\n");
+    commit(root);
+    syncUrls(root);
+    appendFileSync(join(root, "docs/evolue.md"), "\n## Section ajoutée\n");
+    const result = run(root, "--check");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /site\/urls\.txt désynchronisé/);
+    assert.match(result.stderr, /\+ docs\/evolue\.md#section-ajoutée/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--check n'embarque ni dist ni les fichiers ignorés et ne touche pas l'index réel (#272, AC-4)", () => {
+  const root = fixture();
+  const out = join(root, ".sortie");
+  try {
+    appendFileSync(join(root, ".gitignore"), "dist/\n");
+    write(root, "dist/page.md", "# Ancienne sortie\n");
+    syncUrls(root);
+    const indexBefore = readFileSync(join(root, ".git/index"));
+    const stagedBefore = execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: root, encoding: "utf8" });
+    const result = run(root, "--out", out);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(existsSync(join(out, "docs/README.md")));
+    assert.ok(!existsSync(join(out, "dist")), "dist/ ignoré ne doit pas être embarqué");
+    assert.ok(!existsSync(join(out, ".scratch")), ".scratch/ ignoré ne doit pas être embarqué");
+    assert.ok(!existsSync(join(out, "node_modules")), "node_modules/ ignoré ne doit pas être embarqué");
+    assert.deepEqual(readFileSync(join(root, ".git/index")), indexBefore, "l'index git réel reste intact");
+    assert.equal(
+      execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: root, encoding: "utf8" }),
+      stagedBefore,
+      "aucun fichier n'est indexé par le build",
+    );
+    const check = run(root, "--check");
+    assert.equal(check.status, 0, check.stderr);
+    assert.deepEqual(
+      readFileSync(join(root, ".git/index")),
+      indexBefore,
+      "l'index git réel reste intact après --check",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("une page retirée exige une redirection, injectée en alias docsify", () => {
   const root = fixture();
   const out = join(root, "dist");
@@ -339,4 +403,54 @@ test("une ancre retirée exige une entrée anchors", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("la sidebar suit les sections peuplées, les sous-groupes et les liens externes", async () => {
+  const { renderSidebar } = await import("../scripts/docs-site.mjs");
+  const sidebar = renderSidebar(
+    [
+      "# Documentation",
+      "",
+      "## Démarrer",
+      "",
+      "- [README du Kit](../README.md)",
+      "",
+      "## Comprendre",
+      "",
+      "## Guides",
+      "",
+      "## Référence",
+      "",
+      "- [Architecture](ARCHITECTURE.md)",
+      "",
+      "### Contrats agents",
+      "",
+      "- [Workflows](agents/workflows.md)",
+      "- [AGENTS.md](https://github.com/Aubi0ne/agent-kit/blob/main/AGENTS.md)",
+      "",
+      "## Décisions",
+      "",
+      "- [Index des ADR](adr/README.md)",
+      "",
+      "Archives datées : [specs/](specs/)",
+      "",
+    ].join("\n"),
+  );
+  assert.match(sidebar, /- \*\*Démarrer\*\*\n  - \[README du Kit\]\(\/README\.md\)\n- \*\*Référence\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*/);
+  assert.match(sidebar, /  - \*\*Contrats agents\*\*\n    - \[Workflows\]\(\/docs\/agents\/workflows\.md\)/);
+  assert.match(sidebar, /    - \[AGENTS\.md\]\(https:\/\/github\.com\/Aubi0ne\/agent-kit\/blob\/main\/AGENTS\.md\)/);
+  assert.match(sidebar, /- \*\*Décisions\*\*\n  - \[Index des ADR\]\(\/docs\/adr\/README\.md\)/);
+  assert.doesNotMatch(sidebar, /specs\//);
+});
+
+test("la sidebar du kit n'affiche aucune section vide (R1-5)", async () => {
+  const { renderSidebar } = await import("../scripts/docs-site.mjs");
+  const sidebar = renderSidebar(readFileSync(join(kit, "docs/README.md"), "utf8"));
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*\n/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*\n/);
+  assert.match(sidebar, /- \*\*Démarrer\*\*/);
+  assert.match(sidebar, /- \*\*Référence\*\*/);
+  assert.match(sidebar, /- \*\*Décisions\*\*/);
 });
