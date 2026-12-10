@@ -127,7 +127,8 @@ Le harness et l'Exécuteur sont servis depuis un **snapshot immuable**
 (`~/.t3/workflow-releases/<sha>`), versionné par `.t3/workflows/versions.json`. `just sync-workflows`
 le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
-coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
+coupent le dispatch, `just t3-restart` redémarre le serveur seul et liste les runs à reprendre.
+Détail : [docs/agents/workflows.md](agents/workflows.md).
 
 ## 5. Où j'ajoute X
 
@@ -142,7 +143,7 @@ coupent le dispatch. Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
 | un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts), catalogue [harness/t3-catalogue.json](../harness/t3-catalogue.json) | `just check-models <home>` + `just check` du Home (modèle inconnu ou évité refusé) |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
-| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`) |
+| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`), `just check-t3-restart` |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; ajouter l'entrée dans [docs/nav.json](nav.json) puis `just docs-index` ; un contrat agent reste dans [docs/agents/](agents/) | `just check-docs` (manifeste, orphelines, synchro, liens) + revue |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
@@ -174,7 +175,8 @@ dit comment il est vérifié.
 
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
-(`check-sync-workflows`, `check-drain-workflows`), empreinte des workflows (`check-workflows`),
+(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), empreinte des
+workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
 kit/home, outils retirés (`check-retired-tools`), guardrails. **Dans `just verify` (Cage, sans
 Docker)** : `just check` et le guard du template. **Dans `just verify-host` seulement (Docker

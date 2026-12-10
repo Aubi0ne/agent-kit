@@ -118,6 +118,30 @@ Le serveur garde les définitions en mémoire : sans redémarrage, le nouveau `n
 servi. Un run ne reprend jamais contre une définition qui a changé — la bascule attend qu'il soit
 terminé ou sorti.
 
+## Redémarrage seul
+
+`just t3-restart` (Home) redémarre `t3code.service` avec `systemctl --user`, sans synchro ni drainage.
+Il prend l'offset du journal de démarrage avant le redémarrage, attend avec le même contrôle que
+`deploy-workflows` (`wait-registration`, #246 : seul le dernier `Workflows registered` fait foi),
+puis liste les runs non terminés avec l'action de reprise (`t3 workflow resume`) ou de réponse à une
+question (`t3 workflow signal`). Un serveur muet jusqu'à l'échéance sort en code 1 avec le dernier
+écart observé, et aucun run n'est listé.
+
+Un timer systemd utilisateur peut l'appeler : le `PATH` de systemd n'inclut pas `~/.local/bin`, donc
+la recette ajoute explicitement `$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin`. Le timer doit
+appeler `just` par son chemin absolu, par exemple :
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/home/<user>/.local/bin/just --justfile /home/<user>/home-perso/justfile --working-directory /home/<user>/home-perso t3-restart
+```
+
+Réglages : `T3_RESTART_ATTEMPTS` (défaut 240), `T3_RESTART_INTERVAL_MS` (défaut 500) et
+`T3CODE_SERVICE` (défaut `t3code.service`). La preuve est `tests/t3-restart.test.sh`
+(`just check-t3-restart`) : faux `systemctl` et faux journal, serveur muet jusqu'à l'échéance et
+ancien enregistrement puis le bon. Aucun run ne redémarre le vrai T3 qui l'exécute.
+
 ## Portée
 
 - `.t3/workflows/*.ts` et `versions.json` sont protégés par `just guard` : un bump est un changement
