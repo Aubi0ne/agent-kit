@@ -172,7 +172,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@9`).
+`dispatch@10`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -207,12 +207,13 @@ L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il
 fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
 suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
 
-## Tâches de suivi : `rework` et `after-merge`
+## Tâches de suivi : `rework`, `refresh` et `after-merge`
 
 Un run n'attend jamais un humain (ADR 0025). Avant de démarrer un nouveau ticket, le tick de
-`dispatch` relit la forge : issues qui portent `agent:pr-open`, PR rattachées, tête, mergeabilité et
-checks requis. Il démarre au plus une tâche courte par état, sous une clé idempotente, puis laisse
-le tick suivant relire l'état. Aucune des deux ne merge, n'active l'auto-merge ni ne ferme une PR.
+`dispatch` relit la forge : issues qui portent `agent:pr-open`, PR rattachées, tête, mergeabilité,
+checks requis et retard sur la base (compare `<branche de base>...<tête>`). Il démarre au plus une
+tâche courte par état, sous une clé idempotente, puis laisse le tick suivant relire l'état. Aucune
+des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
 
 `rework` (check requis en échec sur la tête) :
 
@@ -226,6 +227,19 @@ le tick suivant relire l'état. Aucune des deux ne merge, n'active l'auto-merge 
   `ready-for-human` et commentaire qui nomme le check et les deux essais (SHA de tête de chacun).
 - Une gate ou un `/verify` rouge après la correction escalade aussi à `ready-for-human`, sans push.
 
+`refresh` (branche en retard sur sa base, aucun check requis en échec — ADR 0029) :
+
+- Clé `(PR, SHA de tête, SHA de pointe de base)`, un seul run par clé et un seul refresh à la fois
+  par PR ; un rework actif bloque aussi le refresh. Dans le WIP du Projet, il passe avant un
+  nouveau `ticket-to-pr` comme le rework. Un check rouge reste prioritaire : le rework change la
+  tête, le refresh repartira au tick suivant si le retard persiste.
+- Sans agent : le run fusionne mécaniquement la base courante dans la branche
+  (`core.mergeBase`, `git merge --no-edit`) et pousse le commit de merge en fast-forward, avec les
+  credentials locaux du harness — la CI de la PR repart donc sur la tête à jour. Un Projet
+  `sandbox.required: true` le refuse comme le rework.
+- Un conflit avorte la fusion (arbre propre, tête inchangée) et escalade par le commentaire de
+  conflit existant : rebase manuel, jamais de résolution automatique ni de force-push.
+
 `after-merge` (PR mergée d'une issue `agent:pr-open`) :
 
 - Ferme l'issue si elle est encore ouverte, retire `agent:pr-open`, journalise le merge et notifie
@@ -237,7 +251,8 @@ le tick suivant relire l'état. Aucune des deux ne merge, n'active l'auto-merge 
 
 Après un redémarrage de T3, rien n'est à reprendre : le tick suivant relit l'état et les clés déjà
 traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/core.test.ts`
-(`followups : …`, `rework : worktree …`) et [docs/features/followups.md](../features/followups.md).
+(`followups : …`, `rework : worktree …`, `refresh : mergeBase …`) et
+[docs/features/followups.md](../features/followups.md).
 
 ## Labels du cycle de vie
 

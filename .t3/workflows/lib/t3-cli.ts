@@ -305,7 +305,7 @@ export interface HoldingSlots {
 export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
   let pool = 0;
   let machine = 0;
-  const slotWorkflows = new Set(["ticket-to-pr", "rework"]);
+  const slotWorkflows = new Set(["ticket-to-pr", "rework", "refresh"]);
   for (const status of STATUSES) {
     for (const run of await listRuns(status)) {
       if (run.workflow === undefined || !slotWorkflows.has(run.workflow)) continue;
@@ -359,12 +359,12 @@ export const startTicketRun = async (
 };
 
 /**
- * Démarre une tâche de suivi (`rework`, `after-merge`) sous sa clé `(PR, SHA, check)` ou
- * `(PR mergée)`. Un rejeu de la même clé rend le run déjà fini : on ne le relance jamais, c'est la
- * clé qui garantit un seul run par état de forge (ADR 0025).
+ * Démarre une tâche de suivi (`rework`, `refresh`, `after-merge`) sous sa clé — `(PR, SHA, check)`,
+ * `(PR, SHA de tête, SHA de base)` ou `(PR mergée)`. Un rejeu de la même clé rend le run déjà fini :
+ * on ne le relance jamais, c'est la clé qui garantit un seul run par état de forge (ADR 0025, 0028).
  */
 export const startFollowupRun = async (
-  workflow: "rework" | "after-merge",
+  workflow: "rework" | "refresh" | "after-merge",
   key: string,
   input: unknown,
   home?: string,
@@ -379,20 +379,29 @@ export const startFollowupRun = async (
 };
 
 /**
- * PR dont un `rework` tourne déjà : le titre du run porte `PR #<n>` (posé par le workflow). Le
- * planificateur ne démarre jamais un second rework sur la même PR (AC-2).
+ * PR dont un run de suivi tourne déjà : le titre du run porte `PR #<n>` (posé par le workflow). Le
+ * planificateur ne démarre jamais un second run du même type sur la même PR.
  */
-export const activeReworkPrs = async (project: string): Promise<ReadonlyArray<string>> => {
+const activeFollowupPrs = async (
+  workflow: "rework" | "refresh",
+  project: string,
+): Promise<ReadonlyArray<string>> => {
   const prs: Array<string> = [];
   for (const status of STATUSES) {
     for (const run of await listRuns(status)) {
-      if (run.workflow !== "rework" || !Array.isArray(run.tags) || !run.tags.includes(project)) continue;
+      if (run.workflow !== workflow || !Array.isArray(run.tags) || !run.tags.includes(project)) continue;
       const number = /PR #(\d+)/.exec(String(run.title ?? ""))?.[1];
       if (number !== undefined) prs.push(number);
     }
   }
   return prs;
 };
+
+export const activeReworkPrs = async (project: string): Promise<ReadonlyArray<string>> =>
+  activeFollowupPrs("rework", project);
+
+export const activeRefreshPrs = async (project: string): Promise<ReadonlyArray<string>> =>
+  activeFollowupPrs("refresh", project);
 
 /**
  * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Elle vérifie le runner,

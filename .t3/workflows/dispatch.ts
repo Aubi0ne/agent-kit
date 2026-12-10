@@ -15,7 +15,8 @@
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
- * un check requis en échec, `after-merge` sur une PR mergée) sous une clé idempotente (ADR 0025).
+ * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
+ * PR mergée) sous une clé idempotente (ADR 0025, 0029).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,7 +92,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 9, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 10, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -169,7 +170,7 @@ export default workflow(
                 forge?.kind === "github" ? { slug: forge.slug } : {},
               );
               const candidates = await port.listReady(project.path);
-              // Les suivis (rework, after-merge) passent avant tout nouveau ticket (ADR 0025, AC-5).
+              // Les suivis (rework, refresh, after-merge) passent avant tout nouveau ticket (ADR 0025, AC-5).
               const facts =
                 caps.tickets.kind === "github"
                   ? await followups.readFollowups(project.path, project.remote, caps.tickets.labels.prOpen)
@@ -181,6 +182,7 @@ export default workflow(
                   facts,
                   state: followups.readFollowupState(name),
                   activeReworkPrs: await t3cli.activeReworkPrs(name),
+                  activeRefreshPrs: await t3cli.activeRefreshPrs(name),
                 },
                 state: {
                   activeRuns: await t3cli.activeDispatchRuns(name),
@@ -212,6 +214,24 @@ export default workflow(
                       home,
                     );
                     started.push(`after-merge ${action.pr.issue}`);
+                  } else if (action.type === "refresh") {
+                    await t3cli.startFollowupRun(
+                      "refresh",
+                      `${name}/${action.key}`,
+                      {
+                        repoPath: name,
+                        issue: action.pr.issue,
+                        pr: action.pr.number,
+                        url: action.pr.url,
+                        branch: action.pr.branch,
+                        head: action.pr.head,
+                        base: action.pr.base,
+                        ...(action.pr.behindBy === undefined ? {} : { behindBy: action.pr.behindBy }),
+                        ...(action.pr.baseHead === undefined ? {} : { baseHead: action.pr.baseHead }),
+                      },
+                      home,
+                    );
+                    started.push(`refresh ${action.pr.issue}`);
                   } else if (action.type === "rework") {
                     await t3cli.startFollowupRun(
                       "rework",

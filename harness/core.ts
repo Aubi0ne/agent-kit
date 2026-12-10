@@ -965,6 +965,7 @@ export const createBranchWorktree = async (
   r: Resolved,
   branch: string,
   runId: string,
+  options: { readonly setup?: boolean } = {},
 ): Promise<Worktree> => {
   if (r.sandbox?.required === true) {
     throw new Error("run sandboxé (sandbox.required: true) : le rework n'a pas de Cage, refuser plutôt que sortir de l'isolation");
@@ -982,8 +983,11 @@ export const createBranchWorktree = async (
   if (!listed.split("\n").includes(`worktree ${path}`)) {
     await sh("git", ["worktree", "add", "--detach", path, start], { cwd: r.repo });
   }
-  const recipes = (await sh("just", ["--summary"], { cwd: path })).split(/\s+/);
-  if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
+  // `setup: false` (refresh) : une fusion mécanique n'a pas besoin des dépendances du Projet.
+  if (options.setup !== false) {
+    const recipes = (await sh("just", ["--summary"], { cwd: path })).split(/\s+/);
+    if (recipes.includes("ci-setup")) await sh("just", ["ci-setup"], { cwd: path, timeoutMs: 10 * 60_000 });
+  }
   const base = hasOrigin ? `origin/${r.base}` : r.base;
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
@@ -998,6 +1002,37 @@ export const pushNormal = async (wt: Worktree, branch: string): Promise<void> =>
     cwd: wt.path,
     timeoutMs: 120_000,
   });
+};
+
+export type MergeBaseResult =
+  | { readonly outcome: "merged"; readonly sha: string }
+  | { readonly outcome: "up-to-date"; readonly sha: string }
+  | { readonly outcome: "conflict"; readonly detail: string }
+  | { readonly outcome: "error"; readonly detail: string };
+
+/**
+ * Fusion mécanique de la base dans le worktree d'un refresh (ADR 0029) : `git merge --no-edit` de
+ * la base distante, jamais de rebase ni de résolution de conflit. Un conflit (chemins non fusionnés)
+ * avorte la fusion et laisse l'arbre propre — l'appelant escalade à un humain. Tout autre échec
+ * (identité git absente, hooks, histoires sans lien) est rendu en `error`, jamais en conflit : le
+ * commentaire « rebaser la branche » n'y aurait aucun sens. Le commit de merge reste local :
+ * `pushNormal` le publie en fast-forward, ce qui relance la CI de la PR sur la tête à jour.
+ */
+export const mergeBase = async (wt: Worktree, base: string): Promise<MergeBaseResult> => {
+  assertLocalWorktree(wt);
+  const before = await headOf(wt);
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: wt.path })).code === 0;
+  if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", base], { cwd: wt.path, timeoutMs: 120_000 });
+  const target = hasOrigin ? `origin/${base}` : base;
+  const merged = await exec("git", ["merge", "--no-edit", target], { cwd: wt.path, timeoutMs: 120_000 });
+  if (merged.code !== 0) {
+    const unmerged = await exec("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: wt.path });
+    await exec("git", ["merge", "--abort"], { cwd: wt.path });
+    const detail = tail(`${merged.stdout}\n${merged.stderr}`, 2_000);
+    return unmerged.stdout.trim() !== "" ? { outcome: "conflict", detail } : { outcome: "error", detail };
+  }
+  const sha = await headOf(wt);
+  return sha === before ? { outcome: "up-to-date", sha } : { outcome: "merged", sha };
 };
 
 /** Borne du diff de reprise : un brief doit rester lisible par l'agent qui reprend. */
