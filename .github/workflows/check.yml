@@ -6,6 +6,10 @@ on:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  # File de merge (ADR 0027) : le groupe est construit sur le main courant, d'où plus besoin de
+  # mettre la branche à jour ni d'un `strict_required_status_checks_policy`.
+  merge_group:
+    types: [checks_requested]
 
 # Une PR déclenche plusieurs événements (opened, labeled, edited) : seule la dernière suite compte,
 # les précédentes sont annulées au lieu de tourner en parallèle et de laisser un FAILURE périmé.
@@ -15,6 +19,7 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read # labels de la PR, pour la levée du guard dans un merge_group
 
 jobs:
   check:
@@ -33,6 +38,25 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # En merge_group il n'y a pas d'événement pull_request : les labels vivent sur la PR, pas sur
+      # le groupe. `max_entries_to_merge = 1` (ADR 0027) garantit un seul numéro dans la ref de file.
+      - name: Levée du guard (labels de la PR en file)
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          number=${QUEUE_REF##*/pr-}
+          number=${number%%-*}
+          case "$number" in
+            '' | *[!0-9]*)
+              echo "agent-guard : numéro de PR illisible dans $QUEUE_REF" >&2
+              exit 1
+              ;;
+          esac
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.labels[].name' | grep -qx allow-guard-changes; then
+            echo 'ALLOW_GUARD_CHANGES=1' >> "$GITHUB_ENV"
+          fi
       - run: just guard
       - run: just check
 
@@ -88,11 +112,19 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: just check-forges
 
+  # Requis sur la PR et sur le groupe de file : un job sauté ne rapporte pas de check, la file
+  # attendrait indéfiniment. Le titre est déjà validé sur la PR avant l'entrée en file.
   pr-title:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
+      - if: github.event_name == 'merge_group'
+        name: Titre déjà validé sur la PR
+        run: |
+          echo "merge_group : le titre a été validé sur la PR avant l'entrée en file."
+      - if: github.event_name == 'pull_request'
+        name: Conventional commit
+        env:
           TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$TITLE" | ./templates/project-base/scripts/conventional.sh
