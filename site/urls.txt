@@ -246,6 +246,12 @@ docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#redémarrage-seul
 docs/agents/workflows.md#portée
+docs/features/ci-impact.md
+docs/features/ci-impact.md#ci-par-impact
+docs/features/ci-impact.md#ce-que-ça-fait
+docs/features/ci-impact.md#preuves
+docs/features/ci-impact.md#hors-périmètre
+docs/features/ci-impact.md#risques-connus
 docs/features/design-review.md
 docs/features/design-review.md#revue-de-design-sur-captures
 docs/features/design-review.md#ce-que-ça-fait

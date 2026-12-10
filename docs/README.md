@@ -38,6 +38,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Diagnostics Effect](features/effect-diagnostics.md)
 - [Suivis](features/followups.md)
 - [Commentaires de ticket](features/ticket-comments.md)
+- [CI par impact](features/ci-impact.md)
 - [Redémarrage T3](features/t3-restart.md)
 
 ### Ops

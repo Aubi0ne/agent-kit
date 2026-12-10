@@ -1,0 +1,86 @@
+# Contrôles légers : guard, actionlint, titre de PR. Fichier protégé par le guard.
+# Éditer le corps d'une PR ou poser un label relance ces contrôles rapides, jamais les jobs lourds
+# (check, stacks, forges) de check.yml : chaque workflow a son propre groupe de concurrence.
+name: pr-meta
+
+on:
+  pull_request:
+    # edited : le titre (pr-title) ; labeled/unlabeled : la levée de guard.
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  # File de merge (ADR 0027) : la file exige `guard` et `pr-title`, qui vivent ici depuis la
+  # séparation des contrôles légers (#274).
+  merge_group:
+    types: [checks_requested]
+
+# Groupe propre aux contrôles légers. En file de merge, le groupe suit la ref du groupe pour qu'une
+# entrée n'annule pas le check d'une autre.
+concurrency:
+  group: pr-meta-${{ github.event.pull_request.number || github.event.merge_group.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read # labels de la PR, pour la levée du guard dans un merge_group
+
+jobs:
+  # Décision humaine : le label « allow-guard-changes » relance ce job et lève le guard.
+  guard:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
+      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # En merge_group il n'y a pas d'événement pull_request : les labels vivent sur la PR, pas sur
+      # le groupe. `max_entries_to_merge = 1` (ADR 0027) garantit un seul numéro dans la ref de file.
+      - name: Levée du guard (labels de la PR en file)
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          number=${QUEUE_REF##*/pr-}
+          number=${number%%-*}
+          case "$number" in
+            '' | *[!0-9]*)
+              echo "agent-guard : numéro de PR illisible dans $QUEUE_REF" >&2
+              exit 1
+              ;;
+          esac
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.labels[].name' | grep -qx allow-guard-changes; then
+            echo 'ALLOW_GUARD_CHANGES=1' >> "$GITHUB_ENV"
+          fi
+      - name: Install just
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: just guard
+
+  # Une seule fois pour tous les workflows, au lieu de quatre fois dans les jobs `stacks`.
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx --from actionlint-py actionlint .github/workflows/*.yml
+
+  # Requis sur la PR et sur le groupe de file : un job sauté ne rapporte pas de check, la file
+  # attendrait indéfiniment. Le titre est déjà validé sur la PR avant l'entrée en file.
+  pr-title:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: github.event_name == 'merge_group'
+        name: Titre déjà validé sur la PR
+        run: |
+          echo "merge_group : le titre a été validé sur la PR avant l'entrée en file."
+      - if: github.event_name == 'pull_request'
+        name: Conventional commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$TITLE" | ./templates/project-base/scripts/conventional.sh

@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Plan d'impact de la CI (job `plan` de `.github/workflows/check.yml`) : à partir des chemins
+// modifiés, calcule quels profils de stack et si la forge doivent tourner. Le filtrage reste au
+// niveau des jobs du workflow (`if:`), jamais en `paths:` : les checks requis de `main` gardent
+// leur nom et un job sauté vaut succès.
+//
+// Usage : git diff --name-only <base> HEAD | node scripts/ci-plan.mjs [--github-output <fichier>]
+//         node scripts/ci-plan.mjs --all
+//   --all             tout réveiller (push sur main)
+//   --github-output   écrire `stacks=<json>` et `forges=<bool>` dans le fichier ($GITHUB_OUTPUT)
+// Défaut : JSON `{"stacks":[...],"forges":true|false}` sur stdout.
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+export const STACKS = ["python", "ts", "ts-web", "ts-effect"];
+
+// Dépendances partagées par tous les stacks ET la forge : socle commun, composition, tests de
+// stack, CI. Une modification ici doit reprouver tous les stacks et la forge.
+const SHARED = [
+  /^templates\/project-base\//,
+  /^scripts\/compose\.sh$/,
+  /^scripts\/ci-plan\.mjs$/,
+  /^tests\/stacks\.test\.sh$/,
+  /^tests\/retrofit\.test\.sh$/,
+  /^tests\/ci-plan\.test\.mjs$/,
+  /^justfile$/,
+  /^\.github\/workflows\//,
+  /^\.github\/actions\//,
+];
+
+// Dépendances propres à la forge : un changement de pipeline GitLab ou de release ne justifie pas
+// de rejouer les stacks.
+const FORGE_ONLY = [
+  /^templates\/forges\//,
+  /^tests\/gitlab-ci\.test\.sh$/,
+  /^tests\/gitlab-ci\.check\.py$/,
+  /^tests\/release\.test\.sh$/,
+  /^\.gitlab-ci\.yml$/,
+];
+
+const STACK_PATHS = {
+  python: /^templates\/stacks\/python\//,
+  ts: /^templates\/stacks\/ts\//,
+  "ts-web": /^templates\/stacks\/ts-web\//,
+  "ts-effect": /^templates\/stacks\/ts-effect\//,
+};
+
+// `ts-web` et `ts-effect` étendent `ts` (ADR 0011) : toucher au parent rejoue les trois.
+const STACK_HEIRS = {
+  python: ["python"],
+  ts: ["ts", "ts-web", "ts-effect"],
+  "ts-web": ["ts-web"],
+  "ts-effect": ["ts-effect"],
+};
+
+const normalize = (path) => path.trim().replace(/^\.\//, "");
+
+/** Plan d'impact : profils de stack concernés (ordre canonique) et forge oui/non. */
+export const planPaths = (paths) => {
+  const stacks = new Set();
+  let forges = false;
+  for (const raw of paths) {
+    const path = normalize(raw);
+    if (path === "") continue;
+    if (SHARED.some((pattern) => pattern.test(path))) {
+      for (const stack of STACKS) stacks.add(stack);
+      forges = true;
+      continue;
+    }
+    if (FORGE_ONLY.some((pattern) => pattern.test(path))) {
+      forges = true;
+      continue;
+    }
+    if (!path.startsWith("templates/stacks/")) continue;
+    const known = Object.keys(STACK_PATHS).find((stack) => STACK_PATHS[stack].test(path));
+    // Fichier directement sous `templates/stacks/` (README, nouveau profil…) : tout est concerné.
+    for (const stack of known ? STACK_HEIRS[known] : STACKS) stacks.add(stack);
+  }
+  return { stacks: STACKS.filter((stack) => stacks.has(stack)), forges };
+};
+
+const emit = (plan, output) => {
+  if (output) {
+    appendFileSync(output, `stacks=${JSON.stringify(plan.stacks)}\nforges=${plan.forges}\n`);
+    return;
+  }
+  process.stdout.write(`${JSON.stringify(plan)}\n`);
+};
+
+const main = () => {
+  let all = false;
+  let output = null;
+  const args = process.argv.slice(2);
+  for (let index = 0; index < args.length; index += 1) {
+    switch (args[index]) {
+      case "--all":
+        all = true;
+        break;
+      case "--github-output":
+        output = args[index + 1];
+        if (!output) throw new Error("--github-output attend un fichier");
+        index += 1;
+        break;
+      default:
+        process.stderr.write(`option inconnue : ${args[index]}\n`);
+        process.exit(2);
+    }
+  }
+  if (all) {
+    emit({ stacks: [...STACKS], forges: true }, output);
+    return;
+  }
+  emit(planPaths(readFileSync(0, "utf8").split("\n")), output);
+};
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(`ci-plan: ${error.message}\n`);
+    process.exit(2);
+  }
+}
