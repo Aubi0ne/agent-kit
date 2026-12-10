@@ -47,8 +47,11 @@ for db in "$repo/.github/dependabot.yml" "$tpl/.github/dependabot.yml"; do
   if [ -f "$db" ] && node -e '
 const text = require("fs").readFileSync(process.argv[1], "utf8");
 const block = text.split(/\n[ \t]*-[ \t]+/).find((b) => /package-ecosystem:[ \t]*github-actions\b/.test(b));
-if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)) process.exit(1);
-' "$db"; then ok "dependabot $label : github-actions hebdomadaire"; else ko "dependabot $label : github-actions hebdomadaire absent"; fi
+// Cooldown 1 jour = les 1440 minutes de pnpm (#280) : Dependabot ne propose pas une version
+// que `minimumReleaseAge` refuserait encore.
+if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)
+  || !/cooldown:/.test(block) || !/default-days:[ \t]*1\b/.test(block)) process.exit(1);
+' "$db"; then ok "dependabot $label : github-actions hebdomadaire, cooldown 1 jour aligné sur pnpm"; else ko "dependabot $label : github-actions hebdomadaire ou cooldown 1 jour absent"; fi
 done
 
 # Actions tierces : SHA de commit complet + version lisible en commentaire. Les actions locales (./…)
