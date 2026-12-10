@@ -2,6 +2,9 @@
 
 Index généré par `just adr-index` ; ne pas éditer à la main.
 
+La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Statut` datée) ;
+à défaut, de la date déjà inscrite dans cet index. Aucun repli muet : un ADR sans date échoue.
+
 | N° | Titre | Statut | Date |
 | :--- | :--- | :--- | :--- |
 | 0001 | [Harness indépendant du moteur, adapters fins](0001-harness-independant-du-moteur.md) | — | 2026-11-26 |
