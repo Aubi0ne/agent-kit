@@ -314,7 +314,7 @@ docs/research/databases-oltp-sota.md
 docs/research/databases-oltp-sota.md#recherche-bases-de-données-applicatives-oltp-moteurs-modélisation-migrations-requêtes
 docs/research/databases-oltp-sota.md#résumé
 docs/research/databases-oltp-sota.md#_1-moteurs-et-couches-daccès
-docs/research/databases-oltp-sota.md#_11-postgresql-18-et-19-ce-qui-est-réel-ce-qui-était-mal-attribué
+docs/research/databases-oltp-sota.md#_11-postgresql-18-et-19-ventilation-vérifiée-des-nouveautés-citées
 docs/research/databases-oltp-sota.md#_12-sqlite-wal-mono-écrivain-local-first
 docs/research/databases-oltp-sota.md#_13-arbre-de-décision-synthèse-des-sources-ci-dessus
 docs/research/databases-oltp-sota.md#_14-couches-daccès-typées-de-nos-stacks
@@ -332,7 +332,7 @@ docs/research/databases-oltp-sota.md#_4-optimisation-de-requêtes-et-exploitatio
 docs/research/databases-oltp-sota.md#_5-skills-tiers-pour-agents-évaluation-adr-0003
 docs/research/databases-oltp-sota.md#_6-traduction-concrète-pour-agent-kit-arbitrage-humain-requis
 docs/research/databases-oltp-sota.md#_61-garde-fou-mécanique-just-guard-ci-linter-de-migrations
-docs/research/databases-oltp-sota.md#_62-candidats-std-xxx-dans-coding_standardsmd-numérotation-libre-à-partir-de-std-045
+docs/research/databases-oltp-sota.md#_62-candidats-std-xxx-dans-coding_standardsmd-numérotation-libre-à-partir-de-std-045-
 docs/research/databases-oltp-sota.md#_63-reste-dans-init-project-et-grill-me-décisions-par-projet-jamais-par-défaut-global
 docs/research/databases-oltp-sota.md#_64-skill
 docs/research/databases-oltp-sota.md#_65-tickets-de-suite-proposés-non-créés

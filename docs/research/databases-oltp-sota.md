@@ -14,7 +14,8 @@ zero-downtime, optimisation de requêtes, garde-fous agents. Hors périmètre : 
 | Question | Réponse |
 | :--- | :--- |
 | PostgreSQL 18 ou 19 ? | **18.0 GA le 2025-09-25, 19.0 GA le 2026-11-19** : les deux sont stables au 2026-12-10. Cible par défaut : 19 pour un nouveau projet, 18 encore supportée. |
-| Les nouveautés citées au ticket existent-elles ? | Oui, avec **deux corrections** : `REPACK (CONCURRENTLY)` et `pg_plan_advice` sont des nouveautés **PG 19**, pas PG 18. AIO, `uuidv7()`, skip scan B-tree et colonnes générées virtuelles sont bien PG 18. |
+| Les nouveautés citées au ticket existent-elles ? | Oui, avec une **précision de ventilation** : le ticket les citait en bloc « PostgreSQL 18/19 » ; or
+`REPACK (CONCURRENTLY)` et `pg_plan_advice` sont des nouveautés **PG 19**, le reste est PG 18. AIO, `uuidv7()`, skip scan B-tree et colonnes générées virtuelles sont bien PG 18. |
 | PostgreSQL ou SQLite ? | Une instance + lecture-dominante + backup objet → SQLite (WAL, mono-écrivain assumé). Writers concurrents, multi-instances, réseau ou réplication synchrone → PostgreSQL. |
 | Drizzle ou Kysely (TS) ? | Drizzle = ORM schéma-d'abord + migrations générées ; Kysely = query builder SQL typé, migrations TS écrites à la main. Le choix se prend par projet (§1.4) : schéma déclaratif + migrations générées ⇒ Drizzle ; SQL explicite composé à la main ⇒ Kysely. |
 | SQLAlchemy ou driver brut (Python) ? | SQLAlchemy 2.1 (GA le 2026-09-24, dernière 2.1.10 le 2026-12-04 — PyPI) + Alembic restent le socle par défaut ; psycopg 3 seul (LGPL-3.0) si besoin d'un pilote léger derrière le module propriétaire (STD-025). `asyncpg` = driver asyncio haute performance, sans ORM. |
@@ -27,7 +28,7 @@ donc déjà fermée à l'autonomie ; il manque le contenu métier (règles, rece
 
 ## 1. Moteurs et couches d'accès
 
-### 1.1 PostgreSQL 18 et 19 : ce qui est réel, ce qui était mal attribué
+### 1.1 PostgreSQL 18 et 19 : ventilation vérifiée des nouveautés citées
 
 | Fonctionnalité | Version réelle | Source primaire |
 | :--- | :--- | :--- |
@@ -35,16 +36,16 @@ donc déjà fermée à l'autonomie ; il manque le contenu métier (règles, rece
 | `uuidv7()` natif (temporellement triable) + alias `uuidv4()` ; `uuid_extract_timestamp/version` | PG 18 | [Release 18](https://www.postgresql.org/docs/18/release-18.html) ; [fonctions UUID](https://www.postgresql.org/docs/current/functions-uuid.html) |
 | Skip scan sur index B-tree multicolonnes sans condition sur les colonnes préfixes | PG 18 | [Release 18](https://www.postgresql.org/docs/18/release-18.html) |
 | Colonnes générées VIRTUAL (calculées à la lecture ; défaut si ni `VIRTUAL` ni `STORED`) | PG 18 | [Release 18](https://www.postgresql.org/docs/18/release-18.html) |
-| `REPACK [CONCURRENTLY]` (remplace `VACUUM FULL`/`CLUSTER`, sans `AccessExclusiveLock` en concurrent) | **PG 19** (2026-11-19) | [Release 19.0](https://www.postgresql.org/docs/19/release-19.html) ; [PG 19 Released](https://www.postgresql.org/about/news/postgresql-19-released-3449/) |
+| `REPACK (CONCURRENTLY)` (remplace `VACUUM FULL`/`CLUSTER` ; en concurrent, seul un bref `AccessExclusiveLock` au swap final des fichiers table/index) | **PG 19** (2026-11-19) | [Release 19.0](https://www.postgresql.org/docs/19/release-19.html) ; [PG 19 Released](https://www.postgresql.org/about/news/postgresql-19-released-3449/) ; [REPACK](https://www.postgresql.org/docs/19/sql-repack.html) ; [verrous](https://www.postgresql.org/docs/current/explicit-locking.html) |
 | `pg_plan_advice` + `pg_stash_advice` (stabiliser/contrôler le plan par query id) | **PG 19** | [Release 19.0](https://www.postgresql.org/docs/19/release-19.html) |
 | `pg_trgm` (contrib livré avec PG, trusted : `CREATE EXTENSION`, GIN/GiST, `similarity()`) | PG 18/19 (contrib) | [pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html) |
 | `pgvector` (`CREATE EXTENSION vector`, HNSW/IVFFlat, `<->`) | Extension **externe**, pas le core ; licence permissive de type PostgreSQL (LICENSE lu à la source le 2026-12-10) ; README « Postgres 15+ », borne haute non confirmée verbatim | [pgvector](https://github.com/pgvector/pgvector) (v1.0.0) ; [LICENSE](https://github.com/pgvector/pgvector/blob/master/LICENSE) |
 
-Précision d'honnêteté : les release notes parlent d'« async I/O » et de `io_method` sans nommer
-`io_uring` comme API officielle dans les extraits relus — ne pas écrire « PG active io_uring » sans
-mesure. PG 19 n'est plus une bêta : GA le 2026-11-19 (bêtas 2026-06-04 → 2026-09-24, RC 2026-10-15 et
-2026-11-12) ; la bêta 4 a reverté SQL/PGQ et le basculement de checksums en ligne, pas les fonctions
-ci-dessus.
+Précision `io_uring` : absent des release notes PG 18, mais bien documenté comme valeur de
+`io_method` (`worker | io_uring | sync`, `worker` par défaut, `--with-liburing` requis) dans la doc
+officielle [runtime-config-resource](https://www.postgresql.org/docs/18/runtime-config-resource.html)
+— ne pas en faire pour autant un réglage par défaut du kit sans mesure. PG 19 n'est plus une bêta :
+GA le 2026-11-19 ([annonce](https://www.postgresql.org/about/news/postgresql-19-released-3449/)).
 
 ### 1.2 SQLite : WAL, mono-écrivain, local-first
 
@@ -83,7 +84,7 @@ ci-dessus.
 
 | Stack | Couche | Modèle | Migrations | Licence |
 | :--- | :--- | :--- | :--- | :--- |
-| `ts`/`ts-effect` | **Drizzle ORM** `latest` npm 0.45.4 (2026-10-08) ; 1.0.0 en `rc.6`/`beta.22` (dist-tags npm au 2026-12-10) | ORM : schéma TS = source de vérité, requêtes SQL-like typées, zéro dépendance runtime | Drizzle Kit : `generate` (diff schéma→SQL versionné) / `migrate` / `push` (proto) / `pull` (introspection) | Apache-2.0 |
+| `ts`/`ts-effect` | **Drizzle ORM** `latest` npm 0.45.4 (2026-10-08) ; 1.0.0 en `rc.6` (2026-11-20)/`beta.22` (dist-tags npm au 2026-12-10) | ORM : schéma TS = source de vérité, requêtes SQL-like typées, zéro dépendance runtime | Drizzle Kit : `generate` (diff schéma→SQL versionné) / `migrate` / `push` (proto) / `pull` (introspection) | Apache-2.0 |
 | `ts`/`ts-effect` | **Kysely** 0.29.9 `latest` npm (2026-11-12) ; 0.30 en beta.3 (2026-12-05) | Query builder typé, **pas** un ORM : types `Database` écrits ou générés (kysely-codegen), SQL composé explicitement | `Migrator` + `FileMigrationProvider` : fichiers TS `up`/`down` écrits à la main, ordre par nom (préfixe date ISO conseillé) | MIT |
 | `python` | **SQLAlchemy 2.1** (2.1.0 GA le 2026-09-24 ; dernière 2.1.10 le 2026-12-04, PyPI — branche 2.0 maintenue : 2.0.59 le 2026-12-04) | Toolkit SQL + ORM unifié (`select()`), authentique fondation pour `storage/` | **Alembic** 1.20.1 (2026-10-22) : `upgrade()`/`downgrade()`, autogenerate, table `alembic_version` | MIT (les deux) |
 | `python` | **psycopg 3** | Driver PG moderne sync+async, pools, pipeline/prepared | Aucune (SQL à écrire, Alembic pour migrer) | LGPL-3.0 |
@@ -131,7 +132,8 @@ diff), quel que soit l'outil.
   (au loin de zéro vs au pair le plus proche). ([types numériques](https://www.postgresql.org/docs/current/datatype-numeric.html), §8.1–8.1.3)
 - **Dates : `TIMESTAMPTZ`** (`timestamp with time zone`, 8 o, résolution µs). `timestamp` sans fuseau
   = `without time zone`. ([types datetime](https://www.postgresql.org/docs/current/datatype-datetime.html), §8.5)
-- **Texte : `TEXT`** natif, longueur quelconque. `varchar(n)` lève une erreur au dépassement en insertion (hors espaces finaux), mais un **cast explicite tronque silencieusement** ; sans limite, `varchar` se comporte comme `text`. Choisir `varchar(n)` impose donc de justifier la limite — en sachant que le cast ne la fera pas respecter. ([types caractère](https://www.postgresql.org/docs/current/datatype-character.html), §8.3)
+- **Texte : `TEXT`** natif, longueur quelconque. `varchar(n)` lève une erreur au dépassement en insertion (hors espaces finaux), mais un **cast explicite tronque silencieusement** ; sans limite, `varchar` se comporte comme `text` (la doc PG §8.3 ne voit aucune différence de
+performance entre les deux, hors coût du contrôle de longueur). Choisir `varchar(n)` impose donc de justifier la limite — en sachant que le cast ne la fera pas respecter. ([types caractère](https://www.postgresql.org/docs/current/datatype-character.html), §8.3)
 - **booléen** : `BOOLEAN` natif (pas d'entier 0/1).
 - Ces choix à eux seuls ne créent pas de garde-fou : ils deviennent le canary/lint de la section 6.
 
@@ -152,8 +154,10 @@ autres écrivains (scripts, migrations, correctifs manuels). ([DDL constraints](
   NO ACTION/RESTRICT/CASCADE/SET NULL/SET DEFAULT`. **Ne crée pas** d'index sur les colonnes
   référençantes : à ajouter explicitement quand la table parente est balayée/supprimée.
 - `CHECK` ne doit pas référencer d'autres lignes (casse dump/restore) : préférer
-  `UNIQUE`/`EXCLUDE`/`FOREIGN KEY`. `EXCLUDE USING gist (c WITH &&)` couvre les recouvrements
-  temporels des contraintes `WITHOUT OVERLAPS` de PG 18.
+  `UNIQUE`/`EXCLUDE`/`FOREIGN KEY`. `EXCLUDE USING gist (c WITH &&)` exprime une exclusion entre lignes (chevauchements temporels
+  notamment) ; depuis PG 18, `PRIMARY KEY`/`UNIQUE (... WITHOUT OVERLAPS)` et
+  `FOREIGN KEY (... PERIOD ...)` — qui reposent sur GiST en interne — remplacent le recours
+  manuel à `EXCLUDE` pour les clés temporelles.
 
 Règle proposée pour le kit (section 6) : tout invariant que le métier déclare « toujours vrai »
 existe **aussi** en contrainte DB ; l'applicatif peut échouer tôt et mieux, la base garantit.
@@ -201,7 +205,7 @@ migration dans la même PR), en assumant qu'elle vient du kit, pas de PG.
 Gardes associées (doc [runtime-config-client](https://www.postgresql.org/docs/current/runtime-config-client.html), §19.11.1) :
 `lock_timeout` (avorte l'attente de verrou, par tentative) et `statement_timeout` (avorte
 l'énoncé) se posent **par session de migration**, jamais en réglage global déconseillé ; si
-`lock_timeout` ≥ `statement_timeout`, c'est `statement_timeout` qui gagne. Une migration qui ne
+`lock_timeout` ≥ `statement_timeout` **non nul** (défaut `0` = désactivé), c'est `statement_timeout` qui gagne. Une migration qui ne
 peut pas obtenir son verrou doit échouer vite et être rejouable, pas attendre en bloquant la file.
 
 ### 3.3 Linter de migrations : squawk
@@ -279,7 +283,7 @@ vérifié, pas une impression.
 | [getsentry/skills](https://github.com/getsentry/skills) (~30 skills, `pushed_at` 2026-12-09) | Aucun (dont `django-perf-review`, pas de PG/Drizzle) | Apache-2.0 | **Non** — rien à prendre pour ce besoin |
 | [anthropics/skills](https://github.com/anthropics/skills) (19 skills) | Aucun (pdf/docx/mcp-builder/skill-creator…) | **non portée au niveau dépôt** (champ licence `null` via API ; licences par skill possibles, non vérifiées une à une) | **Non** — hors sujet + licence de dépôt indéterminée |
 | [mattpocock/skills](https://github.com/mattpocock/skills) (arborescence niveau 1 relue) | Aucun skill nommé postgres/drizzle/database/migration au niveau 1 | MIT | **Non en l'état** — pas de candidat dédié visible |
-| **Skill officiel Drizzle** (`drizzle-kit skills`, révision 15) | Migrations `generate/push/pull/up`, hints, gestion d'erreurs, contrôle de fraîcheur | **Apache-2.0** (vérifié via API GitHub le 2026-12-10 : repo `drizzle-team/drizzle-orm`, `SKILL.md` branche `beta` sha `9fed3ee7…`, commit beta du 2026-12-04) ([doc](https://orm.drizzle.team/docs/drizzle-kit-skills) ; [SKILL.md](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/skills/drizzle/SKILL.md)) | **Seul candidat pertinent** — mais distribué par installation (`drizzle-kit skills`), pas par copie : vendorisation ADR 0003 à cadrer (copier le fichier à SHA figé, licence comprise, diff relu ; ne jamais lancer l'installateur de l'éditeur dans le kit) |
+| **Skill officiel Drizzle** (`drizzle-kit skills`, révision 15) | Migrations `generate/push/pull/up`, hints, gestion d'erreurs, contrôle de fraîcheur | **Apache-2.0** (vérifié via API GitHub le 2026-12-10 : repo `drizzle-team/drizzle-orm`, `SKILL.md` branche `beta` sha `9fed3ee7…` ; tip de branche `beta` du 2026-12-04 (`fc08ea0…`), dernier commit touchant `SKILL.md` le 2026-10-15) ([doc](https://orm.drizzle.team/docs/drizzle-kit-skills) ; [SKILL.md](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/skills/drizzle/SKILL.md)) | **Seul candidat pertinent** — mais distribué par installation (`drizzle-kit skills`), pas par copie : vendorisation ADR 0003 à cadrer (copier le fichier à SHA figé, licence comprise, diff relu ; ne jamais lancer l'installateur de l'éditeur dans le kit) |
 
 Hors champ vérifié non exploré : contenu niveau 2 de `mattpocock/skills` (`engineering/*`, `misc/*`),
 `cursor/plugins` (pstack), registres `vercel-labs/agent-skills`, `supabase/skills`, Neon, Upstash.
@@ -298,15 +302,17 @@ Ce spike ne crée ni règle ni skill. Voici la proposition, classée par niveau 
    dans le `just check` des projets qui ont un `storage/`, épinglé par version — même mécanique que
    les canaries de templates existants. Règles cœur : index concurrent, `NOT VALID`, timeouts en
    session, interdiction `DROP COLUMN`/renommage dans la même migration qu'un ajout,
-   `CREATE INDEX CONCURRENTLY` hors transaction interdit.
+   `CREATE INDEX CONCURRENTLY` **interdit dans un bloc de transaction** (il ne s'exécute qu'hors transaction).
 2. **recette N-1** (section 3.4) ajoutée au `stack.just` des stacks concernées, derrière un marqueur
    projet (comme STD-037 `live`) : rouge si la migration casse N-1.
 3. **refus lint** : type `FLOAT`/`DOUBLE` pour un montant, `TIMESTAMP` sans fuseau, `SERIAL` neuf,
    `VARCHAR(n)` sans justification en commentaire — via les linters SQL des stacks quand ils
    existent, sinon par squawk + review (à trancher : ces quatre règles sont-elles assez stables pour
-   être mécaniques, ou restent-ils en STD simples ?)
+   être mécaniques, ou restent-elles en STD simples ?)
 
-### 6.2 Candidats `STD-xxx` dans `CODING_STANDARDS.md` (numérotation libre à partir de STD-045)
+### 6.2 Candidats `STD-xxx` dans `CODING_STANDARDS.md` (numérotation libre à partir de STD-045 ;
+si une rubrique dédiée « Bases de données » est créée à l'arbitrage, STD-050→054 préserverait la
+numérotation par dizaine — 040 = « Sécurité de base »)
 
 - **STD-045** — Tout invariant métier « toujours vrai » existe aussi en contrainte DB
   (`NOT NULL`/`UNIQUE`/`FK`/`CHECK`) ; l'applicatif échoue tôt, la base garantit. Les clés étrangères
@@ -314,7 +320,9 @@ Ce spike ne crée ni règle ni skill. Voici la proposition, classée par niveau 
 - **STD-046** — Migrations en expand & contract : jamais de changement de contrat destructif dans
   la même release que son usage (parent : STD-024) ; `contract` seulement quand N-1 a disparu.
   Opérations `AccessExclusiveLock` sur table chaude proscrites en ligne ; `CREATE INDEX`
-  concurrent, contraintes `NOT VALID` + `VALIDATE`, timeouts par session.
+  concurrent, contraintes `NOT VALID` + `VALIDATE`, timeouts par session. Frontière STD-000 :
+  STD-046 énonce l'invariant ; son application mécanique est le canary squawk de §6.1 (point 1),
+  pas une relecture humaine duplicative.
 - **STD-047** — Types par défaut : `TIMESTAMPTZ`, `NUMERIC` pour les montants, `TEXT`, `BOOLEAN`
   natif ; `JSONB` seulement en donnée atomique bornée, validé par schéma au décodage (STD-011),
   jamais interrogé en profondeur sans expression indexée.
@@ -374,14 +382,14 @@ vendoriser depuis trailofbits/getsentry/anthropics/mattpocock pour ce sujet au 2
 | [Squawk : règles](https://squawkhq.com/docs/rules) ; [repo](https://github.com/sbdchd/squawk) | consulté 2026-12-10 | Linter migrations PG, Apache-2.0 + MIT. |
 | [ParallelChange (Fowler)](https://martinfowler.com/bliki/ParallelChange.html) | consulté 2026-12-10 | Motif expand & contract (interface, pas DDL PG). |
 | [Testcontainers Postgres](https://testcontainers.com/modules/postgresql/) | consulté 2026-12-10 | Conteneur PG éphémère pour la recette N-1 proposée. |
-| Skill Drizzle officiel : [doc](https://orm.drizzle.team/docs/drizzle-kit-skills), [SKILL.md beta](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/skills/drizzle/SKILL.md) | consulté/vérifié 2026-12-10 (API GitHub : Apache-2.0, sha `9fed3ee7…`, beta 2026-12-04) | Seul candidat tiers pertinent ; vendorisation à cadrer (ADR 0003). |
+| Skill Drizzle officiel : [doc](https://orm.drizzle.team/docs/drizzle-kit-skills), [SKILL.md beta](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/skills/drizzle/SKILL.md) | consulté/vérifié 2026-12-10 (API GitHub : Apache-2.0, sha `9fed3ee7…`, tip beta 2026-12-04, dernier commit `SKILL.md` 2026-10-15) | Seul candidat tiers pertinent ; vendorisation à cadrer (ADR 0003). |
 | Listings API : [trailofbits/skills](https://github.com/trailofbits/skills), [getsentry/skills](https://github.com/getsentry/skills), [anthropics/skills](https://github.com/anthropics/skills), [mattpocock/skills](https://github.com/mattpocock/skills) | consulté 2026-12-10 | Résultat négatif vérifié : aucun skill PG/Drizzle/migration (licences : CC-BY-SA-4.0 / Apache-2.0 / non portée au niveau dépôt / MIT). |
 
 ## 8. Limites de ce spike
 
 - Aucune mesure de performance réalisée sur ce VPS : les affirmations de localité d'index
-  (`uuidv7` vs `bigint`), d'équivalence `TEXT`/`varchar(n)` en volume, et le détail « `io_uring` »
-  restent **non vérifiés** et ne doivent pas être cités comme établis.
+  (`uuidv7` vs `bigint`) et d'équivalence `TEXT`/`varchar(n)` en volume restent **non vérifiées**
+  et ne doivent pas être citées comme établies.
 - Compatibilité haute de `pgvector` non confirmée verbatim (README : « Postgres 15+ ») ; nombre exact de règles squawk non vérifié à la source
   le 2026-12-10.
 - Expand & contract et le protocole N-1/CI (§3.1, §3.4) sont des propositions du kit dérivées de
