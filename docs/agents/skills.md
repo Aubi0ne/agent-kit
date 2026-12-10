@@ -8,8 +8,8 @@ valide le frontmatter et le manifeste.
 ## Deux origines
 
 - **Maison** : `characterize`, `init-project`, `new-project`, `property-testing`, `prune-context`,
-  `verify`, et `modernize` (grille reprise de tstack, crédits dans son `CREDITS.md`). On les modifie
-  ici, avec leur preuve.
+  `verify`, `radar`, et `modernize` (grille reprise de tstack, crédits dans son `CREDITS.md`). On les
+  modifie ici, avec leur preuve.
 - **Vendorisés** : les skills de `mattpocock/skills` (MIT), copiés à un commit précis. La source, le
   ref, la date et la licence vivent dans
   [.agents/vendored-skills.json](../../.agents/vendored-skills.json) ; les licences dans
