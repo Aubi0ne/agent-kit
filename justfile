@@ -162,38 +162,20 @@ deploy-workflows:
     [ -f "$log" ] && offset=$(stat -c %s "$log")
     echo "redémarrage : systemctl --user restart t3code"
     systemctl --user restart t3code
-    err=$(mktemp)
-    trap 'rm -f "$err"' EXIT
-    attempts="${DEPLOY_WORKFLOWS_ATTEMPTS:-240}"
-    last=3
-    for _ in $(seq 1 "$attempts"); do
-      if out=$(node "$cli" check-registration "$versions" "$log" "$offset" 2>"$err"); then
-        echo "✓ workflows : $out"
-        exit 0
-      else
-        code=$?
-      fi
-      # 4 = enregistrement observé mais non conforme, 3 = pas encore d'enregistrement : l'ancien
-      # serveur peut journaliser avant le nouveau (#246). On retente jusqu'à l'échéance ; tout autre
-      # code est une erreur de lecture, refusée aussitôt.
-      case "$code" in
-        3|4) last=$code ;;
-        *)
-          cat "$err" >&2
-          echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
-          exit 1
-          ;;
-      esac
-      sleep 0.5
-    done
-    cat "$err" >&2 || true
-    # À l'échéance, seul le dernier enregistrement observé fait foi.
-    if [ "$last" = 4 ]; then
-      echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2
+    # Contrôle d'enregistrement partagé avec `just t3-restart` : seul le dernier bloc journalisé
+    # fait foi, l'ancien serveur peut écrire avant le nouveau (#246).
+    if out=$(WAIT_REGISTRATION_ATTEMPTS="${DEPLOY_WORKFLOWS_ATTEMPTS:-240}" \
+      WAIT_REGISTRATION_INTERVAL_MS=500 \
+      node "$cli" wait-registration "$versions" "$log" "$offset"); then
+      echo "✓ workflows : $out"
     else
-      echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2
+      code=$?
+      case "$code" in
+        3) echo "refus : T3 n'a pas journalisé « Workflows registered » après redémarrage (journal : $log)." >&2 ;;
+        *) echo "refus : T3 n'a pas enregistré les name@version de versions.json ; la bascule est incomplète." >&2 ;;
+      esac
+      exit 1
     fi
-    exit 1
 
 # Pose la pause du dispatch : le workflow `dispatch` sort en skip avant tout démarrage de run.
 [positional-arguments]
@@ -422,6 +404,10 @@ check-forges:
 check-retired-tools:
     node scripts/check-retired-tools.mjs
 
+# `just t3-restart` du Home : faux systemctl et faux journal, dernier enregistrement fait foi (#237).
+check-t3-restart:
+    bash tests/t3-restart.test.sh
+
 # Modèle kit / home : contrat vérifié de bout en bout.
 check-kit:
     bash tests/home-template.test.sh
@@ -429,7 +415,7 @@ check-kit:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

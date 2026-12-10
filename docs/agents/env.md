@@ -70,6 +70,18 @@ ticket. Défaut : vide (refus).
 Tentatives de vérification de l'enregistrement T3 après redémarrage. Lue par `deploy-workflows`
 (intervalle 0,5 s). Défaut : `240` (2 min).
 
+### T3_RESTART_ATTEMPTS
+
+Tentatives d'attente de l'enregistrement T3 par `just t3-restart` du Home. Défaut : `240`.
+
+### T3_RESTART_INTERVAL_MS
+
+Millisecondes entre deux lectures du journal par `just t3-restart`. Défaut : `500`.
+
+### T3CODE_SERVICE
+
+Nom de l'unité systemd utilisateur redémarrée par `just t3-restart`. Défaut : `t3code.service`.
+
 ### DRAIN_WORKFLOWS_INTERVAL
 
 Secondes entre deux relectures des runs sortants. Lue par `drain-workflows`. Défaut : `5`.
