@@ -29,6 +29,7 @@ docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier
 docs/README.md
 docs/README.md#documentation
 docs/README.md#démarrer
+docs/README.md#guides
 docs/README.md#référence
 docs/README.md#contrats-agents
 docs/README.md#features
@@ -297,6 +298,10 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/guides/reprendre-un-run-echoue.md
+docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
+docs/guides/reprendre-un-run-echoue.md#étapes
+docs/guides/reprendre-un-run-echoue.md#résultat
 docs/ops/docs-site.md
 docs/ops/docs-site.md#site-de-documentation-dokploy-tailnet-only
 docs/ops/docs-site.md#construire

@@ -13,7 +13,9 @@
     },
     {
       "title": "Guides",
-      "entries": []
+      "entries": [
+        { "label": "Reprendre un run échoué", "path": "docs/guides/reprendre-un-run-echoue.md" }
+      ]
     },
     {
       "title": "Référence",
