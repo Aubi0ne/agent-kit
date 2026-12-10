@@ -1,7 +1,7 @@
 /**
  * refresh — adapter T3. Fusionne mécaniquement la base dans la branche d'une PR déjà ouverte et
  * en retard sur elle, puis pousse un commit normal : la CI repart sur une tête à jour et le merge
- * redevient possible sans geste manuel (ADR 0028). Aucun agent : la fusion est déterministe
+ * redevient possible sans geste manuel (ADR 0029). Aucun agent : la fusion est déterministe
  * (`core.mergeBase`), un conflit avorte et escalade à un humain sans jamais réécrire l'historique.
  *
  * Déclenché par le tick de `dispatch` sous la clé `(PR, SHA de tête, SHA de base)` : un seul run

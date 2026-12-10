@@ -94,8 +94,10 @@ docs/adr/0026-catalogue-t3-hors-ligne.md
 docs/adr/0026-catalogue-t3-hors-ligne.md#catalogue-t3-hors-ligne-pour-valider-modelsjson
 docs/adr/0027-merge-queue-pour-main.md
 docs/adr/0027-merge-queue-pour-main.md#une-merge-queue-pour-main-la-file-gère-le-retard-le-merge-reste-humain
-docs/adr/0028-refresh-mecanique-des-branches-en-retard.md
-docs/adr/0028-refresh-mecanique-des-branches-en-retard.md#un-refresh-mécanique-des-branches-en-retard-la-fusion-de-la-base-est-un-geste-du-harness
+docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md
+docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md#la-file-de-merge-lit-ses-contrôles-légers-dans-pr-metayml
+docs/adr/0029-refresh-mecanique-des-branches-en-retard.md
+docs/adr/0029-refresh-mecanique-des-branches-en-retard.md#un-refresh-mécanique-des-branches-en-retard-la-fusion-de-la-base-est-un-geste-du-harness
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
@@ -248,6 +250,12 @@ docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#redémarrage-seul
 docs/agents/workflows.md#portée
+docs/features/ci-impact.md
+docs/features/ci-impact.md#ci-par-impact
+docs/features/ci-impact.md#ce-que-ça-fait
+docs/features/ci-impact.md#preuves
+docs/features/ci-impact.md#hors-périmètre
+docs/features/ci-impact.md#risques-connus
 docs/features/design-review.md
 docs/features/design-review.md#revue-de-design-sur-captures
 docs/features/design-review.md#ce-que-ça-fait

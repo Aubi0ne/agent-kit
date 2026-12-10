@@ -16,7 +16,7 @@
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
  * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
- * PR mergée) sous une clé idempotente (ADR 0025, 0028).
+ * PR mergée) sous une clé idempotente (ADR 0025, 0029).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

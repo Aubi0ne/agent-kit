@@ -961,23 +961,43 @@ test("les sessions interactives refusent git reset --hard, git clean -f* et dock
   }
 });
 
-test("le workflow check répond à merge_group et y rapporte les checks requis", () => {
-  const workflow = readFileSync(resolve(import.meta.dirname, "..", ".github/workflows/check.yml"), "utf8");
-  assert.match(workflow, /^ {2}merge_group:$/m, "merge_group absent : la file ne recevrait aucun check");
+test("les workflows répondent à merge_group et y rapportent les checks requis", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const check = readFileSync(resolve(root, ".github/workflows/check.yml"), "utf8");
+  const prMeta = readFileSync(resolve(root, ".github/workflows/pr-meta.yml"), "utf8");
+
+  for (const [name, workflow] of [
+    ["check.yml", check],
+    ["pr-meta.yml", prMeta],
+  ]) {
+    assert.match(workflow, /^ {2}merge_group:$/m, `${name} : merge_group absent, la file ne recevrait aucun check`);
+  }
+
+  // Les contrôles légers vivent dans pr-meta.yml (#274) : c'est là que la file lit le label et
+  // valide le titre.
   assert.match(
-    workflow,
+    prMeta,
     /^ {2}pull-requests: read\b/m,
-    "permission pull-requests absente : la levée du guard ne pourrait pas relire le label de la PR",
+    "permission pull-requests absente de pr-meta.yml : la levée du guard ne pourrait pas relire le label de la PR",
   );
   assert.match(
-    workflow,
+    prMeta,
     /github\.event\.merge_group\.head_ref/,
     "la levée du guard ne relit pas les labels de la PR dont la ref de file porte le numéro",
   );
-  const prTitle = workflow.slice(workflow.indexOf("\n  pr-title:"));
+  const prTitle = prMeta.slice(prMeta.indexOf("\n  pr-title:"));
   assert.match(
     prTitle,
     /if: github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'/,
     "pr-title ne rapporte pas de check sur merge_group : la file attendrait indéfiniment",
+  );
+
+  // Le job lourd `check` ne porte plus le guard (il vit dans pr-meta.yml) et le plan sait d'où
+  // vient la base sur un groupe de file.
+  assert.doesNotMatch(check, /run: just guard/, "check.yml : le guard doit rester dans pr-meta.yml");
+  assert.match(
+    check,
+    /github\.event\.merge_group\.base_sha/,
+    "check.yml : le plan d'impact ignore la base du groupe de file",
   );
 });

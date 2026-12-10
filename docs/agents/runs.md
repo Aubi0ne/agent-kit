@@ -227,7 +227,7 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
   `ready-for-human` et commentaire qui nomme le check et les deux essais (SHA de tête de chacun).
 - Une gate ou un `/verify` rouge après la correction escalade aussi à `ready-for-human`, sans push.
 
-`refresh` (branche en retard sur sa base, aucun check requis en échec — ADR 0028) :
+`refresh` (branche en retard sur sa base, aucun check requis en échec — ADR 0029) :
 
 - Clé `(PR, SHA de tête, SHA de pointe de base)`, un seul run par clé et un seul refresh à la fois
   par PR ; un rework actif bloque aussi le refresh. Dans le WIP du Projet, il passe avant un

@@ -1011,7 +1011,7 @@ export type MergeBaseResult =
   | { readonly outcome: "error"; readonly detail: string };
 
 /**
- * Fusion mécanique de la base dans le worktree d'un refresh (ADR 0028) : `git merge --no-edit` de
+ * Fusion mécanique de la base dans le worktree d'un refresh (ADR 0029) : `git merge --no-edit` de
  * la base distante, jamais de rebase ni de résolution de conflit. Un conflit (chemins non fusionnés)
  * avorte la fusion et laisse l'arbre propre — l'appelant escalade à un humain. Tout autre échec
  * (identité git absente, hooks, histoires sans lien) est rendu en `error`, jamais en conflit : le

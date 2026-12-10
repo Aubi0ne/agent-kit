@@ -1,0 +1,60 @@
+# Rejoue un profil de stack : projet neuf (check, canaries, check-changed, verify, test) puis
+# retrofit d'un dépôt legacy (dette enregistrée, legacy vert, dette nouvelle refusée). Appelée par
+# les jobs `stacks (<profil>)` de check.yml : le job garde le nom du check requis, cette action
+# porte les étapes communes. Fichier protégé par le guard.
+name: check-stack
+description: Vérifie un profil de stack, projet neuf puis retrofit legacy.
+inputs:
+  stack:
+    description: "python, ts, ts-web ou ts-effect"
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: 11.8.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+    - name: Install just
+      shell: bash
+      run: |
+        curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    # Paquets système de Chromium pour les parcours Playwright (le navigateur, lui, est installé
+    # par stacks.test.sh dans le projet composé).
+    # L'image runner 20261207 n'a plus les sources apt de l'archive Ubuntu (seul
+    # packages.microsoft.com reste) : install-deps ne trouve alors aucune police de universe.
+    # Sans effet sur une image saine.
+    - if: inputs.stack == 'ts-web'
+      name: Restore Ubuntu apt sources
+      shell: bash
+      run: |
+        if ! grep -rqs "archive.ubuntu.com" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+          . /etc/os-release
+          printf 'Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu.sources
+        fi
+    # Miroirs apt transitoirement indisponibles (#263) : trois tentatives avant install-deps, qui
+    # sinon échoue sur un simple 5xx/502 du miroir.
+    - if: inputs.stack == 'ts-web'
+      name: Install Chromium dependencies
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          if sudo apt-get update; then break; fi
+          if [ "$attempt" = 3 ]; then
+            echo "apt-get update a échoué après 3 tentatives" >&2
+            exit 1
+          fi
+          sleep $((attempt * 5))
+        done
+        npx -y playwright@1.65.1 install-deps chromium
+    - name: Stack
+      shell: bash
+      run: bash tests/stacks.test.sh "${{ inputs.stack }}"
+    - name: Retrofit legacy
+      shell: bash
+      run: bash tests/retrofit.test.sh "${{ inputs.stack }}"

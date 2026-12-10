@@ -68,7 +68,7 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    ([carte](features/ticket-comments.md)).
 2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
    suivis dus — `rework` (check requis en échec), `refresh` (branche en retard sur sa base, fusion
-   mécanique sans agent, ADR 0028) puis `after-merge` (PR mergée) — avant tout nouveau
+   mécanique sans agent, ADR 0029) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis il applique son `dispatch.every` et son WIP, bornés par le Home
    (`machine.json`) et le pool ([harness/pool.ts](../harness/pool.ts)) ; une pause locale coupe tout
    départ. Un run n'attend jamais un humain : il finit, et le tick suivant relit l'état.
@@ -115,7 +115,7 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
     `refresh`, qui fusionne la base dans la branche et pousse — la PR redevient mergeable dès que sa CI
     est verte sur la nouvelle tête. Aucune des trois tâches ne merge, n'active l'auto-merge
     ou ne ferme une PR ([ADR 0025](adr/0025-un-run-n-attend-jamais-l-humain.md),
-    [ADR 0028](adr/0028-refresh-mecanique-des-branches-en-retard.md),
+    [ADR 0029](adr/0029-refresh-mecanique-des-branches-en-retard.md),
     [runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)). En `auto`, un run qui
     n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed`
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.

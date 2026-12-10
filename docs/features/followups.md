@@ -25,7 +25,7 @@ fusion est avortée, l'arbre reste propre, et le même commentaire de conflit es
 Aucune des trois tâches ne merge, n'active l'auto-merge ni ne ferme une PR. Un rework ou un refresh
 en attente passe avant un nouveau `ticket-to-pr` dans le WIP.
 Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
-[ADR 0028](../adr/0028-refresh-mecanique-des-branches-en-retard.md).
+[ADR 0029](../adr/0029-refresh-mecanique-des-branches-en-retard.md).
 
 ## Preuves
 
@@ -42,7 +42,7 @@ Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
 ## Hors périmètre
 
 Le déclencheur « nouveau commentaire de review » (après #106 AC-1 et #195), le merge automatique,
-la merge queue native GitHub (indisponible sur un dépôt public personnel, ADR 0028) et
+la merge queue native GitHub (indisponible sur un dépôt public personnel, ADR 0029) et
 le mode « spec » (branche d'intégration). Les questions `ask` de `pr.gate: human` restent
 inchangées (dette assumée de l'ADR 0025).
 

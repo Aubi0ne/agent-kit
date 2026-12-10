@@ -1,6 +1,6 @@
 /**
  * Tâches de suivi d'une PR, déclenchées par le tick de `dispatch` : `rework` (check requis en échec),
- * `refresh` (branche en retard sur la base, ADR 0028) et `after-merge` (PR mergée). La décision est
+ * `refresh` (branche en retard sur la base, ADR 0029) et `after-merge` (PR mergée). La décision est
  * pure et testable ; la lecture de la forge et les effets (labels, commentaires, journal, ntfy) sont
  * injectables.
  *
@@ -120,7 +120,7 @@ const prNumber = (pr: FollowupPr): number => Number(pr.number);
 /**
  * Plan déterministe des tâches de suivi. Un seul rework par PR et par tick, une clé déjà traitée ne
  * repart jamais, et le 3e échec du même check escalade sans run. Un retard sur la base sans check
- * rouge déclenche un refresh (fusion mécanique de la base, ADR 0028) ; un check rouge reste
+ * rouge déclenche un refresh (fusion mécanique de la base, ADR 0029) ; un check rouge reste
  * prioritaire, car le rework va changer la tête de toute façon.
  */
 export const planFollowups = (
@@ -381,7 +381,7 @@ export const readGithubFollowups = async (
           .filter((check) => check.name !== "" && check.state === "fail");
       }
     }
-    // Retard sur la base (ADR 0028) : compare de la branche de base (résolue à l'appel, jamais un
+    // Retard sur la base (ADR 0029) : compare de la branche de base (résolue à l'appel, jamais un
     // SHA de liste possiblement figé) à la tête — best-effort, et seulement quand elle peut servir :
     // ni conflit, ni check rouge (le rework ou le conflit partent avant le refresh). Un retard
     // inconnu ne doit ni perdre la PR ni déclencher un refresh à l'aveugle. La clé porte la pointe

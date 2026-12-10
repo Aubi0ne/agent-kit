@@ -326,6 +326,10 @@ check-drain-workflows:
 check-workflows:
     node tests/check-workflows.mjs
 
+# Plan d'impact de la CI (job `plan` de check.yml) : routage des chemins vers les stacks et la forge.
+check-ci-plan:
+    node --test tests/ci-plan.test.mjs
+
 # Chaque skill a un SKILL.md dont le `name` est celui de son dossier ; chaque skill vendorisé a sa provenance.
 check-skills:
     #!/usr/bin/env bash
@@ -415,7 +419,7 @@ check-kit:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut
