@@ -17,7 +17,8 @@
       "title": "Guides",
       "entries": [
         { "label": "Reprendre un run échoué", "path": "docs/guides/reprendre-un-run-echoue.md" },
-        { "label": "Lever le guard sur une PR de harnais", "path": "docs/guides/lever-le-guard-sur-une-pr-de-harnais.md" }
+        { "label": "Lever le guard sur une PR de harnais", "path": "docs/guides/lever-le-guard-sur-une-pr-de-harnais.md" },
+        { "label": "Changer le modèle d'un rôle", "path": "docs/guides/changer-le-modele-dun-role.md" }
       ]
     },
     {

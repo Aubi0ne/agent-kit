@@ -311,6 +311,10 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/guides/changer-le-modele-dun-role.md
+docs/guides/changer-le-modele-dun-role.md#changer-le-modèle-dun-rôle
+docs/guides/changer-le-modele-dun-role.md#étapes
+docs/guides/changer-le-modele-dun-role.md#résultat
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#lever-le-guard-sur-une-pr-de-harnais
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#étapes
