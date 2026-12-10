@@ -8,6 +8,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 
 ## Guides
 - [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
+- [Lever le guard sur une PR de harnais](guides/lever-le-guard-sur-une-pr-de-harnais.md)
 
 ## Référence
 - [Architecture](ARCHITECTURE.md)

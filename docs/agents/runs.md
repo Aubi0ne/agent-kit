@@ -144,6 +144,9 @@ Un guard de projet antérieur à `protected` (copie du template non mise à jour
 depuis le template », sans rejouer la question ni ouvrir de PR. Il ne retombe jamais sur `=1`, qui
 lèverait aussi les constats non protégés.
 
+Le pas-à-pas pour appliquer la levée à une PR est dans le guide
+[Lever le guard sur une PR de harnais](../guides/lever-le-guard-sur-une-pr-de-harnais.md).
+
 ### Preuves mécaniques des chemins
 
 | Chemin | Test de `tests/core.test.ts` |
