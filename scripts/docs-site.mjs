@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Construit le site docsify : git archive HEAD + sidebar générée depuis docs/README.md.
+// Construit le site docsify : archive de l'arbre de travail filtré par .gitignore + sidebar
+// générée depuis docs/README.md.
 // Usage : docs-site.mjs [--root <dir>] [--out <dir>] [--check]
 //   --check : construit dans un dossier temporaire, vérifie liens et ancres, puis nettoie.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -241,6 +242,8 @@ export const checkUrls = (root, out) => {
     errors.push(
       `site/urls.txt désynchronisé : régénérer avec \`just docs-build\` (${missing.length} ajout(s), ${extra.length} retrait(s))`,
     );
+    for (const url of missing) errors.push(`  + ${url}`);
+    for (const url of extra) errors.push(`  - ${url}`);
   }
   const redirects = readRedirects(root);
   const pages = new Set(generated.filter((url) => !url.includes("#")));
@@ -428,7 +431,7 @@ export const checkLinks = (out) => {
   return errors;
 };
 
-/** Une page publiée garde les lignes de clôture de sa source HEAD. */
+/** Une page publiée garde les lignes de clôture de sa source (arbre de travail). */
 export const checkCodeBlocks = (root, out) => {
   const errors = [];
   const pages = readdirSync(out, { recursive: true })
@@ -437,14 +440,9 @@ export const checkCodeBlocks = (root, out) => {
   for (const page of pages) {
     let source;
     try {
-      source = execFileSync("git", ["show", `HEAD:${page}`], {
-        cwd: root,
-        encoding: "utf8",
-        maxBuffer: 16 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
+      source = readFileSync(join(root, page), "utf8");
     } catch {
-      continue; // page générée (`_sidebar.md`) ou atteinte par un lien symbolique
+      continue; // page générée (`_sidebar.md`) ou lien symbolique cassé
     }
     const expected = closingFences(source);
     const published = closingFences(readFileSync(join(out, page), "utf8"));
@@ -455,10 +453,31 @@ export const checkCodeBlocks = (root, out) => {
   return errors;
 };
 
+/** Arbre git de l'arbre de travail : index temporaire pour voir les ajouts et modifications non
+ *  commités sans toucher `.git/index`, et laisser `.gitignore` exclure `dist/`, `node_modules/`… */
+const workingTree = (root) => {
+  const dir = mkdtempSync(join(tmpdir(), "docs-site-index-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  try {
+    git("add", "-A");
+    return git("write-tree");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 export const build = (root, out) => {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const archive = execFileSync("git", ["archive", "--format=tar", "HEAD"], {
+  const archive = execFileSync("git", ["archive", "--format=tar", workingTree(root)], {
     cwd: root,
     maxBuffer: 64 * 1024 * 1024,
   });
