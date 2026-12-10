@@ -41,30 +41,56 @@ export const resolveDocHref = (href) => {
   return target.startsWith("../") ? undefined : target;
 };
 
+const isExternal = (href) => /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
+
 export const renderSidebar = (markdown) => {
   // Routes absolues : avec `relativePath: true`, un lien relatif de la sidebar serait résolu
   // depuis la page courante (`/docs/agents/` + `docs/README.md` → 404).
+  // Les sections sans entrée sont omises (elles restent prêtes dans le manifeste), les
+  // sous-groupes (`###`) deviennent des entrées imbriquées, les liens externes passent tels quels.
   const lines = ["- [Documentation](/docs/README.md)"];
   let section;
-  let links = [];
+  let group;
+  let entries = [];
   const flush = () => {
-    if (section !== undefined && links.length > 0) {
-      lines.push(`- **${section}**`);
-      lines.push(...links);
+    if (section === undefined || entries.length === 0) {
+      entries = [];
+      return;
     }
-    links = [];
+    lines.push(`- **${section}**`);
+    let current;
+    for (const entry of entries) {
+      if (entry.group !== current) {
+        current = entry.group;
+        if (current !== undefined) lines.push(`  - **${current}**`);
+      }
+      lines.push(`${entry.group === undefined ? "  " : "    "}- [${entry.label}](${entry.target})`);
+    }
+    entries = [];
   };
   for (const line of markdown.split("\n")) {
     const heading = /^##\s+(.+)$/.exec(line);
     if (heading !== null) {
       flush();
       section = heading[1].trim();
+      group = undefined;
       continue;
     }
-    const link = /^-\s+\[([^\]]+)\]\(([^)]+)\)/.exec(line);
+    const subheading = /^###\s+(.+)$/.exec(line);
+    if (subheading !== null) {
+      group = subheading[1].trim();
+      continue;
+    }
+    const link = /^\s*-\s+\[([^\]]+)\]\(([^)]+)\)/.exec(line);
     if (link === null) continue;
-    const target = resolveDocHref(link[2]);
-    if (target !== undefined) links.push(`  - [${link[1]}](/${target})`);
+    let target;
+    if (isExternal(link[2])) {
+      target = link[2];
+    } else {
+      const resolved = resolveDocHref(link[2]);
+      target = resolved === undefined ? undefined : `/${resolved}`;
+    }
+    if (target !== undefined) entries.push({ label: link[1], target, group });
   }
   flush();
   return `${lines.join("\n")}\n`;
@@ -148,9 +174,6 @@ const mapLinks = (markdown, fn) => {
   );
   return lines.join("\n");
 };
-
-const isExternal = (href) =>
-  /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href);
 
 const splitHref = (href) => {
   const hash = href.indexOf("#");

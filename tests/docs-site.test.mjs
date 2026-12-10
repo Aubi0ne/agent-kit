@@ -404,3 +404,53 @@ test("une ancre retirée exige une entrée anchors", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("la sidebar suit les sections peuplées, les sous-groupes et les liens externes", async () => {
+  const { renderSidebar } = await import("../scripts/docs-site.mjs");
+  const sidebar = renderSidebar(
+    [
+      "# Documentation",
+      "",
+      "## Démarrer",
+      "",
+      "- [README du Kit](../README.md)",
+      "",
+      "## Comprendre",
+      "",
+      "## Guides",
+      "",
+      "## Référence",
+      "",
+      "- [Architecture](ARCHITECTURE.md)",
+      "",
+      "### Contrats agents",
+      "",
+      "- [Workflows](agents/workflows.md)",
+      "- [AGENTS.md](https://github.com/Aubi0ne/agent-kit/blob/main/AGENTS.md)",
+      "",
+      "## Décisions",
+      "",
+      "- [Index des ADR](adr/README.md)",
+      "",
+      "Archives datées : [specs/](specs/)",
+      "",
+    ].join("\n"),
+  );
+  assert.match(sidebar, /- \*\*Démarrer\*\*\n  - \[README du Kit\]\(\/README\.md\)\n- \*\*Référence\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*/);
+  assert.match(sidebar, /  - \*\*Contrats agents\*\*\n    - \[Workflows\]\(\/docs\/agents\/workflows\.md\)/);
+  assert.match(sidebar, /    - \[AGENTS\.md\]\(https:\/\/github\.com\/Aubi0ne\/agent-kit\/blob\/main\/AGENTS\.md\)/);
+  assert.match(sidebar, /- \*\*Décisions\*\*\n  - \[Index des ADR\]\(\/docs\/adr\/README\.md\)/);
+  assert.doesNotMatch(sidebar, /specs\//);
+});
+
+test("la sidebar du kit n'affiche aucune section vide (R1-5)", async () => {
+  const { renderSidebar } = await import("../scripts/docs-site.mjs");
+  const sidebar = renderSidebar(readFileSync(join(kit, "docs/README.md"), "utf8"));
+  assert.doesNotMatch(sidebar, /- \*\*Comprendre\*\*\n/);
+  assert.doesNotMatch(sidebar, /- \*\*Guides\*\*\n/);
+  assert.match(sidebar, /- \*\*Démarrer\*\*/);
+  assert.match(sidebar, /- \*\*Référence\*\*/);
+  assert.match(sidebar, /- \*\*Décisions\*\*/);
+});

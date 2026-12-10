@@ -4,6 +4,8 @@
   "docs/tickets/03-init-project-harness-and-forge.md": "docs/agents/issue-tracker.md",
   "docs/tickets/04-new-project-skill.md": "docs/agents/issue-tracker.md",
   "anchors": {
+    "docs/README.md#archives-datées": "docs/README.md",
+    "docs/README.md#comprendre": "docs/README.md",
     "docs/agents/workflows.md#fallback-de-quota-166": "docs/agents/models.md#fallback-à-lexécution",
     "docs/agents/workflows.md#vérification-bloquée-187": "docs/agents/runs.md#vérification-bloquée",
     "docs/agents/workflows.md#fallback-de-quota": "docs/agents/models.md#fallback-à-lexécution",

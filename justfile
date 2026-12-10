@@ -366,6 +366,10 @@ risk base="":
 adr-index:
     node scripts/adr-index.mjs
 
+# Régénère l'index des docs (docs/README.md) depuis le manifeste de navigation docs/nav.json.
+docs-index:
+    node scripts/docs-nav.mjs
+
 # Construit le site docsify dans dist/ (git archive + sidebar).
 docs-build:
     node scripts/docs-site.mjs --out dist
@@ -388,6 +392,7 @@ check-docs:
     grep -qx '@AGENTS.md' templates/home/CLAUDE.md || { echo "templates/home/CLAUDE.md doit importer @AGENTS.md" >&2; exit 1; }
     test "$(wc -l < README.md)" -le 85 || { echo "README.md : $(wc -l < README.md) lignes (max 85)" >&2; exit 1; }
     node scripts/adr-index.mjs --check
+    node scripts/docs-nav.mjs --check
     node scripts/check-docs-index.mjs
     node templates/project-base/scripts/check-doc-links.mjs
     node --test tests/adr-index.test.mjs tests/docs-index.test.mjs tests/docs-reference.test.mjs tests/docs-models.test.mjs
