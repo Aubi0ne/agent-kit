@@ -960,3 +960,24 @@ test("les sessions interactives refusent git reset --hard, git clean -f* et dock
     );
   }
 });
+
+test("le workflow check répond à merge_group et y rapporte les checks requis", () => {
+  const workflow = readFileSync(resolve(import.meta.dirname, "..", ".github/workflows/check.yml"), "utf8");
+  assert.match(workflow, /^ {2}merge_group:$/m, "merge_group absent : la file ne recevrait aucun check");
+  assert.match(
+    workflow,
+    /^ {2}pull-requests: read\b/m,
+    "permission pull-requests absente : la levée du guard ne pourrait pas relire le label de la PR",
+  );
+  assert.match(
+    workflow,
+    /github\.event\.merge_group\.head_ref/,
+    "la levée du guard ne relit pas les labels de la PR dont la ref de file porte le numéro",
+  );
+  const prTitle = workflow.slice(workflow.indexOf("\n  pr-title:"));
+  assert.match(
+    prTitle,
+    /if: github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'/,
+    "pr-title ne rapporte pas de check sur merge_group : la file attendrait indéfiniment",
+  );
+});
