@@ -13,7 +13,16 @@ La CI du kit est coupée en deux workflows indépendants :
 
 Les deux workflows répondent aussi à `merge_group` (ADR 0027) : la file exige `check`, `guard` et
 `pr-title`, donc les contrôles légers rapportent eux aussi un check sur le groupe, et la levée du
-guard relit le label `allow-guard-changes` de la PR dont la ref de file porte le numéro.
+guard relit les labels de la PR dont la ref de file porte le numéro.
+
+Le job `guard` distingue deux labels de levée (#276) : `allow-protected-changes` pose la levée
+bornée (`ALLOW_GUARD_CHANGES=protected`, fichiers protégés seuls — la voie par défaut quand seuls
+des fichiers protégés changent) et `allow-guard-changes` la levée complète (`=1`). Si les deux
+labels sont présents, `1` l'emporte, sur la PR comme en file de merge et dans les templates GitHub
+et GitLab. Côté guard, un bump pur de SHA épinglé dans `.github/workflows/*` (chaque ligne modifiée
+est le SHA de la même action, commentaire de version optionnel) n'est pas un constat — c'est le cas
+des PR Dependabot — tandis que `.github/dependabot.yml` est un fichier protégé (`docs/agents/runs.md`,
+« Levée du guard »).
 
 Le job `plan` de `check.yml` calcule l'impact d'une PR avec `git diff --name-only`, sans action
 tierce : `scripts/ci-plan.mjs` associe les chemins aux profils `python`, `ts`, `ts-web` et
@@ -39,13 +48,15 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 | --- | --- | --- |
 | Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` | `just check-ci-plan` | 12 lignes `✔`, `ℹ pass 12` |
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
+| Double label de levée prioritaire (`1` avant `protected`, PR, file de merge, templates GitHub/GitLab) | `node --test tests/guardrails.test.mjs` | 56 lignes `✔`, `ℹ pass 56` |
+| Bump SHA pur accepté sans levée ; bump + autre ligne, changement d'action et tag mobile refusés ; `dependabot.yml` protégé | `bash tests/agent-guard.test.sh` | lignes `ok   bump SHA pur…`, `ok   plusieurs bumps SHA purs…`, `ok   dependabot.yml protégé…`, « tous les cas passent » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
 
-Le label `allow-protected-changes` et l'exception Dependabot (ticket séparé), l'exécution locale de
-`check-stacks` dans `/verify` (ticket séparé). La levée de guard sur les fichiers protégés de ce
-changement (CI, `justfile`, `scripts/`, `tests/`) suit le circuit humain habituel.
+L'exécution locale de `check-stacks` dans `/verify` (ticket séparé). La levée de guard sur les
+fichiers protégés de ce changement (CI, `justfile`, `scripts/`, `tests/`) suit le circuit humain
+habituel.
 
 ## Risques connus
 
