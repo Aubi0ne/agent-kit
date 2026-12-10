@@ -48,9 +48,17 @@ test("les dépendances partagées réveillent tous les stacks et la forge", () =
     ".github/workflows/check.yml",
     ".github/workflows/pr-meta.yml",
     ".github/actions/check-stack/action.yml",
+    "templates/forges/gitlab/.gitlab-ci.yml",
   ]) {
     assert.deepEqual(planPaths([path]), all, path);
   }
+});
+
+test("une PR templates/forges/** rejoue les 4 stacks (retrofit --forge gitlab)", () => {
+  // Repro R1-3 : tests/retrofit.test.sh compose chaque stack avec `--forge gitlab` (couche
+  // templates/forges/gitlab de compose.sh) ; une régression de forge casse donc le retrofit de
+  // chaque profil et ne peut pas être couverte par le seul job `forges`.
+  assert.deepEqual(planPaths(["templates/forges/gitlab/.gitlab-ci.yml"]), all);
 });
 
 test("une PR templates/project-base/** réveille les 4 stacks", () => {
@@ -62,7 +70,6 @@ test("une PR templates/project-base/** réveille les 4 stacks", () => {
 
 test("les dépendances de forge seules ne réveillent aucun stack", () => {
   for (const path of [
-    "templates/forges/gitlab/.gitlab-ci.yml",
     "tests/gitlab-ci.test.sh",
     "tests/gitlab-ci.check.py",
     "tests/release.test.sh",
@@ -82,7 +89,7 @@ test("un diff multiple prend l'union des impacts, sans doublon ni ordre instable
       "",
       "./templates/stacks/ts-web/index.html",
     ]),
-    { stacks: ["python", "ts-web"], forges: true },
+    all,
   );
 });
 

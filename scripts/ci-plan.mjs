@@ -15,9 +15,11 @@ import { pathToFileURL } from "node:url";
 export const STACKS = ["python", "ts", "ts-web", "ts-effect"];
 
 // Dépendances partagées par tous les stacks ET la forge : socle commun, composition, tests de
-// stack, CI. Une modification ici doit reprouver tous les stacks et la forge.
+// stack, forge (le retrofit compose chaque stack avec `--forge gitlab`) et CI. Une modification ici
+// doit reprouver tous les stacks et la forge.
 const SHARED = [
   /^templates\/project-base\//,
+  /^templates\/forges\//,
   /^scripts\/compose\.sh$/,
   /^scripts\/ci-plan\.mjs$/,
   /^tests\/stacks\.test\.sh$/,
@@ -28,10 +30,9 @@ const SHARED = [
   /^\.github\/actions\//,
 ];
 
-// Dépendances propres à la forge : un changement de pipeline GitLab ou de release ne justifie pas
-// de rejouer les stacks.
+// Dépendances propres à la forge : un changement de pipeline GitLab de kit ou de release ne
+// justifie pas de rejouer les stacks.
 const FORGE_ONLY = [
-  /^templates\/forges\//,
   /^tests\/gitlab-ci\.test\.sh$/,
   /^tests\/gitlab-ci\.check\.py$/,
   /^tests\/release\.test\.sh$/,

@@ -18,10 +18,12 @@ guard relit le label `allow-guard-changes` de la PR dont la ref de file porte le
 Le job `plan` de `check.yml` calcule l'impact d'une PR avec `git diff --name-only`, sans action
 tierce : `scripts/ci-plan.mjs` associe les chemins aux profils `python`, `ts`, `ts-web` et
 `ts-effect`, et décide si `forges` doit tourner. Les dépendances partagées
-(`templates/project-base/**`, `scripts/compose.sh`, `tests/stacks.test.sh`,
+(`templates/project-base/**`, `templates/forges/**`, `scripts/compose.sh`, `tests/stacks.test.sh`,
 `tests/retrofit.test.sh`, `justfile`, `.github/workflows/**`, `.github/actions/**`) réveillent tous
-les stacks et la forge ; un chemin de forge seul ne réveille aucun stack. Une modification de `ts`
-rejoue `ts`, `ts-web` et `ts-effect` (héritage, ADR 0011). Sur `push` vers `main`, tout tourne.
+les stacks et la forge : le retrofit compose chaque stack avec `--forge gitlab`. Seules les
+dépendances de test propres à la forge (`tests/gitlab-ci.*`, `tests/release.test.sh`,
+`.gitlab-ci.yml`) ne réveillent aucun stack. Une modification de `ts` rejoue `ts`, `ts-web` et
+`ts-effect` (héritage, ADR 0011). Sur `push` vers `main`, tout tourne.
 
 Le filtrage est fait par les `if:` des quatre jobs `stacks (<profil>)`
 (`contains(fromJSON(needs.plan.outputs.stacks), '<profil>')`) et du job `forges`, jamais par
@@ -35,7 +37,7 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` → 4 stacks, héritage `ts` | `just check-ci-plan` | 11 lignes `✔`, `ℹ pass 11` |
+| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` | `just check-ci-plan` | 12 lignes `✔`, `ℹ pass 12` |
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
