@@ -1,10 +1,27 @@
 # Refonte de la documentation : navigation, Guides, Blume et Learn
 
-**Statut :** validé le 2026-12-09
+**Statut :** validé le 2026-12-09 ; amendé le 2026-12-10 (voir § Amendement du 2026-12-10)
 **Portée :** Kit (`docs/`, `scripts/` de la doc, `site/`, `justfile` recette `check-docs`, `tests/docs-*`)
 **Décisions liées :** ADR 0015 (une règle n'existe que si une machine la vérifie), STD-027 (doc bornée à la contradiction factuelle), INV-01 (`harness/` sans moteur), #198 (carte, index, sédiment), #200 (site docsify, décision remplacée par l'ADR de T5), #239 (blocs de code supprimés au build)
 
 ---
+
+## Amendement du 2026-12-10
+
+Validé par le mainteneur après la recherche [doc humaine, état de l'art](../research/doc-humaine-sota.md)
+(revue et recherche d'Orchestrator (Neon), même jour). Le manque est de fond avant d'être de forme ou
+d'outil : la section Comprendre est vide et la Référence est écrite pour des agents.
+
+- **Learn avant l'outil.** Les trois pages Learn s'écrivent maintenant, en Markdown sur docsify, sans
+  attendre la migration (#255, #256, #257 ne dépendent plus de #254).
+- **Prose et schémas séparés.** Chaque page Learn est d'abord une prose complète ; ses schémas
+  (#325, #326) arrivent ensuite avec l'outillage du site et restent bloqués par #254.
+- **Règles d'écriture Learn.** Arc « le problème d'abord » de `perfect-docs` ; aucun identifiant interne
+  dans le corps (`core.*`, `STD-*`, `INV-*`, numéro d'ADR) ; une idée par phrase ; détail en
+  `<details>` ; lisible à 390 px.
+- **Deux guides de plus** pour les interventions sur téléphone (#327, #328).
+- **Outil de site.** #254 compare d'abord Blume et Starlight ; l'ADR nomme l'outil retenu.
+- **Visuel.** archify remplace D2 (amendement de #255 et #256 du même jour) ; Mermaid reste hors du site.
 
 ## Problème
 
@@ -82,8 +99,9 @@ Une navigation **explicite à source unique**, livrée d'abord sur docsify, puis
 ### Learn (T6-T8)
 
 - Ordre du graphe d'apprentissage : les 3 couches → la boucle d'un ticket → garde-fous et preuves. Chaque concept a sa maison avant sa première mention.
-- Les couches : schéma D2, source versionnée, rendu au build du site.
-- La boucle : island construit étape par étape (prototype validé en session : 6 étapes, deux dispositions horizontale et verticale sous 520 px, couleurs du thème). Les étapes et leurs bornes viennent d'une table typée ; un test compare ses bornes aux constantes du code (`MAX_GATE_FIXES`, `MAX_VERIFY_SENDS`, `MAX_REVIEW_ROUNDS`). La table vit côté site ou adapter, jamais dans `harness/` si cela y ajoutait une dépendance (INV-01).
+- Prose d'abord, sur docsify, selon les règles d'écriture de l'amendement du 2026-12-10 ; schémas ensuite.
+- Les couches : schéma archify (remplace D2), source versionnée, rendu au build du site (#325).
+- La boucle : six étapes en texte dans la page (#256), puis island construit étape par étape (prototype validé en session : 6 étapes, deux dispositions horizontale et verticale sous 520 px, couleurs du thème). Les étapes et leurs bornes viennent d'une table typée ; un test compare ses bornes aux constantes du code (`MAX_GATE_FIXES`, `MAX_VERIFY_SENDS`, `MAX_REVIEW_ROUNDS`). La table vit côté site ou adapter, jamais dans `harness/` si cela y ajoutait une dépendance (INV-01).
 - `ARCHITECTURE.md` n'est pas découpé : les pages Learn enseignent et renvoient à la carte.
 
 ## Stratégie de tests et vérification
@@ -104,10 +122,14 @@ Tickets atomiques, sans issue chapeau (`docs/agents/specs.md`) :
 | #251 | Guide : reprendre un run échoué | #250 | `ready-for-agent` |
 | #252 | Guide : lever le guard sur une PR de harnais | #250 | `ready-for-agent` |
 | #253 | Guide : changer le modèle d'un rôle | #250 | `ready-for-agent` |
-| #254 | ADR Blume et migration du site | #250, #239 | `needs-triage` |
-| #255 | Learn : les 3 couches (D2) | #254 | `needs-triage` |
-| #256 | Learn : la boucle d'un ticket (island) | #254 | `needs-triage` |
-| #257 | Learn : garde-fous et preuves | #255, #256 | `needs-triage` |
+| #254 | Comparatif Blume / Starlight, ADR et migration du site | #250, #239 | `needs-triage` |
+| #255 | Learn : les 3 couches (prose) | — | `needs-triage` |
+| #256 | Learn : la boucle d'un ticket (prose, 6 étapes) | #255 | `needs-triage` |
+| #257 | Learn : garde-fous et preuves | #256 | `needs-triage` |
+| #325 | Learn : schéma archify des 3 couches | #254, #255 | `needs-triage` |
+| #326 | Learn : island archify de la boucle | #254, #256 | `needs-triage` |
+| #327 | Guide : débloquer un run depuis son téléphone | — | `needs-triage` |
+| #328 | Guide : relire une PR brouillon « À regarder » | — | `needs-triage` |
 
 ## Hors périmètre
 
@@ -122,4 +144,5 @@ Tickets atomiques, sans issue chapeau (`docs/agents/specs.md`) :
 ## Notes
 
 - Grilling mené le 2026-12-09 (Q1-Q18), avis d'Orchestrator (Neon) intégrés : sidebar explicite, sens de génération manifeste → index, frontmatter des archives, `blume validate --strict`.
+- 2026-12-10 : amendement (Learn avant l'outil, prose et schémas séparés, comparatif Starlight), voir en tête.
 - Preview de comparaison (spike, purgée après 72 h) : Blume 2.2.7 retenu pour le rendu, la recherche, `llms.txt` et les islands ; coût connu : 757 paquets et Mermaid limité au MDX.
