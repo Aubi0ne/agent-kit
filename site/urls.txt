@@ -295,6 +295,12 @@ docs/features/retired-tools.md#ce-que-ça-fait
 docs/features/retired-tools.md#preuves
 docs/features/retired-tools.md#hors-périmètre
 docs/features/retired-tools.md#risques-connus
+docs/features/runs.md
+docs/features/runs.md#runs-observables-just-runs-et-just-run
+docs/features/runs.md#ce-que-ça-fait
+docs/features/runs.md#preuves
+docs/features/runs.md#hors-périmètre
+docs/features/runs.md#risques-connus
 docs/features/secret-scan.md
 docs/features/secret-scan.md#scan-de-secrets
 docs/features/secret-scan.md#ce-que-ça-fait
