@@ -31,7 +31,7 @@ canary de schéma refuse une liste ou une chronologie à qui il manque un champ 
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Projection sur fixtures anonymisées (run complet, échec, Cage, sans PR), adapter sur faux `t3` (arguments, tag, limite de 500, panne, champ manquant) | `just check-runs` | 14 tests verts dans `tests/runs.test.ts` |
+| Projection sur fixtures anonymisées (run complet, échec, Cage, sans PR, ancien format à résultat sérialisé tronqué), adapter sur faux `t3` (arguments, tag, limite de 500, panne, champ manquant) | `just check-runs` | 15 tests verts dans `tests/runs.test.ts` |
 | Vue réelle : l'attente d'un run `waiting` s'explique sans ouvrir T3 | `just runs --project agent-kit --since 7d` | Lignes `waiting` avec étape courante, tentatives et détail |
 | Chronologie réelle d'un run en attente : étape, tentative et raison visibles | `just run <id>` | Étape `agent` en cours, tentative, détail du run, modèles demandé/réel |
 | Le kit reste vert | `just check` | `RESULT: PASS` |

@@ -67,6 +67,15 @@ test("projection complète : issue depuis resolve (pas subject), PR depuis push-
   assert.equal(timeline.steps.find((step) => step.name === "resolve")?.modelActual, "unmeasured");
 });
 
+test("projection legacy : resolve.result sérialisé en chaîne reste lu (R1-1, AC-5)", () => {
+  const legacy = load("legacy.json");
+  assert.equal(typeof legacy.steps.find((step) => step.name === "resolve")?.result, "string");
+  const timeline = projectRunTimeline(legacy, { now: NOW });
+  assert.equal(timeline.issueUrl, "https://github.com/octo/projet/issues/46");
+  assert.equal(timeline.project, "projet");
+  assert.equal(timeline.prUrl, "https://github.com/octo/projet/pull/99");
+});
+
 test("projection échec : étape en échec, tentatives et détail visibles, aucune PR (AC-3)", () => {
   const timeline = projectRunTimeline(failed, { now: NOW });
   assert.equal(timeline.status, "cancelled");

@@ -87,8 +87,24 @@ export const schemaGaps = (value: unknown, fields: ReadonlyArray<string>): Reado
   return fields.filter((field) => !(field in record));
 };
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+/**
+ * Objet d'un résultat du store. Les runs anciens portent certains résultats (dont `resolve`)
+ * en chaîne JSON sérialisée : décodage avant lecture, jamais d'exception sur les autres chaînes
+ * (URL de PR, chemin, verdict scalaire), qui ne sont pas des objets.
+ */
+const record = (value: unknown): Record<string, unknown> | undefined => {
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : undefined;
+};
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
@@ -135,11 +151,36 @@ export const parseSince = (duration: string, now: number = Date.now()): number =
   return now - Number(match[1]) * unit;
 };
 
-/** Valeur de l'étape `resolve` (`result.value`), celle qui porte l'issue d'origine. */
+/** Scalaire d'une chaîne JSON tronquée par le store (les premiers champs restent lisibles). */
+const truncatedField = (raw: string, field: string): string | undefined => {
+  const match = new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(raw)?.[1];
+  if (match === undefined) return undefined;
+  try {
+    return JSON.parse(`"${match}"`) as string;
+  } catch {
+    return match;
+  }
+};
+
+/**
+ * Valeur de l'étape `resolve` (`result.value`), celle qui porte l'issue d'origine. Les runs
+ * anciens sérialisent ce résultat en chaîne, tronquée à 8000 caractères après le corps du
+ * ticket : `ticketUrl` et `name` précèdent ce corps, ils se lisent encore dans la chaîne.
+ */
 const resolveValue = (steps: ReadonlyArray<RawRunStep>): Record<string, unknown> | undefined => {
   const resolved = steps.find((step) => step.name === "resolve");
   const result = record(resolved?.result);
-  return record(result?.["value"]) ?? result;
+  if (result !== undefined) return record(result["value"]) ?? result;
+  if (typeof resolved?.result !== "string") return undefined;
+  const raw = resolved.result;
+  const name = truncatedField(raw, "name");
+  const ticketUrl = truncatedField(raw, "ticketUrl");
+  const sandboxRequired = /"sandbox"\s*:\s*\{[^}]*"required"\s*:\s*(true|false)/.exec(raw)?.[1];
+  return {
+    ...(name !== undefined ? { name } : {}),
+    ...(ticketUrl !== undefined ? { ticketUrl } : {}),
+    ...(sandboxRequired !== undefined ? { sandbox: { required: sandboxRequired === "true" } } : {}),
+  };
 };
 
 const stepResult = (steps: ReadonlyArray<RawRunStep>, name: string): Record<string, unknown> | undefined =>
