@@ -74,7 +74,7 @@ Sans couverture (équivalent `just check-changed`, qui lance `vitest run --chang
 | 3 | 7,45 | 6,65 | 8,40 | 5,95 |
 | 4 | 7,05 | 6,28 | 6,77 | 4,69 |
 | 5 | 5,23 | 4,63 | 4,26 | 2,85 |
-| **Médiane** | **7,05** | **6,28** | **6,77** | **5,95** |
+| **Médiane** | **7,05** | **6,28** | **6,77** | **4,76** |
 
 Lecture : à cette échelle (20 tests très légers), **aucun écart mesurable** entre jsdom et navigateur — démarrage
 Node/Vite et instrumentation de couverture dominent, le lancement Chromium headless est absorbé. Ce résultat ne
