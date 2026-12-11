@@ -319,6 +319,10 @@ docs/guides/lever-le-guard-sur-une-pr-de-harnais.md
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#lever-le-guard-sur-une-pr-de-harnais
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#étapes
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#résultat
+docs/guides/relire-une-pr-a-regarder.md
+docs/guides/relire-une-pr-a-regarder.md#relire-une-pr-à-regarder
+docs/guides/relire-une-pr-a-regarder.md#étapes
+docs/guides/relire-une-pr-a-regarder.md#résultat
 docs/guides/reprendre-un-run-echoue.md
 docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
 docs/guides/reprendre-un-run-echoue.md#étapes
