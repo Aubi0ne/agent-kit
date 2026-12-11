@@ -2,5 +2,5 @@
 # Code et tests d'exemple, canaries qui les visent, ADR 0001 qui décrit leur structure.
 src/
 tests/
-canaries/(boundary|type-error|lint-rule)/
-docs/adr/0001-
+canaries/(boundary|type-error|lint-rule|user-id-brand)/
+docs/adr/000[12]-

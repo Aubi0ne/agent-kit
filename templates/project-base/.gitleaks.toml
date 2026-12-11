@@ -1,0 +1,17 @@
+# Scan de secrets du socle (#111, STD-040) : les règles par défaut de gitleaks, plus les
+# allowlists ci-dessous. Toute exclusion ajoutée ici doit être étroite (un chemin de fixture
+# anonymisée) et commentée : jamais d'exclusion globale ni de dossier entier.
+title = "agent-kit project-base — scan de secrets"
+
+[extend]
+useDefault = true
+
+# Canary « secret-token » : le faux jeton qu'il pose est l'objet même du canary
+# (canaries/secret-token/files/). L'exclusion vise uniquement ce fichier fixture, dans le
+# dépôt composé comme dans le kit (templates/project-base/canaries/...) ; le même fichier
+# copié hors fixture — le cas réel du canary — reste détecté et doit le rester.
+[[allowlists]]
+description = "fixture du canary secret-token (faux jeton exprès, #111)"
+paths = [
+  '''canaries/secret-token/files/.*''',
+]

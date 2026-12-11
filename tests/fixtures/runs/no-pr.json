@@ -1,0 +1,101 @@
+{
+  "run": {
+    "runId": "dddd4444eeee5555ffff6666aaaa7777",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): PR refusée",
+    "status": "stopped",
+    "detail": "PR refusée au gate",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": ["ticket-to-pr", "projet"],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/45",
+      "address": { "url": "https://github.com/octo/projet/issues/45" },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/45"
+    },
+    "startedAt": "2026-12-09T09:00:00.000Z",
+    "updatedAt": "2026-12-09T09:10:00.000Z",
+    "endedAt": "2026-12-09T09:10:00.000Z"
+  },
+  "steps": [
+    {
+      "name": "resolve",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "outcome": "done",
+        "value": {
+          "name": "projet",
+          "repo": "/home/dev/workspace/projet",
+          "remote": "https://github.com/octo/projet.git",
+          "base": "main",
+          "ticketFile": "#45",
+          "ticketUrl": "https://github.com/octo/projet/issues/45",
+          "ticket": "#45 — corps du ticket (anonymisé)",
+          "ticketTitle": "feat(exemple): PR refusée",
+          "prGate": "human",
+          "sandbox": { "required": false, "network": "allowlist" },
+          "shots": { "kind": "none" }
+        }
+      },
+      "said": null,
+      "startedAt": "2026-12-09T09:00:01.000Z",
+      "endedAt": "2026-12-09T09:00:02.000Z"
+    },
+    {
+      "name": "worktree",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "path": "/home/dev/workspace/.worktrees/projet/issue-45-dddd4444",
+        "branch": "agent/issue-45-feat-dddd4444",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "artifacts": "/home/dev/.local/state/home-repo/runs/dddd4444"
+      },
+      "said": null,
+      "startedAt": "2026-12-09T09:00:02.000Z",
+      "endedAt": "2026-12-09T09:00:03.000Z"
+    },
+    {
+      "name": "implement/try",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:thread-nopr-1",
+      "environmentId": null,
+      "result": { "summary": "Travail fait, PR refusée ensuite.", "prTitle": "feat(exemple): PR refusée" },
+      "said": null,
+      "startedAt": "2026-12-09T09:00:03.000Z",
+      "endedAt": "2026-12-09T09:05:03.000Z"
+    },
+    {
+      "name": "open-pr",
+      "kind": "ask",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": { "choice": "Abandonner", "reason": "Refus fixture" },
+      "said": null,
+      "startedAt": "2026-12-09T09:05:03.000Z",
+      "endedAt": "2026-12-09T09:10:00.000Z"
+    }
+  ]
+}
