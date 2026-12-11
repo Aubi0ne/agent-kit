@@ -256,6 +256,35 @@ test("le guide « Reprendre un run échoué » est classé dans Guides et lie se
   );
 });
 
+test("le guide « Débloquer un run depuis son téléphone » tient à 390 px et lie ses faits aux références (AC-3)", () => {
+  const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
+  const guides = nav.sections.find((section) => section.title === "Guides");
+  const entry = guides?.entries?.find((candidate) => candidate.path === "docs/guides/debloquer-un-run.md");
+  assert.ok(entry, "guide absent de la section Guides");
+
+  const page = readFileSync(join(kit, entry.path), "utf8");
+  for (const anchor of [
+    "../agents/runs.md#étapes-et-questions",
+    "../agents/runs.md#quota-épuisé",
+    "../agents/models.md#fallback-à-lexécution",
+  ]) {
+    assert.ok(page.includes(`](${anchor})`), `lien de référence absent : ${anchor}`);
+  }
+
+  // Rendu docsify à 390 px : le bloc de code utile fait ~199 px, soit ~25 caractères
+  // en Roboto Mono 12,8 px ; au-delà, défilement horizontal (mesuré, AC-3).
+  let inBlock = false;
+  for (const raw of page.split("\n")) {
+    if (raw.trim().startsWith("```")) {
+      inBlock = !inBlock;
+      continue;
+    }
+    if (!inBlock) continue;
+    const line = raw.replace(/^ {1,3}/, "");
+    assert.ok(line.length <= 24, `ligne de commande trop large pour 390 px (${line.length}) : ${line}`);
+  }
+});
+
 test("le manifeste du kit déclare les cinq sections et le placement attendu", () => {
   const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
   assert.deepEqual(validateNav(nav), []);
