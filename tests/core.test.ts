@@ -2278,7 +2278,7 @@ else exit 1; fi
       allowGuardChanges: false,
       runRef: "test",
     });
-    assert.match(body, /## Ticket\nhttps:\/\/github\.com\/o\/app\/issues\/6/);
+    assert.match(body, /Ticket : https:\/\/github\.com\/o\/app\/issues\/6/);
     assert.match(body, /Closes #6/);
   } finally {
     process.env.PATH = oldPath;
@@ -8195,8 +8195,8 @@ test("guardrail-mine compte les blockers du corps de PR, résolus compris", asyn
   });
   const severities = parseFindings(body).map((f: { id: string; severity: string }) => `${f.id}:${f.severity}`).toSorted();
   assert.deepEqual(severities, ["R1-1:blocker", "R1-2:blocker", "R1-3:warning"]);
-  assert.match(body, /Blockers résolus : 1 · ouverts : 1/);
-  assert.match(body, /<details><summary>Blockers résolus pendant le run \(1\)<\/summary>/);
+  assert.match(body, /## Blockers ouverts \(1\)\n- `R1-2` blocker/);
+  assert.match(body, /<details><summary>Détails du run \(review \(2 tour\(s\)\)\)<\/summary>[\s\S]*Blockers résolus : 1 · ouverts : 1/);
 });
 
 test("prBody : un run convergé n'écrit ni ligne vide en trop ni non-blocker résolu en double", () => {
@@ -8348,13 +8348,14 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     allowGuardChanges: false,
     runRef: "test",
   });
-  assert.match(full, /## Risque\n\*\*high\*\* — `just risk <base>` : porte à sens unique/);
-  assert.match(full, /## Preuves\n\*\*Niveau de preuve : 5\/5\*\* — scénario \+ cas limite\/erreur sur le commit livré/);
-  assert.match(full, /\*\*Avant :\*\* test rouge : attendait 2/);
-  assert.match(full, /\*\*Après :\*\* scénario rejoué : code 0/);
-  assert.match(full, /\*\*Non prouvé :\*\* comportement sous charge/);
-  assert.match(full, /<details><summary>Artefacts \(machine du run, 1\)<\/summary>/);
-  assert.match(full, /## Assistance IA\n.*ticket-to-pr/);
+  assert.match(full, /## Risque & Preuves\n- \*\*Risque :\*\* \*\*high\*\* — `just risk <base>` : porte à sens unique/);
+  assert.match(full, /- \*\*Niveau de preuve : 5\/5\*\* — scénario \+ cas limite\/erreur sur le commit livré · `\/verify` `pass` \(`12345678`\)/);
+  assert.match(full, /- \*\*Avant :\*\* test rouge : attendait 2/);
+  assert.match(full, /- \*\*Après :\*\* scénario rejoué : code 0/);
+  assert.match(full, /- \*\*Non prouvé :\*\* comportement sous charge/);
+  assert.match(full, /<details><summary>Détails du run \(1 artefact\(s\)\)<\/summary>[\s\S]*### Artefacts \(1\)\n- `scenario\.log`/);
+  assert.doesNotMatch(full, /\/tmp\/verify\/scenario\.log/, "aucun chemin machine absolu dans le corps");
+  assert.match(full, /test · `ticket-to-pr`/);
 
   const bare = core.prBody({
     summary: "",
@@ -8366,11 +8367,11 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     allowGuardChanges: false,
     runRef: "test",
   });
-  assert.match(bare, /## Risque\n\*\*low\*\* — `just risk <base>` : porte réversible/);
-  assert.match(bare, /\*\*Niveau de preuve : 2\/5\*\* — déclarative \(`just check` seul, aucun artefact\) \(déduit\)/);
-  assert.match(bare, /\*\*Après :\*\* sortie ok/);
-  assert.match(bare, /\*\*Non prouvé :\*\* rien/);
-  assert.doesNotMatch(bare, /\*\*Avant :\*\*|Artefacts|## Review agentique|## Changement/, "les sections vides sont omises");
+  assert.match(bare, /## Risque & Preuves\n- \*\*Risque :\*\* \*\*low\*\* — `just risk <base>` : porte réversible/);
+  assert.match(bare, /- \*\*Niveau de preuve : 2\/5\*\* — déclarative \(`just check` seul, aucun artefact\) \(déduit\) · `\/verify` `pass` \(`12345678`\)/);
+  assert.match(bare, /- \*\*Après :\*\* sortie ok/);
+  assert.match(bare, /- \*\*Non prouvé :\*\* scénario de bout en bout non observé \(niveau de preuve < 4\)/);
+  assert.doesNotMatch(bare, /\*\*Avant :\*\*|Artefacts|Review agentique|## Changement|<details>/, "les sections vides sont omises");
   assert.doesNotMatch(bare, /\n\n\n/);
 
   const observed = core.prBody({
@@ -8383,7 +8384,7 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     allowGuardChanges: false,
     runRef: "test",
   });
-  assert.match(observed, /\*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé \(déduit\)/);
+  assert.match(observed, /- \*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé \(déduit\)/);
   assert.doesNotMatch(observed, /\*\*Non prouvé :\*\*/, "niveau 4 sans angle mort : pas de section vide");
 
   const failed = core.prBody({
@@ -8396,8 +8397,8 @@ test("prBody : risque, preuves structurées (avant/après, niveau 1→5, non pro
     allowGuardChanges: false,
     runRef: "test",
   });
-  assert.match(failed, /\*\*Niveau de preuve : 1\/5\*\* — aucune preuve exécutée/);
-  assert.match(failed, /\*\*Non prouvé :\*\* artefact absent/);
+  assert.match(failed, /- \*\*Niveau de preuve : 1\/5\*\* — aucune preuve exécutée/);
+  assert.match(failed, /- \*\*Non prouvé :\*\* artefact absent/);
 });
 
 test("prBody : le verdict blast-radius rend le fait unique, son niveau et les non-prouvés", () => {
@@ -8411,16 +8412,17 @@ test("prBody : le verdict blast-radius rend le fait unique, son niveau et les no
     runRef: "test",
   };
   const observed = core.prBody({ ...input, risk: "high", blastRadius: { fact: "la migration reste réversible", proofLevel: 4, unproven: "" } });
-  assert.match(observed, /## Rayon d'impact \(blast-radius\)\n\*\*Fait unique :\*\* la migration reste réversible/);
-  assert.match(observed, /\*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé/);
+  assert.match(observed, /## Risque & Preuves[\s\S]*- \*\*Fait unique :\*\* la migration reste réversible/);
+  assert.match(observed, /- \*\*Niveau de preuve : 4\/5\*\* — scénario AC-n observé · `\/verify` `pass` \(`12345678`\)/);
+  assert.equal((observed.match(/Niveau de preuve :/g) ?? []).length, 1, "un seul Niveau de preuve affiché");
   assert.doesNotMatch(observed, /\*\*Non prouvé :\*\*/, "un fait observé au niveau 4 n'a pas d'angle mort");
 
   const partial = core.prBody({ ...input, risk: "high", blastRadius: { fact: "le rollback est testé", proofLevel: 3, unproven: "rollback sur données réelles non exercé" } });
-  assert.match(partial, /\*\*Niveau de preuve : 3\/5\*\* — artefact ciblé/);
-  assert.match(partial, /\*\*Non prouvé :\*\* rollback sur données réelles non exercé/);
+  assert.match(partial, /- \*\*Niveau de preuve : 3\/5\*\* — artefact ciblé/);
+  assert.match(partial, /- \*\*Non prouvé :\*\* rollback sur données réelles non exercé/);
 
   const low = core.prBody({ ...input, risk: "low" });
-  assert.doesNotMatch(low, /## Rayon d'impact|blast-radius/, "low et medium ne portent pas de verdict");
+  assert.doesNotMatch(low, /\*\*Fait unique :\*\*|blast-radius/, "low et medium ne portent pas de verdict");
 });
 
 test("prBody : la dernière ligne nomme les modèles du routage, provider seul si le modèle est inconnu (AC-1, AC-2)", () => {
@@ -8531,6 +8533,409 @@ test("texte publié : les secrets évidents sont masqués dans le corps et les c
   );
   assert.doesNotMatch(note, /C{40}/, "le commentaire d'échec passe par le même filtre");
   assert.match(note, /\[secret masqué\]/);
+});
+
+test("prBody : briefing mobile sous 40 lignes ouvertes sur une fixture #342 complète (AC-1, AC-2, AC-3)", async () => {
+  const { parseFindings } = await import("../templates/project-base/scripts/guardrail-mine.mjs");
+  const ticket310 = [
+    "# feat(review): un finding par motif, le préexistant n'est pas un finding",
+    "",
+    "## Contexte",
+    "Source : https://claude.dev/blog/our-prs-doubled-every-45-days/",
+    "",
+    "`harness/briefs.ts` (`review`) borne déjà les tours > 1 au nouveau diff et interdit de répéter `previousFindings`, mais :",
+    "1. n'exclut pas explicitement les défauts déjà présents sur la base (hors lignes modifiées par le diff) ;",
+    "2. ne demande pas de regrouper N occurrences d'un même motif de défaut en un seul finding.",
+  ].join("\n");
+  const longSummary = [
+    "```diff",
+    " harness/briefs.ts — review()",
+    "+  • Exclure les défauts préexistants hors diff",
+    "+  • Regrouper N occurrences d'un même motif",
+    "+  • Ligne 4",
+    "+  • Ligne 5",
+    "+  • Ligne 6",
+    "+  • Ligne 7",
+    "+  • Ligne 8",
+    "+  • Ligne 9",
+    "+  • Ligne 10",
+    "+  • Ligne 11",
+    "```",
+    "Suite détaillée après le bloc.",
+  ].join("\n");
+  const longFact =
+    "Le changement se limite à deux phrases de consigne ajoutées dans la partie du brief review (harness/briefs.ts:286-287) qui ne dépend pas du tour : elles sont émises aux tours 1 et >1 sans modifier le schéma de sortie, la règle de preuve des blockers ni aucun autre code du harness, des workflows ou de la CI.";
+  const longUnproven =
+    "Le test ciblé passe sur 8ee990a pour les tours 1 et 2 : il prouve seulement que le texte des deux consignes est présent dans le prompt. Aucune review réelle n'a été lancée pour vérifier qu'un relecteur LLM écarte bien un défaut préexistant hors diff et regroupe N occurrences d'un même motif en un seul finding listant les emplacements. Non prouvé non plus : l'effet sur le nombre de tours de review et sur guardrail-mine.";
+  const longVerify =
+    "AC-1 : sonde boîte noire exécutant l'API publique brief.review sur un Home+projet jetables, sans lire src/ ni le diff. ".repeat(14) +
+    "\nNon prouvé : rien";
+  const artifacts = [
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/plan.md",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/brief-review.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/test-ac2.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/verify.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/check.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/check-tests.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/scratch-guard-1.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/scratch-guard-2.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/extra-1.log",
+    "/home/dev/.local/state/home-repo/runs/2d58c06c/verify/implement-1/extra-2.log",
+  ];
+  const body = core.prBody({
+    summary: longSummary,
+    problem: core.ticketProblem(ticket310),
+    ticket: "#310",
+    ticketUrl: "https://github.com/Aubi0ne/agent-kit/issues/310",
+    remote: "https://github.com/Aubi0ne/agent-kit.git",
+    risk: "high",
+    blastRadius: { fact: longFact, proofLevel: 3, unproven: longUnproven },
+    proof: {
+      verdict: "pass",
+      passed: true,
+      proofSummary: longVerify,
+      artifacts,
+      problems: [],
+      sha: "8ee990ac12345678",
+    },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: true,
+    draftReasons: [
+      "levée du guard (allowGuardChanges) : fichiers protégés modifiés",
+      "rayon d'impact high : seul un rayon low s'ouvre prête (just risk)",
+    ],
+    guardOverride: { files: ["harness/briefs.ts", "tests/core.test.ts"], origin: "auto" },
+    models: {
+      implement: { provider: "opencode", model: "opencode-go/muse-ember-1.1-free" },
+      verify: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      review: { provider: "claudeAgent", model: "claude-opus-5-5" },
+    },
+    runRef: "Run T3 `f7d294774cb0bb822ff2b77e2d58c06c`",
+  });
+
+  // Partie visible hors <details>…</details> (on conserve la ligne <summary> qui s'affiche pliée).
+  const visible = body.replace(/<details><summary>([^<]*)<\/summary>[\s\S]*?<\/details>/g, "<details><summary>$1</summary></details>");
+  const visibleLines = visible.split("\n").length;
+  assert.ok(visibleLines <= 40, `partie visible trop longue : ${visibleLines} lignes (max 40)\n${visible}`);
+  assert.ok(visible.length <= 2_000, `partie visible trop verbeuse : ${visible.length} car. (max 2000)\n${visible}`);
+
+  // Ordre : À regarder → Problème → Changement → Risque & Preuves → <details> → modèles.
+  const idx = (needle: string) => visible.indexOf(needle);
+  assert.ok(idx("## À regarder") === 0, "À regarder en tête");
+  assert.ok(idx("## Problème") > idx("## À regarder"));
+  assert.ok(idx("## Changement") > idx("## Problème"));
+  assert.ok(idx("## Risque & Preuves") > idx("## Changement"));
+  assert.ok(idx("<details>") > idx("## Risque & Preuves"));
+
+  // Bloc de code tronqué refermé proprement dans la partie visible.
+  const fenceCount = (visible.match(/^```/gm) ?? []).length;
+  assert.equal(fenceCount % 2, 0, "aucun bloc de code Markdown laissé ouvert après troncature");
+
+  // Contrats machine : notify, Closes, guardrail-mine (0 finding → section omise), Levée dans <details>, dernière ligne modèles.
+  assert.deepEqual(notify.parseWatchReasons(body), [
+    "levée du guard (allowGuardChanges) : fichiers protégés modifiés",
+    "rayon d'impact high : seul un rayon low s'ouvre prête (just risk)",
+  ]);
+  assert.match(body, /^Closes #310$/m);
+  assert.deepEqual(parseFindings(body), []);
+  assert.doesNotMatch(body, /Review agentique/, "la review à 0 finding est omise");
+  assert.doesNotMatch(visible, /## Levée de guard/, "la levée détaillée vit dans <details>");
+  assert.match(body, /## Levée de guard\n`ALLOW_GUARD_CHANGES=protected`[\s\S]*- `harness\/briefs\.ts`\n- `tests\/core\.test\.ts`/);
+
+  // Aucun chemin absolu local de la machine du run ; seuls les noms de fichiers dans <details>.
+  assert.doesNotMatch(body, /\/home\/dev\/|\/tmp\/verify\//, "aucun chemin local machine publié");
+  assert.match(body, /- `plan\.md`/);
+  assert.match(body, /- `verify\.log`/);
+
+  // Un seul Niveau de preuve dans tout le corps, sans contradiction ni « Non prouvé : rien ».
+  assert.equal((body.match(/Niveau de preuve :/g) ?? []).length, 1, "un seul Niveau de preuve par PR");
+  assert.match(visible, /\*\*Niveau de preuve : 3\/5\*\* — artefact ciblé · `\/verify` `pass` \(`8ee990ac`\)/);
+  assert.doesNotMatch(visible, /\*\*Non prouvé :\*\* rien/i);
+
+  // Texte complet conservé dans <details> quand tronqué au-dessus du pli.
+  assert.ok(body.includes("Suite détaillée après le bloc."), "le résumé complet survit dans <details>");
+  assert.ok(body.includes("l'effet sur le nombre de tours de review et sur guardrail-mine."), "le Non prouvé complet survit dans <details>");
+  assert.ok(body.includes("la règle de preuve des blockers ni aucun autre code"), "le Fait unique complet survit dans <details>");
+
+  // Dernière ligne : attribution modèles intacte.
+  assert.equal(
+    body.trimEnd().split("\n").at(-1),
+    "Écrit par opencode-go/muse-ember-1.1-free (opencode), vérifié par opencode-go/deepseek-v4.1-flash (opencode), relu par claude-opus-5-5 (claudeAgent)",
+  );
+});
+
+test("prBody : proofLevel unique borné par un /verify en échec et Non prouvé sans double préfixe ni bruit neutre (AC-3)", () => {
+  const failedWithBlast = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "high",
+    blastRadius: { fact: "migration réversible", proofLevel: 4, unproven: "" },
+    proof: { verdict: "defect", passed: false, proofSummary: "test KO", artifacts: [], problems: ["test KO"], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.equal((failedWithBlast.match(/Niveau de preuve :/g) ?? []).length, 1);
+  assert.match(failedWithBlast, /\*\*Niveau de preuve : 1\/5\*\*/, "un /verify en échec borne blastRadius à la baisse");
+
+  const doublePrefix = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "medium",
+    proof: {
+      verdict: "pass",
+      passed: true,
+      proofSummary: "ok",
+      unproven: "Non prouvé : Non prouvé : cas limites réseau non exercés",
+      artifacts: ["/run/plan.md"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(doublePrefix, /\*\*Non prouvé :\*\* cas limites réseau non exercés/);
+  assert.doesNotMatch(doublePrefix, /Non prouvé : Non prouvé/i);
+
+  const neutralHighLevel = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: {
+      verdict: "pass",
+      passed: true,
+      proofSummary: "AC-1 observé\nNon prouvé : rien",
+      unproven: "Non prouvé : rien",
+      artifacts: ["/run/plan.md"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(neutralHighLevel, /\*\*Niveau de preuve : 4\/5\*\*/);
+  assert.doesNotMatch(neutralHighLevel, /\*\*Non prouvé :\*\*/, "aucun Non prouvé neutre affiché au niveau ≥ 4");
+
+  const longProblem = "Contexte détaillé du problème observé en production. ".repeat(10) + "QUEUE_FINALE_PROBLEME";
+  const withLongProblem = core.prBody({
+    summary: "ok",
+    problem: longProblem,
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.ok(withLongProblem.includes("### Problème complet") && withLongProblem.includes("QUEUE_FINALE_PROBLEME"), "un problème tronqué au-dessus du pli est conservé dans <details>");
+});
+
+test("ticketProblem : ne coupe pas sur les listes numérotées 1. / 2. du contexte (AC-4)", () => {
+  const numbered = [
+    "# feat(review): un finding par motif",
+    "",
+    "## Contexte",
+    "Source : https://claude.dev/blog/our-prs-doubled-every-45-days/",
+    "",
+    "`harness/briefs.ts` (`review`) borne déjà les tours > 1 au nouveau diff et interdit de répéter `previousFindings`, mais :",
+    "1. n'exclut pas explicitement les défauts déjà présents sur la base (hors lignes modifiées par le diff) ;",
+    "2. ne demande pas de regrouper N occurrences d'un même motif de défaut en un seul finding.",
+    "",
+    "Ces deux règles réduisent le nombre de tours.",
+  ].join("\n");
+  const problem = core.ticketProblem(numbered);
+  assert.match(problem, /n'exclut pas explicitement les défauts déjà présents/);
+  assert.match(problem, /regrouper N occurrences d'un même motif de défaut en un seul finding\./);
+  assert.doesNotMatch(problem, /;\s*2\.$/, "ne coupe plus sur le marqueur de liste 2.");
+
+  const inline = "## Contexte\nLe script échoue car : 1. le cache est vide ; 2. le lien casse. Deuxième phrase. Troisième phrase.";
+  assert.equal(
+    core.ticketProblem(inline),
+    "Le script échoue car : 1) le cache est vide ; 2) le lien casse. Deuxième phrase.",
+  );
+
+  const inlineUpper = "## Contexte\n1. Premier cas. 2. Deuxième cas. 3. Troisième cas.";
+  assert.equal(core.ticketProblem(inlineUpper), "1) Premier cas. 2) Deuxième cas.");
+
+  const longTwoSentences =
+    `## Contexte\nLe premier symptôme observé en production couvre ${"plusieurs cas limites réels, ".repeat(7)}sans garde-fou. Le second symptôme complète le diagnostic sur ${"tous les dépôts cibles, ".repeat(6)}y compris sur mobile. Troisième phrase ignorée.`;
+  const extractedLong = core.ticketProblem(longTwoSentences);
+  assert.ok(extractedLong.length > 320, "ticketProblem conserve jusqu'à 600 car. pour que prBody archive la suite dans <details>");
+  const bodyFromLong = core.prBody({
+    summary: "ok",
+    problem: extractedLong,
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(bodyFromLong, /### Problème complet/);
+  assert.ok(bodyFromLong.includes(extractedLong), "la fin du problème extrait par ticketProblem est conservée dans <details>");
+});
+
+test("prBody : cas limites de troncature, réconciliation proofLevel et neutres Non prouvé (régressions review #347)", () => {
+  // 1. Balise ``` ouvrante en 8e ligne après 7 lignes de prose : aucune balise orpheline.
+  const proseThenFence = [
+    "Ligne 1",
+    "Ligne 2",
+    "Ligne 3",
+    "Ligne 4",
+    "Ligne 5",
+    "Ligne 6",
+    "Ligne 7",
+    "```diff",
+    "+ ajout",
+    "```",
+  ].join("\n");
+  const fenceAtCap = core.prBody({
+    summary: proseThenFence,
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  const fenceVisible = fenceAtCap.replace(/<details><summary>([^<]*)<\/summary>[\s\S]*?<\/details>/g, "<details><summary>$1</summary></details>");
+  assert.equal((fenceVisible.match(/^```/gm) ?? []).length % 2, 0, "aucune balise orpheline si ``` tombe sur maxLines");
+  assert.ok(fenceAtCap.includes("+ ajout"), "le bloc complet survit dans <details>");
+
+  // 2. blastRadius 4/5 avec verify 3/5 (sans plan.md) : jamais de « niveau de preuve < 4 » contradictoire.
+  const blast4Verify3 = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "high",
+    blastRadius: { fact: "migration réversible", proofLevel: 4, unproven: "" },
+    proof: { verdict: "pass", passed: true, proofSummary: "sonde ok", artifacts: ["/run/a.log"], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(blast4Verify3, /- \*\*Niveau de preuve : 4\/5\*\*/);
+  assert.doesNotMatch(blast4Verify3, /Non prouvé|niveau de preuve < 4/, "4/5 ne doit jamais afficher le fallback < 4");
+
+  // 3. « Non prouvé : rien » mêlé à un angle mort réel (et proof.unproven = "rien" ne masque pas proofSummary).
+  const mixedNeutral = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: {
+      verdict: "pass",
+      passed: true,
+      unproven: "rien",
+      proofSummary: "ok\nNon prouvé : rien\nNon prouvé : mode hors-ligne non exercé",
+      artifacts: ["/run/plan.md"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.match(mixedNeutral, /- \*\*Non prouvé :\*\* mode hors-ligne non exercé/);
+  assert.doesNotMatch(mixedNeutral, /\*\*Non prouvé :\*\* rien/i);
+
+  // 4. proof.after long distinct de proofSummary : le after complet reste conservé dans <details>.
+  const longAfter = "Résumé après très détaillé sur le comportement observé. ".repeat(5) + "FIN_AFTER_EXPLICITE";
+  const withDistinctAfter = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: {
+      verdict: "pass",
+      passed: true,
+      after: longAfter,
+      proofSummary: "Journal détaillé des sondes.",
+      artifacts: ["/run/plan.md"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+  });
+  assert.ok(withDistinctAfter.includes("FIN_AFTER_EXPLICITE"), "un after tronqué reste conservé dans <details>");
+  assert.ok(withDistinctAfter.includes("Journal détaillé des sondes."), "le journal proofSummary reste conservé");
+
+  // 5. Pire cas cumulé (tous les champs saturés + before + 3 draftReasons) : ≤ 40 lignes et ≤ 2 000 car. visibles.
+  const worstCase = core.prBody({
+    summary: "L ".repeat(400),
+    problem: "P ".repeat(400),
+    ticket: "#347",
+    ticketUrl: "https://github.com/Aubi0ne/agent-kit/issues/347",
+    remote: "https://github.com/Aubi0ne/agent-kit.git",
+    risk: "high",
+    blastRadius: { fact: "F ".repeat(300), proofLevel: 3, unproven: "U ".repeat(300) },
+    proof: {
+      verdict: "pass",
+      passed: true,
+      before: "B ".repeat(300),
+      after: "A ".repeat(300),
+      proofSummary: "S ".repeat(600),
+      artifacts: ["/run/plan.md", "/run/verify.log"],
+      problems: [],
+      sha: "12345678",
+    },
+    rounds: 1,
+    ledger: [],
+    allowGuardChanges: true,
+    draftReasons: [
+      "levée du guard (allowGuardChanges) : fichiers protégés modifiés",
+      "rayon d'impact high : seul un rayon low s'ouvre prête (just risk)",
+      "preuve /verify corrigée après un premier défaut",
+    ],
+    guardOverride: { files: ["harness/core.ts"], origin: "auto" },
+    models: {
+      implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      verify: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      review: { provider: "claudeAgent", model: "claude-opus-5-5" },
+    },
+    runRef: "Run T3 `f7d294774cb0bb822ff2b77e2d58c06c`",
+  });
+  const worstVisible = worstCase.replace(/<details><summary>([^<]*)<\/summary>[\s\S]*?<\/details>/g, "<details><summary>$1</summary></details>");
+  assert.ok(worstVisible.split("\n").length <= 40, `pire cas visible : ${worstVisible.split("\n").length} lignes`);
+  assert.ok(worstVisible.length <= 2_000, `pire cas visible : ${worstVisible.length} car. (max 2000)`);
+});
+
+test("briefs : implement demande un diff-sketch, verify sépare after/proofSummary, blastRadius reçoit les preuves /verify (AC-5)", async () => {
+  const { home } = fixture("briefs-pr-briefing");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_brief_pr");
+  const impl = brief.implement(r, wt);
+  assert.match(impl, /diff-sketch/i);
+  assert.match(impl, /sans inventaire AC-n/i);
+  assert.match(brief.CAGE_IMPLEMENT, /diff-sketch/i);
+
+  const verifyPrompt = brief.verify(r, "/tmp/v");
+  assert.match(verifyPrompt, /after\s*=/i, "verify distingue le résumé court after du journal proofSummary");
+  assert.match(brief.CAGE_PROOF, /"after":"[^"]*briefing PR/i);
+
+  const withProof = brief.blastRadius(r, "base..HEAD", {
+    verdict: "pass",
+    proofSummary: "pnpm add rejoué avec succès (exit=0)",
+    artifacts: ["/home/dev/.local/state/runs/x/verify/plan.md", "/home/dev/.local/state/runs/x/verify/pnpm.log"],
+    unprovenIds: [],
+  });
+  assert.match(withProof, /PREUVES \/VERIFY DÉJÀ EXÉCUTÉES/);
+  assert.match(withProof, /plan\.md/);
+  assert.match(withProof, /pnpm\.log/);
+  assert.doesNotMatch(withProof, /\/home\/dev\/\.local\/state/, "noms de fichiers seuls dans le brief blast-radius");
+  assert.match(withProof, /pnpm add rejoué avec succès/);
+  assert.match(withProof, /non rejoué/i, "interdit de déclarer non rejoué un contrôle déjà couvert");
 });
 
 // ── Canari du sandbox (#64) : le script tourne pour de vrai, contre un faux home, sans réseau.

@@ -18,15 +18,16 @@ mergée, ou renvoyée en correction, ou fermée.
 
    ### Rayon d'impact non `low`
 
-   - **Où :** `## Risque`, qui nomme la valeur du rayon et la commande
-     `just risk <base>`. Si le rayon est `high`,
-     `## Rayon d'impact (blast-radius)` donne le fait unique, son niveau de
-     preuve et ce qui reste « Non prouvé » ([Gate PR](../agents/runs.md#gate-pr)).
-     Pour `medium` ou `unknown`, il n'y a pas de section blast-radius.
+   - **Où :** `## Risque & Preuves`, ligne `**Risque :**` (valeur du rayon et
+     commande `just risk <base>`). Si le rayon est `high`, les lignes
+     `**Fait unique :**`, `**Niveau de preuve :**` (unique) et
+     `**Non prouvé :**` y figurent directement ([Gate PR](../agents/runs.md#gate-pr)) ;
+     le détail complet vit dans `<details>Détails du run</details>` s'il est
+     tronqué. Pour `medium` ou `unknown`, il n'y a pas de ligne `Fait unique`.
    - **Vérifier :** le fait unique tient contre le diff de la PR (onglet des
      fichiers de la forge). Pour un rayon `high`, lisez « Non prouvé » comme
      la liste des angles morts que vous acceptez en mergant. Pour `medium`,
-     relisez la porte nommée sous `## Risque` contre le diff. Pour `unknown`,
+     relisez la porte nommée sous `**Risque :**` contre le diff. Pour `unknown`,
      la raison donne la cause (script absent ou base invalide) : ne la
      traitez pas comme un `low`.
    - **Renvoie en correction si :** le fait unique est contredit par le diff,
@@ -34,8 +35,9 @@ mergée, ou renvoyée en correction, ou fermée.
 
    ### Levée du guard
 
-   - **Où :** `## Levée de guard`, qui liste l'origine de la levée et les
-     fichiers protégés couverts, et nomme le label posé sur la PR.
+   - **Où :** `## Levée de guard` (repliée dans `<details>Détails du run</details>`),
+     qui liste l'origine de la levée et les fichiers protégés couverts, et
+     nomme le label posé sur la PR.
    - **Vérifier :** chaque fichier listé figure bien dans le diff, aucun
      fichier protégé du diff ne manque à la liste, et la justification
      couvre chaque fichier. Les conditions de la levée vivent dans
@@ -50,13 +52,13 @@ mergée, ou renvoyée en correction, ou fermée.
 
    La raison dit : « /verify a échoué une première fois puis a été corrigé ».
 
-   - **Où :** `## Preuves`. `**Après :**` décrit le résultat corrigé,
-     `**Non prouvé :**` ce qui reste ouvert, et les artefacts de la preuve
-     sont repliés dans la même section.
+   - **Où :** `## Risque & Preuves`. `**Après :**` résume le résultat
+     corrigé, `**Non prouvé :**` ce qui reste ouvert, et le journal complet
+     ainsi que les noms d'artefacts sont repliés dans `Détails du run`.
    - **Vérifier :** l'`Après` répond bien au défaut du premier échec, pas à
-     autre chose. Le commit nommé dans `## Preuves` est la tête actuelle de
-     la PR (`gh pr view <N> --json headRefOid`), et les checks requis de la
-     forge sont verts sur cette tête.
+     autre chose. Le commit nommé sur la ligne `**Niveau de preuve :**` est
+     la tête actuelle de la PR (`gh pr view <N> --json headRefOid`), et les
+     checks requis de la forge sont verts sur cette tête.
    - **Renvoie en correction si :** l'`Après` ne montre pas la correction, le
      commit prouvé n'est plus la tête, ou un check requis est rouge.
 
@@ -65,8 +67,8 @@ mergée, ou renvoyée en correction, ou fermée.
    La raison dit : « preuve /verify incomplète », avec des AC-n qui restent
    non observés (voir « Non prouvé »).
 
-   - **Où :** `## Preuves`, ligne `**Non prouvé :**`, qui liste les AC-n non
-     observés, sous le niveau de preuve affiché dans la même section.
+   - **Où :** `## Risque & Preuves`, ligne `**Non prouvé :**`, qui liste les
+     AC-n non observés, sous l'unique `**Niveau de preuve :**` de la section.
    - **Vérifier :** chaque AC-n non observé, un par un. Celui que la PR
      elle-même permet d'observer — une page livrée, une commande de preuve —
      doit être observé avant le merge, pas accepté sur parole.
@@ -75,13 +77,13 @@ mergée, ou renvoyée en correction, ou fermée.
 
    ### Blockers de review encore ouverts
 
-   - **Où :** `## Review agentique`, qui compte les blockers ouverts et
-     liste chaque finding avec sa règle, son `fichier:ligne` et sa preuve :
-     une commande rejouée (observé/attendu) ou une citation.
+   - **Où :** `## Blockers ouverts`, visible au-dessus du pli, qui liste
+     chaque blocker avec sa règle, son `fichier:ligne` et sa preuve : une
+     commande rejouée (observé/attendu) ou une citation.
    - **Vérifier :** chaque blocker ouvert contre sa preuve. Rejouez la
      commande citée, ou ouvrez le fichier et la ligne cités. Les blockers
-     résolus sont repliés dans la même section : ils ne demandent pas de
-     décision.
+     résolus et les non-bloquants sont repliés dans `Détails du run` : ils ne
+     demandent pas de décision.
    - **Renvoie en correction si :** un blocker ouvert est réel. Un blocker
      dont la preuve est fausse ou hors sujet se conteste en commentaire,
      pas en mergant par-dessus.
