@@ -323,6 +323,11 @@ docs/guides/changer-le-modele-dun-role.md
 docs/guides/changer-le-modele-dun-role.md#changer-le-modèle-dun-rôle
 docs/guides/changer-le-modele-dun-role.md#étapes
 docs/guides/changer-le-modele-dun-role.md#résultat
+docs/guides/debloquer-un-run.md
+docs/guides/debloquer-un-run.md#débloquer-un-run-depuis-son-téléphone
+docs/guides/debloquer-un-run.md#répondre-à-une-question-en-attente
+docs/guides/debloquer-un-run.md#relancer-un-run-en-pause-pour-quota
+docs/guides/debloquer-un-run.md#résultat
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#lever-le-guard-sur-une-pr-de-harnais
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#étapes
