@@ -4,8 +4,10 @@ Une PR de harnais touche le `justfile`, la CI ou un test : `just guard` refuse l
 reste rouge. Lever le guard est une décision humaine, qu'un Home peut déléguer par écrit ; décider
 si la levée s'applique demande de recouper la référence des runs et les consignes globales.
 
-À la fin : la PR porte `## Levée de guard` et le label `allow-guard-changes`, et son check de CI
-repasse au vert.
+À la fin : la PR porte `## Levée de guard` et le label de levée adapté — borné par défaut — et son
+check de CI repasse au vert. Deux labels existent en CI : `allow-protected-changes` lève les seuls
+fichiers protégés (`ALLOW_GUARD_CHANGES=protected`) ; `allow-guard-changes` lève tous les constats
+soft (`=1`). Si les deux sont présents, la levée complète l'emporte.
 
 ## Étapes
 
@@ -35,11 +37,15 @@ repasse au vert.
    ([Levée du guard](../agents/runs.md#levée-du-guard)).
 
 4. **Poser le label de levée sur la PR.** Le Home peut déléguer par écrit la pose du label à un
-   agent ; sans délégation, un humain la pose. Le label et son effet sont décrits dans
+   agent ; sans délégation, un humain la pose. Quand seuls des fichiers protégés changent (étape 1),
+   poser le label **borné** `allow-protected-changes` : il ne lève que ces constats et laisse les
+   autres soft au rouge. Réserver `allow-guard-changes` à une levée complète assumée ; si les deux
+   labels sont présents, la complète l'emporte. Les labels et leurs effets sont décrits dans
    [Labels du cycle de vie](../agents/runs.md#labels-du-cycle-de-vie).
 
    ```bash
-   gh pr edit <N> --add-label allow-guard-changes   # GitHub
+   gh pr edit <N> --add-label allow-protected-changes   # GitHub, levée bornée (défaut)
+   gh pr edit <N> --add-label allow-guard-changes        # GitHub, levée complète uniquement
    ```
 
    Sur GitLab, poser le même label sur la MR, puis relancer le pipeline.
@@ -48,6 +54,7 @@ repasse au vert.
 
 ## Résultat
 
-`gh pr view <N> --json labels,body` liste `allow-guard-changes` et affiche la section
-`## Levée de guard` avec ses fichiers. `gh pr checks <N>` montre le job `check` vert : le label est
-la levée humaine que la CI lit ([ADR 0002](../adr/0002-garde-fous-shell-et-levee-humaine.md)).
+`gh pr view <N> --json labels,body` liste le label de levée posé (`allow-protected-changes` pour
+la levée bornée) et affiche la section `## Levée de guard` avec ses fichiers. `gh pr checks <N>`
+montre le job `guard` vert : le label est la levée humaine que la CI lit
+([ADR 0002](../adr/0002-garde-fous-shell-et-levee-humaine.md)).
