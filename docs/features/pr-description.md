@@ -3,14 +3,15 @@
 ## Ce que ça fait
 
 À chaque PR ouverte par `ticket-to-pr`, le corps suit une forme de briefing mobile bornée à
-**≤ 40 lignes visibles** hors `<details>` : `## À regarder` en tête si brouillon, puis `## Problème`
-(1–2 phrases du ticket, listes numérotées préservées), `## Changement` (diff-sketch ou résumé court)
-et `## Risque & Preuves` avec un **unique** `Niveau de preuve` et un `Non prouvé` fusionné. Les
-journaux détaillés `/verify`, les noms d'artefacts (jamais de chemin local absolu), la review
-agentique non bloquante et `## Levée de guard` sont repliés dans `<details>`. Le corps se termine
-par l'attribution des modèles du run — écrit, vérifié, relu — lue au routage réel (`agentModel`) ;
-un rôle sans modèle affiche le provider T3 seul. Le titre, le corps et les commentaires d'échec
-masquent les secrets évidents avant publication.
+**≤ 40 lignes visibles** hors `<details>` (hors `## Captures` UI et `## Blockers ouverts`) :
+`## À regarder` en tête si brouillon, puis `## Problème` (1–2 phrases du ticket, listes numérotées
+préservées), `## Changement` (diff-sketch ou résumé court) et `## Risque & Preuves` avec un
+**unique** `Niveau de preuve` et un `Non prouvé` fusionné. Les journaux détaillés `/verify`, les
+noms d'artefacts (jamais de chemin local absolu), la review agentique non bloquante et
+`## Levée de guard` sont repliés dans `<details>`. Le corps se termine par l'attribution des
+modèles du run — écrit, vérifié, relu — lue au routage réel (`agentModel`) ; un rôle sans modèle
+affiche le provider T3 seul. Le titre, le corps et les commentaires d'échec masquent les secrets
+évidents avant publication.
 
 ## Preuves
 

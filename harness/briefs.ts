@@ -350,10 +350,9 @@ ${diff}
 ${ticketForBrief(r)}`;
 
 const BLAST_PROOF_MAX_CHARS = 1_200;
+type BlastProofContext = Pick<Checked, "verdict" | "proofSummary" | "artifacts" | "unprovenIds">;
 
-const blastProofSection = (
-  proof: Pick<Checked, "verdict" | "proofSummary" | "artifacts" | "unprovenIds"> | undefined,
-): string => {
+const blastProofSection = (proof: BlastProofContext | undefined): string => {
   if (proof === undefined) return "";
   const names = proof.artifacts.map((a) => basename(a));
   const summary = proof.proofSummary.trim();
@@ -377,11 +376,7 @@ Prends ces preuves en compte : ne déclare pas « non rejoué » un contrôle d�
  * morts. Reçoit les preuves `/verify` déjà produites sur ce commit quand elles existent.
  * Inspiré de `pstack/blast-radius`.
  */
-export const blastRadius = (
-  r: Resolved,
-  range: string,
-  proof?: Pick<Checked, "verdict" | "proofSummary" | "artifacts" | "unprovenIds">,
-): string =>
+export const blastRadius = (r: Resolved, range: string, proof?: BlastProofContext): string =>
   `Tu es l'analyste du rayon d'impact d'un changement que tu n'as pas écrit (worktree courant), en contexte vierge. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier ; tu rends un verdict, pas une correction.
 Périmètre : \`git diff ${range}\` et le ticket ci-dessous. Le changement est classé risk high (données, déploiement, dépendances, CI, gate ou auth) : la question n'est pas « est-ce risqué ? » mais « quel fait unique rend ce risque acceptable ? ».
 1. fact : LE fait unique qui rend le changement sûr — celui dont la fausseté casserait le comportement, et dont la vérification suffit à couvrir le reste. Une seule phrase vérifiable (≤ 180 car.), jamais « les tests passent ».
