@@ -509,6 +509,7 @@ docs/specs/2026-11-29-onboarding-projet-design.md#levée-humaine-allowguardchang
 docs/specs/2026-11-29-onboarding-projet-design.md#hors-périmètre
 docs/specs/2026-12-02-banc-qualite-harnais-design.md
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#banc-ab-de-qualité-du-harnais
+docs/specs/2026-12-02-banc-qualite-harnais-design.md#amendement-du-2026-12-11
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#problème
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#ce-que-bench-agentes-est-déjà
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#ce-qui-manque-pour-mesurer
