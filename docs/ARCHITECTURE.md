@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-10.
+vérification : 2026-12-11.
 
 ## 1. Objectif
 
@@ -39,7 +39,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [standards/CODING_STANDARDS.md](../standards/CODING_STANDARDS.md) | règles `STD-xxx`, sévérités, `bugClass` | brief `review` ([harness/briefs.ts](../harness/briefs.ts)), skill `code-review` |
 | [.agents/skills/](../.agents/skills/) | skills maison et vendorisés ; liste et mise à jour : [skills.md](agents/skills.md) | sessions (`just link-skills`), `just check-skills` |
 | [templates/project-base/](../templates/project-base/) | Socle d'un Projet : garde-fous, canaries, CI, release, `/verify` | [scripts/compose.sh](../scripts/compose.sh), skill `/init-project` |
-| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `ts-effect` garde `effect/Schema` | `compose.sh`, `just check-stacks` |
+| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `ts-effect` garde `effect/Schema` ; `ts-web` compile ses composants avec React Compiler (option `compiler` oxc, écart Vitest documenté dans son ADR 0006, carte [features/react-compiler.md](features/react-compiler.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
