@@ -2,16 +2,22 @@
 
 ## Ce que ça fait
 
-À chaque PR ouverte par `ticket-to-pr`, le corps commence par le problème du ticket en une ou deux
-phrases, puis expose le changement. Il se termine par l'attribution des modèles du run — écrit,
-vérifié, relu — lue au routage réel (`agentModel`) ; un rôle sans modèle affiche le provider T3
-seul. Le titre, le corps et les commentaires d'échec masquent les secrets évidents avant publication.
+À chaque PR ouverte par `ticket-to-pr`, le corps suit une forme de briefing mobile bornée à
+**≤ 40 lignes visibles** hors `<details>` : `## À regarder` en tête si brouillon, puis `## Problème`
+(1–2 phrases du ticket, listes numérotées préservées), `## Changement` (diff-sketch ou résumé court)
+et `## Risque & Preuves` avec un **unique** `Niveau de preuve` et un `Non prouvé` fusionné. Les
+journaux détaillés `/verify`, les noms d'artefacts (jamais de chemin local absolu), la review
+agentique non bloquante et `## Levée de guard` sont repliés dans `<details>`. Le corps se termine
+par l'attribution des modèles du run — écrit, vérifié, relu — lue au routage réel (`agentModel`) ;
+un rôle sans modèle affiche le provider T3 seul. Le titre, le corps et les commentaires d'échec
+masquent les secrets évidents avant publication.
 
 ## Preuves
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
 | Problème d'abord, modèles en pied, harnais seul si le modèle est inconnu | `just check-core` | `ok` sur « prBody : la dernière ligne… », « ticketProblem… » et « prBody : le problème… » |
+| Briefing ≤ 40 lignes ouvertes, détails pliés, `Niveau de preuve` unique, aucun chemin local | `just check-core` | `ok` sur « prBody : briefing mobile… », « prBody : proofLevel unique… » et « ticketProblem : ne coupe pas… » |
 | Titre, corps et commentaire d'échec filtrés | `just check-core` | `ok` sur « openPullRequest : titre… » et « texte publié… » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
