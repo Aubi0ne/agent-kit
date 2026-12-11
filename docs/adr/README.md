@@ -36,3 +36,4 @@ La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Sta
 | 0027 | [Une merge queue pour `main` : la file gère le retard, le merge reste humain](0027-merge-queue-pour-main.md) | accepted | 2026-12-10 |
 | 0028 | [La file de merge lit ses contrôles légers dans `pr-meta.yml`](0028-file-de-merge-controles-legers-dans-pr-meta.md) | accepted | 2026-12-10 |
 | 0029 | [Un refresh mécanique des branches en retard : la fusion de la base est un geste du harness](0029-refresh-mecanique-des-branches-en-retard.md) | accepted | 2026-12-10 |
+| 0030 | [zod 4 (API classique) pour les profils `ts` et `ts-web`](0030-zod-4-api-classique-pour-ts.md) | accepted | 2026-12-10 |
