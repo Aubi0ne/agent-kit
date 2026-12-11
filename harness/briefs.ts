@@ -283,6 +283,8 @@ Preuve obligatoire pour un blocker (\`proof\`) :
 - \`run\` : \`{ "kind": "run", "command": "...", "observed": "...", "expected": "..." }\` — la commande exacte que tu as lancée (test qui échoue, script de repro, sortie de commande), la sortie obtenue et la sortie que le ticket exige. Un blocker sans sortie observée n'est pas un blocker.
 - \`citation\` : \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` — l'extrait exact du diff ; autorisé seulement pour une règle de la liste fermée STD-034, STD-040, STD-041, STD-042, STD-044, ou un invariant \`INV-*\`. Un blocker hors de cette liste sans preuve \`run\` sera rétrogradé en warning « non prouvé ».
 Un problème de concurrence sans reproduction sous charge observable reste un \`warning\`, jamais un blocker. Le style et les « risques futurs » ne sont jamais des blockers (au plus un nit ou un warning).
+Un défaut déjà présent sur la base, hors des lignes modifiées par le diff, n'est pas un finding : ne le signale pas.
+Regroupe N occurrences d'un même motif de défaut en un seul finding qui liste tous les emplacements concernés (un \`file:line\` par occurrence dans \`summary\`), plutôt que d'émettre un finding par occurrence.
 Vérifie chaque finding dans le code avant de le rendre ; 3 findings vrais valent mieux que 10 plausibles.
 ${
   round === 1
