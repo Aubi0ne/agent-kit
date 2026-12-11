@@ -185,7 +185,10 @@ logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`)
 kit/home, outils retirés (`check-retired-tools`), guardrails. **Dans `just verify` (Cage, sans
 Docker)** : `just check` et le guard du template. **Dans `just verify-host` seulement (Docker
 requis)** : `check-cage` et `check-executor`, contrôles d'hôte jamais sautés par variable
-d'environnement.
+d'environnement. **Hors Cage, conditionnel au diff** : si [scripts/ci-plan.mjs](../scripts/ci-plan.mjs)
+(source unique du périmètre, aussi employée par le job `plan` de la CI) impacte des stacks, `/verify`
+lance `just check-stacks <stack>` sur l'hôte pour chacun — rien quand la liste est vide, jamais dans
+`just check` ni dans la Cage (réseau, [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)).
 
 **Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
 `just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du

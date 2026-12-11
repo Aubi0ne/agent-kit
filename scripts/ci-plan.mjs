@@ -2,7 +2,9 @@
 // Plan d'impact de la CI (job `plan` de `.github/workflows/check.yml`) : à partir des chemins
 // modifiés, calcule quels profils de stack et si la forge doivent tourner. Le filtrage reste au
 // niveau des jobs du workflow (`if:`), jamais en `paths:` : les checks requis de `main` gardent
-// leur nom et un job sauté vaut succès.
+// leur nom et un job sauté vaut succès. Source unique du périmètre qui déclenche chaque stack,
+// réutilisée par `/verify` hors Cage (`just check-stacks <stack>`, skill verify) : ne pas recopier
+// la liste ailleurs.
 //
 // Usage : git diff --name-only <base> HEAD | node scripts/ci-plan.mjs [--github-output <fichier>]
 //         node scripts/ci-plan.mjs --all
