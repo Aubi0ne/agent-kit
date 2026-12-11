@@ -1,7 +1,9 @@
 # CI du Home Repo quand l'instance vit sur GitLab : mêmes vérifications que .github/workflows/check.yml.
 # Images et téléchargements : variables ci-dessous, à surcharger au niveau groupe ou projet
 # (Settings → CI/CD → Variables) vers le registre et les miroirs internes ; CA interne : EXTRA_CA_CERTS.
-# Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
+# Levée humaine, deux niveaux : label « allow-protected-changes » sur la MR = levée bornée aux
+# fichiers protégés ; label « allow-guard-changes » = levée complète. Si les deux sont présents,
+# la levée complète l'emporte. Relancer le pipeline après avoir posé le label.
 
 variables:
   GIT_DEPTH: "0"
@@ -36,7 +38,7 @@ check:
   script:
     - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
     - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
-    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; esac
+    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; *,allow-protected-changes,*) export ALLOW_GUARD_CHANGES=protected ;; esac
     - just guard
     - just check
 

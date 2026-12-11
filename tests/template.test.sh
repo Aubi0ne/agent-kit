@@ -52,6 +52,9 @@ const block = text.split(/\n[ \t]*-[ \t]+/).find((b) => /package-ecosystem:[ \t]
 if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)
   || !/cooldown:/.test(block) || !/default-days:[ \t]*1\b/.test(block)) process.exit(1);
 ' "$db"; then ok "dependabot $label : github-actions hebdomadaire, cooldown 1 jour aligné sur pnpm"; else ko "dependabot $label : github-actions hebdomadaire ou cooldown 1 jour absent"; fi
+# Jamais de levée automatique sur les PR Dependabot (#276, AC-5) : le bump SHA pur passe le guard
+# sans label ; poser « allow-guard-changes » ici leverait tous les soft à chaque bump.
+if grep -q "allow-guard-changes" "$db"; then ko "dependabot $label : label allow-guard-changes interdit"; else ok "dependabot $label : aucun label allow-guard-changes"; fi
 done
 
 # Actions tierces : SHA de commit complet + version lisible en commentaire. Les actions locales (./…)

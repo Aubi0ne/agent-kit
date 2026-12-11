@@ -44,6 +44,9 @@ Un projet ne se valide pas en relisant le diff : il se valide par ce que la mach
 - Une correction qui revient monte l'échelle (impossible → CI → skill → review humaine) :
   `just guardrail-mine` agrège les findings des runs. La règle, son canary et la correction des
   instances existantes vont dans le même changement.
+- Levée du guard en CI, deux labels (#276) : `allow-protected-changes` = levée bornée aux fichiers
+  protégés (voie par défaut) ; `allow-guard-changes` = levée complète des soft. Les deux présents,
+  la complète l'emporte. Détail : `docs/agents/runs.md` du kit, « Levée du guard ».
 
 ## Sortie réseau des cages
 La politique d'egress est une **donnée d'instance** (ADR 0019), pas du kit : copier

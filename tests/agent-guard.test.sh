@@ -80,6 +80,48 @@ contains "suppression inline lint/types ajoutée" "levée bornée : la suppressi
 fresh; mkdir -p .github/workflows && printf 'on: push\n' > .github/workflows/ci.yml
 expect 1 "CI ajoutée (non suivie)"
 
+# Bump SHA pur d'une action épinglée (Dependabot) : dans .github/workflows/*, si chaque ligne
+# modifiée est uniquement le SHA de la même action (commentaire de version optionnel), ce n'est
+# pas un constat bloquant, sans levée (#276, AC-3/AC-4).
+fresh; mkdir -p .github/workflows
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@1111111111111111111111111111111111111111 # v1.0.0\n      - run: just check\n' > .github/workflows/ci.yml
+git add -A && git commit -qm ci
+base=$(git rev-parse HEAD)
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@2222222222222222222222222222222222222222 # v1.0.1\n      - run: just check\n' > .github/workflows/ci.yml
+expect 0 "bump SHA pur, même action : accepté sans levée" AGENT_GUARD_BASE="$base"
+contains "bump SHA pur" "bump SHA pur : l'exception est annoncée"
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@2222222222222222222222222222222222222222\n      - run: just check\n' > .github/workflows/ci.yml
+expect 0 "bump SHA pur sans commentaire de version" AGENT_GUARD_BASE="$base"
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@2222222222222222222222222222222222222222 # v1.0.1\n      - run: just check --evil\n' > .github/workflows/ci.yml
+expect 1 "bump SHA + autre ligne modifiée : refusé" AGENT_GUARD_BASE="$base"
+contains "fichier protégé modifié : .github/workflows/ci.yml" "bump + autre ligne : le fichier est nommé"
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: evil/checkout@2222222222222222222222222222222222222222 # v1.0.1\n      - run: just check\n' > .github/workflows/ci.yml
+expect 1 "changement d'action (owner/repo) : refusé" AGENT_GUARD_BASE="$base"
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@v2\n      - run: just check\n' > .github/workflows/ci.yml
+expect 1 "remplacement par un tag mobile : refusé" AGENT_GUARD_BASE="$base"
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@2222222222222222222222222222222222222222 # v1.0.1\n      - run: just check\n' > .github/workflows/ci.yml
+printf 'check:\n\techo ok\n' > justfile
+expect 1 "bump pur + justfile protégé : refusé" AGENT_GUARD_BASE="$base"
+git checkout -q justfile
+
+fresh; mkdir -p .github/workflows
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@1111111111111111111111111111111111111111 # v1.0.0\n      - uses: actions/setup-node@3333333333333333333333333333333333333333 # v2.0.0\n' > .github/workflows/ci.yml
+git add -A && git commit -qm ci
+base=$(git rev-parse HEAD)
+printf 'name: ci\non: push\njobs:\n  ci:\n    steps:\n      - uses: actions/checkout@2222222222222222222222222222222222222222 # v1.0.1\n      - uses: actions/setup-node@4444444444444444444444444444444444444444 # v2.0.1\n' > .github/workflows/ci.yml
+expect 0 "plusieurs bumps SHA purs dans un fichier : acceptés" AGENT_GUARD_BASE="$base"
+
+# .github/dependabot.yml est protégé comme la CI (#276, AC-5) : ajout et modification refusés,
+# levés par la levée bornée comme par la levée complète.
+fresh; mkdir -p .github && printf 'version: 2\nupdates: []\n' > .github/dependabot.yml
+expect 1 "dependabot.yml protégé (ajouté)"
+expect 0 "dependabot.yml : levée bornée" ALLOW_GUARD_CHANGES=protected
+expect 0 "dependabot.yml : levée humaine" ALLOW_GUARD_CHANGES=1
+fresh; mkdir -p .github && printf 'version: 2\n' > .github/dependabot.yml && git add -A && git commit -qm dependabot
+base=$(git rev-parse HEAD)
+printf 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n' > .github/dependabot.yml
+expect 1 "dependabot.yml protégé (modifié)" AGENT_GUARD_BASE="$base"
+
 fresh; printf '{}\n' > tsconfig.base.json
 expect 1 "config typecheck"
 
