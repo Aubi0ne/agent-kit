@@ -29,6 +29,7 @@ docs/ARCHITECTURE.md#_7-prouvé-ou-en-chantier
 docs/README.md
 docs/README.md#documentation
 docs/README.md#démarrer
+docs/README.md#comprendre
 docs/README.md#guides
 docs/README.md#référence
 docs/README.md#contrats-agents
@@ -330,6 +331,16 @@ docs/guides/reprendre-un-run-echoue.md
 docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
 docs/guides/reprendre-un-run-echoue.md#étapes
 docs/guides/reprendre-un-run-echoue.md#résultat
+docs/learn/les-3-couches.md
+docs/learn/les-3-couches.md#les-3-couches
+docs/learn/les-3-couches.md#le-problème
+docs/learn/les-3-couches.md#trois-dépôts-trois-rôles
+docs/learn/les-3-couches.md#le-kit
+docs/learn/les-3-couches.md#le-home-repo
+docs/learn/les-3-couches.md#le-projet
+docs/learn/les-3-couches.md#un-exemple
+docs/learn/les-3-couches.md#la-règle-la-dépendance-descend
+docs/learn/les-3-couches.md#ce-que-ça-débloque
 docs/ops/docs-site.md
 docs/ops/docs-site.md#site-de-documentation-dokploy-tailnet-only
 docs/ops/docs-site.md#construire

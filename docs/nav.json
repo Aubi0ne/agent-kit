@@ -9,7 +9,9 @@
     },
     {
       "title": "Comprendre",
-      "entries": []
+      "entries": [
+        { "label": "Les 3 couches", "path": "docs/learn/les-3-couches.md" }
+      ]
     },
     {
       "title": "Guides",

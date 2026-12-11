@@ -6,6 +6,9 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Quick start](quickstart.md)
 - [README du Kit](../README.md)
 
+## Comprendre
+- [Les 3 couches](learn/les-3-couches.md)
+
 ## Guides
 - [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
 - [Lever le guard sur une PR de harnais](guides/lever-le-guard-sur-une-pr-de-harnais.md)
