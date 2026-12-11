@@ -44,6 +44,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Commentaires de ticket](features/ticket-comments.md)
 - [CI par impact](features/ci-impact.md)
 - [Redémarrage T3](features/t3-restart.md)
+- [Runs observables](features/runs.md)
 
 ### Ops
 - [Site de documentation](ops/docs-site.md)

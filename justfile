@@ -428,9 +428,25 @@ check-kit:
     bash tests/home-template.test.sh
     bash tests/check-runner.test.sh
 
+# Runs observables en lecture seule sur le store T3 (#287) : liste filtrée, du plus récent au plus ancien.
+[no-cd]
+[positional-arguments]
+runs *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" runs "$@"
+
+# Chronologie d'un run du store T3 (#287) : étapes, tentatives, modèles, thread ou session de Cage.
+[no-cd]
+[positional-arguments]
+run id *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" run "$@"
+
+# Runs observables : projection pure sur fixtures anonymisées, adapter sur faux `t3`, canary de schéma (#287).
+check-runs:
+    node --test tests/runs.test.ts
+
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut
