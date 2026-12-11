@@ -57,8 +57,9 @@ changé (`core.reverifyRoute`). Un nouveau commit est alors nécessaire. Un `env
 `pr.gate` (contrat du Projet) décide qui valide l'ouverture. En `human`, `ticket-to-pr` pose
 toujours la question « Ouvrir la PR ? », raisons comprises. En `auto`, il ne pose plus aucune
 question (ADR 0020) : sans raison, la PR s'ouvre prête ; avec au moins une raison (rayon non `low`,
-levée du guard, `/verify` corrigé, blocker ouvert), elle s'ouvre **en brouillon** et son corps
-commence par `## À regarder`, qui liste ces raisons. **Seul un rayon `low` s'ouvre prête** ; toute
+levée du guard, `/verify` corrigé, preuve `/verify` incomplète, blocker ouvert), elle s'ouvre
+**en brouillon** et son corps commence par `## À regarder`, qui liste ces raisons. **Seul un
+rayon `low` s'ouvre prête** ; toute
 autre raison ouvre une PR en brouillon, et le merge reste humain.
 
 Quand le rayon est `high`, un agent `blast-radius` frais tourne en lecture seule avant le gate : il
@@ -70,6 +71,9 @@ Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers pro
 harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
 `--draft`, GitLab avec le préfixe `Draft:` ; une PR/MR déjà ouverte est réutilisée et repasse en
 brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
+
+Le pas-à-pas pour relire une PR en brouillon est dans le guide
+[Relire une PR à regarder](../guides/relire-une-pr-a-regarder.md).
 
 ## Run qui n'aboutit pas
 

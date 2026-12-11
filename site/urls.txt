@@ -332,6 +332,10 @@ docs/guides/lever-le-guard-sur-une-pr-de-harnais.md
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#lever-le-guard-sur-une-pr-de-harnais
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#étapes
 docs/guides/lever-le-guard-sur-une-pr-de-harnais.md#résultat
+docs/guides/relire-une-pr-a-regarder.md
+docs/guides/relire-une-pr-a-regarder.md#relire-une-pr-à-regarder
+docs/guides/relire-une-pr-a-regarder.md#étapes
+docs/guides/relire-une-pr-a-regarder.md#résultat
 docs/guides/reprendre-un-run-echoue.md
 docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
 docs/guides/reprendre-un-run-echoue.md#étapes
@@ -510,6 +514,7 @@ docs/specs/2026-11-29-onboarding-projet-design.md#levée-humaine-allowguardchang
 docs/specs/2026-11-29-onboarding-projet-design.md#hors-périmètre
 docs/specs/2026-12-02-banc-qualite-harnais-design.md
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#banc-ab-de-qualité-du-harnais
+docs/specs/2026-12-02-banc-qualite-harnais-design.md#amendement-du-2026-12-11
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#problème
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#ce-que-bench-agentes-est-déjà
 docs/specs/2026-12-02-banc-qualite-harnais-design.md#ce-qui-manque-pour-mesurer

@@ -14,6 +14,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Lever le guard sur une PR de harnais](guides/lever-le-guard-sur-une-pr-de-harnais.md)
 - [Changer le modèle d'un rôle](guides/changer-le-modele-dun-role.md)
 - [Débloquer un run depuis son téléphone](guides/debloquer-un-run.md)
+- [Relire une PR à regarder](guides/relire-une-pr-a-regarder.md)
 
 ## Référence
 - [Architecture](ARCHITECTURE.md)
