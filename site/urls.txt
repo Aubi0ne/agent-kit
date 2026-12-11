@@ -670,6 +670,14 @@ docs/spikes/2026-12-06-skills-frontend-ui.md#_5-conséquences-concrètes-sur-146
 docs/spikes/2026-12-06-skills-frontend-ui.md#_51-impact-sur-146-règles-uiux-non-respectées-par-défaut
 docs/spikes/2026-12-06-skills-frontend-ui.md#_52-impact-sur-147-squelette-designmd-et-grille-design-reviewmd-dans-ts-web
 docs/spikes/2026-12-06-skills-frontend-ui.md#_53-impact-sur-150-passe-de-revue-de-design-sur-captures-dans-ticket-to-pr
+docs/spikes/2026-12-10-export-ofs.md
+docs/spikes/2026-12-10-export-ofs.md#spike-projeter-la-factory-dagent-kit-en-open-factory-spec-v01
+docs/spikes/2026-12-10-export-ofs.md#résultat-mesuré
+docs/spikes/2026-12-10-export-ofs.md#correspondance-réelle
+docs/spikes/2026-12-10-export-ofs.md#ce-que-coûterait-une-vraie-adoption
+docs/spikes/2026-12-10-export-ofs.md#coût-du-spike
+docs/spikes/2026-12-10-export-ofs.md#recommandation
+docs/spikes/2026-12-10-export-ofs.md#reproduire
 standards/CODING_STANDARDS.md
 standards/CODING_STANDARDS.md#coding-standards-transverses
 standards/CODING_STANDARDS.md#sévérités
