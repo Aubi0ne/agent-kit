@@ -2088,6 +2088,16 @@ test("briefs : review exige le critère test-signal (STD-038)", async () => {
   assert.match(prompt, /bug métier/);
 });
 
+test("briefs : review exclut les défauts préexistants hors diff et groupe les motifs répétés (AC-1)", async () => {
+  const { home } = fixture("briefs-review-scope");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  for (const round of [1, 2]) {
+    const prompt = brief.review(r, round, "main..HEAD", [], "");
+    assert.match(prompt, /défaut déjà présent sur la base[\s\S]*hors des lignes modifiées par le diff[\s\S]*n'est pas un finding/, "un défaut préexistant sur la base n'est pas un finding");
+    assert.match(prompt, /même motif de défaut[\s\S]*un seul finding[\s\S]*emplacements concernés/, "N occurrences d'un même motif produisent un seul finding listant les emplacements");
+  }
+});
+
 test("briefs : le relecteur de design reçoit captures, DESIGN, tokens et grille, jamais la review de code (AC-2, AC-5)", async () => {
   const { home } = fixture("briefs-design");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
