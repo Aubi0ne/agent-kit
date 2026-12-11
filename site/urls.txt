@@ -98,6 +98,8 @@ docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md
 docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md#la-file-de-merge-lit-ses-contrôles-légers-dans-pr-metayml
 docs/adr/0029-refresh-mecanique-des-branches-en-retard.md
 docs/adr/0029-refresh-mecanique-des-branches-en-retard.md#un-refresh-mécanique-des-branches-en-retard-la-fusion-de-la-base-est-un-geste-du-harness
+docs/adr/0030-zod-4-api-classique-pour-ts.md
+docs/adr/0030-zod-4-api-classique-pour-ts.md#zod-4-api-classique-pour-les-profils-ts-et-ts-web
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
@@ -310,6 +312,12 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/features/zod-schemas.md
+docs/features/zod-schemas.md#schémas-zod-aux-frontières-des-profils-tsts-web
+docs/features/zod-schemas.md#ce-que-ça-fait
+docs/features/zod-schemas.md#preuves
+docs/features/zod-schemas.md#hors-périmètre
+docs/features/zod-schemas.md#risques-connus
 docs/guides/changer-le-modele-dun-role.md
 docs/guides/changer-le-modele-dun-role.md#changer-le-modèle-dun-rôle
 docs/guides/changer-le-modele-dun-role.md#étapes

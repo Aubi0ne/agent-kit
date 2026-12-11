@@ -37,6 +37,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Catalogue de modèles](features/models-catalogue.md)
 - [Règles UI](features/ui-rules.md)
 - [Diagnostics Effect](features/effect-diagnostics.md)
+- [Schémas zod](features/zod-schemas.md)
 - [Suivis](features/followups.md)
 - [Commentaires de ticket](features/ticket-comments.md)
 - [CI par impact](features/ci-impact.md)

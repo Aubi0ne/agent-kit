@@ -1,5 +1,6 @@
 # Retrofit (compose.sh --retrofit) : non posés dans un dépôt existant. Un motif ERE par ligne.
-# Code et tests d'exemple, canaries qui les visent, ADR 0001 qui décrit leur structure.
+# Code et tests d'exemple, canaries qui les visent, ADR 0001 (structure) et 0002 (schémas zod).
 src/
 canaries/(boundary|type-error|lint-rule|real-time-wait|suppression-reason|test-timeout|barrel-file)/
 docs/adr/0001-
+docs/adr/0002-
