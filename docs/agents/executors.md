@@ -60,7 +60,9 @@ le nom de l'image sont fournis par le Home ; le kit peut fournir un `Dockerfile`
 
 L'image de profil doit pré-créer `/home/agent/.local/share/opencode` (sinon Docker crée le parent en
 root et OpenCode échoue sur `EACCES`), et contenir Git, Just et le CLI OpenCode. Un fichier ne peut
-être monté que sous `/home/agent` si son dossier parent existe dans l'image.
+être monté que sous `/home/agent` si son dossier parent existe dans l'image. Elle doit aussi contenir
+`gitleaks` (ou le Home poser `GITLEAKS_BIN`) : sinon `just check` en Cage tente de le télécharger
+depuis GitHub, ce que l'egress peut refuser — repli : `GITLEAKS_DOWNLOAD_URL` vers un miroir interne.
 
 ## Preuve de la Cage et contrôles d'hôte
 

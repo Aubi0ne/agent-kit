@@ -23,6 +23,7 @@ variables:
   # en root car `just ci-setup` installe Chromium et ses paquets système pour Playwright)
   CI_IMAGE: "ghcr.io/astral-sh/uv:python3.12-bookworm"
   JUST_INSTALL_URL: "https://just.systems/install.sh"
+  GITLEAKS_DOWNLOAD_URL: "https://github.com/gitleaks/gitleaks/releases/download"
 
 stages: [check, deploy] # deploy reste vide en livraison externe
 

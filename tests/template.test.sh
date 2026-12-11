@@ -110,6 +110,10 @@ printf 'export const b = 2;\n' > src/b.js
 expect 0 "check-changed : seuls les fichiers modifiés comptent" just check-changed
 grep -q '1 fichier(s) modifié' "$work/out" && ok "check-changed : CHANGED_FILES = 1 fichier" || ko "check-changed : CHANGED_FILES"
 rm src/b.js
+printf '.env\n' >> .gitignore
+cp canaries/secret-token/files/src/canary-secret.txt .env
+expect 0 "secrets : un .env gitignoré n'est pas scanné" just secrets
+rm .env && git checkout -q .gitignore
 expect 0 "étape optionnelle (?contract) absente : ignorée" ./scripts/check.sh ?contract
 printf '\ncontract:\n    exit 1\n' >> stack.just
 expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract

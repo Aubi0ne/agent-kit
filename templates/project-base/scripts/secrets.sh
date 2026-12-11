@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
-# Scan de secrets de l'arbre présent (STD-040 mécanisé, #111) : gitleaks en mode « dir » sur la
-# racine du dépôt, sortie toujours redactée (jamais de secret en clair dans un log).
-# Le périmètre est l'arbre présent, pas l'historique git : un secret déjà committé puis retiré
-# relève de la rotation et de la purge d'historique, hors périmètre de ce garde-fou.
+# Scan de secrets (STD-040 mécanisé, #111) : gitleaks en mode « dir », sortie toujours redactée
+# (jamais de secret en clair dans un log). Le périmètre est ce qui peut être committé — fichiers
+# suivis et non suivis non ignorés par git, copiés dans un temporaire — donc un `.env` local
+# gitignoré ne fait pas échouer « just check » en local alors que la CI, sur clone propre, ne le
+# voit pas. L'historique git n'est pas scanné : un secret committé puis retiré relève de la
+# rotation et de la purge d'historique, hors périmètre de ce garde-fou. Les fichiers de plus de
+# 5 Mo sont ignorés par le scanner (--max-target-megabytes 5).
 # Binaire : $GITLEAKS_BIN, sinon le PATH, sinon téléchargement de la version épinglée ci-dessous,
-# vérifiée par son SHA-256, dans le cache XDG. Aucun téléchargement silencieux ni chemin de
-# contournement : sans scanner obtenable, la recette échoue en disant quoi installer.
-# Config : .gitleaks.toml à la racine s'il existe (étend les règles par défaut de gitleaks,
-# allowlist étroite et commentée pour les fixtures anonymisées), sinon les règles par défaut.
+# vérifiée par son SHA-256, dans le cache XDG ; $GITLEAKS_DOWNLOAD_URL préfixe un miroir interne
+# (défaut : les releases GitHub). Aucun contournement silencieux : sans scanner obtenable, la
+# recette échoue en disant quoi installer.
+# Config : .gitleaks.toml à la racine du dépôt scanné s'il existe, sinon celui du socle (à côté
+# de ce script) — le kit n'a pas de copie propre et ne peut pas diverger du socle. La config
+# étend les règles par défaut de gitleaks avec une allowlist étroite et commentée pour les
+# fixtures anonymisées.
 set -euo pipefail
 
 version=8.30.1
+tmp_dl=
+tmp_scan=
 
 fail() { printf 'secrets: %s\n' "$*" >&2; exit 1; }
+cleanup() { [ -z "$tmp_dl" ] || rm -rf "$tmp_dl"; [ -z "$tmp_scan" ] || rm -rf "$tmp_scan"; }
+trap cleanup EXIT
 
-root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+root_git=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -n "$root_git" ]; then root=$root_git; else root=$PWD; fi
 cd "$root"
 
 bin=${GITLEAKS_BIN:-}
@@ -43,31 +54,52 @@ else
     gitleaks_${version}_darwin_arm64.tar.gz) sha=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
     *) fail "aucun SHA-256 épinglé pour $asset : refus de télécharger un scanner non vérifié." ;;
   esac
+  base=${GITLEAKS_DOWNLOAD_URL:-https://github.com/gitleaks/gitleaks/releases/download}
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit/gitleaks/v${version}-${os}-${arch}"
   bin="$cache/gitleaks"
   if [ ! -x "$bin" ]; then
     mkdir -p "$cache"
-    tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
-    curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/$asset" \
-      "https://github.com/gitleaks/gitleaks/releases/download/v${version}/$asset" \
-      || fail "téléchargement de gitleaks $version impossible (réseau ?) : installe gitleaks ou pose GITLEAKS_BIN, puis relance « just secrets »."
-    if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp/$asset" | awk '{print $1}');
-    elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp/$asset" | awk '{print $1}');
+    tmp_dl=$(mktemp -d)
+    curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp_dl/$asset" \
+      "$base/v${version}/$asset" \
+      || fail "téléchargement de gitleaks $version impossible (réseau, egress ou miroir GITLEAKS_DOWNLOAD_URL ?) : préinstalle gitleaks dans l'image ou pose GITLEAKS_BIN, puis relance « just secrets »."
+    if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp_dl/$asset" | awk '{print $1}');
+    elif command -v shasum >/dev/null 2>&1; then actual=$(shasum -a 256 "$tmp_dl/$asset" | awk '{print $1}');
     else fail "ni sha256sum ni shasum disponible : impossible de vérifier le SHA-256 épinglé de $asset, téléchargement refusé. Installe gitleaks ou pose GITLEAKS_BIN."; fi
     [ "$actual" = "$sha" ] || fail "SHA-256 inattendu pour $asset ($actual != $sha épinglé) : téléchargement refusé."
-    tar -xzf "$tmp/$asset" -C "$tmp" gitleaks
-    cp "$tmp/gitleaks" "$bin.tmp.$$" && chmod 0755 "$bin.tmp.$$" && mv "$bin.tmp.$$" "$bin"
+    tar -xzf "$tmp_dl/$asset" -C "$tmp_dl" gitleaks
+    cp "$tmp_dl/gitleaks" "$bin.tmp.$$" && chmod 0755 "$bin.tmp.$$" && mv "$bin.tmp.$$" "$bin"
   fi
   source="téléchargé épinglé v$version"
 fi
 
 printf 'secrets: gitleaks %s (%s), scan de %s\n' "$("$bin" version 2>/dev/null || echo 'version inconnue')" "$source" "$root" >&2
 
-args=(dir --verbose --redact --no-banner --no-color --max-target-megabytes 5)
-[ -f .gitleaks.toml ] && args+=(--config .gitleaks.toml)
+config=
+if [ -f .gitleaks.toml ]; then config="$root/.gitleaks.toml"
+else
+  script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  [ -f "$script_dir/../.gitleaks.toml" ] && config="$script_dir/../.gitleaks.toml"
+fi
 
-if ! "$bin" "${args[@]}" .; then
+# Dans un dépôt git : ne scanner que les fichiers versionnables (suivis + non suivis non
+# ignorés), copiés avec leurs chemins relatifs dans un temporaire. Hors dépôt : le dossier courant.
+scan_target=.
+if [ -n "$root_git" ]; then
+  tmp_scan=$(mktemp -d)
+  git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do
+    [ -f "$f" ] || continue
+    mkdir -p "$tmp_scan/$(dirname -- "$f")" || exit 1
+    cp -- "$f" "$tmp_scan/$f" || exit 1
+  done || fail "copie des fichiers versionnables impossible : relance « just secrets » depuis la racine du dépôt."
+  scan_target=$tmp_scan
+fi
+
+args=(dir --verbose --redact --no-banner --no-color --max-target-megabytes 5)
+[ -z "$config" ] || args+=(--config "$config")
+
+# Scan lancé depuis la cible (chemins relatifs dans les findings et les allowlists ancrées).
+if ! (cd "$scan_target" && "$bin" "${args[@]}" .); then
   printf '%s\n' "secrets: scan rouge — retire le secret du fichier (ne le committe pas) ; s'il est réel, révoque-le puis fais-le tourner (rotation), jamais de copier-coller en retour ; relance ensuite « just secrets »." \
     "secrets: fixture anonymisée seulement : allonge .gitleaks.toml d'une allowlist étroite et commentée sur ce chemin exact — jamais d'exclusion globale ni de dossier entier." >&2
   exit 1
