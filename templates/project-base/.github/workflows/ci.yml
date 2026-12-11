@@ -33,6 +33,8 @@ jobs:
         with:
           fetch-depth: 0 # le guard et les ratchets lisent la base
       - uses: ./.github/actions/setup
+      # Secrets avant le guard : une PR en attente du label de levée détecte quand même une fuite.
+      - run: just secrets
       - run: just guard
       - run: just check
       - run: just test
