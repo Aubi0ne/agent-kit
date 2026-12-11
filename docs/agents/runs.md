@@ -103,6 +103,15 @@ suppression inline, ADR modifiée, terme du glossaire, script `package.json`…)
 une levée accordée plus tôt : un tour de `gate-fix`, `review-fix` ou `verify-fix` ne peut pas le
 faire disparaître d'une PR.
 
+En CI, deux labels portent la décision sur la PR/MR (#276) : `allow-protected-changes` pose la
+levée bornée (`ALLOW_GUARD_CHANGES=protected`) — la voie par défaut quand seuls des fichiers
+protégés changent — et `allow-guard-changes` la levée complète (`=1`). Si les deux labels sont
+présents, `1` l'emporte. Les workflows du kit (`.github/workflows/pr-meta.yml`, templates GitHub
+et GitLab) appliquent cette priorité, y compris en file de merge où les labels de la PR sont
+relus. Un bump pur de SHA épinglé dans `.github/workflows/*` (chaque ligne modifiée est le SHA de
+la même action, commentaire de version optionnel) n'est pas un constat et ne demande aucun label ;
+`.github/dependabot.yml` est, lui, un fichier protégé comme la CI.
+
 La liste des fichiers levés est **recalculée à chaque gate sur le diff courant**. Un fichier
 protégé nouveau apparu après une levée accordée au gate rouvre la question en `pr.gate: human` (elle
 le nomme) ; en `auto`, il est ajouté sans question et apparaît dans `## Levée de guard`. Un label
@@ -266,7 +275,8 @@ traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/
 - `agent:failed` : run en échec en `pr.gate: auto` (voir [Run qui n'aboutit pas](#run-qui-naboutit-pas)).
 - `ready-for-human` : une tâche de suivi escalade (3e échec d'un check, conflit avec la base, gate
   ou `/verify` rouge après correction) ; `agent:pr-open` est retiré pour ne pas boucler.
-- `allow-guard-changes` : levée humaine du guard, lue au dispatch (voir [Levée du guard](#levée-du-guard)).
+- `allow-guard-changes` : levée humaine complète du guard (`ALLOW_GUARD_CHANGES=1`), lue au dispatch sur l'issue et par la CI sur la PR/MR (voir [Levée du guard](#levée-du-guard)).
+- `allow-protected-changes` : levée bornée du guard (`ALLOW_GUARD_CHANGES=protected`, fichiers protégés seuls), lue par la CI sur la PR/MR ; si `allow-guard-changes` est aussi présent, la levée complète l'emporte.
 
 `listReady` écarte `agent:in-progress`, `agent:pr-open` et `agent:failed` : une PR ouverte ne se
 relance pas, même si l'issue a gardé `ready-for-agent` (run lancé sans `claim`).

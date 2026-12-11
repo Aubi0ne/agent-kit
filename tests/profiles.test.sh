@@ -21,6 +21,16 @@ if [ -f "$work/web/index.html" ] && [ -d "$work/web/canaries/boundary" ] && [ -d
   ok "ts-web : sa couche prime, celle de ts complète, ni .extends ni .example-files posés"
 else ko "composition ts-web"; fi
 
+# ── Chaîne d'approvisionnement pnpm (#280) : délai avant d'adopter une version publiée ──
+# 1440 minutes (24 h) dans le profil ts, hérité par ts-web et ts-effect à la composition.
+for prof in ts ts-web ts-effect; do
+  "$repo/scripts/compose.sh" "$prof" "$work/minage-$prof" >"$work/out" 2>&1
+  if grep -qx 'minimumReleaseAge: 1440' "$work/minage-$prof/pnpm-workspace.yaml" 2>/dev/null \
+    && grep -q '^#.*minimumReleaseAge' "$work/minage-$prof/pnpm-workspace.yaml"; then
+    ok "$prof : minimumReleaseAge 1440 (24 h) commenté dans le profil composé"
+  else ko "minimumReleaseAge $prof"; fi
+done
+
 "$repo/scripts/compose.sh" --retrofit ts-web "$work/legacy" >"$work/out" 2>&1
 if [ ! -e "$work/legacy/src" ] && [ ! -e "$work/legacy/index.html" ] && [ ! -e "$work/legacy/e2e" ] \
   && [ ! -e "$work/legacy/canaries/a11y" ] && [ ! -e "$work/legacy/canaries/boundary" ] \

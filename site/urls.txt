@@ -99,6 +99,8 @@ docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md
 docs/adr/0028-file-de-merge-controles-legers-dans-pr-meta.md#la-file-de-merge-lit-ses-contrôles-légers-dans-pr-metayml
 docs/adr/0029-refresh-mecanique-des-branches-en-retard.md
 docs/adr/0029-refresh-mecanique-des-branches-en-retard.md#un-refresh-mécanique-des-branches-en-retard-la-fusion-de-la-base-est-un-geste-du-harness
+docs/adr/0030-zod-4-api-classique-pour-ts.md
+docs/adr/0030-zod-4-api-classique-pour-ts.md#zod-4-api-classique-pour-les-profils-ts-et-ts-web
 docs/adr/README.md
 docs/adr/README.md#décisions-darchitecture
 docs/agents/contract.md
@@ -311,6 +313,12 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/features/zod-schemas.md
+docs/features/zod-schemas.md#schémas-zod-aux-frontières-des-profils-tsts-web
+docs/features/zod-schemas.md#ce-que-ça-fait
+docs/features/zod-schemas.md#preuves
+docs/features/zod-schemas.md#hors-périmètre
+docs/features/zod-schemas.md#risques-connus
 docs/guides/changer-le-modele-dun-role.md
 docs/guides/changer-le-modele-dun-role.md#changer-le-modèle-dun-rôle
 docs/guides/changer-le-modele-dun-role.md#étapes
@@ -685,6 +693,14 @@ docs/spikes/2026-12-06-skills-frontend-ui.md#_5-conséquences-concrètes-sur-146
 docs/spikes/2026-12-06-skills-frontend-ui.md#_51-impact-sur-146-règles-uiux-non-respectées-par-défaut
 docs/spikes/2026-12-06-skills-frontend-ui.md#_52-impact-sur-147-squelette-designmd-et-grille-design-reviewmd-dans-ts-web
 docs/spikes/2026-12-06-skills-frontend-ui.md#_53-impact-sur-150-passe-de-revue-de-design-sur-captures-dans-ticket-to-pr
+docs/spikes/2026-12-10-export-ofs.md
+docs/spikes/2026-12-10-export-ofs.md#spike-projeter-la-factory-dagent-kit-en-open-factory-spec-v01
+docs/spikes/2026-12-10-export-ofs.md#résultat-mesuré
+docs/spikes/2026-12-10-export-ofs.md#correspondance-réelle
+docs/spikes/2026-12-10-export-ofs.md#ce-que-coûterait-une-vraie-adoption
+docs/spikes/2026-12-10-export-ofs.md#coût-du-spike
+docs/spikes/2026-12-10-export-ofs.md#recommandation
+docs/spikes/2026-12-10-export-ofs.md#reproduire
 standards/CODING_STANDARDS.md
 standards/CODING_STANDARDS.md#coding-standards-transverses
 standards/CODING_STANDARDS.md#sévérités
