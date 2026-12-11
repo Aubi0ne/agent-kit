@@ -2,6 +2,7 @@
 # allowlists ci-dessous. Toute exclusion ajoutée ici doit être étroite (un chemin de fixture
 # anonymisée) et commentée : jamais d'exclusion globale ni de dossier entier.
 title = "agent-kit project-base — scan de secrets"
+minVersion = "v8.30.1"
 
 [extend]
 useDefault = true
@@ -13,5 +14,5 @@ useDefault = true
 [[allowlists]]
 description = "fixture du canary secret-token (faux jeton exprès, #111)"
 paths = [
-  '''^(templates/project-base/)?canaries/secret-token/files/.*''',
+  '''^(templates/project-base/)?canaries/secret-token/files/src/canary-secret\.txt$''',
 ]

@@ -208,6 +208,14 @@ for script in check-feature-map.mjs risk.mjs guardrail-mine.mjs; do
   fresh; mkdir -p scripts && printf '// assoupli\n' > "scripts/$script"
   expect 1 "outil de garde-fou protégé (scripts/$script)"
 done
+fresh; mkdir -p scripts && printf '#!/usr/bin/env bash\n' > scripts/secrets.sh
+expect 1 "outil de garde-fou protégé (scripts/secrets.sh)"
+fresh; printf 'title = "x"\n' > .gitleaks.toml
+expect 1 "config de scan de secrets protégée (.gitleaks.toml)"
+fresh; printf 'fragment\n' > .gitleaksignore
+expect 1 "ignore de scan de secrets protégé (.gitleaksignore)"
+fresh; mkdir -p src && printf '// %s%s\n' "gitleaks:al" "low" > src/x.js
+expect 1 "commentaire d'exclusion du scan de secrets ajouté"
 fresh; mkdir -p docs && printf '| Règle |\n' > docs/lint-opt-outs.md && git add -A && git commit -qm d && git checkout -q main && git merge -q work && git checkout -q work
 printf 'module.exports = {};\n' > .dependency-cruiser.cjs
 expect 1 "règles de frontières sans entrée dans lint-opt-outs, même levée" ALLOW_GUARD_CHANGES=1

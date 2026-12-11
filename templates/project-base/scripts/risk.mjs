@@ -38,7 +38,7 @@ const LINT_CONFIG = new RegExp(
 );
 
 const GUARD_SCRIPTS =
-  /(^|\/)scripts\/(agent-guard|check|canaries|guard|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release|risk|guardrail-mine)[^/]*$/;
+  /(^|\/)scripts\/(agent-guard|check|canaries|guard|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release|secrets|risk|guardrail-mine)[^/]*$/;
 
 // Suppressions inline (même esprit que la règle 4 du guard) : le diff ajouté est inspecté, pas les
 // chemins. Couper un type ou une règle de correctness est une porte à sens unique (high) ; couper une
@@ -48,9 +48,14 @@ const SUPPRESSION =
 const SUPPRESSION_HIGH =
   /@ts-(?:expect-error|ignore|nocheck)\b|\b(?:no-floating-promises|noFloatingPromises|no-unsafe-[a-z-]+|noUnsafe[A-Za-z]*|no-explicit-any|noExplicitAny)\b/;
 
+const GITLEAKS_ALLOW = "gitleaks:" + "allow";
+
 function suppressionRisk({ added = [] }) {
   let worst = null;
   for (const line of added) {
+    if (line.includes(GITLEAKS_ALLOW)) {
+      return { risk: "high", label: "désactivation inline du scan de secrets" };
+    }
     if (!SUPPRESSION.test(line)) continue;
     if (SUPPRESSION_HIGH.test(line)) {
       return { risk: "high", label: "suppression inline d'un type ou d'une règle de correctness" };
@@ -80,7 +85,7 @@ export const RULES = [
     risk: "high",
     label: "garde-fous ou gate",
     pattern:
-      /(^|\/)(justfile|[^/]*\.just|harness\.json|CODEOWNERS|cliff\.toml|lefthook\.ya?ml)$|(^|\/)(harness|canaries|\.githooks|\.husky|\.claude)\//,
+      /(^|\/)(justfile|[^/]*\.just|harness\.json|CODEOWNERS|cliff\.toml|lefthook\.ya?ml)$|(^|\/)(harness|canaries|\.githooks|\.husky|\.claude)\/|(^|\/)\.gitleaks(\.toml|ignore)$/,
   },
   { risk: "high", label: "garde-fous ou gate", pattern: GUARD_SCRIPTS },
   { risk: "high", label: "config lint, format ou types", pattern: LINT_CONFIG },

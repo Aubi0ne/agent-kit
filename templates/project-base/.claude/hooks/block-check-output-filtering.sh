@@ -34,7 +34,7 @@ cmd=$(extract)
 
 # ── Détection : première commande d'un pipeline de vérification, puis un filtre ──
 verification() {
-  [[ $1 =~ ^(just[[:space:]]+(check-changed|check|test|unit|lint|typecheck|mutate|guard)([[:space:]]|$)|vitest([[:space:]]|$)|pytest([[:space:]]|$)|oxlint([[:space:]]|$)|tsc([[:space:]]|$)) ]]
+  [[ $1 =~ ^(just[[:space:]]+(check-changed|check|test|unit|lint|typecheck|mutate|guard|secrets)([[:space:]]|$)|vitest([[:space:]]|$)|pytest([[:space:]]|$)|oxlint([[:space:]]|$)|tsc([[:space:]]|$)) ]]
 }
 filter_cmd() {
   [[ $1 =~ ^(head|tail|grep|egrep|fgrep|rg|sed|awk|less|more)([[:space:]]|$) ]]
