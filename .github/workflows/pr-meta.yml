@@ -25,12 +25,14 @@ permissions:
   pull-requests: read # labels de la PR, pour la levée du guard dans un merge_group
 
 jobs:
-  # Décision humaine : le label « allow-guard-changes » relance ce job et lève le guard.
+  # Décision humaine, deux niveaux : « allow-protected-changes » pose la levée bornée
+  # (ALLOW_GUARD_CHANGES=protected, fichiers protégés seuls) ; « allow-guard-changes » pose la
+  # levée complète (=1, tous les soft). Si les deux labels sont présents, « 1 » l'emporte.
   guard:
     runs-on: ubuntu-latest
     env:
       AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
-      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
+      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || contains(github.event.pull_request.labels.*.name, 'allow-protected-changes') && 'protected' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,8 +53,11 @@ jobs:
               exit 1
               ;;
           esac
-          if gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.labels[].name' | grep -qx allow-guard-changes; then
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.labels[].name')
+          if printf '%s\n' "$labels" | grep -qx allow-guard-changes; then
             echo 'ALLOW_GUARD_CHANGES=1' >> "$GITHUB_ENV"
+          elif printf '%s\n' "$labels" | grep -qx allow-protected-changes; then
+            echo 'ALLOW_GUARD_CHANGES=protected' >> "$GITHUB_ENV"
           fi
       - name: Install just
         run: |

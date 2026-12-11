@@ -16,6 +16,9 @@
 #      carte docs/features/*.md : la preuve ne doit pas maigrir      │
 #  10. commite un asset de PR (capture…) dans .github/pr-assets/ ou  │
 #      .gitlab/pr-assets/ : il se joint à la PR/MR, pas au dépôt    ┘
+# Exception mécanique (pas une levée) : dans .github/workflows/*, un diff dont chaque ligne
+# modifiée est uniquement un remplacement de SHA épinglé (@<sha40>, commentaire de version
+# optionnel) sur la même action — le bump Dependabot — n'est pas un constat.
 # ALLOW_GUARD_CHANGES=1 est une décision HUMAINE : elle lève TOUS les constats soft (label CI
 # « allow-guard-changes »). ALLOW_GUARD_CHANGES=protected est la levée BORNÉE utilisée par le harnais
 # à chaque gate : elle ne lève que les constats « fichier protégé » et laisse rouges les autres
@@ -72,6 +75,7 @@ protected="(^|/)agent-guard[^/]*\$
 (^|/)\\.claude/settings\\.json\$
 (^|/)\\.claude/hooks/
 (^|/)\\.github/(workflows|actions)/
+(^|/)\\.github/dependabot\\.yml\$
 (^|/)\\.gitlab-ci\\.yml\$
 (^|/)justfile\$
 (^|/)[^/]*\\.just\$
@@ -145,6 +149,34 @@ add_protected() { soft="$soft$1
 "; }
 matches() { printf '%s\n' "$1" | grep -Eq "$2"; }
 
+# Bump SHA pur : le diff du fichier ne contient que des remplacements de SHA épinglé (@<sha40>,
+# commentaire de version optionnel) sur la même action — chaque ligne retirée a sa ligne ajoutée
+# identique hors SHA. Toute autre ligne modifiée, un changement d'action ou un tag mobile refusent.
+pure_sha_bump() {
+  git diff -U0 --no-color --no-ext-diff "$mb" -- "$1" | awk '
+    function key(s,   t, at, sha, rest) {
+      t = substr(s, 2)
+      if (t !~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/) return ""
+      at = index(t, "@")
+      if (at < 2) return ""
+      if (substr(t, 1, at - 1) !~ /uses:[[:space:]]*[A-Za-z0-9_.-]+\//) return ""
+      sha = substr(t, at + 1, 40)
+      if (length(sha) != 40 || sha !~ /^[0-9a-fA-F]+$/) return ""
+      rest = substr(t, at + 41)
+      if (rest !~ /^([[:space:]]*(#.*)?)?$/) return ""
+      return substr(t, 1, at - 1)
+    }
+    /^-/ && !/^---/ { rm[++nr] = $0; next }
+    /^\+/ && !/^\+\+\+/ { ad[++na] = $0; next }
+    END {
+      if (nr == 0 || nr != na) exit 1
+      for (i = 1; i <= nr; i++) {
+        a = key(rm[i]); b = key(ad[i])
+        if (a == "" || a != b) exit 1
+      }
+    }'
+}
+
 # ── Fichiers changés ────────────────────────────────────────────────────────────
 tab=$(printf '\t')
 status=$(git diff --name-status -M --no-color "$mb" --)
@@ -158,7 +190,14 @@ while IFS=$tab read -r st p1 p2; do
   for p in "$p1" ${p2:+"$p2"}; do
     changed="$changed$p
 "
-    if matches "$p" "$protected"; then add_protected "fichier protégé $what : $p"; fi
+    if matches "$p" "$protected"; then
+      # Bump SHA pur d'actions épinglées (Dependabot) : exemption mécanique, pas une levée.
+      if [ "$st" = M ] && [ "$p" = "$p1" ] && matches "$p" '(^|/)\.github/workflows/' && pure_sha_bump "$p"; then
+        say "bump SHA pur accepté sans levée : $p"
+      else
+        add_protected "fichier protégé $what : $p"
+      fi
+    fi
     if matches "$p" "$lintcfg"; then lint_touched="$lint_touched $p"; fi
   done
   case $st in

@@ -154,7 +154,11 @@ Détail : [docs/agents/workflows.md](agents/workflows.md).
 
 Les chemins protégés sont définis par `just guard` et
 [templates/project-base/scripts/agent-guard.sh](../templates/project-base/scripts/agent-guard.sh) ;
-ne pas recopier la liste ici.
+ne pas recopier la liste ici. Exception mécanique : un bump pur de SHA épinglé dans
+`.github/workflows/*` n'y est pas un constat (canaries
+[tests/agent-guard.test.sh](../tests/agent-guard.test.sh)) ; en CI, deux labels portent la levée —
+`allow-protected-changes` (bornée, défaut) et `allow-guard-changes` (complète, prioritaire si les
+deux sont présents) — voir [Levée du guard](agents/runs.md#levée-du-guard).
 
 ## 6. Invariants citables
 

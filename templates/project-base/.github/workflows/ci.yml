@@ -4,7 +4,8 @@ name: ci
 
 on:
   pull_request:
-    # labeled/unlabeled : poser ou retirer « allow-guard-changes » relance le guard ; edited : le titre.
+    # labeled/unlabeled : poser ou retirer un label de levée (« allow-protected-changes » borné,
+    # « allow-guard-changes » complet) relance le guard ; edited : le titre.
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main] # [TODO: CUSTOMIZE] branche de base
@@ -22,8 +23,10 @@ jobs:
     runs-on: ubuntu-latest # [TODO: CUSTOMIZE] label du runner (ex. self-hosted)
     env:
       AGENT_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
-      # Levée humaine du guard et des ratchets : label « allow-guard-changes » posé par un humain.
-      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || '' }}
+      # Levée humaine du guard et des ratchets, deux niveaux : « allow-protected-changes » =
+      # levée bornée aux fichiers protégés (protected) ; « allow-guard-changes » = levée complète
+      # (1). Si les deux labels sont présents, « 1 » l'emporte.
+      ALLOW_GUARD_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'allow-guard-changes') && '1' || contains(github.event.pull_request.labels.*.name, 'allow-protected-changes') && 'protected' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
