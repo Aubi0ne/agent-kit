@@ -13,5 +13,5 @@ useDefault = true
 [[allowlists]]
 description = "fixture du canary secret-token (faux jeton exprès, #111)"
 paths = [
-  '''canaries/secret-token/files/.*''',
+  '''^(templates/project-base/)?canaries/secret-token/files/.*''',
 ]

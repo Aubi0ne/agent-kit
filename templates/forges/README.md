@@ -24,7 +24,7 @@ Le Kit ne contient aucune valeur d'entreprise : tout passe par des variables, dÃ
 | PyPI (uv) | `UV_DEFAULT_INDEX` | idem |
 | Navigateurs Playwright | `PLAYWRIGHT_DOWNLOAD_HOST` | idem |
 | Images CI | `CI_IMAGE` (GitLab) | â€” |
-| Installeurs `just`, `uv` | `JUST_INSTALL_URL`, `UV_INSTALL_URL` | `JUST_INSTALL_URL` |
+| Installeurs `just`, `uv`, `gitleaks` | `JUST_INSTALL_URL`, `UV_INSTALL_URL`, `GITLEAKS_DOWNLOAD_URL` | `JUST_INSTALL_URL`, `GITLEAKS_DOWNLOAD_URL` |
 | Proxy | `HTTPS_PROXY`, `NO_PROXY` | idem |
 | CA interne | `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` / `EXTRA_CA_CERTS` | magasin du runner |
 

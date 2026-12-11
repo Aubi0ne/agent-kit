@@ -17,6 +17,7 @@ permissions:
 # des gestionnaires de paquets et la CA se posent sur le runner (README, « Contexte entreprise »).
 env:
   JUST_INSTALL_URL: ${{ vars.JUST_INSTALL_URL }}
+  GITLEAKS_DOWNLOAD_URL: ${{ vars.GITLEAKS_DOWNLOAD_URL }}
 
 jobs:
   ci:
