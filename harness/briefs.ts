@@ -151,13 +151,15 @@ Sortie obligatoire : termine ta réponse par UNE seule balise <result> contenant
 conforme à cette forme, et rien après la balise.
 <result>${shape}</result>`;
 
-export const CAGE_IMPLEMENT = '{"summary":"ce qui a changé et pourquoi, 5 lignes max","prTitle":"type(scope): titre ≤ 72 caractères"}';
+export const CAGE_IMPLEMENT =
+  '{"summary":"diff-sketch ou 3 lignes max de ce qui change et pourquoi, sans inventaire AC-n ni état git/guard","prTitle":"type(scope): titre ≤ 72 caractères"}';
 export const CAGE_TEXT = '{"text":"ce que tu as corrigé (ou contesté), avec les ids concernés"}';
 export const CAGE_REVIEW =
   '{"standardsIssues":[{"id":"S1","severity":"blocker","bugClass":"logic","file":"src/x.ts","line":12,"rule":"STD-040","proof":{"kind":"run","command":"just test","observed":"1 failing","expected":"0 failing"},"summary":"problème + correction attendue"}],"specIssues":[],"resolvedIds":[]}';
 export const CAGE_PROOF =
-  '{"verdict":"pass|defect|incomplete","proofSummary":"ce que tu as observé, avec « Non prouvé : … »","artifacts":["/run/evidence/plan.md"],"defects":[{"ac":"AC-1","artifact":"/run/evidence/ac1.log","observed":"…"}],"unprovenIds":["AC-1"],"proofLevel":4,"before":"…","after":"…","unproven":"…"}';
-export const CAGE_BLAST = '{"fact":"le fait unique qui rend le changement sûr","proofLevel":4,"unproven":"l\'angle mort restant, vide si prouvé au niveau 4 ou 5"}';
+  '{"verdict":"pass|defect|incomplete","proofSummary":"journal détaillé des sondes (commandes, codes, sorties), avec « Non prouvé : … »","artifacts":["/run/evidence/plan.md"],"defects":[{"ac":"AC-1","artifact":"/run/evidence/ac1.log","observed":"…"}],"unprovenIds":["AC-1"],"proofLevel":4,"before":"1 phrase courte avant changement (optionnel)","after":"1-2 lignes factuelles pour le briefing PR","unproven":"angle mort restant en 1 phrase, vide si rien"}';
+export const CAGE_BLAST =
+  '{"fact":"le fait unique qui rend le changement sûr (1 phrase ≤ 180 car.)","proofLevel":4,"unproven":"angle mort restant (1-2 phrases ≤ 200 car.), vide si prouvé au niveau 4 ou 5"}';
 export const CAGE_DESIGN =
   '{"standardsIssues":[],"specIssues":[],"designIssues":[{"id":"D1","severity":"blocker","bugClass":"design","file":"src/web/app.tsx","line":12,"rule":"DR-1","proof":{"kind":"citation","file":"docs/agents/design-review.md","line":8,"excerpt":"1. Texte tronqué"},"summary":"texte tronqué sur la capture mobile ; prévoir un retour à la ligne"}],"resolvedIds":[]}';
 
@@ -166,7 +168,7 @@ export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes
 - Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
 - Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change, et la carte docs/features/ de toute capacité visible qui change (une capacité nouvelle a sa carte). Sinon, ne touche pas à la doc.
 ${RULES}
-Rends : summary (ce qui a changé et pourquoi, 5 lignes max) et prTitle (Conventional Commits, ≤ 72 caractères).
+Rends : summary (vue concise pour un relecteur humain : diff-sketch, pseudocode, arbre ou 3 lignes max de ce qui change et pourquoi, sans inventaire AC-n, commit SHA, ni état git/guard) et prTitle (Conventional Commits, ≤ 72 caractères).
 
 --- TICKET ${ticketRelative(r)} ---
 ${ticketForBrief(r)}`;
@@ -254,7 +256,7 @@ Rends un verdict, pas un booléen :
 - verdict = "pass" : tout le plan est observé (hors critères ${POST_MERGE_MARK}).
 - verdict = "defect" : un comportement OBSERVÉ contredit le ticket. defects = [{ ac, artifact, observed }] avec l'AC-n contredit, le chemin absolu d'un artefact non vide qui le montre et ce que tu as vu. Sans artefact, ce n'est pas un défaut : le harnais le reclasse « incomplete ».
 - verdict = "incomplete" : rien de faux observé, mais des critères n'ont pas pu être observés (sonde coupée, environnement absent). unprovenIds = ces AC-n. Ce n'est pas un échec de l'auteur : personne ne lui demandera de corriger.
-proofSummary = ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu, avec une ligne explicite « Non prouvé : … » (ou « Non prouvé : rien ») ; unprovenIds = AC-n non observés, critères ${POST_MERGE_MARK} compris ; artifacts = chemins absolus des preuves non vides écrites dans ${dir}, ${VERIFY_PLAN} compris.
+proofSummary = journal détaillé de ce que tu as observé (commandes, codes, sorties clés), pas ce qui était attendu, avec une ligne explicite « Non prouvé : … » (ou « Non prouvé : rien ») ; after = résumé factuel court (1-2 lignes ≤ 180 car.) affiché dans le briefing PR, distinct du journal détaillé proofSummary ; before = état observé avant le changement en 1 phrase courte (optionnel) ; unproven = angle mort restant en 1 phrase (vide si rien) ; unprovenIds = AC-n non observés, critères ${POST_MERGE_MARK} compris ; artifacts = chemins absolus des preuves non vides écrites dans ${dir}, ${VERIFY_PLAN} compris.
 
 --- TICKET ---
 ${ticketForBrief(r)}`;
@@ -347,17 +349,39 @@ ${diff}
 --- TICKET ---
 ${ticketForBrief(r)}`;
 
+const BLAST_PROOF_MAX_CHARS = 1_200;
+type BlastProofContext = Pick<Checked, "verdict" | "proofSummary" | "artifacts" | "unprovenIds">;
+
+const blastProofSection = (proof: BlastProofContext | undefined): string => {
+  if (proof === undefined) return "";
+  const names = proof.artifacts.map((a) => basename(a));
+  const summary = proof.proofSummary.trim();
+  const bounded =
+    summary.length > BLAST_PROOF_MAX_CHARS
+      ? `${summary.slice(0, BLAST_PROOF_MAX_CHARS).trimEnd()}… (tronqué)`
+      : summary;
+  const unproven = (proof.unprovenIds ?? []).join(", ");
+  return `
+
+--- PREUVES /VERIFY DÉJÀ EXÉCUTÉES ---
+Verdict : ${proof.verdict}${unproven === "" ? "" : ` · AC non observés : ${unproven}`}
+Artefacts : ${names.length === 0 ? "aucun" : names.map((name) => `\`${name}\``).join(", ")}
+${bounded === "" ? "" : `Résumé : ${bounded}`}
+Prends ces preuves en compte : ne déclare pas « non rejoué » un contrôle déjà couvert par ces artefacts.`;
+};
+
 /**
  * Brief du rayon d'impact (réservé aux changements `risk high`) : un agent frais, en lecture seule,
  * nomme le fait unique qui rend le changement sûr, le classe sur le barème 1→5 et liste les angles
- * morts. Inspiré de `pstack/blast-radius`.
+ * morts. Reçoit les preuves `/verify` déjà produites sur ce commit quand elles existent.
+ * Inspiré de `pstack/blast-radius`.
  */
-export const blastRadius = (r: Resolved, range: string): string =>
+export const blastRadius = (r: Resolved, range: string, proof?: BlastProofContext): string =>
   `Tu es l'analyste du rayon d'impact d'un changement que tu n'as pas écrit (worktree courant), en contexte vierge. Lecture seule : n'écris, ne modifie et ne commite AUCUN fichier ; tu rends un verdict, pas une correction.
 Périmètre : \`git diff ${range}\` et le ticket ci-dessous. Le changement est classé risk high (données, déploiement, dépendances, CI, gate ou auth) : la question n'est pas « est-ce risqué ? » mais « quel fait unique rend ce risque acceptable ? ».
-1. fact : LE fait unique qui rend le changement sûr — celui dont la fausseté casserait le comportement, et dont la vérification suffit à couvrir le reste. Une phrase vérifiable, jamais « les tests passent ».
+1. fact : LE fait unique qui rend le changement sûr — celui dont la fausseté casserait le comportement, et dont la vérification suffit à couvrir le reste. Une seule phrase vérifiable (≤ 180 car.), jamais « les tests passent ».
 2. proofLevel : niveau de preuve de ce fait, barème 1→5 : 1 aucune preuve exécutée ; 2 déclarative (\`just check\` seul, aucun artefact) ; 3 artefact ciblé ; 4 scénario AC-n observé ; 5 scénario + cas limite/erreur sur le commit livré.
-3. unproven : ce qui reste \`Non prouvé\` sous le niveau 4 (angle mort, cas non exercé, environnement absent) ; "" si le fait est prouvé au niveau 4 ou 5.
+3. unproven : ce qui reste \`Non prouvé\` sous le niveau 4 (1-2 phrases concises ≤ 200 car., angle mort réel sans remplissage) ; "" si le fait est prouvé au niveau 4 ou 5.${blastProofSection(proof)}
 
 --- TICKET ---
 ${ticketForBrief(r)}`;
