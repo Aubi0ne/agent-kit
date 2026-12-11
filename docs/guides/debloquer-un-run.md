@@ -14,7 +14,8 @@ après `resume`. Dans les deux cas, `t3 workflow show <runId> --json` montre la 
 1. **Lister les questions ouvertes.** La notification nomme le run qui attend.
 
    ```bash
-   t3 workflow questions --json
+   t3 workflow questions \
+     --json
    ```
 
    Repérez la ligne de ce run : elle porte l'identifiant du run, l'identifiant de la question et
@@ -24,8 +25,10 @@ après `resume`. Dans les deux cas, `t3 workflow show <runId> --json` montre la 
 2. **Répondre à la question.** Prenez `<choix>` parmi les choix proposés à l'étape 1.
 
    ```bash
-   t3 workflow signal --run <runId> \
-     --wait <questionId> '{"choice": "<choix>"}'
+   t3 workflow signal \
+     --run <runId> \
+     --wait <questionId> \
+   '{"choice": "<choix>"}'
    ```
 
    Pour arrêter le run plutôt que répondre : `t3 workflow cancel <runId>`.
@@ -36,7 +39,8 @@ après `resume`. Dans les deux cas, `t3 workflow show <runId> --json` montre la 
    « quotas épuisés : … ». Au besoin, relisez l'état du run :
 
    ```bash
-   t3 workflow show <runId> --json
+   t3 workflow show \
+     <runId> --json
    ```
 
    Ce que la pause signifie est dans [Quota épuisé](../agents/runs.md#quota-épuisé).
@@ -48,7 +52,8 @@ après `resume`. Dans les deux cas, `t3 workflow show <runId> --json` montre la 
 3. **Relancer le run.**
 
    ```bash
-   t3 workflow resume <runId>
+   t3 workflow resume \
+     <runId>
    ```
 
    Pour arrêter le run plutôt que le relancer : `t3 workflow cancel <runId>`.
