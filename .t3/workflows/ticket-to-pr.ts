@@ -246,7 +246,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 20, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 21, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -816,7 +816,7 @@ export default workflow(
             io(() =>
               cage.cageBlast(execute!, cwt!, {
                 step: "blast-radius-agent",
-                prompt: brief.cageResult(brief.blastRadius(r, `${wt.baseSha}..${head}`), brief.CAGE_BLAST),
+                prompt: brief.cageResult(brief.blastRadius(r, `${wt.baseSha}..${head}`, proof), brief.CAGE_BLAST),
                 model: model("review"),
                 timeoutMs: 20 * 60_000,
               }),
@@ -824,7 +824,7 @@ export default workflow(
           ))
         : (yield* agentRetry("blast-radius-agent", { role: "review", project: r.name, where, worktree: wt }, {
             title: `blast-radius · ${r.ticketTitle}`,
-            brief: brief.blastRadius(r, `${wt.baseSha}..${head}`),
+            brief: brief.blastRadius(r, `${wt.baseSha}..${head}`, proof),
             returns: BlastVerdict,
             timeout: "20 minutes",
           })).value

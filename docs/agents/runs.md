@@ -62,13 +62,15 @@ levée du guard, `/verify` corrigé, preuve `/verify` incomplète, blocker ouver
 rayon `low` s'ouvre prête** ; toute
 autre raison ouvre une PR en brouillon, et le merge reste humain.
 
-Quand le rayon est `high`, un agent `blast-radius` frais tourne en lecture seule avant le gate : il
-nomme le fait unique qui rend le changement sûr, le classe de 1 à 5 et liste ce qui reste
-« Non prouvé » sous le niveau 4. Son verdict figure dans la question du gate et dans la section
-`## Rayon d'impact (blast-radius)` de la PR. Un rayon `low`, `medium` ou `unknown` n'en lance pas.
+Quand le rayon est `high`, un agent `blast-radius` frais tourne en lecture seule avant le gate (en
+recevant le résumé et les noms d'artefacts `/verify` déjà produits sur ce commit) : il nomme le fait
+unique qui rend le changement sûr, le classe de 1 à 5 et liste ce qui reste « Non prouvé » sous le
+niveau 4. Son verdict figure dans la question du gate et alimente la section `## Risque & Preuves`
+de la PR (un seul `Niveau de preuve` et un `Non prouvé` fusionné). Un rayon `low`, `medium` ou
+`unknown` n'en lance pas.
 
-Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers protégés et origine) et le
-harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
+Une PR qui porte une levée du guard contient `## Levée de guard` (fichiers protégés et origine,
+repliée dans `<details>`) et le harness y pose le label `allow-guard-changes` (`core.openPullRequest`). GitHub la crée avec
 `--draft`, GitLab avec le préfixe `Draft:` ; une PR/MR déjà ouverte est réutilisée et repasse en
 brouillon au rejeu (`gh pr ready --undo`, titre `Draft:`).
 
