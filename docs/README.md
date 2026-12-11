@@ -6,10 +6,14 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Quick start](quickstart.md)
 - [README du Kit](../README.md)
 
+## Comprendre
+- [Les 3 couches](learn/les-3-couches.md)
+
 ## Guides
 - [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
 - [Lever le guard sur une PR de harnais](guides/lever-le-guard-sur-une-pr-de-harnais.md)
 - [Changer le modèle d'un rôle](guides/changer-le-modele-dun-role.md)
+- [Relire une PR à regarder](guides/relire-une-pr-a-regarder.md)
 
 ## Référence
 - [Architecture](ARCHITECTURE.md)
@@ -37,6 +41,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Catalogue de modèles](features/models-catalogue.md)
 - [Règles UI](features/ui-rules.md)
 - [Diagnostics Effect](features/effect-diagnostics.md)
+- [Schémas zod](features/zod-schemas.md)
 - [Suivis](features/followups.md)
 - [Commentaires de ticket](features/ticket-comments.md)
 - [CI par impact](features/ci-impact.md)

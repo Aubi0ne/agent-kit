@@ -39,6 +39,8 @@
     "unicorn/prefer-node-protocol": "error",
     "oxc/no-barrel-file": ["error", { "threshold": 0 }],
     "react/react-in-jsx-scope": "off",
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": "error",
     "kit/require-suppression-reason": "error",
     "kit/no-real-time-wait-in-tests": "error",
     "kit/no-test-timeout-or-unreasoned-skip": "error"

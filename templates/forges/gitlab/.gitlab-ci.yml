@@ -1,5 +1,7 @@
 # GitLab CI : mêmes commandes qu'en local (`just guard`, `just check`, `just test`, mutation du diff). Fichier protégé par le guard.
-# Levée humaine : label « allow-guard-changes » sur la MR (relancer le pipeline après l'avoir posé).
+# Levée humaine, deux niveaux : label « allow-protected-changes » sur la MR = levée bornée aux
+# fichiers protégés ; label « allow-guard-changes » = levée complète. Si les deux sont présents,
+# la levée complète l'emporte. Relancer le pipeline après avoir posé le label.
 # Squash merge : le titre de MR devient le commit de la branche par défaut, donc le CHANGELOG.
 # >>> livraison-kit
 # Livraison (ADR 0002) : artefact construit UNE fois sur la branche par défaut, déployé en dev et
@@ -51,7 +53,7 @@ check:
   script:
     - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
     - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
-    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; esac
+    - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; *,allow-protected-changes,*) export ALLOW_GUARD_CHANGES=protected ;; esac
     - just guard
     - just check
     - just test
