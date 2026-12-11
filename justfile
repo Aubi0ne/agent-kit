@@ -419,6 +419,10 @@ check-forges:
 check-retired-tools:
     node scripts/check-retired-tools.mjs
 
+# Scan de secrets de l'arbre présent (STD-040 mécanisé, #111) : même porte que le socle.
+check-secrets:
+    ./templates/project-base/scripts/secrets.sh
+
 # `just t3-restart` du Home : faux systemctl et faux journal, dernier enregistrement fait foi (#237).
 check-t3-restart:
     bash tests/t3-restart.test.sh
@@ -446,7 +450,7 @@ check-runs:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
+    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-secrets
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut
