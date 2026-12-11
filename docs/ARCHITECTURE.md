@@ -42,7 +42,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `python` par des modèles pydantic v2 ([ADR 0031](adr/0031-pydantic-v2-schemas-python.md)), `ts-effect` garde `effect/Schema` | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
-| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
@@ -183,7 +183,8 @@ dit comment il est vérifié.
 
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
-(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), empreinte des
+(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), runs observables
+sur fixtures et faux `t3` (`check-runs`), empreinte des
 workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
 kit/home, outils retirés (`check-retired-tools`), guardrails. **Dans `just verify` (Cage, sans

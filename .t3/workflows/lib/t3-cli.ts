@@ -9,10 +9,33 @@
  * a chargé au redémarrage, et `unfinishedRuns` liste les runs à reprendre après `just t3-restart`.
  * `sandboxAvailable` sonde l'Exécuteur (ADR 0019) : runner, Sandcastle installé, configuration
  * d'hôte et Docker. Fail-closed, avant tout clone.
+ * Les sous-commandes `runs` et `run` (#287) lisent le store en lecture seule pour `just runs` /
+ * `just run <id>` : liste par tag, détail par run, modèle du thread quand il existe ; la
+ * projection et le rendu vivent dans `harness/runs.ts`.
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { agentHome, dispatchPause, dispatchResume, KIT_ROOT, sh, type SandboxAvailability } from "../../../harness/core.ts";
+import {
+  agentHome,
+  dispatchPause,
+  dispatchResume,
+  modelsByRole,
+  resolveWorkflowDesignReviewModels,
+  KIT_ROOT,
+  sh,
+  type SandboxAvailability,
+} from "../../../harness/core.ts";
+import {
+  EXPECTED_RUN_FIELDS,
+  EXPECTED_STEP_FIELDS,
+  parseSince,
+  projectRuns,
+  projectRunTimeline,
+  renderRuns,
+  renderRunTimeline,
+  schemaGaps,
+  type RawRunDetail,
+} from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
@@ -28,19 +51,26 @@ export interface RunSummary {
   readonly detail?: string | null;
   readonly startedAt?: string;
   readonly updatedAt?: string;
-  readonly subject?: { readonly url?: string };
+  readonly endedAt?: string | null;
+  readonly result?: unknown;
+  readonly subject?: { readonly url?: string; readonly key?: string; readonly address?: { readonly url?: string } };
 }
 
 export interface RunStep {
   readonly name?: string;
   readonly kind: string;
   readonly status: string;
+  readonly attempts?: number;
   readonly detail?: string | null;
+  readonly threadId?: string | null;
+  readonly result?: unknown;
+  readonly said?: string | null;
   readonly startedAt?: string;
   readonly endedAt?: string | null;
 }
 
 export interface RunDetails {
+  readonly run?: RunSummary;
   readonly steps?: ReadonlyArray<RunStep>;
 }
 
@@ -69,6 +99,77 @@ export const showRun = async (runId: string): Promise<RunDetails> =>
       timeoutMs: T3_TIMEOUT_MS,
     }),
   ) as RunDetails;
+
+/** Runs d'un workflow par tag (le store plafonne la liste à 500, du plus récent au plus ancien). */
+export const listRunsByTag = async (tag: string): Promise<ReadonlyArray<RunSummary>> =>
+  JSON.parse(
+    await sh("t3", ["workflow", "list", "--tag", tag, "--json"], {
+      cwd: KIT_ROOT,
+      timeoutMs: T3_TIMEOUT_MS,
+    }),
+  ) as ReadonlyArray<RunSummary>;
+
+/**
+ * Modèle réellement exécuté sur un thread (`thread.model`), lu par l'adapter pour la vue des runs.
+ * Best-effort comme `threadError` : illisible = `undefined`, que la projection rend « unmeasured ».
+ */
+export const threadModel = async (threadId: string): Promise<string | undefined> => {
+  try {
+    const shown = JSON.parse(
+      await sh("t3", ["thread", "show", threadId, "--json", "--messages", "0"], {
+        cwd: KIT_ROOT,
+        timeoutMs: T3_TIMEOUT_MS,
+      }),
+    ) as { thread?: { model?: unknown } };
+    return typeof shown.thread?.model === "string" && shown.thread.model !== "" ? shown.thread.model : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Canary de schéma du store : un champ attendu disparu du contrat est nommé, jamais ignoré (#287). */
+const assertRunSchema = (value: unknown, what: string): void => {
+  const gaps = schemaGaps(value, what === "étape" ? EXPECTED_STEP_FIELDS : EXPECTED_RUN_FIELDS);
+  if (gaps.length > 0) {
+    throw new Error(`${what} : champ(s) attendu(s) absent(s) du contrat T3 : ${gaps.join(", ")}`);
+  }
+};
+
+const assertDetailSchema = (detail: RunDetails): void => {
+  if (detail.run !== undefined) assertRunSchema(detail.run, "run");
+  for (const step of detail.steps ?? []) assertRunSchema(step, "étape");
+};
+
+/** Détail enrichi pour la projection : modèle réel par thread d'agent, schéma vérifié avant usage. */
+const enrichedDetail = async (runId: string, withThreadModels: boolean): Promise<RawRunDetail> => {
+  const shown = await showRun(runId);
+  assertDetailSchema(shown);
+  const steps = [];
+  for (const step of shown.steps ?? []) {
+    if (withThreadModels && step.kind === "agent" && step.threadId) {
+      const model = await threadModel(step.threadId);
+      steps.push(model === undefined ? step : { ...step, modelActual: model });
+    } else {
+      steps.push(step);
+    }
+  }
+  return { run: (shown.run ?? { runId }) as RawRunDetail["run"], steps: steps as RawRunDetail["steps"] };
+};
+
+/** Modèles demandés par rôle depuis le routage du Home ; sans Home lisible, la projection dit « unmeasured ». */
+const requestedModels = (project: string | undefined): Partial<Record<string, string>> => {
+  if (project === undefined) return {};
+  try {
+    const byRole = modelsByRole(project);
+    const design = resolveWorkflowDesignReviewModels(project).primary;
+    return {
+      ...Object.fromEntries(Object.entries(byRole).map(([role, spec]) => [role, spec.model])),
+      ...(design !== undefined ? { "design-review": design.model } : {}),
+    };
+  } catch {
+    return {};
+  }
+};
 
 /**
  * Dernière erreur d'un thread (classe typée et texte quand le CLI les expose) : `agent.try` ne rend
@@ -519,6 +620,79 @@ const unfinishedMessage = (runs: ReadonlyArray<UnfinishedRun>): string => {
   return lines.join("\n").trimEnd();
 };
 
+interface RunsArgs {
+  readonly project?: string;
+  readonly since?: string;
+  readonly workflow: string;
+  readonly json: boolean;
+}
+
+const parseRunsArgs = (argv: ReadonlyArray<string>): RunsArgs => {
+  let project: string | undefined;
+  let since: string | undefined;
+  let workflow = "ticket-to-pr";
+  let json = false;
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "--json") {
+      json = true;
+      continue;
+    }
+    const value = argv[index + 1];
+    if (arg === "--project" || arg === "--since" || arg === "--workflow") {
+      if (value === undefined || value === "") throw new Error(`runs : ${arg} attend une valeur`);
+      if (arg === "--project") project = value;
+      else if (arg === "--since") since = value;
+      else workflow = value;
+      index++;
+      continue;
+    }
+    throw new Error(`option inconnue : ${arg ?? ""} (usage : t3-cli.ts runs [--project nom] [--since 7d] [--workflow nom] [--json])`);
+  }
+  return { ...(project !== undefined ? { project } : {}), ...(since !== undefined ? { since } : {}), workflow, json };
+};
+
+/** `just runs` : liste filtrée du store, enrichie du détail de chaque run retenu (lecture seule). */
+const runsCommand = async (argv: ReadonlyArray<string>): Promise<void> => {
+  const { project, since, workflow, json } = parseRunsArgs(argv);
+  const now = Date.now();
+  const sinceMs = since !== undefined ? parseSince(since, now) : undefined;
+  const list = await listRunsByTag(workflow);
+  for (const run of list) assertRunSchema(run, "run");
+  if (list.length >= 500) {
+    console.error(`attention : le store T3 plafonne la liste à 500 runs ; « ${workflow} » en rend 500, les plus anciens peuvent manquer.`);
+  }
+  const options = { ...(project !== undefined ? { project } : {}), workflow, ...(sinceMs !== undefined ? { sinceMs } : {}), now };
+  const candidates = projectRuns(list, {}, options);
+  const detailsById: Record<string, RawRunDetail> = {};
+  // Détails lus par lots bornés : une liste pleine (500) reste rapide sans saturer le store.
+  for (let index = 0; index < candidates.length; index += 8) {
+    const batch = candidates.slice(index, index + 8);
+    const details = await Promise.all(batch.map((candidate) => enrichedDetail(candidate.runId, false)));
+    batch.forEach((candidate, position) => {
+      detailsById[candidate.runId] = details[position] as RawRunDetail;
+    });
+  }
+  const runs = projectRuns(list, detailsById, options);
+  console.log(json ? JSON.stringify(runs, null, 2) : renderRuns(runs).trimEnd());
+};
+
+/** `just run <id>` : chronologie d'un run, modèles demandé et réel par étape d'agent. */
+const runCommand = async (argv: ReadonlyArray<string>): Promise<void> => {
+  let runId: string | undefined;
+  let json = false;
+  for (const arg of argv) {
+    if (arg === "--json") json = true;
+    else if (runId === undefined) runId = arg;
+    else throw new Error(`run : argument en trop « ${arg} » (usage : t3-cli.ts run <id> [--json])`);
+  }
+  if (runId === undefined) throw new Error("run : identifiant de run requis (usage : t3-cli.ts run <id> [--json])");
+  const detail = await enrichedDetail(runId, true);
+  const bare = projectRunTimeline(detail);
+  const timeline = projectRunTimeline(detail, { modelsByRole: requestedModels(bare.project) });
+  console.log(json ? JSON.stringify(timeline, null, 2) : renderRunTimeline(timeline).trimEnd());
+};
+
 if (invokedDirectly()) {
   const [command, versionsFile, journalFile, offset] = process.argv.slice(2);
   try {
@@ -557,6 +731,10 @@ if (invokedDirectly()) {
       // Le code sortant garde le sens de `check-registration` (3 = aucun enregistrement, 4 = écart) :
       // l'appelant choisit son message de refus.
       process.exit(attempt.code);
+    } else if (command === "runs") {
+      await runsCommand(process.argv.slice(3));
+    } else if (command === "run") {
+      await runCommand(process.argv.slice(3));
     } else if (command === "unfinished-runs") {
       console.log(unfinishedMessage(await unfinishedRuns()));
     } else if (command === "dispatch-pause") {
@@ -579,7 +757,7 @@ if (invokedDirectly()) {
       process.exit(status.code);
     } else {
       console.error(
-        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | wait-registration <versions.json> <journal> [offset] | unfinished-runs | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
+        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | wait-registration <versions.json> <journal> [offset] | unfinished-runs | runs [--project nom] [--since durée] [--workflow nom] [--json] | run <id> [--json] | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
       );
       process.exit(2);
     }

@@ -18,7 +18,9 @@
       "entries": [
         { "label": "Reprendre un run échoué", "path": "docs/guides/reprendre-un-run-echoue.md" },
         { "label": "Lever le guard sur une PR de harnais", "path": "docs/guides/lever-le-guard-sur-une-pr-de-harnais.md" },
-        { "label": "Changer le modèle d'un rôle", "path": "docs/guides/changer-le-modele-dun-role.md" }
+        { "label": "Changer le modèle d'un rôle", "path": "docs/guides/changer-le-modele-dun-role.md" },
+        { "label": "Débloquer un run depuis son téléphone", "path": "docs/guides/debloquer-un-run.md" },
+        { "label": "Relire une PR à regarder", "path": "docs/guides/relire-une-pr-a-regarder.md" }
       ]
     },
     {
@@ -58,7 +60,9 @@
             { "label": "Suivis", "path": "docs/features/followups.md" },
             { "label": "Commentaires de ticket", "path": "docs/features/ticket-comments.md" },
             { "label": "CI par impact", "path": "docs/features/ci-impact.md" },
-            { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" }
+            { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" },
+            { "label": "Runs observables", "path": "docs/features/runs.md" },
+            { "label": "Scan de secrets", "path": "docs/features/secret-scan.md" }
           ]
         },
         {

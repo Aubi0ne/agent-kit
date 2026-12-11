@@ -1,0 +1,146 @@
+{
+  "run": {
+    "runId": "aaaa1111bbbb2222cccc3333dddd4444",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): livrer la fonctionnalité",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/octo/projet/pull/99",
+      "branch": "agent/issue-42-feat-aaaa1111",
+      "head": "1111111111111111111111111111111111111111",
+      "ticketLinked": true
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": ["ticket-to-pr", "projet"],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/pull/99",
+      "address": { "url": "https://github.com/octo/projet/pull/99" },
+      "title": "",
+      "url": "https://github.com/octo/projet/pull/99"
+    },
+    "startedAt": "2026-12-01T10:00:00.000Z",
+    "updatedAt": "2026-12-01T10:06:00.000Z",
+    "endedAt": "2026-12-01T10:06:00.000Z"
+  },
+  "steps": [
+    {
+      "name": "@pool:ticket-to-pr",
+      "kind": "queue",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-12-01T10:00:00.000Z",
+      "endedAt": "2026-12-01T10:00:05.000Z"
+    },
+    {
+      "name": "resolve",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "outcome": "done",
+        "value": {
+          "name": "projet",
+          "repo": "/home/dev/workspace/projet",
+          "remote": "https://github.com/octo/projet.git",
+          "base": "main",
+          "ticketFile": "#42",
+          "ticketUrl": "https://github.com/octo/projet/issues/42",
+          "ticket": "#42 — corps du ticket (anonymisé)",
+          "ticketTitle": "feat(exemple): livrer la fonctionnalité",
+          "prGate": "auto",
+          "sandbox": { "required": false, "network": "allowlist" },
+          "shots": { "kind": "none" }
+        }
+      },
+      "said": null,
+      "startedAt": "2026-12-01T10:00:05.000Z",
+      "endedAt": "2026-12-01T10:00:06.000Z"
+    },
+    {
+      "name": "worktree",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "path": "/home/dev/workspace/.worktrees/projet/issue-42-aaaa1111",
+        "branch": "agent/issue-42-feat-aaaa1111",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "artifacts": "/home/dev/.local/state/home-repo/runs/aaaa1111"
+      },
+      "said": null,
+      "startedAt": "2026-12-01T10:00:06.000Z",
+      "endedAt": "2026-12-01T10:00:08.000Z"
+    },
+    {
+      "name": "implement/try",
+      "kind": "agent",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": "workflow:thread-complete-1",
+      "environmentId": null,
+      "result": { "summary": "Fonctionnalité livrée.", "prTitle": "feat(exemple): livrer la fonctionnalité" },
+      "modelActual": "fixture/actual-model-1",
+      "said": null,
+      "startedAt": "2026-12-01T10:00:08.000Z",
+      "endedAt": "2026-12-01T10:03:08.000Z"
+    },
+    {
+      "name": "gate/implement/0",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": { "ok": true, "stderr": "", "head": "1111111111111111111111111111111111111111" },
+      "said": null,
+      "startedAt": "2026-12-01T10:03:08.000Z",
+      "endedAt": "2026-12-01T10:03:10.000Z"
+    },
+    {
+      "name": "record-findings",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-12-01T10:03:10.000Z",
+      "endedAt": "2026-12-01T10:03:11.000Z"
+    },
+    {
+      "name": "push-and-pr",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": "https://github.com/octo/projet/pull/99",
+      "said": null,
+      "startedAt": "2026-12-01T10:03:11.000Z",
+      "endedAt": "2026-12-01T10:03:12.000Z"
+    }
+  ]
+}

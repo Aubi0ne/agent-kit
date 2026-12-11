@@ -1,7 +1,8 @@
 # Banc A/B de qualité du harnais
 
 **Statut :** brouillon — les questions produit de la section « Questions ouvertes » doivent être
-arbitrées par un humain avant tout lancement de campagne
+arbitrées par un humain avant tout lancement de campagne ; cadence des campagnes tranchée le
+2026-12-11 (voir § Amendement du 2026-12-11)
 **Portée :** instrument de mesure externe au Kit (`bench`, fixture `minishop`), consommation des tags
 d'`agent-kit` et de `$AGENT_HOME/models.json` ; aucun changement de comportement du Kit dans cette spec
 **Décisions liées :** ADR 0001 (harness indépendant du moteur), 0009 (contrats d'adapter dans
@@ -9,6 +10,25 @@ l'adapter), 0010 (Kit et Home Repos séparés), 0012 (gate PR réglable), 0014 (
 rôle), 0015 (contrat d'architecture, preuves et guardrails), 0016 (rayon d'impact fermé et gate PR)
 
 ---
+
+## Amendement du 2026-12-11
+
+Arbitrage humain du volet **cadence** de Q-3, après la veille standards du 2026-12-10. Le banc n'est
+pas un gate de chaque changement : les gates déterministes (`just guard`, `just check`, `/verify`,
+canaries) couvrent chaque commit, alors qu'une campagne coûte 72 runs scellés d'avance (§ Répétitions).
+
+Une campagne est **due** sur l'un de ces trois déclencheurs, jamais sur une cadence calendaire :
+
+- **Tag candidat** : avant de tagger `vN+1` quand le diff touche `harness/briefs.ts`,
+  `harness/core.ts`, `standards/` ou `$AGENT_HOME/models.json` — là où aucun test du Kit ne rougit.
+- **Question chiffrée** : « ce skill sert-il ? », « ce modèle vaut-il son coût ? » — la campagne est un
+  essai, pas une routine.
+- **Après un incident** : revert ou fix-forward post-merge dont la cause aurait dû tomber sur un
+  oracle (lien avec la boucle d'outcomes, #311).
+
+Garde-fou inchangé : deux campagnes dont `bench_version`, `fixture_sha` ou `oracle_hash` diffèrent ne
+sont pas comparables. La décision reste humaine, et le volet **budget** de Q-3 reste ouvert : #72
+l'estime avant chaque campagne.
 
 ## Problème
 
@@ -443,7 +463,8 @@ Ces questions ne sont **pas tranchées** par cette spec : un agent n'arbitre pas
   d'oracle, ou aucune régression avec −10 points en borne basse) ? Le coût et les blockers ont-ils un
   veto ?
 - **Q-3 — Quel budget et quelle cadence ?** Combien d'euros et d'heures par campagne ? À chaque
-  release, chaque semaine, ou à la demande ?
+  release, chaque semaine, ou à la demande ? *Volet cadence tranché le 2026-12-11 (§ Amendement) ; le
+  budget reste ouvert, #72 l'estime avant chaque campagne.*
 - **Q-4 — Quelle pondération des tâches ?** Poids égal, ou pondéré par l'usage réel (bugfix,
   feature, UI, docs) ? Faut-il plus de tâches UI ou, au contraire, exclure l'UI du score principal ?
 - **Q-5 — Quelles arms en premier ?** Comparer `vN` vs `vN+1` à modèles figés, puis un rôle à la
