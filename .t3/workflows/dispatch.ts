@@ -16,7 +16,9 @@
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
  * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
- * PR mergée) sous une clé idempotente (ADR 0025, 0029).
+ * PR mergée) sous une clé idempotente (ADR 0025, 0029). Après les suivis, le ratchet quotidien
+ * (opt-in `ratchet.files`, #233) peut lancer un run qui résorbe une entrée de dette du Projet : au
+ * plus un par jour, jamais sur une entrée déjà en PR.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +27,7 @@ import * as capabilities from "../../harness/capabilities.ts";
 import * as tickets from "../../harness/tickets.ts";
 import * as dispatch from "../../harness/dispatch.ts";
 import * as followups from "../../harness/followups.ts";
+import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
 import * as notify from "../../harness/notify.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -92,7 +95,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 10, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 11, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -175,6 +178,7 @@ export default workflow(
                 caps.tickets.kind === "github"
                   ? await followups.readFollowups(project.path, project.remote, caps.tickets.labels.prOpen)
                   : [];
+              const openPrs = await core.listOpenAgentPrs(project.path, project.remote);
               const projectTick = dispatch.planProjectTick({
                 dispatch: caps.dispatch,
                 candidates,
@@ -184,9 +188,23 @@ export default workflow(
                   activeReworkPrs: await t3cli.activeReworkPrs(name),
                   activeRefreshPrs: await t3cli.activeRefreshPrs(name),
                 },
+                // Ratchet quotidien (#233) : seulement si le Projet a opté (`ratchet.files`).
+                ...(caps.ratchet === undefined
+                  ? {}
+                  : {
+                      ratchet: {
+                        enabled: true,
+                        entries: ratchet.readRatchetDebt(project.path, caps.ratchet.files),
+                        openPrs,
+                        state: ratchet.readRatchetState(name),
+                        now: tick.scheduledAt,
+                        activeRuns: await t3cli.activeRatchetRuns(name),
+                        sandboxRequired: caps.sandbox.required,
+                      },
+                    }),
                 state: {
                   activeRuns: await t3cli.activeDispatchRuns(name),
-                  openAgentPrs: await core.openAgentPrs(project.path, project.remote),
+                  openAgentPrs: openPrs.length,
                   running: [],
                   pool: { free: poolFree, size: POOL_CONCURRENCY },
                   ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
@@ -278,6 +296,33 @@ export default workflow(
                 handled: projectTick.followups.state.handled.filter((key) => !failedKeys.has(key)),
                 attempts: projectTick.followups.state.attempts.filter((attempt) => !failedKeys.has(attempt.key)),
               });
+              for (const skip of projectTick.ratchet.skipped) {
+                skipped.push(`ratchet ${skip.ref}: ${skip.reason}`);
+              }
+              // Ratchet du jour (#233) : le jour n'est consommé que si le run démarre.
+              if (projectTick.ratchet.action !== undefined) {
+                const action = projectTick.ratchet.action;
+                try {
+                  await t3cli.startFollowupRun(
+                    "ratchet",
+                    `${name}/${action.key}`,
+                    {
+                      repoPath: name,
+                      baseline: action.entry.baseline,
+                      file: action.entry.file,
+                      rule: action.entry.rule,
+                      count: action.entry.count,
+                    },
+                    home,
+                  );
+                  ratchet.writeRatchetState(name, projectTick.ratchet.state);
+                  started.push(`ratchet ${action.entry.file} (${action.entry.rule})`);
+                } catch (error) {
+                  failed.push(
+                    `ratchet ${action.entry.file}: ${error instanceof Error ? error.message : String(error)}`,
+                  );
+                }
+              }
               poolFree = projectTick.tickets.poolFree;
               machineFree = projectTick.tickets.machineFree;
               const fetched = new Map<string, tickets.Ticket>();
