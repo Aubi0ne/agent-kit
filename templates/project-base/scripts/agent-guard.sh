@@ -68,7 +68,7 @@ runner='(^|/)(vitest|jest)\.(setup|workspace)[^/]*$
 
 # Fichiers protégés : les garde-fous eux-mêmes, la CI, les hooks, les permissions d'agent, les configs.
 protected="(^|/)agent-guard[^/]*\$
-(^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release)\\.sh\$
+(^|/)scripts/(check|canaries|ratchet|drift|conventional|changed-files|legacy-hooks|deploy|promote|release|secrets)\\.sh\$
 (^|/)scripts/(check-feature-map|risk|guardrail-mine)\\.mjs\$
 (^|/)canaries/
 (^|/)\\.githooks/
@@ -81,6 +81,7 @@ protected="(^|/)agent-guard[^/]*\$
 (^|/)[^/]*\\.just\$
 (^|/)cliff\\.toml\$
 (^|/)CODEOWNERS\$
+(^|/)\\.gitleaks(\\.toml|ignore)\$
 $runner
 $lintcfg"
 if [ -n "${AGENT_GUARD_PROTECTED_EXTRA:-}" ]; then protected="$protected
@@ -103,7 +104,7 @@ pytest\.mark\.(skip|skipif|xfail)|pytest\.skip[[:space:]]*\(|unittest\.skip|rais
 markTestSkipped|markTestIncomplete|XCTSkip
 skip:[[:space:]]*(true|\")"
 
-suppress='eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-expect-error
+suppress='gitleaks:allow|eslint-disable|oxlint-disable|biome-ignore|@ts-ignore|@ts-nocheck|@ts-expect-error
 #[[:space:]]*type:[[:space:]]*ignore|#[[:space:]]*noqa|#[[:space:]]*pylint:[[:space:]]*disable|#[[:space:]]*pyright:[[:space:]]*ignore
 //[[:space:]]*nolint|#!?\[allow\(|@SuppressWarnings|rubocop:disable|phpstan-ignore|@phpstan-ignore|#pragma warning disable'
 

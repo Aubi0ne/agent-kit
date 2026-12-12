@@ -450,7 +450,7 @@ check-runs:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-secrets
+    @./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

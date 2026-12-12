@@ -110,6 +110,22 @@ printf 'export const b = 2;\n' > src/b.js
 expect 0 "check-changed : seuls les fichiers modifiés comptent" just check-changed
 grep -q '1 fichier(s) modifié' "$work/out" && ok "check-changed : CHANGED_FILES = 1 fichier" || ko "check-changed : CHANGED_FILES"
 rm src/b.js
+printf '.env\n' >> .gitignore
+cp canaries/secret-token/files/src/canary-secret.txt .env
+expect 0 "secrets : un .env gitignoré n'est pas scanné" just secrets
+rm .env && git checkout -q .gitignore
+cp canaries/secret-token/files/src/canary-secret.txt src/secret.txt
+expect 1 "secrets : un jeton hors fixture est détecté" just secrets
+grep -q 'retire le secret' "$work/out" && ok "secrets : message d'action affiché" || ko "secrets : message d'action"
+grep -q 'ghp_X7k9' "$work/out" && ko "secrets : jeton en clair dans la sortie" || ok "secrets : jeton jamais en clair dans la sortie"
+rm src/secret.txt
+cp canaries/secret-token/files/src/canary-secret.txt src/secret.txt
+git add src/secret.txt && git -c user.name=canary -c user.email=canary@localhost commit -qm "canary: secret commis" --no-verify
+git rm -q src/secret.txt && git -c user.name=canary -c user.email=canary@localhost commit -qm "canary: secret retiré" --no-verify
+expect 1 "secrets : un secret committé puis retiré dans la branche est vu" just secrets
+grep -q 'réécris l.historique' "$work/out" && ok "secrets : message de réécriture d'historique" || ko "secrets : message de réécriture d'historique"
+grep -q 'ghp_X7k9' "$work/out" && ko "secrets : jeton en clair dans la sortie (historique)" || ok "secrets : jeton jamais en clair dans la sortie (historique)"
+git reset -q --hard HEAD~2
 expect 0 "étape optionnelle (?contract) absente : ignorée" ./scripts/check.sh ?contract
 printf '\ncontract:\n    exit 1\n' >> stack.just
 expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract

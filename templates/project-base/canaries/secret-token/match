@@ -1,1 +1,1 @@
-leaks found: [1-9]
+src/canary-secret\.txt:github-pat:3
