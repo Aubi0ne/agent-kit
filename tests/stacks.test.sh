@@ -68,6 +68,12 @@ git checkout -q -- "$canary"
 
 if VERIFY_ARTIFACTS_DIR="$work/verify" just verify >"$work/out" 2>&1 && [ -s "$work/verify/scenario.log" ]; then ok "verify : scénario joué, artefact écrit"; else ko "verify"; fi
 if just test >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then ok "just test : RESULT: PASS (check + integration)"; else ko "just test"; fi
+# Recette shots (#296 AC-1) : PNG clair et sombre des écrans du gabarit dans $SHOTS_DIR.
+if [ "$stack" = ts-web ]; then
+  if SHOTS_DIR="$work/shots" just shots >"$work/out" 2>&1 && [ -s "$work/shots/accueil-light.png" ] && [ -s "$work/shots/accueil-dark.png" ]; then
+    ok "just shots : PNG clair et sombre produits dans SHOTS_DIR"
+  else ko "just shots"; fi
+fi
 # Contrats contre les vrais services (STD-037) : hors check/test, choisis par le runner, jamais sautés.
 if ! env -u DIRECTORY_URL just integration-live >"$work/out" 2>&1 && grep -q 'DIRECTORY_URL absent' "$work/out"; then
   ok "integration-live : sans service réel, échoue en nommant la variable (jamais sauté)"

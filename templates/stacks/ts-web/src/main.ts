@@ -1,5 +1,7 @@
+import "../docs/design/tokens.css";
 import { createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./app/app.css";
 import { App } from "./app/App.tsx";
 import { env } from "./config/env.ts";
 import { installTelemetry } from "./observability/telemetry.ts";
