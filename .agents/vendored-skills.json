@@ -21,6 +21,7 @@
         "pr": "skills/engineering/pr",
         "prototype": "skills/engineering/prototype",
         "research": "skills/engineering/research",
+        "retro": "skills/engineering/retro",
         "setup-matt-pocock-skills": "skills/engineering/setup-matt-pocock-skills",
         "setup-ts-deep-modules": "skills/in-progress/setup-ts-deep-modules",
         "tdd": "skills/engineering/tdd",
@@ -28,6 +29,7 @@
         "to-tickets": "skills/engineering/to-tickets",
         "triage": "skills/engineering/triage",
         "wayfinder": "skills/engineering/wayfinder",
+        "wizard": "skills/engineering/wizard",
         "writing-for-agents": "skills/productivity/writing-for-agents"
       }
     }
