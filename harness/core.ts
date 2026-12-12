@@ -592,6 +592,11 @@ export interface Resolved {
   readonly sandbox?: SandboxCapabilities;
   /** Capacité de captures du contrat ; absent des runs journalisés avant #150 = aucune passe de design. */
   readonly shots?: ShotsCapabilities;
+  /**
+   * `docs/design/DESIGN.md` présent dans le dépôt à la résolution (#297) : calculé ici, jamais par
+   * un brief (le brief reste pur) ; absent des runs journalisés avant #297 = pas de rappel design.
+   */
+  readonly hasDesign?: boolean;
 }
 
 /** Résout un ticket : fichier local, recette `just ticket <ref>` (Jira, Linear…), ou issue forge (#N / N / URL). */
@@ -757,6 +762,7 @@ const resolvedBlank = (base: ResolvedProject, baseBranch: string | undefined, lo
   allowGuardLabel: base.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes",
   sandbox: base.capabilities.sandbox,
   shots: base.capabilities.shots,
+  hasDesign: hasDesignContract(base.repo),
   ...loaded,
 });
 
@@ -1896,6 +1902,9 @@ export const matchFeatureCards = (repoPath: string, baseRef: string, headRef?: s
 /** Documents du contrat de design, lus dans le dépôt cible (jamais devinés par le kit). */
 export const DESIGN_FILE = "docs/design/DESIGN.md";
 export const DESIGN_REVIEW_FILE = "docs/agents/design-review.md";
+
+/** Contrat de design présent dans le dépôt : calculé hors des briefs, qui restent purs (#297). */
+export const hasDesignContract = (repo: string): boolean => existsSync(join(repo, DESIGN_FILE));
 
 /** Fichiers du diff (`base..head`, ou arbre de travail sans `headRef`), triés par Git. */
 export const changedFiles = (repo: string, base: string, head?: string): ReadonlyArray<string> =>

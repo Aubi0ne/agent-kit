@@ -15,9 +15,10 @@
 #                livraison faite hors du dépôt (outil de CD, GitOps…) ; ni deploy.just, ni scripts
 #                deploy/promote/release, ni workflows promote/release, et l'ADR 0002 « livraison externe ».
 # Blocs conditionnels (lignes « >>> nom » et « <<< nom ») des fichiers posés : « livraison-kit » /
-# « livraison-externe » (le bloc de l'autre mode est retiré) et « ui-rules » (retiré si aucun profil
-# de la chaîne ne pose docs/agents/ui-rules.md, ex. ts-web). Les marqueurs partent avec. Un fichier
-# déjà présent n'est jamais modifié.
+# « livraison-externe » (le bloc de l'autre mode est retiré), « ui-rules » (retiré si aucun profil
+# de la chaîne ne pose docs/agents/ui-rules.md, ex. ts-web) et « design » (retiré si aucun profil
+# ne pose docs/design/DESIGN.md). Les marqueurs partent avec. Un fichier déjà présent n'est
+# jamais modifié.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -71,14 +72,18 @@ if [ "$forge" != github ]; then layers+=("$repo/templates/forges/$forge"); exclu
 layers+=("$repo/templates/project-base")
 excludes+=("$forge_exclude")
 
-# Bloc conditionnel « ui-rules » : gardé seulement si un profil de la chaîne pose le fichier.
-ui_rules=0
+# Blocs conditionnels « ui-rules » et « design » : gardés seulement si un profil de la chaîne
+# pose le fichier visé (docs/agents/ui-rules.md, resp. docs/design/DESIGN.md).
+ui_rules=0 design=0
 for layer in "${layers[@]}"; do
   [ ! -f "$layer/docs/agents/ui-rules.md" ] || ui_rules=1
+  [ ! -f "$layer/docs/design/DESIGN.md" ] || design=1
 done
 drop_blocks=$drop
 [ "$ui_rules" = 1 ] || drop_blocks="$drop
 ui-rules"
+[ "$design" = 1 ] || drop_blocks="$drop_blocks
+design"
 drop_re=$(printf '%s\n' $drop_blocks | paste -sd '|' -)
 
 files() { (cd "$1" && find . \( -type f -o -type l \) ! -path './.git/*' | sed 's|^\./||' | sort); }
@@ -109,13 +114,14 @@ for i in "${!layers[@]}"; do
 $(files "$layer" | grep -Ev '^\.(example-files|extends)$' || true)
 EOF
 done
-# Blocs conditionnels des seuls fichiers posés ici (texte, liens exclus) : livraison (ADR 0013) et
-# ui-rules (profil qui pose docs/agents/ui-rules.md, ex. ts-web).
+# Blocs conditionnels des seuls fichiers posés ici (texte, liens exclus) : livraison (ADR 0013),
+# ui-rules (profil qui pose docs/agents/ui-rules.md, ex. ts-web) et design (profil qui pose
+# docs/design/DESIGN.md).
 while IFS= read -r f; do
   [ -n "$f" ] && [ -f "$target/$f" ] && [ ! -L "$target/$f" ] || continue
-  grep -Eq '>>> (livraison-|ui-rules)' "$target/$f" || continue
+  grep -Eq '>>> (livraison-|ui-rules|design)' "$target/$f" || continue
   # sed portable (pas de -i) ; cat > préserve les droits du fichier.
-  sed -E -e "/>>> ($drop_re)( |\$)/,/<<< ($drop_re)( |\$)/d" -e '/(>>>|<<<) (livraison-(kit|externe)|ui-rules)( |$)/d' "$target/$f" >"$target/$f.compose"
+  sed -E -e "/>>> ($drop_re)( |\$)/,/<<< ($drop_re)( |\$)/d" -e '/(>>>|<<<) (livraison-(kit|externe)|ui-rules|design)( |$)/d' "$target/$f" >"$target/$f.compose"
   cat "$target/$f.compose" >"$target/$f" && rm "$target/$f.compose"
 done <<EOF
 $posed

@@ -53,6 +53,9 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 <!-- >>> ui-rules -->
 - Règles UI/UX (`UI-nn`, projets `ts-web`) : `docs/agents/ui-rules.md` — autorité, preuve, pièges ; seule une preuve norme ou mesure peut bloquer.
 <!-- <<< ui-rules -->
+<!-- >>> design -->
+- Contrat de design : `docs/design/DESIGN.md` ; grille de revue de design : `docs/agents/design-review.md`.
+<!-- <<< design -->
 
 ## Règles locales
 [TODO: CUSTOMIZE] Uniquement ce qu'aucun outil ne vérifie, une règle par ligne, citable `AGENTS.md#<mot-clé>`.
