@@ -100,10 +100,22 @@ hors-ligne versionné du kit. Il refuse :
 
 - un couple `{ provider, model }` de `default`, `roles` ou `projects` (fallbacks compris) absent du
   catalogue ;
-- un modèle routé listé dans `delegation.avoid`.
+- un modèle routé listé dans `delegation.avoid` ;
+- un modèle à harnais natif routé via un agrégateur : si le nom nu du modèle
+  (`model.split("/").at(-1)`) existe chez un provider natif du catalogue différent du provider
+  routé, le check échoue en nommant la route et le harnais attendu — par exemple
+  `opencode` + `opencode-go/claude-haiku-5-5` est refusé au profit de
+  `claudeAgent` + `claude-haiku-5-5`. Aucune liste de familles de modèles n'est maintenue : le
+  croisement se fait dans le catalogue, où un provider natif liste le nom nu tel quel. Un
+  provider qui liste déjà ce nom nu tel quel passe (ainsi `claudeAgent` + `claude-opus-5-5`
+  reste valide alors même qu'`antigravity` liste aussi ce nom). Un modèle routé via un
+  agrégateur avec un préfixe éditeur (`anthropic/*`, `openai/*`, `openrouter/*`) est refusé de
+  la même façon, même si son provider natif manque au catalogue.
 
-La prose de `delegation` (catégories, `free`) n'est pas contrôlée : elle documente des
-recommandations humaines et n'est pas une seconde matrice. `boosts.*` (#168), surcouche explicite,
+La prose de `delegation` (catégories, `free`) n'est pas contrôlée pour l'existence au catalogue
+ni pour `avoid` : elle documente des recommandations humaines et n'est pas une seconde matrice.
+La règle du harnais natif y produit seulement un **avertissement** (jamais une erreur), sur
+`delegation.categories` et `free`, et rien sur `avoid`. `boosts.*` (#168), surcouche explicite,
 reste hors de cette validation : un boost peut dépenser sur un modèle évité en temps normal.
 
 Le manifeste est généré depuis `orchestrator_capabilities`, sans réseau au moment du check. Passer

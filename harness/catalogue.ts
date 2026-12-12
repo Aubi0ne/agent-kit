@@ -10,6 +10,15 @@
  * surcouche explicite hors de cette validation, puisqu'un boost peut dépenser sur un modèle
  * évité en temps normal.
  *
+ * Harness natif (#295) : un modèle dont le nom nu existe chez un provider natif du catalogue
+ * (un provider qui liste ce nom tel quel, sans préfixe d'agrégateur) ne se route pas via un
+ * autre provider, typiquement l'agrégateur `opencode` (`opencode-go/claude-haiku-5-5`) : le
+ * check nomme la route et le harness attendu (`claudeAgent/claude-haiku-5-5`). Aucune liste
+ * de familles de modèles n'est maintenue : le croisement se fait dans le manifeste. Un id
+ * préfixé par l'éditeur (`anthropic/*`, `openai/*`, `openrouter/*`) est refusé de la même
+ * façon, même si le provider natif manque au catalogue. Sur `delegation.categories` et
+ * `free`, la même règle ne produit qu'un avertissement, et rien sur `avoid`.
+ *
  * Aucune dépendance, aucun import de T3 (ADR 0001) : TypeScript effaçable uniquement.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -39,6 +48,15 @@ export interface CatalogueCheck {
   readonly catalogue?: T3Catalogue;
   readonly errors: ReadonlyArray<string>;
 }
+
+/** Résultat détaillé d'une validation contre le catalogue : erreurs de routage, avertissements de prose. */
+export interface CatalogueValidation {
+  readonly errors: ReadonlyArray<string>;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+/** Préfixes d'id d'agrégateur qui nomment l'éditeur du modèle (#295, AC-2). */
+export const PUBLISHER_PREFIXES = ["anthropic", "openai", "openrouter"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -211,11 +229,61 @@ export const readT3Catalogue = (kitRoot: string): CatalogueCheck => {
   return parseT3Catalogue(raw, file);
 };
 
+/**
+ * Providers natifs de chaque nom nu : ceux qui listent ce nom tel quel dans le catalogue, sans
+ * préfixe d'agrégateur (`claude-haiku-5-5` chez `claudeAgent` ; les entrées préfixées de
+ * l'agrégateur `opencode` n'y comptent pas). Croisement seul, aucune famille maintenue (#295).
+ */
+const bareOwnersOf = (catalogue: T3Catalogue): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const owners = new Map<string, Array<string>>();
+  for (const [provider, models] of Object.entries(catalogue.providers)) {
+    for (const model of models) {
+      if (model.includes("/")) continue;
+      const list = owners.get(model) ?? [];
+      list.push(provider);
+      owners.set(model, list);
+    }
+  }
+  return new Map([...owners.entries()].map(([bare, providers]) => [bare, [...providers].sort()]));
+};
+
+/**
+ * Détail du refus « harness natif » (#295), ou `undefined` si la route est dans son harness :
+ * le nom nu existe chez un provider natif autre que le provider routé, sans que celui-ci soit
+ * lui-même un des providers natifs de ce nom nu (co-propriété légitime, ex. `claude-opus-5-5`
+ * listé tel quel par `antigravity` et `claudeAgent` : les deux routes natives passent), ou
+ * l'id est préfixé par l'éditeur (`anthropic/*`, `openai/*`, `openrouter/*`), même si le
+ * provider natif manque au catalogue.
+ */
+const nativeHarnessDetail = (
+  spec: ModelSpec,
+  bareOwners: ReadonlyMap<string, ReadonlyArray<string>>,
+): string | undefined => {
+  const parts = spec.model.split("/");
+  const bare = parts.at(-1) ?? spec.model;
+  const owners = bareOwners.get(bare) ?? [];
+  if (owners.includes(spec.provider)) return undefined;
+  const prefix = parts
+    .slice(0, -1)
+    .find((part) => (PUBLISHER_PREFIXES as ReadonlyArray<string>).includes(part));
+  const publisher = prefix !== undefined && spec.provider !== prefix ? prefix : undefined;
+  if (owners.length > 0) {
+    const expected = owners.map((owner) => `« ${owner}/${bare} »`).join(", ");
+    const viaPublisher = publisher === undefined ? "" : ` (préfixe éditeur « ${publisher} »)`;
+    return `modèle à harness natif${viaPublisher} : utiliser le harness natif ${expected}, jamais via l'agrégateur « ${spec.provider} »`;
+  }
+  if (publisher !== undefined) {
+    return `modèle à harness natif (préfixe éditeur « ${publisher} ») : utiliser le harness natif de l'éditeur « ${publisher} », jamais via l'agrégateur « ${spec.provider} »`;
+  }
+  return undefined;
+};
+
 const checkSpec = (
   spec: RoleModelSpec | undefined,
   path: string,
   known: ReadonlyMap<string, ReadonlySet<string>>,
   avoided: ReadonlyMap<string, string>,
+  bareOwners: ReadonlyMap<string, ReadonlyArray<string>>,
   errors: Array<string>,
 ): void => {
   if (spec === undefined) return;
@@ -226,6 +294,11 @@ const checkSpec = (
     ),
   ];
   for (const [model, where] of checks) {
+    const native = nativeHarnessDetail(model, bareOwners);
+    if (native !== undefined) {
+      errors.push(`${MODELS_FILE} : "${where}" cite « ${model.provider}/${model.model} », ${native}`);
+      continue;
+    }
     const reason = avoided.get(providerKey(model));
     if (reason !== undefined) {
       errors.push(
@@ -241,33 +314,70 @@ const checkSpec = (
   }
 };
 
+/** La règle du harness natif sur la prose (`categories`, `free`) : avertissement seulement ; `avoid` est muet. */
+const checkDelegationHarness = (
+  config: ModelsConfig,
+  bareOwners: ReadonlyMap<string, ReadonlyArray<string>>,
+  warnings: Array<string>,
+): void => {
+  const warn = (spec: ModelSpec, where: string): void => {
+    const native = nativeHarnessDetail(spec, bareOwners);
+    if (native !== undefined) {
+      warnings.push(
+        `${MODELS_FILE} : "${where}" cite « ${spec.provider}/${spec.model} », ${native} (prose de délégation : avertissement, jamais une erreur)`,
+      );
+    }
+  };
+  (config.delegation?.categories ?? []).forEach((category, categoryIndex) => {
+    category.primary.forEach((spec, index) =>
+      warn(spec, `delegation.categories[${categoryIndex}].primary[${index}]`),
+    );
+    (category.fallback ?? []).forEach((spec, index) =>
+      warn(spec, `delegation.categories[${categoryIndex}].fallback[${index}]`),
+    );
+  });
+  (config.delegation?.free ?? []).forEach((spec, index) => warn(spec, `delegation.free[${index}]`));
+  // `delegation.avoid` reste muet (#295, AC-3) : y documenter un piège n'est pas un routage.
+};
+
 /**
- * Valide les specs réellement routées (`default`, `roles`, `projects`) contre le catalogue et
- * la liste `avoid`. Ne regarde ni `delegation` (prose humaine), ni d'éventuels `boosts.*` :
- * un boost peut justement dépenser sur un modèle évité en temps normal (#168).
+ * Valide les specs réellement routées (`default`, `roles`, `projects`) contre le catalogue, la
+ * liste `avoid` et la règle du harness natif (#295). La prose de `delegation.categories` et
+ * `free` ne produit que des avertissements pour cette dernière règle ; `avoid` et d'éventuels
+ * `boosts.*` restent hors de ce contrôle : un boost peut justement dépenser sur un modèle évité
+ * en temps normal (#168).
  */
-export const validateModelsAgainstCatalogue = (
+export const checkModelsAgainstCatalogue = (
   config: ModelsConfig,
   catalogue: T3Catalogue,
-): ReadonlyArray<string> => {
+): CatalogueValidation => {
   const errors: Array<string> = [];
+  const warnings: Array<string> = [];
   const known = new Map<string, ReadonlySet<string>>(
     Object.entries(catalogue.providers).map(([provider, models]) => [provider, new Set(models)]),
   );
   const avoided = new Map<string, string>(
     (config.delegation?.avoid ?? []).map((item) => [providerKey(item), item.reason]),
   );
-  checkSpec(config.default, "default", known, avoided, errors);
+  const bareOwners = bareOwnersOf(catalogue);
+  checkSpec(config.default, "default", known, avoided, bareOwners, errors);
   for (const role of WORKFLOW_ROLES) {
-    checkSpec(config.roles?.[role], `roles.${role}`, known, avoided, errors);
+    checkSpec(config.roles?.[role], `roles.${role}`, known, avoided, bareOwners, errors);
   }
   for (const project of Object.keys(config.projects ?? {}).sort()) {
     const entry = config.projects?.[project];
     if (entry === undefined) continue;
-    checkSpec(entry.default, `projects.${project}.default`, known, avoided, errors);
+    checkSpec(entry.default, `projects.${project}.default`, known, avoided, bareOwners, errors);
     for (const role of WORKFLOW_ROLES) {
-      checkSpec(entry.roles?.[role], `projects.${project}.roles.${role}`, known, avoided, errors);
+      checkSpec(entry.roles?.[role], `projects.${project}.roles.${role}`, known, avoided, bareOwners, errors);
     }
   }
-  return errors;
+  checkDelegationHarness(config, bareOwners, warnings);
+  return { errors, warnings };
 };
+
+/** Erreurs de routage contre le catalogue (API historique : les avertissements de prose sont dans {@link checkModelsAgainstCatalogue}). */
+export const validateModelsAgainstCatalogue = (
+  config: ModelsConfig,
+  catalogue: T3Catalogue,
+): ReadonlyArray<string> => checkModelsAgainstCatalogue(config, catalogue).errors;
