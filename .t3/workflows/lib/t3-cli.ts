@@ -406,7 +406,7 @@ export interface HoldingSlots {
 export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
   let pool = 0;
   let machine = 0;
-  const slotWorkflows = new Set(["ticket-to-pr", "rework", "refresh"]);
+  const slotWorkflows = new Set(["ticket-to-pr", "rework", "refresh", "ratchet"]);
   for (const status of STATUSES) {
     for (const run of await listRuns(status)) {
       if (run.workflow === undefined || !slotWorkflows.has(run.workflow)) continue;
@@ -460,12 +460,13 @@ export const startTicketRun = async (
 };
 
 /**
- * Démarre une tâche de suivi (`rework`, `refresh`, `after-merge`) sous sa clé — `(PR, SHA, check)`,
- * `(PR, SHA de tête, SHA de base)` ou `(PR mergée)`. Un rejeu de la même clé rend le run déjà fini :
- * on ne le relance jamais, c'est la clé qui garantit un seul run par état de forge (ADR 0025, 0028).
+ * Démarre une tâche de suivi (`rework`, `refresh`, `after-merge`) ou le ratchet quotidien sous sa
+ * clé — `(PR, SHA, check)`, `(PR, SHA de tête, SHA de base)`, `(PR mergée)` ou
+ * `ratchet:<jour>:<entrée>` (#233). Un rejeu de la même clé rend le run déjà fini :
+ * on ne le relance jamais, c'est la clé qui garantit un seul run par état (ADR 0025, 0028).
  */
 export const startFollowupRun = async (
-  workflow: "rework" | "refresh" | "after-merge",
+  workflow: "rework" | "refresh" | "after-merge" | "ratchet",
   key: string,
   input: unknown,
   home?: string,
@@ -503,6 +504,18 @@ export const activeReworkPrs = async (project: string): Promise<ReadonlyArray<st
 
 export const activeRefreshPrs = async (project: string): Promise<ReadonlyArray<string>> =>
   activeFollowupPrs("refresh", project);
+
+/** Runs ratchet non terminés du Projet (tagués par lui) : jamais deux ratchets à la fois. */
+export const activeRatchetRuns = async (project: string): Promise<number> => {
+  let active = 0;
+  for (const status of STATUSES) {
+    for (const run of await listRuns(status)) {
+      if (run.workflow !== "ratchet" || !Array.isArray(run.tags) || !run.tags.includes(project)) continue;
+      active++;
+    }
+  }
+  return active;
+};
 
 /**
  * Sonde de l'Exécuteur, port injecté dans `core.resolveTicket` (ADR 0019). Elle vérifie le runner,
