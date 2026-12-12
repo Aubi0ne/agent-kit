@@ -47,6 +47,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Schémas pydantic](features/pydantic-schemas.md)
 - [React Compiler (ts-web)](features/react-compiler.md)
 - [Suivis](features/followups.md)
+- [Ratchet quotidien](features/ratchet.md)
 - [Commentaires de ticket](features/ticket-comments.md)
 - [CI par impact](features/ci-impact.md)
 - [Redémarrage T3](features/t3-restart.md)
