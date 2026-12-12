@@ -121,9 +121,10 @@ n'obtient pas `low` (`cage.hostRisk`, `tests/core.test.ts`).
 | :--- | :--- |
 | `repo`, `runDir` | dépôt source et dossier du run ; le clone est `runDir/clone` (clone jetable par run) |
 | `branch`, `base` | branche du run et **SHA de base figé** (40 ou 64 hexadécimaux) |
-| `image`, `model`, `variant` | image du Home, modèle `provider/modèle#variante` |
+| `image`, `model`, `variant` | image du Home ; modèle prêt pour l'agent : `provider/modèle#variante` pour OpenCode, **nu** pour Claude Code et Codex |
+| `provider`, `effort`, `role` | provider de la route (`opencode`, `claudeAgent`, `codex`) qui choisit l'agent Sandcastle, effort de Claude Code/Codex, rôle du tour (nommé dans les refus) ; un provider sans agent Cage (`antigravity`) est refusé avant toute Cage |
 | `prompt`, `gateCommand` | consigne de la phase et commande du gate (`just guard && just check`) |
-| `authFile`, `policyFile` | `auth.json` dédié et politique d'egress du Home |
+| `authFile`, `policyFile` | politique d'egress du Home ; `auth.json` OpenCode dédié, exigé seulement pour un tour routé vers `opencode` |
 | `memory`, `pidsLimit` | plafonds (défaut `1500m`, `512`) |
 | `maxAttempts` | corrections maximales (défaut 3) |
 | `retain` | `true` pour garder le clone après un succès (un `ask` suit) |
@@ -177,10 +178,17 @@ n'est jamais supprimé (`marqueur de run illisible`).
   sessions vivent dans `runDir/sessions` et suivent le clone.
 - `network: none`, `capDrop: ALL` sauf `CHOWN`, `no-new-privileges`, `--init`, mémoire et
   `pidsLimit`, étiquettes `agent-kit.run` / `agent-kit.step`.
-- `auth.json` dédié en lecture seule sous `/home/agent/.local/share/opencode/auth.json`.
+- `auth.json` dédié en lecture seule sous `/home/agent/.local/share/opencode/auth.json`, monté
+  seulement pour un tour routé vers OpenCode : Claude Code et Codex tournent dans leur harness
+  natif (#293), sans auth OpenCode ni dans la requête ni dans la Cage.
 - Le proxy tourne sur l'hôte derrière un socket Unix de `$XDG_RUNTIME_DIR` (moins de 108 octets),
   monté dans la Cage et relayé par `127.0.0.1:3128`. `down()` fait SIGTERM puis SIGKILL ; le gate
   est prouvé sans réseau par une sonde CONNECT qui échoue.
+- Le provider de la route choisit l'agent Sandcastle : `opencode` → `opencode(...)`,
+  `claudeAgent` → `claudeCode(...)` (modèle nu, `effort` en option), `codex` → `codex(...)` ;
+  les sessions Claude Code vivent sous `sessionStorage.hostProjectsDir` dans `runDir/sessions`,
+  jamais sous `~/.claude/projects` de l'hôte. La reprise (`resume`) passe le même
+  `resumeSession` aux trois agents.
 - La variante du modèle voyage dans l'identifiant (`provider/modèle#variante`) : OpenCode 2.4
   refuse `--variant`, que Sandcastle 0.19 passerait autrement.
 - Le gate reçoit `AGENT_GUARD_BASE=<SHA figé>` ; une branche n'y atteint jamais.
@@ -216,7 +224,7 @@ utilisateur, cron…), sur un dossier dédié aux runs.
 
 | Commande | Ce qu'elle prouve |
 | :--- | :--- |
-| `just check-executor-unit` | logique pure : protocole (`gate`, `finish` idempotent), `modèle#variante`, balise `<result>`, spec de Cage, proxy, boucle injectée, récolte piégée et fusion, bundle, cycle de vie, version épinglée. Sans Docker ni `npm install`. |
+| `just check-executor-unit` | logique pure : protocole (`gate`, `finish` idempotent, provider sans agent Cage refusé, auth OpenCode conditionnelle), `modèle#variante`, modèle nu et effort par agent, driver contre un faux Sandcastle (sélection d'agent, sessions, reprise), balise `<result>`, spec de Cage, proxy, boucle injectée, récolte piégée et fusion, bundle, cycle de vie, version épinglée. Sans Docker ni `npm install`. |
 | `just check-executor` | scénarios du spike n° 2 dans de vraies cages Docker : gate rouge → correction → gate vert, reprise après `close()`, bundle, SSRF, SIGKILL puis balayage des orphelins, Canary sur un `/run/evidence` pré-rempli. Un faux `opencode` déterministe remplace le modèle : le vrai Sandcastle, les sessions, les commits, le proxy et les cages sont exercés, sans clé ni réseau sortant. Docker et `npm ci` requis. |
 | `just verify` | dans la Cage : `just check` et guard du template, sans Docker. C'est la preuve machine d'un run sandboxé. |
 | `just verify-host` | sur l'hôte : `just verify`, `just check-cage` puis `just check-executor` (artefacts `cage.log`, `executor.log`). Un prérequis absent sort en 69 (`env`), propagé jusqu'au harness (ADR 0023). |

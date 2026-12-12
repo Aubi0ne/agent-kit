@@ -4,7 +4,7 @@
  * `agent-kit.step`, `auth.json` dédié en lecture seule, socket du proxy monté, relais dans la Cage.
  * Aucune dépendance : le driver Sandcastle ne fait que traduire cette spec.
  */
-import { modelWithVariant } from "./model.mjs";
+import { assertEffort, cageAgentKind, modelWithVariant } from "./model.mjs";
 
 export const CAGE_AUTH_PATH = "/home/agent/.local/share/opencode/auth.json";
 export const CAGE_EGRESS_PATH = "/run/egress";
@@ -92,9 +92,12 @@ export const buildCageSpec = (request) => {
     throw new CageError("ESOCKET", `socketName invalide : ${JSON.stringify(request.socketName)}`);
   }
   const socketName = request.socketName ?? "proxy.sock";
-  const model = request.model === undefined ? undefined : modelWithVariant(request.model, request.variant);
+  const agentKind = cageAgentKind(request.provider);
+  const model = request.model === undefined ? undefined : modelWithVariant(request.model, request.variant, request.provider);
+  // L'effort n'existe que pour Claude Code et Codex ; OpenCode porte sa variante dans le modèle.
+  const effort = agentKind === "opencode" ? undefined : assertEffort(request.effort);
   const mounts = [
-    ...(request.authFile === undefined
+    ...(request.authFile === undefined || agentKind !== "opencode"
       ? []
       : [{ hostPath: request.authFile, sandboxPath: CAGE_AUTH_PATH, readonly: true }]),
     { hostPath: request.egressDir, sandboxPath: CAGE_EGRESS_PATH, readonly: true },
@@ -133,6 +136,10 @@ export const buildCageSpec = (request) => {
     mounts,
     relayCommand: `setsid nohup node ${CAGE_RELAY_PATH} ${CAGE_EGRESS_PATH}/${socketName} >/tmp/relay.log 2>&1 &`,
     model,
+    provider: request.provider,
+    agentKind,
+    effort,
+    role: request.role ?? step,
     // Sandcastle 0.19 passerait `--variant` ; OpenCode 2.4 le refuse. La variante est déjà dans `model`.
     variantOption: undefined,
     sessionsDir: request.sessionsDir,
