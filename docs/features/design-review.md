@@ -31,6 +31,7 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 | Brief sans findings de code, captures + DESIGN + tokens + grille | `just check-core` | `ok` sur « briefs : le relecteur de design… » |
 | Brief `implement` avec/sans `DESIGN.md` (rappel tokens, `DR-4`, `UI-09` ; jamais `shots`), champ `hasDesign` conservé par le schéma | `just check-core` | `ok` sur « briefs : implement rappelle le contrat de design… » et « schéma T3 : Resolved conserve… » |
 | Pointeur design en une ligne du template (ts-web et retrofit seulement, sans fuite hors ts-web) | `./tests/ui-rules.test.sh` | `ok` sur « pointeur design… » |
+| Brief de design nourri comme les autres (commentaires bornés du ticket, `authorNote` au round 2) | `just check-core` | `ok` sur « designReview reçoit ticketForBrief » |
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |

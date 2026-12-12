@@ -101,3 +101,26 @@ test("cage : le modèle est passé avec sa variante dans l'identifiant", () => {
   assert.equal(spec.model, "opencode-go/deepseek-v4.1-flash#max");
   assert.equal(spec.variantOption, undefined);
 });
+
+test("cage : Claude Code reçoit un modèle nu, l'effort à part, et aucun auth OpenCode monté (AC-2, AC-4)", () => {
+  const spec = buildCageSpec({ ...request, provider: "claudeAgent", role: "review", model: "claude-opus-5-5", effort: "medium" });
+  assert.equal(spec.model, "claude-opus-5-5");
+  assert.equal(spec.provider, "claudeAgent");
+  assert.equal(spec.agentKind, "claudeCode");
+  assert.equal(spec.effort, "medium");
+  assert.equal(spec.role, "review");
+  assert.equal(spec.mounts.some((mount) => mount.sandboxPath === CAGE_AUTH_PATH), false);
+  const codex = buildCageSpec({ ...request, provider: "codex", model: "gpt-6-luna", effort: "high" });
+  assert.equal(codex.agentKind, "codex");
+  assert.equal(codex.effort, "high");
+  assert.throws(() => buildCageSpec({ ...request, provider: "claudeAgent", model: "claude-opus-5-5", effort: "beaucoup" }), /effort/);
+  assert.throws(() => buildCageSpec({ ...request, provider: "claudeAgent", model: "claudeAgent/claude-opus-5-5" }), /modèle nu/);
+});
+
+test("cage : OpenCode garde modèle#variante et son auth monté (AC-2)", () => {
+  const spec = buildCageSpec({ ...request, provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", variant: "max" });
+  assert.equal(spec.agentKind, "opencode");
+  assert.equal(spec.model, "opencode-go/deepseek-v4.1-flash#max");
+  assert.equal(spec.effort, undefined);
+  assert.ok(spec.mounts.some((mount) => mount.sandboxPath === CAGE_AUTH_PATH && mount.hostPath === request.authFile));
+});

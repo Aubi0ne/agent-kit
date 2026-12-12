@@ -127,8 +127,9 @@ Image Docker du profil de Cage (Git, Just, CLI OpenCode). Lue par `harness/cage.
 
 ### AGENT_KIT_SANDBOX_AUTH
 
-`auth.json` dédié, chemin absolu, monté en lecture seule dans la Cage. Lu par `harness/cage.ts` et
-le préflight. Obligatoire pour un run `sandbox.required` ; aucun défaut.
+`auth.json` dédié d'OpenCode, chemin absolu, monté en lecture seule dans la Cage. Lu par
+`harness/cage.ts` et le préflight. Exigé seulement si un rôle routé vers `opencode` tourne en
+Cage (#293) ; configurée, la valeur est validée (chemin absolu existant) ; aucun défaut.
 
 ### AGENT_KIT_SANDBOX_POLICY
 

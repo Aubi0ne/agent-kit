@@ -362,7 +362,7 @@ resolvedIds : ids des blockers de design ouverts ci-dessus que les nouvelles cap
 }
 
 --- TICKET ---
-${r.ticket}`;
+${ticketForBrief(r)}`;
 
 export const testAudit = (r: Resolved, diff: string): string => `Tu audites, en contexte vierge et en lecture seule, les preuves EXISTANTES (tests, cartes de feature docs/features/) qu'un changement que tu n'as pas écrit a retouchées. Tu ne juges que ce diff au regard du ticket ; n'écris, ne modifie et ne commite rien.
 Cherche chaque affaiblissement (STD-034 ⛔ de ${STANDARDS}) : assertion supprimée ou prédicat élargi (toEqual(x) → toBeDefined()/toBeTruthy()), erreur attendue sans son type ou son message, cas retiré d'un it.each/parametrize, tolérance numérique élargie, timeout allongé pour masquer, snapshot régénéré, preuve d'une carte de feature retirée ou rendue moins exigeante.

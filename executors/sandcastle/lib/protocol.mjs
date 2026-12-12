@@ -4,6 +4,7 @@
  * `{ ok: false, error: { code, message } }`, jamais un code de sortie seul.
  */
 import { assertPinnedSha } from "./cage.mjs";
+import { cageAgentKind } from "./model.mjs";
 
 export const EXECUTOR_OPS = ["loop", "resume", "exec", "gate", "harvest", "finish"];
 
@@ -17,8 +18,8 @@ export class ProtocolError extends Error {
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const REQUIRED = {
-  loop: ["repo", "runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "authFile", "policyFile"],
-  resume: ["runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "authFile", "policyFile"],
+  loop: ["repo", "runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "policyFile"],
+  resume: ["runDir", "branch", "base", "image", "model", "prompt", "gateCommand", "policyFile"],
   exec: ["runDir", "image", "command"],
   gate: ["runDir", "image", "base", "branch"],
   harvest: ["runDir", "branch", "base", "hostRepo"],
@@ -52,6 +53,24 @@ export const parseRequest = (raw) => {
   if (!RUN_ID.test(runId)) throw new ProtocolError("ERUNID", `runId invalide : ${JSON.stringify(runId)}`);
   if (!RUN_ID.test(step)) throw new ProtocolError("ESTEP", `step invalide : ${JSON.stringify(step)}`);
   for (const name of REQUIRED[request.op]) field(request, name);
+  if (request.op === "loop" || request.op === "resume") {
+    // Le provider de la route choisit l'agent Cage (#293) ; sans provider, la requête legacy
+    // est un tour OpenCode, donc son authFile reste exigé. Un provider sans agent Cage est
+    // refusé ici, avant tout clone, en nommant le rôle et le provider.
+    const provider = request.provider === undefined ? undefined : field(request, "provider");
+    const kind = cageAgentKind(provider);
+    if (kind === undefined) {
+      const role = typeof request.role === "string" && request.role.trim() !== "" ? request.role : String(request.step);
+      throw new ProtocolError(
+        "EPROVIDER",
+        `rôle « ${role} » : provider « ${provider} » sans agent Cage (attendu opencode, claudeAgent ou codex)`,
+      );
+    }
+    if (kind === "opencode") field(request, "authFile");
+    if (request.effort !== undefined && (typeof request.effort !== "string" || request.effort.trim() === "")) {
+      throw new ProtocolError("EFIELD", `champ « effort » invalide (opération ${String(request.op)})`);
+    }
+  }
   if (["loop", "resume", "gate", "harvest"].includes(request.op)) {
     try {
       assertPinnedSha(request.base);

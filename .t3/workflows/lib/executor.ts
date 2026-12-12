@@ -31,6 +31,9 @@ export const dockerAvailable = async (): Promise<boolean> =>
 /**
  * Sonde du préflight : runner, Sandcastle installé, configuration d'hôte complète, Docker vivant.
  * Fail-closed : un run `sandbox.required` ne démarre pas si l'une manque (avant tout clone).
+ * L'auth OpenCode fait exception (#293, AC-4) : elle n'est exigée que si un rôle routé vers
+ * `opencode` tourne en Cage — la sonde ne peut pas le savoir, le protocole la refuse alors au
+ * premier tour OpenCode ; configurée, elle est validée comme la politique.
  */
 export const executorAvailable = async (
   env: NodeJS.ProcessEnv = process.env,
@@ -46,17 +49,18 @@ export const executorAvailable = async (
       detail: `Sandcastle non installé à côté de ${runner} : cd ${dirname(runner)} && npm ci --ignore-scripts`,
     };
   }
-  const missing = [CAGE_ENV.image, CAGE_ENV.auth, CAGE_ENV.policy].filter((name) => (env[name]?.trim() ?? "") === "");
+  const missing = [CAGE_ENV.image, CAGE_ENV.policy].filter((name) => (env[name]?.trim() ?? "") === "");
   if (missing.length > 0) {
     return {
       ok: false,
-      detail: `configuration de l'Exécuteur absente (${missing.join(", ")}) : le Home fournit l'image du profil, l'auth.json dédié et la politique d'egress (ADR 0019)`,
+      detail: `configuration de l'Exécuteur absente (${missing.join(", ")}) : le Home fournit l'image du profil, l'auth.json dédié (si un rôle routé vers OpenCode tourne en Cage) et la politique d'egress (ADR 0019)`,
     };
   }
+  const auth = env[CAGE_ENV.auth]?.trim() ?? "";
   for (const [name, value] of [
-    [CAGE_ENV.auth, env[CAGE_ENV.auth]?.trim() ?? ""],
-    [CAGE_ENV.policy, env[CAGE_ENV.policy]?.trim() ?? ""],
-  ] as const) {
+    ...(auth === "" ? [] : [[CAGE_ENV.auth, auth] as const]),
+    [CAGE_ENV.policy, env[CAGE_ENV.policy]?.trim() ?? ""] as const,
+  ]) {
     if (!isAbsolute(value)) return { ok: false, detail: `${name} doit être un chemin absolu : ${JSON.stringify(value)}` };
     if (!existsSync(value)) return { ok: false, detail: `${name} introuvable : ${value} (fichier fourni par le Home)` };
   }

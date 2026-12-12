@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
-import { readT3Catalogue, validateModelsAgainstCatalogue } from "./catalogue.ts";
+import { checkModelsAgainstCatalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { ticketPort, type CommandRunner, type TicketComment } from "./tickets.ts";
 
@@ -493,7 +493,9 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
     if (!catalogue.ok) {
       errors.push(...catalogue.errors);
     } else if (catalogue.catalogue !== undefined) {
-      errors.push(...validateModelsAgainstCatalogue(modelsCheck.config, catalogue.catalogue));
+      const checked = checkModelsAgainstCatalogue(modelsCheck.config, catalogue.catalogue);
+      errors.push(...checked.errors);
+      warnings.push(...checked.warnings);
     }
   }
 
@@ -929,7 +931,8 @@ export interface CageRef {
   /** SHA de base figé : une branche ne remplace jamais cette valeur (gate, risk, bundle). */
   readonly base: string;
   readonly image: string;
-  readonly authFile: string;
+  /** Auth OpenCode dédiée : absente quand aucun rôle routé vers OpenCode ne tourne en Cage (#293). */
+  readonly authFile?: string;
   readonly policyFile: string;
   readonly hostRepo: string;
   readonly artifacts: string;
