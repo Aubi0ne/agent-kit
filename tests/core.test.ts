@@ -6504,6 +6504,16 @@ test("followups : after-merge ferme l'issue, retire le label, journalise et noti
     "journal",
     "sans URL, la notification ne part que dans le journal",
   );
+  const authed: Array<Record<string, string>> = [];
+  await followups.publishNtfy("https://ntfy.example/agent", "mergé, prochain ticket prêt : #1", {
+    token: "tk_secret",
+    fetch: async (_url, init) => {
+      authed.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response("ok");
+    },
+  });
+  assert.equal(authed[0]?.Authorization, "Bearer tk_secret", "jeton d'accès porté en Bearer quand l'hôte en fournit un");
+  assert.equal(authed[0]?.Priority, "2", "after-merge informatif → priorité basse");
 
   const journal = join(root, "followups-journal.jsonl");
   followups.recordMerge(
@@ -6517,8 +6527,15 @@ test("followups : after-merge ferme l'issue, retire le label, journalise et noti
 
 test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)", () => {
   const file = join(root, "service.env");
-  writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\n');
+  writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\nNTFY_ACCESS_TOKEN="tk_from_file"\n');
   assert.equal(serviceEnv.ntfyTopicUrl({ file, env: {} }), "https://ntfy.example/agent");
+  assert.equal(serviceEnv.ntfyAccessToken({ file, env: {} }), "tk_from_file", "jeton lu dans service.env");
+  assert.equal(
+    serviceEnv.ntfyAccessToken({ file: join(root, "absent.env"), env: { NTFY_ACCESS_TOKEN: "tk_from_env" } }),
+    "tk_from_env",
+    "l'environnement du processus prime sur le fichier",
+  );
+  assert.equal(serviceEnv.ntfyAccessToken({ file: join(root, "absent.env"), env: {} }), undefined);
   assert.equal(
     serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: { NTFY_URL: "https://ntfy.example/autre" } }),
     "https://ntfy.example/autre",
@@ -10447,6 +10464,80 @@ test("notify : run en pause sans étape en échec → rappel à 24 h sur la clé
   assert.match(reminder[0]?.title ?? "", /Rappel/);
 });
 
+test("notify : priorités — bloquant=4 (pause dispatch, run en pause, question, étape figée), sortant=5, PR=défaut", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    pause: { reason: "maintenance", at: "2026-12-09T06:00:00.000Z" },
+    prs: [
+      {
+        project: "agent-kit",
+        number: 229,
+        title: "feat(x)",
+        url: "https://example.invalid/pr/229",
+        isDraft: true,
+        headSha: "a".repeat(40),
+        reasons: [],
+      },
+    ],
+    runs: [
+      {
+        runId: "runP",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(p)",
+        status: "paused",
+        updatedAt: "2026-12-09T07:00:00.000Z",
+        steps: [{ name: "implement/try", kind: "agent", status: "failed", detail: "boom" }],
+      },
+      {
+        runId: "runQ",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(q)",
+        status: "running",
+        updatedAt: "2026-12-09T05:00:00.000Z",
+        steps: [{ name: "implement", kind: "agent", status: "completed" }],
+      },
+      {
+        runId: "runS",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(s)",
+        status: "running",
+        updatedAt: "2026-12-09T05:00:00.000Z",
+        steps: [
+          { name: "implement", kind: "agent", status: "running", startedAt: "2026-12-09T05:00:00.000Z" },
+        ],
+      },
+      {
+        runId: "runO",
+        workflow: "ticket-to-pr",
+        version: 99,
+        title: "agent-kit · feat(o)",
+        status: "running",
+        updatedAt: "2026-12-09T08:00:00.000Z",
+        steps: [],
+      },
+    ],
+    questions: [
+      {
+        runId: "runQ",
+        name: "gate/pr",
+        title: "Ouvrir la PR ?",
+        createdAt: "2026-12-09T04:00:00.000Z",
+      },
+    ],
+  };
+  const byKey = new Map(notify.computeNotifications(observed, {}).map((m) => [m.key, m]));
+  assert.equal(byKey.get("pause:maintenance:2026-12-09T06:00:00.000Z")?.priority, 4, "pause du dispatch → high");
+  assert.equal(byKey.get("paused:runP:implement/try")?.priority, 4, "run en pause → high");
+  assert.equal(byKey.get("question:runQ:gate/pr")?.priority, 4, "question bloquante → high");
+  assert.equal(byKey.get("stale:runS:implement")?.priority, 4, "étape figée → high");
+  assert.equal(byKey.get("outgoing:runO")?.priority, 5, "version sortante → urgent (infra)");
+  const prMessage = [...byKey.values()].find((m) => m.key.startsWith("pr:"));
+  assert.equal(prMessage?.priority, undefined, "PR à merger → priorité par défaut (pas d'en-tête)");
+});
+
 test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué), utilisables par fetch", () => {
   const headers = notify.ntfyHeaders({
     title: "PR #229 attend un humain — brouillon — feat(docs) ✨",
@@ -10461,6 +10552,12 @@ test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué),
   assert.doesNotThrow(() => new Headers(headers), "fetch accepte les en-têtes");
   assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Title, "PR 1 ok", "titre ASCII inchangé");
   assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Click, undefined);
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Priority, undefined, "sans priorité → défaut ntfy");
+  assert.equal(
+    notify.ntfyHeaders({ title: "PR 1 ok", tags: [], priority: 4 }).Priority,
+    "4",
+    "priorité portée en en-tête Priority",
+  );
 });
 
 test("notify : question de 3 h → une notification, question récente → rien", () => {
