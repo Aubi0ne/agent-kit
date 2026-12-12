@@ -1001,3 +1001,41 @@ test("les workflows répondent à merge_group et y rapportent les checks requis"
     "check.yml : le plan d'impact ignore la base du groupe de file",
   );
 });
+
+test("les workflows distinguent les deux labels de levée : borné d'abord, complet prioritaire (#276)", () => {
+  const root = resolve(import.meta.dirname, "..");
+  const prMeta = readFileSync(resolve(root, ".github/workflows/pr-meta.yml"), "utf8");
+  const tplCi = readFileSync(resolve(root, "templates/project-base/.github/workflows/ci.yml"), "utf8");
+  const gitlabTpl = readFileSync(resolve(root, "templates/forges/gitlab/.gitlab-ci.yml"), "utf8");
+  const kitGitlab = readFileSync(resolve(root, ".gitlab-ci.yml"), "utf8");
+
+  // GitHub : l'expression teste « allow-guard-changes » (→ 1) avant « allow-protected-changes »
+  // (→ protected) : si les deux labels sont présents, la levée complète l'emporte.
+  for (const [name, workflow] of [
+    ["pr-meta.yml", prMeta],
+    ["templates/project-base/.github/workflows/ci.yml", tplCi],
+  ]) {
+    assert.match(
+      workflow,
+      /contains\(github\.event\.pull_request\.labels\.\*\.name, 'allow-guard-changes'\) && '1' \|\| contains\(github\.event\.pull_request\.labels\.\*\.name, 'allow-protected-changes'\) && 'protected'/,
+      `${name} : le double label (1 prioritaire, sinon protected) est absent de l'expression du guard`,
+    );
+  }
+
+  // File de merge : le pas qui relit les labels de la PR distingue les deux niveaux, dans le même ordre.
+  const fullFirst = prMeta.indexOf("grep -qx allow-guard-changes");
+  const boundedNext = prMeta.indexOf("allow-protected-changes", fullFirst);
+  assert.ok(fullFirst >= 0 && boundedNext > fullFirst, "pr-meta.yml (file) : « allow-guard-changes » doit être testé avant « allow-protected-changes »");
+  assert.match(prMeta, /ALLOW_GUARD_CHANGES=protected/, "pr-meta.yml (file) : la levée bornée n'est jamais posée");
+
+  // GitLab (template et CI du kit) : les deux bras du `case`, le complet en premier.
+  for (const [name, pipeline] of [
+    ["templates/forges/gitlab/.gitlab-ci.yml", gitlabTpl],
+    [".gitlab-ci.yml", kitGitlab],
+  ]) {
+    const full = pipeline.indexOf("*,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1");
+    const bounded = pipeline.indexOf("*,allow-protected-changes,*) export ALLOW_GUARD_CHANGES=protected");
+    assert.ok(full >= 0, `${name} : le bras « allow-guard-changes » (→ 1) est absent`);
+    assert.ok(bounded > full, `${name} : le bras « allow-protected-changes » (→ protected) doit suivre le bras complet`);
+  }
+});

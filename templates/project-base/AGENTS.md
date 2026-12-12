@@ -10,10 +10,11 @@ Ce fichier prime sur l'`AGENTS.md` du Home Repo. Les garde-fous de `just guard` 
 | :--- | :--- |
 | `just setup` | Une fois après le clone : active les hooks (`pre-commit`, `commit-msg`). |
 | `just check-changed` | Retour rapide pendant le travail : lint et tests limités aux fichiers modifiés. |
-| `just check` | Avant de rendre la main : lint, types, tests, `contract`, `features`, docs, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
+| `just check` | Avant de rendre la main : secrets, lint, types, tests, `contract`, `features`, docs, canaries. Affiche `RESULT: PASS` ou `RESULT: FAIL (<étape>)`. |
 | `just features` | Cartes de feature : ce qui doit être vrai et la commande qui le prouve. |
 | `just risk [base]` | Rayon d'impact du diff (high/medium/low, fermé par défaut) ; en `pr.gate: auto`, seul low ouvre la PR prête, sinon brouillon. |
 | `just guard` | Garde-fous transverses : diff vs `main` (`AGENT_GUARD_BASE`). |
+| `just secrets` | Scan de secrets de l'arbre présent (gitleaks, `.gitleaks.toml`) ; inclus dans `just check` et dans la CI. |
 | `just test` | Suite complète (CI). |
 | `just integration-live` | Contrats contre les vrais services ou leurs sandbox (STD-037) ; hors `check`/`test`, à la main ou en CI planifiée. |
 | `just mutate` / `just mutate-raise` | Mutation testing incrémental (fichiers modifiés), hors `just check`, et plancher par fichier. |

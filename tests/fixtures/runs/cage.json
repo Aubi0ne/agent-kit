@@ -1,0 +1,118 @@
+{
+  "run": {
+    "runId": "cccc3333dddd4444eeee5555ffff6666",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): travail en cage",
+    "status": "waiting",
+    "detail": "step gate/implement/0",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": ["ticket-to-pr", "projet"],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/44",
+      "address": { "url": "https://github.com/octo/projet/issues/44" },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/44"
+    },
+    "startedAt": "2026-12-10T12:00:00.000Z",
+    "updatedAt": "2026-12-10T12:05:00.000Z",
+    "endedAt": null
+  },
+  "steps": [
+    {
+      "name": "resolve",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "outcome": "done",
+        "value": {
+          "name": "projet",
+          "repo": "/home/dev/workspace/projet",
+          "remote": "https://github.com/octo/projet.git",
+          "base": "main",
+          "ticketFile": "#44",
+          "ticketUrl": "https://github.com/octo/projet/issues/44",
+          "ticket": "#44 — corps du ticket (anonymisé)",
+          "ticketTitle": "feat(exemple): travail en cage",
+          "prGate": "auto",
+          "sandbox": { "required": true, "network": "allowlist" },
+          "shots": { "kind": "none" }
+        }
+      },
+      "said": null,
+      "startedAt": "2026-12-10T12:00:01.000Z",
+      "endedAt": "2026-12-10T12:00:02.000Z"
+    },
+    {
+      "name": "worktree",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "path": "/home/dev/workspace/projet",
+        "branch": "agent/issue-44-feat-cccc3333",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "artifacts": "/home/dev/.local/state/home-repo/runs/cccc3333",
+        "headRef": "refs/agent-kit/executor-run-1/agent/issue-44-feat-cccc3333",
+        "cage": {
+          "runId": "executor-run-1",
+          "runDir": "/home/dev/.local/state/home-repo/cages/issue-44-cccc3333",
+          "branch": "agent/issue-44-feat-cccc3333",
+          "base": "2222222222222222222222222222222222222222",
+          "image": "fixture-executor:local",
+          "authFile": "/home/dev/.config/fixture/auth.json",
+          "policyFile": "/home/dev/.config/fixture/policy.json",
+          "hostRepo": "/home/dev/workspace/projet",
+          "artifacts": "/home/dev/.local/state/home-repo/runs/cccc3333"
+        }
+      },
+      "said": null,
+      "startedAt": "2026-12-10T12:00:02.000Z",
+      "endedAt": "2026-12-10T12:00:04.000Z"
+    },
+    {
+      "name": "implement",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "summary": "Travail fait dans la cage.",
+        "prTitle": "feat(exemple): travail en cage",
+        "head": "3333333333333333333333333333333333333333",
+        "sessionId": "sess-cage-42"
+      },
+      "said": null,
+      "startedAt": "2026-12-10T12:00:04.000Z",
+      "endedAt": "2026-12-10T12:04:04.000Z"
+    },
+    {
+      "name": "gate/implement/0",
+      "kind": "step",
+      "status": "running",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-12-10T12:04:04.000Z",
+      "endedAt": null
+    }
+  ]
+}

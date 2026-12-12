@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-09.
+vérification : 2026-12-11.
 
 ## 1. Objectif
 
@@ -39,10 +39,10 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [standards/CODING_STANDARDS.md](../standards/CODING_STANDARDS.md) | règles `STD-xxx`, sévérités, `bugClass` | brief `review` ([harness/briefs.ts](../harness/briefs.ts)), skill `code-review` |
 | [.agents/skills/](../.agents/skills/) | skills maison et vendorisés ; liste et mise à jour : [skills.md](agents/skills.md) | sessions (`just link-skills`), `just check-skills` |
 | [templates/project-base/](../templates/project-base/) | Socle d'un Projet : garde-fous, canaries, CI, release, `/verify` | [scripts/compose.sh](../scripts/compose.sh), skill `/init-project` |
-| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) | `compose.sh`, `just check-stacks` |
+| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `python` par des modèles pydantic v2 ([ADR 0031](adr/0031-pydantic-v2-schemas-python.md)), `ts-effect` garde `effect/Schema` ; `ts-web` compile ses composants avec React Compiler (option `compiler` oxc, écart Vitest documenté dans son ADR 0006, carte [features/react-compiler.md](features/react-compiler.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
-| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
@@ -154,7 +154,11 @@ Détail : [docs/agents/workflows.md](agents/workflows.md).
 
 Les chemins protégés sont définis par `just guard` et
 [templates/project-base/scripts/agent-guard.sh](../templates/project-base/scripts/agent-guard.sh) ;
-ne pas recopier la liste ici.
+ne pas recopier la liste ici. Exception mécanique : un bump pur de SHA épinglé dans
+`.github/workflows/*` n'y est pas un constat (canaries
+[tests/agent-guard.test.sh](../tests/agent-guard.test.sh)) ; en CI, deux labels portent la levée —
+`allow-protected-changes` (bornée, défaut) et `allow-guard-changes` (complète, prioritaire si les
+deux sont présents) — voir [Levée du guard](agents/runs.md#levée-du-guard).
 
 ## 6. Invariants citables
 
@@ -179,13 +183,17 @@ dit comment il est vérifié.
 
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
-(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), empreinte des
+(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), runs observables
+sur fixtures et faux `t3` (`check-runs`), empreinte des
 workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,
 kit/home, outils retirés (`check-retired-tools`), guardrails. **Dans `just verify` (Cage, sans
 Docker)** : `just check` et le guard du template. **Dans `just verify-host` seulement (Docker
 requis)** : `check-cage` et `check-executor`, contrôles d'hôte jamais sautés par variable
-d'environnement.
+d'environnement. **Hors Cage, conditionnel au diff** : si [scripts/ci-plan.mjs](../scripts/ci-plan.mjs)
+(source unique du périmètre, aussi employée par le job `plan` de la CI) impacte des stacks, `/verify`
+lance `just check-stacks <stack>` sur l'hôte pour chacun — rien quand la liste est vide, jamais dans
+`just check` ni dans la Cage (réseau, [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)).
 
 **Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
 `just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du

@@ -2126,26 +2126,126 @@ const deduceProofLevel = (p: Checked): ProofLevel => {
   return p.artifacts.some((a) => basename(a) === VERIFY_PLAN) ? 4 : 3;
 };
 
+const NEUTRAL_UNPROVEN = /^(?:rien|aucun|aucune|néant|none|n\/a|-|—)\.?$/i;
+
+const stripUnprovenPrefix = (text: string): string => {
+  let out = text.trim();
+  while (/^Non prouvé\s*:\s*/i.test(out)) out = out.replace(/^Non prouvé\s*:\s*/i, "").trim();
+  return out;
+};
+
+const isNeutralUnproven = (text: string): boolean => text.trim() === "" || NEUTRAL_UNPROVEN.test(text.trim());
+
+interface Compacted {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+const EMPTY_COMPACTED: Compacted = { text: "", truncated: false };
+const WORD_CUT_MIN_RATIO = 0.6;
+const FENCE_CLOSE_RESERVE_CHARS = 5; // "\n```"
+const MIN_TRUNCATED_LINE_CHARS = 24;
+const MIN_FENCE_OPEN_LINES = 3; // ouverture + contenu + fermeture
+
+/** Plafond d'une ligne visible du briefing PR : aplatit les retours à la ligne et coupe au mot. */
+const compactLine = (text: string, maxChars: number): Compacted => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= maxChars) return { text: flat, truncated: false };
+  const slice = flat.slice(0, Math.max(1, maxChars - 1));
+  const cut = slice.lastIndexOf(" ");
+  const head = cut >= Math.floor(maxChars * WORD_CUT_MIN_RATIO) ? slice.slice(0, cut) : slice;
+  return { text: `${head.trimEnd()}…`, truncated: true };
+};
+
+const compactOptional = (text: string | undefined, maxChars: number): Compacted => {
+  const trimmed = text?.trim() ?? "";
+  return trimmed === "" ? EMPTY_COMPACTED : compactLine(trimmed, maxChars);
+};
+
+/**
+ * Plafond d'un bloc multi-lignes (ex. diff-sketch dans `## Changement`) : conserve les sauts de
+ * ligne et referme tout bloc ``` laissé ouvert par la coupe, en tenant dans `maxLines`.
+ */
+const compactBlock = (text: string, maxLines: number, maxChars: number): Compacted => {
+  const trimmed = text.replace(/\r\n/g, "\n").trim();
+  if (trimmed === "") return EMPTY_COMPACTED;
+  const allLines = trimmed.split("\n");
+  if (allLines.length <= maxLines && trimmed.length <= maxChars) {
+    return { text: trimmed, truncated: false };
+  }
+  const kept: Array<string> = [];
+  let chars = 0;
+  let inFence = false;
+  let fenceContentLines = 0;
+  for (const raw of allLines) {
+    const isFence = /^\s*```/.test(raw);
+    const sep = kept.length === 0 ? 0 : 1;
+    if (!inFence && isFence) {
+      if (kept.length + MIN_FENCE_OPEN_LINES > maxLines) break;
+      if (chars + sep + raw.length + FENCE_CLOSE_RESERVE_CHARS + 2 > maxChars) break;
+      kept.push(raw);
+      chars += sep + raw.length;
+      inFence = true;
+      fenceContentLines = 0;
+      continue;
+    }
+    const reserveLines = inFence && !isFence ? 1 : 0;
+    if (kept.length + 1 + reserveLines > maxLines) break;
+    const reserveChars = reserveLines > 0 ? FENCE_CLOSE_RESERVE_CHARS : 0;
+    if (chars + sep + raw.length + reserveChars > maxChars) {
+      const remaining = maxChars - chars - sep - reserveChars;
+      if (!isFence && remaining >= MIN_TRUNCATED_LINE_CHARS) {
+        kept.push(compactLine(raw, remaining).text);
+        if (inFence) fenceContentLines += 1;
+      } else if (!isFence && kept.length === 0) {
+        kept.push(compactLine(raw, Math.max(1, maxChars - reserveChars)).text);
+      }
+      break;
+    }
+    kept.push(raw);
+    chars += sep + raw.length;
+    if (isFence) {
+      inFence = false;
+      fenceContentLines = 0;
+    } else if (inFence) {
+      fenceContentLines += 1;
+    }
+  }
+  if (inFence) {
+    if (fenceContentLines === 0) kept.pop();
+    else kept.push("```");
+  }
+  const joined = kept.join("\n").trimEnd();
+  return { text: joined === "" ? compactLine(trimmed, maxChars).text : joined, truncated: true };
+};
+
+const GENERIC_UNPROVEN_FALLBACK = "scénario de bout en bout non observé (niveau de preuve < 4)";
+
 const deducedUnproven = (p: Checked, level: ProofLevel): string => {
   const ids = p.unprovenIds ?? [];
   const parts = [...p.problems, ...(ids.length > 0 ? [`AC non observés : ${ids.join(", ")}`] : [])];
   if (parts.length > 0) return parts.join(" ; ");
-  return level < 4 ? "scénario de bout en bout non observé (niveau de preuve < 4)" : "";
+  return level < 4 ? GENERIC_UNPROVEN_FALLBACK : "";
 };
 
-/** `Après` (sans la ligne « Non prouvé ») et `Non prouvé` : explicite, sinon extrait, sinon déduit. */
-const proofText = (p: Checked, level: ProofLevel): { after: string; unproven: string } => {
-  const explicit = p.unproven?.trim();
+/** `Après`, journal complet et `Non prouvé` explicite/extrait (sans fallback générique ni neutres). */
+const proofText = (p: Checked): { after: string; detail: string; unproven: string } => {
   const kept: Array<string> = [];
   const extracted: Array<string> = [];
   for (const line of p.proofSummary.split(/\r?\n/)) {
     const match = /^\s*Non prouvé\s*:\s*(.*)$/i.exec(line);
     if (match === null) kept.push(line);
-    else if (match[1]?.trim() !== "") extracted.push(match[1].trim());
+    else {
+      const cleaned = stripUnprovenPrefix(match[1] ?? "");
+      if (cleaned !== "" && !isNeutralUnproven(cleaned)) extracted.push(cleaned);
+    }
   }
-  const after = p.after?.trim() || kept.join("\n").trim();
-  const unproven = explicit !== undefined && explicit !== "" ? explicit : extracted.join(" ; ") || deducedUnproven(p, level);
-  return { after, unproven };
+  const detail = kept.join("\n").trim();
+  const after = p.after?.trim() || detail;
+  const explicitRaw = p.unproven === undefined ? "" : stripUnprovenPrefix(p.unproven);
+  const explicitMeaningful = isNeutralUnproven(explicitRaw) ? "" : explicitRaw;
+  const unproven = explicitMeaningful !== "" ? explicitMeaningful : extracted.join(" ; ");
+  return { after, detail, unproven };
 };
 
 /** Origine de la levée du guard : `auto` = délégation écrite du contrat, `human` = choix au gate,
@@ -2257,19 +2357,6 @@ const closingLine = (p: Pick<PrBodyInput, "ticket" | "ticketUrl" | "remote">): s
   return "";
 };
 
-/** Verdict dédié au rayon high : le fait unique, son niveau de preuve et ses angles morts. */
-const blastRadiusSection = (b: BlastVerdict | undefined): string => {
-  if (b === undefined) return "";
-  const unproven = b.unproven.trim();
-  return [
-    `## Rayon d'impact (blast-radius)\n**Fait unique :** ${b.fact.trim()}`,
-    `**Niveau de preuve : ${b.proofLevel}/5** — ${PROOF_LEVELS[b.proofLevel]}`,
-    unproven === "" ? "" : `**Non prouvé :** ${unproven}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-};
-
 // ── Texte publié : attribution des modèles, problème d'abord, secrets ──────────
 
 /** Modèle d'un rôle tel que le provider T3 le rapporte : le provider seul quand le modèle est inconnu. */
@@ -2304,9 +2391,22 @@ const INLINE_MARKDOWN: ReadonlyArray<readonly [RegExp, string]> = [
   [/<\/?[a-z][^>]*>/gi, " "],
 ];
 
-/** Texte courant d'un fragment Markdown : balises, liens et emphases retirés, espaces normalisés. */
+const TICKET_PROBLEM_MAX_CHARS = 600;
+const PROBLEM_MAX_CHARS = 320;
+const SUMMARY_MAX_LINES = 8;
+const SUMMARY_MAX_CHARS = 280;
+const FACT_MAX_CHARS = 120;
+const BEFORE_MAX_CHARS = 80;
+const AFTER_MAX_CHARS = 120;
+const UNPROVEN_MAX_CHARS = 120;
+
+/** Texte courant d'un fragment Markdown : balises, liens, marqueurs de liste et emphases retirés. */
 const plainProse = (text: string): string => {
-  let out = text.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s*>\s?/gm, "");
+  let out = text
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(\d+)\.\s+/gm, "$1) ")
+    .replace(/([:;.!?]\s+)(\d+)\.\s+/g, "$1$2) ");
   for (const [pattern, replacement] of INLINE_MARKDOWN) out = out.replace(pattern, replacement);
   return out.replace(/\s+/g, " ").trim();
 };
@@ -2326,18 +2426,23 @@ const proseParagraph = (text: string): string | undefined => {
 
 /**
  * Jusqu'à `max` phrases : coupe uniquement sur une ponctuation suivie d'un espace ou de la fin.
- * Les points internes (`v4.1`, `core.ts`, une URL) restent donc dans leur phrase.
+ * Les points internes (`v4.1`, `core.ts`, une URL) et les ordinaux de liste (`1. foo`) restent
+ * dans leur phrase.
  */
 const firstSentences = (text: string, max = 2): string => {
   let end = text.length;
   let count = 0;
   for (const match of text.matchAll(/[.!?…]+(?=\s|$)/g)) {
+    const index = match.index ?? 0;
+    const before = text.slice(0, index);
+    const after = text.slice(index + match[0].length);
+    if (match[0] === "." && /(?:^|\s)\d+$/.test(before) && /^\s+[a-zà-öø-ÿ]/.test(after)) continue;
     count += 1;
-    end = (match.index ?? 0) + match[0].length;
+    end = index + match[0].length;
     if (count >= max) break;
   }
   const picked = text.slice(0, end).replace(/\s+/g, " ").trim();
-  return picked.length > 600 ? `${picked.slice(0, 597).trimEnd()}…` : picked;
+  return picked.length > TICKET_PROBLEM_MAX_CHARS ? compactLine(picked, TICKET_PROBLEM_MAX_CHARS).text : picked;
 };
 
 /**
@@ -2382,63 +2487,209 @@ export const REDACTED_SECRET = "[secret masqué]";
 export const redactSecrets = (text: string): string =>
   SECRET_PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED_SECRET), text);
 
+const formatFindingLine = (f: Tracked): string => {
+  const proof =
+    f.proof === undefined
+      ? ""
+      : f.proof.kind === "run"
+        ? ` — preuve : \`${f.proof.command}\` → observé : ${f.proof.observed} ; attendu : ${f.proof.expected}`
+        : ` — preuve : citation \`${f.proof.file}:${f.proof.line}\` « ${f.proof.excerpt} »`;
+  return `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}${proof}`;
+};
+
+interface ResolvedProofView {
+  readonly effectiveLevel: ProofLevel;
+  readonly deduced: string;
+  readonly verifyVerdict: string;
+  readonly rawBefore: string;
+  readonly rawAfter: string;
+  readonly verifyDetail: string;
+  readonly fullUnproven: string;
+}
+
+/** Réconcilie le niveau de preuve unique et le bloc `Non prouvé` entre `/verify` et `blast-radius`. */
+const resolveProofView = (p: PrBodyInput): ResolvedProofView => {
+  const verifyLevel = deduceProofLevel(p.proof);
+  const { after: rawAfter, detail: verifyDetail, unproven: verifyUnproven } = proofText(p.proof);
+  const effectiveLevel: ProofLevel =
+    p.blastRadius === undefined
+      ? verifyLevel
+      : p.proof.passed
+        ? p.blastRadius.proofLevel
+        : p.blastRadius.proofLevel <= verifyLevel
+          ? p.blastRadius.proofLevel
+          : verifyLevel;
+  const deduced = p.blastRadius === undefined && explicitProofLevel(p.proof.proofLevel) === undefined ? " (déduit)" : "";
+  const verifyVerdict = p.proof.verdict ?? (p.proof.passed ? "pass" : "defect");
+
+  const blastUnprovenRaw = p.blastRadius === undefined ? "" : stripUnprovenPrefix(p.blastRadius.unproven);
+  const blastUnproven = isNeutralUnproven(blastUnprovenRaw) ? "" : blastUnprovenRaw;
+  const unprovenParts: Array<string> = [];
+  const pushUnique = (value: string) => {
+    if (value !== "" && !isNeutralUnproven(value) && !unprovenParts.includes(value)) unprovenParts.push(value);
+  };
+  pushUnique(blastUnproven);
+  pushUnique(verifyUnproven);
+  const ids = p.proof.unprovenIds ?? [];
+  for (const problem of p.proof.problems) pushUnique(problem);
+  if (ids.length > 0) pushUnique(`AC non observés : ${ids.join(", ")}`);
+  const fullUnproven =
+    unprovenParts.length > 0
+      ? unprovenParts.join(" ; ")
+      : effectiveLevel < 4
+        ? deducedUnproven(p.proof, effectiveLevel)
+        : "";
+
+  return {
+    effectiveLevel,
+    deduced,
+    verifyVerdict,
+    rawBefore: p.proof.before?.trim() ?? "",
+    rawAfter,
+    verifyDetail,
+    fullUnproven,
+  };
+};
+
+interface RunDetailsInput {
+  readonly input: PrBodyInput;
+  readonly fullProblem: string;
+  readonly visibleProblem: Compacted;
+  readonly fullSummary: string;
+  readonly visibleSummary: Compacted;
+  readonly fullFact: string;
+  readonly visibleFact: Compacted;
+  readonly proofView: ResolvedProofView;
+  readonly visibleBefore: Compacted;
+  readonly visibleAfter: Compacted;
+  readonly visibleUnproven: Compacted;
+  readonly open: ReadonlyArray<Tracked>;
+  readonly resolved: ReadonlyArray<Tracked>;
+  readonly nonBlocking: ReadonlyArray<Tracked>;
+}
+
+/** Section `<details>` unique : champs tronqués, artefacts (basenames seuls), review et guard. */
+const buildRunDetails = (d: RunDetailsInput): string => {
+  const detailParts: Array<string> = [];
+  const detailTags: Array<string> = [];
+  if (d.visibleProblem.truncated) {
+    detailParts.push(`### Problème complet\n${d.fullProblem}`);
+    detailTags.push("problème");
+  }
+  if (d.visibleSummary.truncated) {
+    detailParts.push(`### Changement complet\n${d.fullSummary}`);
+    detailTags.push("changement");
+  }
+  if (d.visibleFact.truncated) {
+    detailParts.push(`### Fait unique complet\n${d.fullFact}`);
+  }
+  const { rawBefore, rawAfter, verifyDetail, fullUnproven } = d.proofView;
+  const distinctDetail = verifyDetail !== "" && verifyDetail !== rawAfter;
+  if (d.visibleBefore.truncated || d.visibleAfter.truncated || distinctDetail) {
+    const verifyBlocks = [
+      d.visibleBefore.truncated ? `**Avant :** ${rawBefore}` : "",
+      d.visibleAfter.truncated ? (distinctDetail ? `**Après :** ${rawAfter}` : rawAfter) : "",
+      distinctDetail ? verifyDetail : "",
+    ].filter(Boolean);
+    detailParts.push(`### Journal /verify\n${verifyBlocks.join("\n\n")}`);
+    detailTags.push("verify");
+  }
+  if (d.visibleUnproven.truncated) {
+    detailParts.push(`### Non prouvé complet\n${fullUnproven}`);
+  }
+  if (d.visibleFact.truncated || d.visibleUnproven.truncated) {
+    detailTags.push("blast-radius");
+  }
+  if (d.input.proof.artifacts.length > 0) {
+    detailParts.push(
+      `### Artefacts (${d.input.proof.artifacts.length})\n${d.input.proof.artifacts.map((a) => `- \`${basename(a)}\``).join("\n")}`,
+    );
+    detailTags.push(`${d.input.proof.artifacts.length} artefact(s)`);
+  }
+  if (d.input.ledger.length > 0) {
+    const foldedFindings = [...d.resolved, ...d.nonBlocking];
+    const header = `### Review agentique (${d.input.rounds} tour(s))\nBlockers résolus : ${d.resolved.length} · ouverts : ${d.open.length}`;
+    detailParts.push(
+      foldedFindings.length > 0 ? `${header}\n${foldedFindings.map(formatFindingLine).join("\n")}` : header,
+    );
+    detailTags.push(`review (${d.input.rounds} tour(s))`);
+  }
+  const guardSection = guardOverrideSection(d.input);
+  if (guardSection !== "") {
+    detailParts.push(guardSection);
+    const guardCount = d.input.guardOverride?.files.length ?? 0;
+    detailTags.push(guardCount > 0 ? `levée de guard : ${guardCount} fichier(s)` : "levée de guard");
+  }
+  if (detailParts.length === 0) return "";
+  const summary = detailTags.length > 0 ? `Détails du run (${detailTags.join(" · ")})` : "Détails du run";
+  return `<details><summary>${summary}</summary>\n\n${detailParts.join("\n\n")}\n</details>`;
+};
+
 export const prBody = (p: PrBodyInput): string => {
   const open = openBlockers(p.ledger);
   const resolved = resolvedBlockers(p.ledger);
-  // La preuve d'un blocker voyage dans le registre : la PR montre la commande ou la citation.
-  const proof = (f: Tracked): string => {
-    if (f.proof === undefined) return "";
-    return f.proof.kind === "run"
-      ? ` — preuve : \`${f.proof.command}\` → observé : ${f.proof.observed} ; attendu : ${f.proof.expected}`
-      : ` — preuve : citation \`${f.proof.file}:${f.proof.line}\` « ${f.proof.excerpt} »`;
-  };
-  const line = (f: Tracked): string => `- \`${f.id}\` ${f.severity} · ${f.rule} · \`${f.file}:${f.line}\` — ${f.summary}${proof(f)}`;
-  const listed = [...open, ...p.ledger.filter((f) => f.severity !== "blocker")];
-  // Les blockers résolus restent listés (repliés) : `just guardrail-mine` y lit les corrections qui reviennent.
-  const review = [
-    `## Review agentique (${p.rounds} tour(s))\nBlockers résolus : ${resolved.length} · ouverts : ${open.length}${listed.length > 0 ? `\n${listed.map(line).join("\n")}` : ""}`,
-    resolved.length > 0 ? `<details><summary>Blockers résolus pendant le run (${resolved.length})</summary>\n\n${resolved.map(line).join("\n")}\n</details>` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const nonBlocking = p.ledger.filter((f) => f.severity !== "blocker");
+  const risk = p.risk ?? "unknown";
+  const proofView = resolveProofView(p);
+
+  const fullProblem = p.problem?.trim() ?? "";
+  const visibleProblem = compactOptional(fullProblem, PROBLEM_MAX_CHARS);
+  const fullSummary = p.summary.trim();
+  const visibleSummary = compactBlock(fullSummary, SUMMARY_MAX_LINES, SUMMARY_MAX_CHARS);
+  const fullFact = p.blastRadius?.fact.trim() ?? "";
+  const visibleFact = compactOptional(fullFact, FACT_MAX_CHARS);
+  const visibleBefore = compactOptional(proofView.rawBefore, BEFORE_MAX_CHARS);
+  const visibleAfter = compactOptional(proofView.rawAfter, AFTER_MAX_CHARS);
+  const visibleUnproven = compactOptional(proofView.fullUnproven, UNPROVEN_MAX_CHARS);
+
+  const riskProofLines = [
+    `- **Risque :** **${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
+    visibleFact.text === "" ? "" : `- **Fait unique :** ${visibleFact.text}`,
+    `- **Niveau de preuve : ${proofView.effectiveLevel}/5** — ${PROOF_LEVELS[proofView.effectiveLevel]}${proofView.deduced} · \`/verify\` \`${proofView.verifyVerdict}\` (\`${p.proof.sha.slice(0, 8)}\`)`,
+    visibleBefore.text === "" ? "" : `- **Avant :** ${visibleBefore.text}`,
+    visibleAfter.text === "" ? "" : `- **Après :** ${visibleAfter.text}`,
+    visibleUnproven.text === "" ? "" : `- **Non prouvé :** ${visibleUnproven.text}`,
+  ].filter(Boolean);
+
+  const detailsSection = buildRunDetails({
+    input: p,
+    fullProblem,
+    visibleProblem,
+    fullSummary,
+    visibleSummary,
+    fullFact,
+    visibleFact,
+    proofView,
+    visibleBefore,
+    visibleAfter,
+    visibleUnproven,
+    open,
+    resolved,
+    nonBlocking,
+  });
+
+  const watch = p.draftReasons ?? [];
   const ticketTarget = p.ticketUrl ?? `\`${p.ticket}\``;
   const closes = closingLine(p);
-  const risk = p.risk ?? "unknown";
-  const level = deduceProofLevel(p.proof);
-  const deduced = explicitProofLevel(p.proof.proofLevel) === undefined ? " (déduit)" : "";
-  const { after, unproven } = proofText(p.proof, level);
-  const before = p.proof.before?.trim();
-  const proofLines = [
-    `**Niveau de preuve : ${level}/5** — ${PROOF_LEVELS[level]}${deduced} · commit \`${p.proof.sha.slice(0, 8)}\``,
-    before === undefined || before === "" ? "" : `**Avant :** ${before}`,
-    after === "" ? "" : `**Après :** ${after}`,
-    unproven === "" ? "" : `**Non prouvé :** ${unproven}`,
-  ].filter(Boolean);
-  const artifacts =
-    p.proof.artifacts.length === 0
-      ? ""
-      : `<details><summary>Artefacts (machine du run, ${p.proof.artifacts.length})</summary>\n\n${p.proof.artifacts.map((a) => `- \`${a}\``).join("\n")}\n</details>`;
-  const watch = p.draftReasons ?? [];
-  const problem = p.problem?.trim() ?? "";
-  const attribution = modelAttribution(p.models);
   const captures = p.captures ?? [];
   const capturesSection =
     captures.length === 0
       ? ""
       : `## Captures\n${captures.map((capture) => `![${capture.caption}](./${basename(capture.path)})`).join("\n")}`;
+  const attribution = modelAttribution(p.models);
+  const footer = [`${p.runRef} · \`ticket-to-pr\``, attribution ?? ""].filter(Boolean).join("\n");
+
   return redactSecrets(
     [
       watch.length === 0 ? "" : `## À regarder\n${watch.map((reason) => `- ${reason}`).join("\n")}`,
-      problem === "" ? "" : `## Problème\n${problem}`,
-      `## Ticket\n${ticketTarget}${closes}`,
-      `## Risque\n**${risk}** — \`just risk <base>\` : ${RISK_DOORS[risk]}.`,
-      blastRadiusSection(p.blastRadius),
-      p.summary.trim() === "" ? "" : `## Changement\n${p.summary}`,
-      `## Preuves\n${proofLines.join("\n")}${artifacts === "" ? "" : `\n\n${artifacts}`}`,
+      visibleProblem.text === "" ? "" : `## Problème\n${visibleProblem.text}`,
+      `Ticket : ${ticketTarget}${closes}`,
+      visibleSummary.text === "" ? "" : `## Changement\n${visibleSummary.text}`,
+      `## Risque & Preuves\n${riskProofLines.join("\n")}`,
       capturesSection,
-      p.rounds > 0 || p.ledger.length > 0 ? review : "",
-      guardOverrideSection(p),
-      `## Assistance IA\n${p.runRef} · \`ticket-to-pr\`${attribution === undefined ? "" : `\n\n${attribution}`}`,
+      open.length === 0 ? "" : `## Blockers ouverts (${open.length})\n${open.map(formatFindingLine).join("\n")}`,
+      detailsSection,
+      footer,
     ]
       .filter(Boolean)
       .join("\n\n"),

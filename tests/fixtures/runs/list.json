@@ -1,0 +1,192 @@
+[
+  {
+    "runId": "aaaa1111bbbb2222cccc3333dddd4444",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): livrer la fonctionnalité",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/octo/projet/pull/99",
+      "branch": "agent/issue-42-feat-aaaa1111",
+      "head": "1111111111111111111111111111111111111111",
+      "ticketLinked": true
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/pull/99",
+      "address": {
+        "url": "https://github.com/octo/projet/pull/99"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/pull/99"
+    },
+    "startedAt": "2026-12-01T10:00:00.000Z",
+    "updatedAt": "2026-12-01T10:06:00.000Z",
+    "endedAt": "2026-12-01T10:06:00.000Z"
+  },
+  {
+    "runId": "ffff6666aaaa7777bbbb8888cccc9999",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): PR refusée",
+    "status": "stopped",
+    "detail": "PR refusée au gate",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/45",
+      "address": {
+        "url": "https://github.com/octo/projet/issues/45"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/45"
+    },
+    "startedAt": "2026-11-01T09:00:00.000Z",
+    "updatedAt": "2026-11-01T09:10:00.000Z",
+    "endedAt": "2026-11-01T09:10:00.000Z"
+  },
+  {
+    "runId": "eeee5555ffff6666aaaa7777bbbb8888",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "autre-projet · feat(exemple): autre",
+    "status": "completed",
+    "detail": null,
+    "result": {
+      "pr": "https://github.com/octo/projet/pull/99",
+      "branch": "agent/issue-42-feat-aaaa1111",
+      "head": "1111111111111111111111111111111111111111",
+      "ticketLinked": true
+    },
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "autre-projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/pull/99",
+      "address": {
+        "url": "https://github.com/octo/projet/pull/99"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/pull/99"
+    },
+    "startedAt": "2026-12-10T13:00:00.000Z",
+    "updatedAt": "2026-12-10T13:01:00.000Z",
+    "endedAt": "2026-12-10T13:01:00.000Z"
+  },
+  {
+    "runId": "cccc3333dddd4444eeee5555ffff6666",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): travail en cage",
+    "status": "waiting",
+    "detail": "step gate/implement/0",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/44",
+      "address": {
+        "url": "https://github.com/octo/projet/issues/44"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/44"
+    },
+    "startedAt": "2026-12-10T12:00:00.000Z",
+    "updatedAt": "2026-12-10T12:05:00.000Z",
+    "endedAt": null
+  },
+  {
+    "runId": "dddd4444eeee5555ffff6666aaaa7777",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): PR refusée",
+    "status": "stopped",
+    "detail": "PR refusée au gate",
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/45",
+      "address": {
+        "url": "https://github.com/octo/projet/issues/45"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/45"
+    },
+    "startedAt": "2026-12-09T09:00:00.000Z",
+    "updatedAt": "2026-12-09T09:10:00.000Z",
+    "endedAt": "2026-12-09T09:10:00.000Z"
+  },
+  {
+    "runId": "bbbb2222cccc3333dddd4444eeee5555",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): branche en échec",
+    "status": "cancelled",
+    "detail": null,
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": [
+      "ticket-to-pr",
+      "projet"
+    ],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/43",
+      "address": {
+        "url": "https://github.com/octo/projet/issues/43"
+      },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/43"
+    },
+    "startedAt": "2026-12-08T11:00:00.000Z",
+    "updatedAt": "2026-12-08T11:03:00.000Z",
+    "endedAt": "2026-12-08T11:03:00.000Z"
+  }
+]

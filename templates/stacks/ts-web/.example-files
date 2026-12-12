@@ -2,7 +2,7 @@
 # S'ajoute à celui de ts (profil étendu). Page, composant, tests navigateur, canaries et ADR qui les décrivent.
 index\.html$
 e2e/
-canaries/a11y/
+canaries/(a11y|rules-of-hooks|only-export-components)/
 docs/adr/0003-
 docs/adr/0004-
 docs/adr/0005-

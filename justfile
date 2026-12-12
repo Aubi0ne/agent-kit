@@ -277,13 +277,24 @@ check-templates:
     bash tests/corporate.test.sh
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).
-check-stacks:
+# Hors Cage, jamais dans `just check` : /verify le lance sur l'hôte uniquement pour les stacks que
+# le diff impacte (source unique du périmètre : scripts/ci-plan.mjs, voir le skill verify).
+check-stacks stack="all":
     #!/usr/bin/env bash
     set -euo pipefail
-    for stack in templates/stacks/*/; do
-      bash tests/stacks.test.sh "$(basename "$stack")"
-      bash tests/retrofit.test.sh "$(basename "$stack")"
+    case "{{ stack }}" in
+      all) stacks="python ts ts-web ts-effect" ;;
+      python | ts | ts-web | ts-effect) stacks="{{ stack }}" ;;
+      *) echo "check-stacks: stack inconnu : {{ stack }} (python|ts|ts-web|ts-effect|all)" >&2; exit 1 ;;
+    esac
+    for name in $stacks; do
+      bash tests/stacks.test.sh "$name"
+      bash tests/retrofit.test.sh "$name"
     done
+
+# Validation de l'argument de `check-stacks` et calcul des stacks impactés, sur stubs (sans réseau).
+check-stacks-unit:
+    bash tests/check-stacks.test.sh
 
 # Sortie réseau des agents (#66) : proxy allowlist (liste vide = tout coupé) et canari réseau, sans Internet.
 check-egress:
@@ -408,6 +419,10 @@ check-forges:
 check-retired-tools:
     node scripts/check-retired-tools.mjs
 
+# Scan de secrets de l'arbre présent (STD-040 mécanisé, #111) : même porte que le socle.
+check-secrets:
+    ./templates/project-base/scripts/secrets.sh
+
 # `just t3-restart` du Home : faux systemctl et faux journal, dernier enregistrement fait foi (#237).
 check-t3-restart:
     bash tests/t3-restart.test.sh
@@ -417,9 +432,25 @@ check-kit:
     bash tests/home-template.test.sh
     bash tests/check-runner.test.sh
 
+# Runs observables en lecture seule sur le store T3 (#287) : liste filtrée, du plus récent au plus ancien.
+[no-cd]
+[positional-arguments]
+runs *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" runs "$@"
+
+# Chronologie d'un run du store T3 (#287) : étapes, tentatives, modèles, thread ou session de Cage.
+[no-cd]
+[positional-arguments]
+run id *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" run "$@"
+
+# Runs observables : projection pure sur fixtures anonymisées, adapter sur faux `t3`, canary de schéma (#287).
+check-runs:
+    node --test tests/runs.test.ts
+
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails
+    @./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

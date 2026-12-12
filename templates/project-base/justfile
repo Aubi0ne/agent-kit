@@ -26,7 +26,7 @@ guard:
 
 # Exigé avant tout commit agentique. `contract` (dérive des artefacts générés) si le projet le définit.
 check:
-    @./scripts/check.sh lint typecheck unit ?contract ?features check-docs canaries
+    @./scripts/check.sh secrets lint typecheck unit ?contract ?features check-docs canaries
 
 # Retour rapide pendant le travail : limité aux fichiers modifiés vs la base. Finir par `just check`.
 check-changed:
@@ -61,6 +61,10 @@ test:
 # Chaque garde-fou mord : voir canaries/.
 canaries:
     @./scripts/canaries.sh
+
+# Scan de secrets de l'arbre présent (STD-040 mécanisé) : gitleaks, config .gitleaks.toml.
+secrets:
+    @./scripts/secrets.sh
 
 # >>> livraison-kit
 # Livraison (lancée par la CI, jamais par un agent) : déploie l'artefact du commit et le vérifie ;

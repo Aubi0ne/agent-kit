@@ -47,8 +47,14 @@ for db in "$repo/.github/dependabot.yml" "$tpl/.github/dependabot.yml"; do
   if [ -f "$db" ] && node -e '
 const text = require("fs").readFileSync(process.argv[1], "utf8");
 const block = text.split(/\n[ \t]*-[ \t]+/).find((b) => /package-ecosystem:[ \t]*github-actions\b/.test(b));
-if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)) process.exit(1);
-' "$db"; then ok "dependabot $label : github-actions hebdomadaire"; else ko "dependabot $label : github-actions hebdomadaire absent"; fi
+// Cooldown 1 jour = les 1440 minutes de pnpm (#280) : Dependabot ne propose pas une version
+// que `minimumReleaseAge` refuserait encore.
+if (block === undefined || !/interval:[ \t]*weekly\b/.test(block)
+  || !/cooldown:/.test(block) || !/default-days:[ \t]*1\b/.test(block)) process.exit(1);
+' "$db"; then ok "dependabot $label : github-actions hebdomadaire, cooldown 1 jour aligné sur pnpm"; else ko "dependabot $label : github-actions hebdomadaire ou cooldown 1 jour absent"; fi
+# Jamais de levée automatique sur les PR Dependabot (#276, AC-5) : le bump SHA pur passe le guard
+# sans label ; poser « allow-guard-changes » ici leverait tous les soft à chaque bump.
+if grep -q "allow-guard-changes" "$db"; then ko "dependabot $label : label allow-guard-changes interdit"; else ok "dependabot $label : aucun label allow-guard-changes"; fi
 done
 
 # Actions tierces : SHA de commit complet + version lisible en commentaire. Les actions locales (./…)
@@ -104,6 +110,22 @@ printf 'export const b = 2;\n' > src/b.js
 expect 0 "check-changed : seuls les fichiers modifiés comptent" just check-changed
 grep -q '1 fichier(s) modifié' "$work/out" && ok "check-changed : CHANGED_FILES = 1 fichier" || ko "check-changed : CHANGED_FILES"
 rm src/b.js
+printf '.env\n' >> .gitignore
+cp canaries/secret-token/files/src/canary-secret.txt .env
+expect 0 "secrets : un .env gitignoré n'est pas scanné" just secrets
+rm .env && git checkout -q .gitignore
+cp canaries/secret-token/files/src/canary-secret.txt src/secret.txt
+expect 1 "secrets : un jeton hors fixture est détecté" just secrets
+grep -q 'retire le secret' "$work/out" && ok "secrets : message d'action affiché" || ko "secrets : message d'action"
+grep -q 'ghp_X7k9' "$work/out" && ko "secrets : jeton en clair dans la sortie" || ok "secrets : jeton jamais en clair dans la sortie"
+rm src/secret.txt
+cp canaries/secret-token/files/src/canary-secret.txt src/secret.txt
+git add src/secret.txt && git -c user.name=canary -c user.email=canary@localhost commit -qm "canary: secret commis" --no-verify
+git rm -q src/secret.txt && git -c user.name=canary -c user.email=canary@localhost commit -qm "canary: secret retiré" --no-verify
+expect 1 "secrets : un secret committé puis retiré dans la branche est vu" just secrets
+grep -q 'réécris l.historique' "$work/out" && ok "secrets : message de réécriture d'historique" || ko "secrets : message de réécriture d'historique"
+grep -q 'ghp_X7k9' "$work/out" && ko "secrets : jeton en clair dans la sortie (historique)" || ok "secrets : jeton jamais en clair dans la sortie (historique)"
+git reset -q --hard HEAD~2
 expect 0 "étape optionnelle (?contract) absente : ignorée" ./scripts/check.sh ?contract
 printf '\ncontract:\n    exit 1\n' >> stack.just
 expect 1 "étape optionnelle définie : exécutée" ./scripts/check.sh ?contract
@@ -166,8 +188,8 @@ expect_hook 2 "hook : cd && just check | tail refusé" "cd app && just check | t
 grep -q 'sans pipe' "$work/out" && ok "hook : le refus explique de relancer sans pipe" || ko "hook : message du refus"
 
 # ── canaries ──
-expect 0 "canaries : les 6 garde-fous du socle mordent" just canaries
-[ "$(grep -c '^ok   canary' "$work/out")" = 6 ] && ok "canaries : 6 rejets" || ko "canaries : 6 rejets"
+expect 0 "canaries : les 7 garde-fous du socle mordent" just canaries
+[ "$(grep -c '^ok   canary' "$work/out")" = 7 ] && ok "canaries : 7 rejets" || ko "canaries : 7 rejets"
 cp scripts/agent-guard.sh "$work/guard.bak" && printf '#!/usr/bin/env bash\nexit 0\n' > scripts/agent-guard.sh
 git add -A && git commit -qm "chore: neutralise le guard" --no-verify
 expect 1 "canaries : un guard neutralisé est détecté" just canaries

@@ -45,6 +45,8 @@ pas « gitlab » doit y être déclaré pour que la forge soit reconnue. Défaut
 Levée du guard. Lue par `templates/project-base/scripts/agent-guard.sh`, `harness/core.ts`
 (`runGate`, `runMutate`) et les canaries. `1` lève tous les constats soft (décision humaine) ;
 `protected` ne lève que les fichiers protégés (levée bornée du harness) ; vide, rien n'est levé.
+En CI, le label `allow-protected-changes` pose `protected` et le label `allow-guard-changes` pose
+`1` — si les deux sont présents, `1` l'emporte.
 Défaut : vide. Détail : [runs.md](runs.md#levée-du-guard).
 
 ### AGENT_GUARD_BASE

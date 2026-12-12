@@ -10,7 +10,7 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 
 # Hôtes de registres et d'installeurs publics ; une image CI sans variable (`image: node:24`).
-hosts='ghcr\.io|docker\.io|registry-1\.docker|registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|files\.pythonhosted\.org|just\.systems|astral\.sh|playwright\.azureedge\.net|cdn\.playwright\.dev|nodejs\.org/dist'
+hosts='ghcr\.io|docker\.io|registry-1\.docker|registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|files\.pythonhosted\.org|just\.systems|astral\.sh|playwright\.azureedge\.net|cdn\.playwright\.dev|nodejs\.org/dist|github\.com/[^/]+/[^/]+/releases/download'
 # Admis : commentaires, prose, $schema JSON, définition de variable YAML (`NOM: valeur`), défaut shell `${NOM:-…}`.
 allowed='^[^:]+:[0-9]+:[[:space:]]*(#|//)|^[^:]+:[0-9]+:[[:space:]]*"\$schema"|^[^:]+:[0-9]+:[[:space:]]*[A-Z][A-Z0-9_]*:[[:space:]]|\$\{[A-Z][A-Z0-9_]*:-'
 

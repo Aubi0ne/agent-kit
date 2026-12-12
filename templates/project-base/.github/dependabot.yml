@@ -1,9 +1,12 @@
 # GitHub Actions sont épinglées par SHA de commit ; Dependabot met le SHA et la version en
 # commentaire à jour chaque semaine. Les dépendances applicatives restent aux gestionnaires de
-# paquets (lockfiles).
+# paquets (lockfiles). Cooldown 1 jour = les 1440 minutes de `minimumReleaseAge` pnpm (#280) :
+# Dependabot ne propose pas une version que pnpm refuserait encore.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 1

@@ -1,0 +1,101 @@
+{
+  "run": {
+    "runId": "bbbb2222cccc3333dddd4444eeee5555",
+    "workflow": "ticket-to-pr",
+    "version": 20,
+    "title": "projet · feat(exemple): branche en échec",
+    "status": "cancelled",
+    "detail": null,
+    "result": null,
+    "pauses": 0,
+    "retired": false,
+    "resumesAt": null,
+    "parentRunId": null,
+    "parentStep": null,
+    "tags": ["ticket-to-pr", "projet"],
+    "subject": {
+      "kind": "url",
+      "key": "https://github.com/octo/projet/issues/43",
+      "address": { "url": "https://github.com/octo/projet/issues/43" },
+      "title": "",
+      "url": "https://github.com/octo/projet/issues/43"
+    },
+    "startedAt": "2026-12-08T11:00:00.000Z",
+    "updatedAt": "2026-12-08T11:03:00.000Z",
+    "endedAt": "2026-12-08T11:03:00.000Z"
+  },
+  "steps": [
+    {
+      "name": "resolve",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "outcome": "done",
+        "value": {
+          "name": "projet",
+          "repo": "/home/dev/workspace/projet",
+          "remote": "https://github.com/octo/projet.git",
+          "base": "main",
+          "ticketFile": "#43",
+          "ticketUrl": "https://github.com/octo/projet/issues/43",
+          "ticket": "#43 — corps du ticket (anonymisé)",
+          "ticketTitle": "feat(exemple): branche en échec",
+          "prGate": "auto",
+          "sandbox": { "required": false, "network": "allowlist" },
+          "shots": { "kind": "none" }
+        }
+      },
+      "said": null,
+      "startedAt": "2026-12-08T11:00:01.000Z",
+      "endedAt": "2026-12-08T11:00:02.000Z"
+    },
+    {
+      "name": "worktree",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": {
+        "path": "/home/dev/workspace/.worktrees/projet/issue-43-bbbb2222",
+        "branch": "agent/issue-43-feat-bbbb2222",
+        "baseSha": "2222222222222222222222222222222222222222",
+        "artifacts": "/home/dev/.local/state/home-repo/runs/bbbb2222"
+      },
+      "said": null,
+      "startedAt": "2026-12-08T11:00:02.000Z",
+      "endedAt": "2026-12-08T11:00:03.000Z"
+    },
+    {
+      "name": "implement/try",
+      "kind": "agent",
+      "status": "failed",
+      "attempts": 2,
+      "detail": "the agent's turn was cut short: failed",
+      "threadId": "workflow:thread-failed-1",
+      "environmentId": null,
+      "result": null,
+      "said": null,
+      "startedAt": "2026-12-08T11:00:03.000Z",
+      "endedAt": "2026-12-08T11:02:03.000Z"
+    },
+    {
+      "name": "implement/try/thread-error",
+      "kind": "step",
+      "status": "completed",
+      "attempts": 1,
+      "detail": null,
+      "threadId": null,
+      "environmentId": null,
+      "result": { "outcome": "done", "value": "RegionError: fixture" },
+      "said": null,
+      "startedAt": "2026-12-08T11:02:03.000Z",
+      "endedAt": "2026-12-08T11:02:04.000Z"
+    }
+  ]
+}

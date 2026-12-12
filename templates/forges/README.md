@@ -8,7 +8,7 @@ livraison, release) ne dépend que de `git` et `just`
 | :--- | :--- | :--- |
 | CI des projets | `.github/workflows/` (défaut) | `compose.sh --forge gitlab` : [.gitlab-ci.yml](gitlab/.gitlab-ci.yml) |
 | Revue | `.github/CODEOWNERS`, modèle de PR | `.gitlab/CODEOWNERS`, modèle de MR |
-| Levée humaine | label `allow-guard-changes` | label `allow-guard-changes` sur la MR |
+| Levée humaine | labels `allow-protected-changes` (bornée, défaut) et `allow-guard-changes` (complète, prioritaire si les deux sont présents) | mêmes labels sur la MR, même priorité |
 | Livraison | environnements protégés, `promote` | environnements protégés, jobs manuels |
 | Release | [scripts/release.sh](../project-base/scripts/release.sh) du Projet + `gh release` | [scripts/release.sh](../project-base/scripts/release.sh) du Projet + API Releases |
 | Workflows agents | `gh` | `glab` (hôte interne : `GITLAB_HOSTS`) |
@@ -24,7 +24,7 @@ Le Kit ne contient aucune valeur d'entreprise : tout passe par des variables, d�
 | PyPI (uv) | `UV_DEFAULT_INDEX` | idem |
 | Navigateurs Playwright | `PLAYWRIGHT_DOWNLOAD_HOST` | idem |
 | Images CI | `CI_IMAGE` (GitLab) | — |
-| Installeurs `just`, `uv` | `JUST_INSTALL_URL`, `UV_INSTALL_URL` | `JUST_INSTALL_URL` |
+| Installeurs `just`, `uv`, `gitleaks` | `JUST_INSTALL_URL`, `UV_INSTALL_URL`, `GITLEAKS_DOWNLOAD_URL` | `JUST_INSTALL_URL`, `GITLEAKS_DOWNLOAD_URL` |
 | Proxy | `HTTPS_PROXY`, `NO_PROXY` | idem |
 | CA interne | `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` / `EXTRA_CA_CERTS` | magasin du runner |
 

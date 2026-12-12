@@ -36,6 +36,17 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
    `sync-workflows` et `deploy-workflows` refusent : c'est un critère `[après merge]`.
 4. Si un standard a changé : chaque règle citée par le ticket existe dans `standards/CODING_STANDARDS.md`
    (`grep -n "STD-0xx"`), sans numéro réattribué (`git diff` ne montre aucun ID supprimé).
+5. **Stacks hors Cage, uniquement si le diff les impacte** : la source unique du périmètre est
+   `scripts/ci-plan.mjs` (celle du job `plan` de la CI) — `templates/stacks/<stack>/**` (un diff
+   `ts` réveille `ts`, `ts-web`, `ts-effect`), les dépendances partagées `templates/project-base/**`,
+   `scripts/compose.sh`, `tests/stacks.test.sh`, `tests/retrofit.test.sh`, `justfile` (et les autres
+   entrées `SHARED` du fichier). Calcule les stacks impactés sur l'hôte, sans recopier la liste :
+   `git diff --name-only <base> HEAD | node scripts/ci-plan.mjs > "$VERIFY_ARTIFACTS_DIR/ci-plan.json"`.
+   Pour chaque stack de `stacks`, lance **hors Cage** — `just verify` ne l'inclut jamais, réseau
+   requis — `just check-stacks <stack> > "$VERIFY_ARTIFACTS_DIR/check-stacks-<stack>.log" 2>&1`,
+   attends sa fin et lis le log (`stack <stack> : tous les cas passent` et le verdict `retrofit`).
+   `stacks` vide (PR hors périmètre, docs-only…) : ne lance rien et dis-le dans `proofSummary`.
+   Périmètre touché mais `check-stacks` non lancé : l'AC concerné est `incomplete`, jamais `pass`.
 
 ## Après merge
 Un ticket qui change le workflow qui l'exécute (gate PR, dispatch, questions de `ticket-to-pr`) ne peut

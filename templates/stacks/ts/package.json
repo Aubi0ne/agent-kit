@@ -8,6 +8,9 @@
   "engines": {
     "node": ">=22.18"
   },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@stryker-mutator/core": "10.1.1",

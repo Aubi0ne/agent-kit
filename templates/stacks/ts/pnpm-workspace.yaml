@@ -1,3 +1,8 @@
+# minimumReleaseAge : délai minimum (minutes) avant d'adopter une version publiée — 1440 (24 h,
+# décision humaine du 2026-12-09). Une compromission retirée du registre en quelques heures n'est
+# donc jamais installée. Aucune exclusion (minimumReleaseAgeExclude) : un hotfix critique passerait
+# par une exclusion explicite et relue, jamais par un réglage général affaibli.
+minimumReleaseAge: 1440
 # Scripts d'installation des dépendances : refusés sauf décision explicite (chaîne d'approvisionnement).
 # @swc/core : son binaire arrive par une dépendance optionnelle de plateforme, son script est inutile.
 allowBuilds:
