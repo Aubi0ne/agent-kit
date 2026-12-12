@@ -290,7 +290,7 @@ test("la page Learn « La boucle d'un ticket » suit Les 3 couches, cite les bor
   const comprendre = nav.sections.find((section) => section.title === "Comprendre");
   assert.deepEqual(
     comprendre?.entries?.map((entry) => entry.path),
-    ["docs/learn/les-3-couches.md", "docs/learn/la-boucle-d-un-ticket.md"],
+    ["docs/learn/les-3-couches.md", "docs/learn/la-boucle-d-un-ticket.md", "docs/learn/garde-fous-et-preuves.md"],
     "la page doit suivre Les 3 couches dans Comprendre",
   );
   const entry = comprendre.entries[1];
@@ -381,6 +381,100 @@ test("la page Learn « La boucle d'un ticket » suit Les 3 couches, cite les bor
 
   // AC-5 : pas de tableau large dans le flux principal, lisible à 390 px.
   assert.doesNotMatch(page, /^\|/m, "la page contient un tableau large dans le flux principal");
+});
+
+test("la page Learn « Garde-fous et preuves » enseigne guard, check, /verify, rayon et gate PR dans l'ordre, puis « terminé » (#257)", () => {
+  const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
+  const comprendre = nav.sections.find((section) => section.title === "Comprendre");
+  assert.deepEqual(
+    comprendre?.entries?.map((entry) => entry.path),
+    ["docs/learn/les-3-couches.md", "docs/learn/la-boucle-d-un-ticket.md", "docs/learn/garde-fous-et-preuves.md"],
+    "la page clôt Comprendre après Les 3 couches et La boucle d'un ticket (AC-4)",
+  );
+  const entry = comprendre.entries[2];
+  assert.equal(entry.label, "Garde-fous et preuves");
+  assert.ok(
+    renderIndex(nav).includes("- [Garde-fous et preuves](learn/garde-fous-et-preuves.md)"),
+    "docs/README.md généré sans l'entrée de la page",
+  );
+
+  const page = readFileSync(join(kit, entry.path), "utf8");
+
+  // AC-1 : le problème d'abord, puis les concepts dans l'ordre, puis « terminé ».
+  const headings = {
+    problem: page.indexOf("## Le problème"),
+    guard: page.indexOf("## Le guard"),
+    check: page.indexOf("## Le check"),
+    verify: page.indexOf("## La preuve `/verify`"),
+    rayon: page.indexOf("## Le rayon d'impact"),
+    gate: page.indexOf("## Le gate PR"),
+    done: page.indexOf("## Ce que « terminé » veut dire"),
+  };
+  const order = ["problem", "guard", "check", "verify", "rayon", "gate", "done"];
+  order.forEach((name, index) => {
+    assert.ok(headings[name] >= 0, `section absente : ${name}`);
+    if (index > 0) assert.ok(headings[name] > headings[order[index - 1]], `section hors d'ordre : ${name}`);
+  });
+  const problem = page.slice(headings.problem, headings.guard);
+  assert.ok(problem.includes("sans relire chaque diff"), "le problème n'est pas dit en mots de mainteneur");
+
+  const section = (from, to) => page.slice(headings[from], headings[to]);
+  assert.ok(section("guard", "check").includes("`just guard`"), "le guard n'est pas enseigné dans sa section");
+  assert.ok(section("check", "verify").includes("`just check`"), "le check n'est pas enseigné dans sa section");
+  const verify = section("verify", "rayon");
+  assert.ok(verify.includes("`just verify`") && verify.includes("agent frais"), "la preuve /verify n'est pas enseignée dans sa section");
+  const rayon = section("rayon", "gate");
+  for (const level of ["`low`", "`medium`", "`high`", "`unknown`"]) {
+    assert.ok(rayon.includes(level), `rayon non classé dans sa section : ${level}`);
+  }
+  const gate = section("gate", "done");
+  assert.ok(gate.includes("`human`") && gate.includes("`auto`"), "le gate PR ne distingue pas human et auto");
+  assert.ok(gate.includes("brouillon"), "le gate PR ne dit pas la PR brouillon");
+  const done = page.slice(headings.done);
+  for (const token of ["`just guard`", "`just check`", "/verify", "même commit", "aucun problème bloquant"]) {
+    assert.ok(done.includes(token), `définition de « terminé » incomplète : ${token}`);
+  }
+
+  // AC-2 : aucun concept n'est nommé avant sa section (un renvoi n'est pas une mention).
+  const visible = page.replace(/\]\([^)]*\)/g, ")");
+  const visibleHome = (heading) => visible.indexOf(heading);
+  const homes = [
+    ["`just guard`", "## Le guard"],
+    ["`just check`", "## Le check"],
+    ["/verify", "## La preuve `/verify`"],
+    ["rayon d'impact", "## Le rayon d'impact"],
+    ["gate PR", "## Le gate PR"],
+    ["`human`", "## Le gate PR"],
+    ["`auto`", "## Le gate PR"],
+    ["terminé", "## Ce que « terminé » veut dire"],
+  ];
+  for (const [token, heading] of homes) {
+    const at = visible.indexOf(token);
+    assert.ok(at < 0 || at >= visibleHome(heading), `mention avant sa maison : ${token}`);
+  }
+
+  // AC-3 : aucun identifiant interne dans le corps de la page.
+  assert.doesNotMatch(page, /\bcore\.|STD-\d|INV-\d|ADR\s*\d/i);
+
+  // AC-1/AC-4 : chaque fait renvoie à sa maison en Référence.
+  for (const anchor of [
+    "](la-boucle-d-un-ticket.md)",
+    "](../ARCHITECTURE.md#4-la-boucle-dun-ticket)",
+    "](../ARCHITECTURE.md#7-prouvé-ou-en-chantier)",
+    "](../agents/runs.md#levée-du-guard)",
+    "](../agents/runs.md#vérification-bloquée)",
+    "](../agents/runs.md#gate-pr)",
+    "](../agents/runs.md#étapes-et-questions)",
+    "](../agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte)",
+    "](../agents/contract.md#prgate)",
+  ]) {
+    assert.ok(page.includes(anchor), `lien de référence absent : ${anchor}`);
+  }
+
+  // Lisible à 390 px : pas de tableau large dans le flux principal, détails repliés par défaut.
+  assert.doesNotMatch(page, /^\|/m, "la page contient un tableau large dans le flux principal");
+  assert.match(page, /<details>\n<summary>/, "les cas particuliers ne sont pas en blocs repliés");
+  assert.doesNotMatch(page, /<details\s+open/, "un bloc de détail est ouvert par défaut");
 });
 
 test("le manifeste du kit déclare les cinq sections et le placement attendu", () => {
