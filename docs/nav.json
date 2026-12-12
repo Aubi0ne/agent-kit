@@ -58,6 +58,7 @@
             { "label": "Diagnostics Effect", "path": "docs/features/effect-diagnostics.md" },
             { "label": "Schémas zod", "path": "docs/features/zod-schemas.md" },
             { "label": "Schémas pydantic", "path": "docs/features/pydantic-schemas.md" },
+            { "label": "React Compiler (ts-web)", "path": "docs/features/react-compiler.md" },
             { "label": "Suivis", "path": "docs/features/followups.md" },
             { "label": "Commentaires de ticket", "path": "docs/features/ticket-comments.md" },
             { "label": "CI par impact", "path": "docs/features/ci-impact.md" },

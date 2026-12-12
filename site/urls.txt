@@ -297,6 +297,12 @@ docs/features/pydantic-schemas.md#ce-que-ça-fait
 docs/features/pydantic-schemas.md#preuves
 docs/features/pydantic-schemas.md#hors-périmètre
 docs/features/pydantic-schemas.md#risques-connus
+docs/features/react-compiler.md
+docs/features/react-compiler.md#react-compiler-dans-le-profil-ts-web
+docs/features/react-compiler.md#ce-que-ça-fait
+docs/features/react-compiler.md#preuves
+docs/features/react-compiler.md#hors-périmètre
+docs/features/react-compiler.md#risques-connus
 docs/features/retired-tools.md
 docs/features/retired-tools.md#outils-retirés
 docs/features/retired-tools.md#ce-que-ça-fait
