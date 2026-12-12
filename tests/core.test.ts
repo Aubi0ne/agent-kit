@@ -7914,6 +7914,180 @@ test("validateHome refuse un modèle hors catalogue T3 et un modèle évité (AC
   assert.match(avoided.errors.join("\n"), /"default".*delegation\.avoid.*piège à quota documenté/);
 });
 
+test("catalogue T3 : un modèle à harness natif routé via un agrégateur est refusé, via son harness il passe (AC-1, AC-4)", () => {
+  const check = catalogue.parseT3Catalogue({
+    version: 1,
+    source: catalogue.T3_CATALOGUE_SOURCE,
+    providers: {
+      antigravity: ["claude-opus-5-5", "gemini-4-neon"],
+      claudeAgent: ["claude-haiku-5-5", "claude-opus-5-5"],
+      opencode: ["opencode-go/claude-haiku-5-5", "opencode-go/deepseek-v4.1-flash"],
+    },
+  });
+  assert.equal(check.ok, true, check.errors.join("\n"));
+  const manifest = check.catalogue;
+  assert.ok(manifest);
+  const configOf = (raw: unknown) => {
+    const parsed = models.parseModelsConfig(raw);
+    assert.equal(parsed.ok, true, parsed.errors.join("\n"));
+    assert.ok(parsed.config);
+    return parsed.config;
+  };
+
+  const refused = catalogue.checkModelsAgainstCatalogue(
+    configOf({
+      version: 2,
+      roles: {
+        implement: {
+          provider: "opencode",
+          model: "opencode-go/claude-haiku-5-5",
+          fallback: [{ provider: "antigravity", model: "gemini-4-neon" }],
+        },
+      },
+      projects: {
+        app: {
+          roles: {
+            verify: {
+              provider: "opencode",
+              model: "opencode-go/deepseek-v4.1-flash",
+              fallback: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5" }],
+            },
+          },
+        },
+      },
+    }),
+    manifest,
+  );
+  assert.equal(refused.errors.length, 2, refused.errors.join("\n"));
+  assert.match(refused.errors.join("\n"), /"roles\.implement".*opencode\/opencode-go\/claude-haiku-5-5.*harness natif.*claudeAgent\/claude-haiku-5-5/);
+  assert.match(refused.errors.join("\n"), /"projects\.app\.roles\.verify\.fallback\[0\]".*claudeAgent\/claude-haiku-5-5/);
+  assert.deepEqual(refused.warnings, []);
+  assert.deepEqual(
+    catalogue.validateModelsAgainstCatalogue(configOf({
+      version: 2,
+      roles: { implement: { provider: "opencode", model: "opencode-go/claude-haiku-5-5" } },
+    }), manifest).length,
+    1,
+    "l'ancienne API reste le tableau des erreurs",
+  );
+
+  const accepted = catalogue.checkModelsAgainstCatalogue(
+    configOf({
+      version: 2,
+      default: { provider: "claudeAgent", model: "claude-haiku-5-5" },
+      roles: {
+        review: { provider: "claudeAgent", model: "claude-opus-5-5" },
+        implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      },
+    }),
+    manifest,
+  );
+  assert.deepEqual(accepted.errors, [], accepted.errors.join("\n"));
+  assert.deepEqual(accepted.warnings, [], accepted.warnings.join("\n"));
+});
+
+test("catalogue T3 : préfixe éditeur refusé même sans provider natif au catalogue ; délégation en avertissement, avoid muet (AC-2, AC-3)", async () => {
+  const check = catalogue.parseT3Catalogue({
+    version: 1,
+    source: catalogue.T3_CATALOGUE_SOURCE,
+    providers: {
+      claudeAgent: ["claude-haiku-5-5"],
+      opencode: ["opencode-go/claude-haiku-5-5", "opencode-go/deepseek-v4.1-flash"],
+    },
+  });
+  assert.equal(check.ok, true, check.errors.join("\n"));
+  const manifest = check.catalogue;
+  assert.ok(manifest);
+  const configOf = (raw: unknown) => {
+    const parsed = models.parseModelsConfig(raw);
+    assert.equal(parsed.ok, true, parsed.errors.join("\n"));
+    assert.ok(parsed.config);
+    return parsed.config;
+  };
+
+  // AC-2 : aucun provider natif des noms ci-dessous n'existe au catalogue, le refus reste harness natif.
+  for (const [model, publisher] of [
+    ["anthropic/claude-futur-inconnu", "anthropic"],
+    ["openai/gpt-futur-inconnu", "openai"],
+    ["openrouter/model-futur-inconnu", "openrouter"],
+    ["anthropic/claude-haiku-5-5", "anthropic"],
+    ["opencode-go/anthropic/claude-futur-inconnu", "anthropic"],
+  ] as const) {
+    const refused = catalogue.checkModelsAgainstCatalogue(
+      configOf({ version: 2, default: { provider: "opencode", model } }),
+      manifest,
+    );
+    assert.equal(refused.errors.length, 1, refused.errors.join("\n"));
+    assert.match(refused.errors[0] ?? "", new RegExp(`"default".*${publisher}.*harness natif`));
+    assert.doesNotMatch(refused.errors[0] ?? "", /absent du catalogue/);
+  }
+  const knownPublisher = catalogue.checkModelsAgainstCatalogue(
+    configOf({ version: 2, default: { provider: "opencode", model: "anthropic/claude-haiku-5-5" } }),
+    manifest,
+  );
+  assert.match(knownPublisher.errors.join("\n"), /claudeAgent\/claude-haiku-5-5/);
+
+  // AC-3 : la même règle sur categories et free avertit sans jamais errer ; avoid ne dit rien.
+  const prose = catalogue.checkModelsAgainstCatalogue(
+    configOf({
+      version: 2,
+      default: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      delegation: {
+        categories: [{
+          id: "arch",
+          label: "Architecture",
+          primary: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5" }],
+          fallback: [{ provider: "opencode", model: "anthropic/claude-futur-inconnu" }],
+        }],
+        avoid: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5", reason: "harness natif" }],
+        free: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5" }],
+      },
+    }),
+    manifest,
+  );
+  assert.deepEqual(prose.errors, [], prose.errors.join("\n"));
+  assert.equal(prose.warnings.length, 3, prose.warnings.join("\n"));
+  assert.match(prose.warnings.join("\n"), /"delegation\.categories\[0\]\.primary\[0\]".*claudeAgent\/claude-haiku-5-5/);
+  assert.match(prose.warnings.join("\n"), /"delegation\.categories\[0\]\.fallback\[0\]".*anthropic.*harness natif/);
+  assert.match(prose.warnings.join("\n"), /"delegation\.free\[0\]".*claudeAgent\/claude-haiku-5-5/);
+  assert.doesNotMatch(prose.warnings.join("\n"), /delegation\.avoid/);
+
+  // De bout en bout sur le manifeste du kit : erreur CLI routée, avertissement CLI sur la prose.
+  const { home } = fixture("models-native-harness-home");
+  const write = (modelsJson: unknown) => writeFileSync(join(home, "models.json"), JSON.stringify(modelsJson));
+  const cleanDelegation = {
+    categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }] }],
+  };
+  write({ version: 2, default: { provider: "opencode", model: "opencode-go/claude-haiku-5-5" }, delegation: cleanDelegation });
+  const refusedHome = core.validateHome(home);
+  assert.equal(refusedHome.ok, false);
+  assert.match(refusedHome.errors.join("\n"), /"default".*harness natif.*claudeAgent\/claude-haiku-5-5/);
+  assert.deepEqual(refusedHome.warnings, []);
+
+  write({ version: 2, default: { provider: "claudeAgent", model: "claude-haiku-5-5" }, delegation: cleanDelegation });
+  const acceptedHome = core.validateHome(home);
+  assert.equal(acceptedHome.ok, true, acceptedHome.errors.join("\n"));
+  assert.deepEqual(acceptedHome.warnings, [], acceptedHome.warnings.join("\n"));
+
+  write({
+    version: 2,
+    default: { provider: "claudeAgent", model: "claude-haiku-5-5" },
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5" }] }],
+      avoid: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5", reason: "harness natif : utiliser claudeAgent" }],
+      free: [{ provider: "opencode", model: "opencode-go/claude-haiku-5-5" }],
+    },
+  });
+  const warnedHome = core.validateHome(home);
+  assert.equal(warnedHome.ok, true, warnedHome.errors.join("\n"));
+  assert.equal(warnedHome.warnings.length, 2, warnedHome.warnings.join("\n"));
+  assert.doesNotMatch(warnedHome.warnings.join("\n"), /delegation\.avoid/);
+  const cli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), home], { cwd: core.KIT_ROOT });
+  assert.equal(cli.code, 0, cli.stderr);
+  assert.match(cli.stderr, /WARN home : .*delegation\.categories\[0\]\.primary\[0\].*claudeAgent\/claude-haiku-5-5/);
+  assert.match(cli.stderr, /WARN home : .*delegation\.free\[0\].*claudeAgent\/claude-haiku-5-5/);
+});
+
 test("script t3-catalogue : écrit le manifeste et --check détecte une dérive", () => {
   const dir = join(root, "catalogue-cli");
   mkdirSync(dir, { recursive: true });
