@@ -2,6 +2,7 @@
 // chaque brief est donc autosuffisant et borné (rôle, périmètre, interdits, forme de la sortie).
 import { basename, join } from "node:path";
 import type { TicketComment } from "./tickets.ts";
+import type { RatchetEntry } from "./ratchet.ts";
 import { isFailureNote, isHarnessComment } from "./tickets.ts";
 import {
   DESIGN_FILE,
@@ -196,6 +197,22 @@ Réponds en une phrase : la cause du check et ce que tu as corrigé.
 
 --- TICKET ${ticketRelative(r)} ---
 ${ticketForBrief(r)}`;
+
+/**
+ * Brief d'un run ratchet (#233) : résorber UNIQUEMENT l'entrée de dette désignée — corriger le
+ * fichier jusqu'à ce que la règle passe, puis abaisser la baseline (`just debt-update`) pour que
+ * l'entrée disparaisse. Aucune autre entrée, aucune autre règle.
+ */
+export const ratchet = (
+  r: Resolved,
+  wt: Worktree,
+  entry: RatchetEntry,
+): string => `Tu résorbes UNE entrée de dette enregistrée, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
+- Entrée : \`${entry.file}\` — règle \`${entry.rule}\` (${entry.count} violation(s) dans \`${entry.baseline}\`)
+Corrige le fichier jusqu'à ce que la règle passe sur lui, puis lance \`just debt-update\` pour abaisser la baseline : l'entrée doit en disparaître. Ne touche à aucune autre entrée de la baseline, et ne contourne jamais la règle (pas de suppression inline, pas de désactivation ciblée) : si la règle ne peut pas passer sans élargir le périmètre, arrête-toi et dis-le dans ton résumé.
+- Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
+${RULES}
+Réponds en 3 lignes max : ce que tu as corrigé et comment la règle passe maintenant sur le fichier.`;
 
 export const gateFix = (stderr: string): string => `La barrière mécanique a échoué sur ton travail. Voici uniquement son stderr :
 <stderr>
