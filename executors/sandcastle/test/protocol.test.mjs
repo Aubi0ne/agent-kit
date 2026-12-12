@@ -74,6 +74,65 @@ test("protocole : une requête loop minimale est acceptée", () => {
   assert.equal(request.gateCommand, "just guard && just check");
 });
 
+test("protocole : authFile n'est exigé que pour un rôle OpenCode en Cage (AC-4)", () => {
+  const base = {
+    op: "loop",
+    runId: "run-42",
+    step: "implement",
+    repo: "/src/project",
+    runDir: "/runs/run-42",
+    branch: "agent/issue-42",
+    base: PINNED_SHA,
+    image: "agent-kit:dev",
+    prompt: "implémente",
+    gateCommand: "just check",
+    policyFile: "/home/dev/egress-policy.json",
+  };
+  // Claude Code et Codex tournent sans auth.json OpenCode.
+  const claude = parseRequest(JSON.stringify({ ...base, provider: "claudeAgent", role: "review", model: "claude-opus-5-5", effort: "medium" }));
+  assert.equal(claude.provider, "claudeAgent");
+  const codex = parseRequest(JSON.stringify({ ...base, provider: "codex", role: "implement", model: "gpt-6-luna" }));
+  assert.equal(codex.provider, "codex");
+  const resume = parseRequest(JSON.stringify({ ...base, op: "resume", provider: "claudeAgent", role: "review", model: "claude-opus-5-5" }));
+  assert.equal(resume.op, "resume");
+  // OpenCode (explicite ou legacy sans provider) exige toujours son authFile.
+  for (const extra of [{ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" }, { model: "opencode-go/deepseek-v4.1-flash" }]) {
+    assert.throws(
+      () => parseRequest(JSON.stringify({ ...base, ...extra })),
+      (error) => error instanceof ProtocolError && error.code === "EFIELD" && /authFile/.test(error.message),
+    );
+  }
+});
+
+test("protocole : un provider sans agent Cage est refusé en nommant rôle et provider (AC-1)", () => {
+  assert.throws(
+    () =>
+      parseRequest(
+        JSON.stringify({
+          op: "loop",
+          runId: "run-42",
+          step: "design-review-1",
+          role: "design-review",
+          repo: "/src/project",
+          runDir: "/runs/run-42",
+          branch: "agent/issue-42",
+          base: PINNED_SHA,
+          image: "agent-kit:dev",
+          provider: "antigravity",
+          model: "gemini-pro-plan-neon",
+          prompt: "relis",
+          gateCommand: "just check",
+          policyFile: "/home/dev/egress-policy.json",
+        }),
+      ),
+    (error) =>
+      error instanceof ProtocolError &&
+      error.code === "EPROVIDER" &&
+      /design-review/.test(error.message) &&
+      /antigravity/.test(error.message),
+  );
+});
+
 test("protocole : une requête inconnue est refusée avec un code", () => {
   assert.throws(
     () => parseRequest(JSON.stringify({ op: "deploy", runId: "r", step: "s" })),

@@ -52,7 +52,8 @@ export const CAGE_ENV = {
 
 export interface CageConfig {
   readonly image: string;
-  readonly authFile: string;
+  /** Auth OpenCode dédiée : exigée seulement si un rôle routé vers `opencode` tourne en Cage (#293, AC-4). */
+  readonly authFile?: string;
   readonly policyFile: string;
   readonly runsRoot: string;
 }
@@ -81,6 +82,12 @@ export interface CageRequest {
   readonly base?: string;
   readonly image?: string;
   readonly model?: string;
+  /** Provider de la route (`opencode`, `claudeAgent`, `codex`) : choisit l'agent Cage (#293). */
+  readonly provider?: string;
+  /** Effort de l'agent Claude Code/Codex (`options.effort` de la route), jamais pour OpenCode. */
+  readonly effort?: string;
+  /** Rôle du tour (`implement`, `review`, `design-review`…) : nommé dans les refus de l'Exécuteur. */
+  readonly role?: string;
   readonly prompt?: string;
   readonly gateCommand?: string;
   readonly authFile?: string;
@@ -136,7 +143,14 @@ export type CageExecutor = (request: CageRequest) => Promise<CageResponse>;
 export interface CageAgentOptions {
   readonly step: string;
   readonly prompt: string;
+  /** Modèle prêt pour l'agent : `provider/modèle#variante` (OpenCode) ou nu (Claude Code, Codex). */
   readonly model: string;
+  /** Provider de la route : sans lui, le tour est un tour OpenCode legacy. */
+  readonly provider?: string;
+  /** Effort Claude Code/Codex ; ignoré et non transmis pour OpenCode. */
+  readonly effort?: string;
+  /** Rôle du tour, pour les refus qui nomment le rôle et le provider. */
+  readonly role?: string;
   readonly sessionId?: string;
   readonly timeoutMs?: number;
   readonly evidenceSeed?: string;
@@ -232,13 +246,20 @@ const requiredPath = (env: NodeJS.ProcessEnv, name: string, why: string): string
   return value;
 };
 
-/** Configuration d'hôte de la Cage : portée par le Home, jamais par le dépôt du ticket. */
-export const cageConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): CageConfig => ({
-  image: requiredEnv(env, CAGE_ENV.image, "image Docker du profil de Cage"),
-  authFile: requiredPath(env, CAGE_ENV.auth, "fichier auth.json dédié, monté en lecture seule"),
-  policyFile: requiredPath(env, CAGE_ENV.policy, "politique d'egress du Home, portée par le proxy"),
-  runsRoot: (env[CAGE_ENV.runs]?.trim() ?? "") === "" ? resolve(stateDir(), "cages") : requiredPath(env, CAGE_ENV.runs, "racine des clones de l'Exécuteur"),
-});
+/**
+ * Configuration d'hôte de la Cage : portée par le Home, jamais par le dépôt du ticket. L'auth
+ * OpenCode n'est exigée que si un rôle routé vers `opencode` tourne en Cage (#293, AC-4) : ici,
+ * elle est validée quand elle est configurée, et refusée au premier tour OpenCode sinon.
+ */
+export const cageConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): CageConfig => {
+  const auth = env[CAGE_ENV.auth]?.trim() ?? "";
+  return {
+    image: requiredEnv(env, CAGE_ENV.image, "image Docker du profil de Cage"),
+    ...(auth === "" ? {} : { authFile: requiredPath(env, CAGE_ENV.auth, "fichier auth.json dédié, monté en lecture seule") }),
+    policyFile: requiredPath(env, CAGE_ENV.policy, "politique d'egress du Home, portée par le proxy"),
+    runsRoot: (env[CAGE_ENV.runs]?.trim() ?? "") === "" ? resolve(stateDir(), "cages") : requiredPath(env, CAGE_ENV.runs, "racine des clones de l'Exécuteur"),
+  };
+};
 
 const cageHeadRef = (cage: CageRef): string => `refs/agent-kit/${cage.runId}/${cage.branch}`;
 
@@ -249,10 +270,15 @@ const parseCageRef = (file: string): CageRef => {
   } catch (error) {
     throw new Error(`cage.json illisible (${file}) : ${(error as Error).message}`);
   }
-  for (const name of ["runId", "runDir", "branch", "base", "image", "authFile", "policyFile", "hostRepo", "artifacts"]) {
+  for (const name of ["runId", "runDir", "branch", "base", "image", "policyFile", "hostRepo", "artifacts"]) {
     if (typeof raw[name] !== "string" || (raw[name] as string) === "") {
       throw new Error(`cage.json (${file}) : champ « ${name} » absent ou vide`);
     }
+  }
+  // authFile est optionnel depuis #293 (absent quand aucun rôle OpenCode ne tourne en Cage) ;
+  // présent, il doit rester une chaîne non vide.
+  if (raw.authFile !== undefined && (typeof raw.authFile !== "string" || raw.authFile === "")) {
+    throw new Error(`cage.json (${file}) : champ « authFile » absent ou vide`);
   }
   if (!SHA.test(String(raw.base))) throw new Error(`cage.json (${file}) : base non figée (${String(raw.base)})`);
   return raw as unknown as CageRef;
@@ -283,7 +309,7 @@ export const createCageRun = async (r: Resolved, runId: string, config: CageConf
           branch,
           base,
           image: config.image,
-          authFile: config.authFile,
+          ...(config.authFile === undefined ? {} : { authFile: config.authFile }),
           policyFile: config.policyFile,
           hostRepo: r.repo,
           artifacts,
@@ -313,15 +339,26 @@ const baseRequest = (wt: CageWorktree, op: CageOp, step: string): CageRequest =>
   image: wt.cage.image,
 });
 
-/** Un tour d'agent dans la Cage ; le gate interne vaut `true`, le workflow garde son propre gate. */
+/**
+ * Un tour d'agent dans la Cage ; le gate interne vaut `true`, le workflow garde son propre gate.
+ * L'auth OpenCode ne voyage que pour un tour routé vers OpenCode (provider absent = legacy
+ * OpenCode) ; Claude Code et Codex n'en reçoivent jamais (#293, AC-4).
+ */
 const cageTurn = async (execute: CageExecutor, wt: CageWorktree, options: CageAgentOptions, op: "loop" | "resume"): Promise<CageResponse> =>
   call(execute, {
     ...baseRequest(wt, op, options.step),
     model: options.model,
+    ...(options.provider === undefined ? {} : { provider: options.provider }),
+    ...(options.effort === undefined || options.provider === "opencode" ? {} : { effort: options.effort }),
+    ...(options.role === undefined ? {} : { role: options.role }),
     prompt: options.prompt,
     gateCommand: "true",
     retain: true,
-    authFile: wt.cage.authFile,
+    ...(options.provider === undefined || options.provider === "opencode"
+      ? wt.cage.authFile === undefined
+        ? {}
+        : { authFile: wt.cage.authFile }
+      : {}),
     policyFile: wt.cage.policyFile,
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

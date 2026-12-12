@@ -23,6 +23,7 @@ GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune c
 | Déclenchement sur diff UI, saut journalisé (non-UI, docs manquantes), relance après `review-fix`, axe `design` et blocker résolu | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » |
 | Registre : axe `design`, `DR-n` citable, blocker qui bloque puis se résout | `just check-core` | `ok` sur « review design : axe design… » |
 | Brief sans findings de code, captures + DESIGN + tokens + grille | `just check-core` | `ok` sur « briefs : le relecteur de design… » |
+| Brief de design nourri comme les autres (commentaires bornés du ticket, `authorNote` au round 2) | `just check-core` | `ok` sur « designReview reçoit ticketForBrief » |
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |

@@ -74,32 +74,90 @@ export const agentFallbackModels = (role: WorkflowRole, project?: string, home?:
   agentModels(role, project, home).fallback;
 
 /**
- * Modèle de l'Exécuteur : `provider/modèle#variante`, forme acceptée par OpenCode 2.4 (Sandcastle
- * 0.19 passerait autrement `--variant`, refusé). Sans modèle configuré, `undefined` : la Cage ne
- * peut pas démarrer un agent, l'appelant refuse explicitement.
+ * Agent Sandcastle que la Cage lance pour un rôle (#293) : la règle du harness natif s'applique
+ * aussi en Cage — un modèle propriétaire tourne dans son harness (`claudeAgent` → Claude Code,
+ * `codex` → Codex), jamais via OpenCode. `model` est prêt pour l'agent : `provider/modèle#variante`
+ * pour OpenCode (OpenCode 2.4 refuse `--variant`, que Sandcastle 0.19 passerait autrement), le
+ * modèle **nu** pour Claude Code et Codex, dont `options.effort` (repli `options.variant`) devient
+ * l'`effort` de l'agent. Un provider sans agent Cage (`antigravity`…) est refusé ici, au démarrage
+ * du run, en nommant le rôle et le provider.
  */
-export const toCageModel = (spec: ModelSpec | undefined): string | undefined => {
+export type CageAgentKind = "opencode" | "claudeCode" | "codex";
+
+export interface CageAgentSpec {
+  readonly agent: CageAgentKind;
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+
+const CAGE_AGENT_BY_PROVIDER: Readonly<Record<string, CageAgentKind>> = {
+  opencode: "opencode",
+  claudeAgent: "claudeCode",
+  codex: "codex",
+};
+
+/** Agent Sandcastle d'un provider de route, `undefined` s'il n'en a pas (ex. `antigravity`). */
+export const cageAgentKind = (provider: string): CageAgentKind | undefined => CAGE_AGENT_BY_PROVIDER[provider];
+
+const optionString = (spec: ModelSpec, name: string): string | undefined => {
+  const value = spec.options?.[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
+};
+
+/**
+ * Traduit une spec de route vers l'agent de Cage. Sans spec, `undefined` : la Cage ne peut pas
+ * démarrer un agent, l'appelant refuse explicitement. Un provider sans agent Cage lève une erreur
+ * qui nomme le provider ; `cageAgent`/`designReviewCageAgent` y ajoutent le rôle.
+ */
+export const toCageAgent = (spec: ModelSpec | undefined): CageAgentSpec | undefined => {
   if (spec === undefined) return undefined;
-  const variant = typeof spec.options?.variant === "string" && spec.options.variant !== "" ? `#${spec.options.variant}` : "";
-  return `${spec.provider}/${spec.model}${variant}`;
-};
-
-/** Modèle de Cage obligatoire pour un rôle : un run sandboxé ne démarre pas sans routage. */
-export const cageModel = (role: WorkflowRole, project?: string, home?: string): string => {
-  const model = toCageModel(resolveWorkflowModel(role, project, home));
-  if (model === undefined) {
-    throw new Error(`models.json : aucun modèle pour le rôle « ${role} » (run sandboxé, ADR 0019) : définir le rôle ou le défaut du Home`);
-  }
-  return model;
-};
-
-/** Modèle de Cage du relecteur de design : `design-review` explicite, sinon repli sur `review` (AC-3). */
-export const designReviewCageModel = (project?: string, home?: string): string => {
-  const model = toCageModel(resolveWorkflowDesignReviewModels(project, home).primary);
-  if (model === undefined) {
+  const agent = cageAgentKind(spec.provider);
+  if (agent === undefined) {
     throw new Error(
-      'models.json : aucun modèle pour le relecteur de design (design-review, ni repli review) : définir roles.review ou roles["design-review"]',
+      `models.json : provider « ${spec.provider} » sans agent Cage pour le modèle « ${spec.model} » (attendu opencode, claudeAgent ou codex)`,
     );
   }
-  return model;
+  if (agent === "opencode") {
+    const variant = optionString(spec, "variant");
+    return { agent, provider: spec.provider, model: variant === undefined ? `${spec.provider}/${spec.model}` : `${spec.provider}/${spec.model}#${variant}` };
+  }
+  const effort = optionString(spec, "effort") ?? optionString(spec, "variant");
+  return { agent, provider: spec.provider, model: spec.model, ...(effort === undefined ? {} : { effort }) };
 };
+
+/** Modèle prêt pour l'agent de Cage (`toCageAgent` sans provider ni effort) ; conservé pour les appelants historiques. */
+export const toCageModel = (spec: ModelSpec | undefined): string | undefined => toCageAgent(spec)?.model;
+
+const cageAgentForRole = (role: string, spec: ModelSpec | undefined, missing: string): CageAgentSpec => {
+  let agent: CageAgentSpec | undefined;
+  try {
+    agent = toCageAgent(spec);
+  } catch (error) {
+    throw new Error(`models.json : rôle « ${role} » non lançable en Cage — ${(error as Error).message}`);
+  }
+  if (agent === undefined) throw new Error(missing);
+  return agent;
+};
+
+/** Agent de Cage obligatoire pour un rôle : un run sandboxé ne démarre pas sans routage lançable. */
+export const cageAgent = (role: WorkflowRole, project?: string, home?: string): CageAgentSpec =>
+  cageAgentForRole(
+    role,
+    resolveWorkflowModel(role, project, home),
+    `models.json : aucun modèle pour le rôle « ${role} » (run sandboxé, ADR 0019) : définir le rôle ou le défaut du Home`,
+  );
+
+/** Modèle de Cage obligatoire pour un rôle : un run sandboxé ne démarre pas sans routage. */
+export const cageModel = (role: WorkflowRole, project?: string, home?: string): string => cageAgent(role, project, home).model;
+
+/** Agent de Cage du relecteur de design : `design-review` explicite, sinon repli sur `review` (AC-3). */
+export const designReviewCageAgent = (project?: string, home?: string): CageAgentSpec =>
+  cageAgentForRole(
+    "design-review",
+    resolveWorkflowDesignReviewModels(project, home).primary,
+    'models.json : aucun modèle pour le relecteur de design (design-review, ni repli review) : définir roles.review ou roles["design-review"]',
+  );
+
+/** Modèle de Cage du relecteur de design : `design-review` explicite, sinon repli sur `review` (AC-3). */
+export const designReviewCageModel = (project?: string, home?: string): string => designReviewCageAgent(project, home).model;

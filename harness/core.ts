@@ -925,7 +925,8 @@ export interface CageRef {
   /** SHA de base figé : une branche ne remplace jamais cette valeur (gate, risk, bundle). */
   readonly base: string;
   readonly image: string;
-  readonly authFile: string;
+  /** Auth OpenCode dédiée : absente quand aucun rôle routé vers OpenCode ne tourne en Cage (#293). */
+  readonly authFile?: string;
   readonly policyFile: string;
   readonly hostRepo: string;
   readonly artifacts: string;

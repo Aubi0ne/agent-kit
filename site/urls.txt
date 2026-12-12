@@ -290,6 +290,12 @@ docs/features/models-catalogue.md#ce-que-ça-fait
 docs/features/models-catalogue.md#preuves
 docs/features/models-catalogue.md#hors-périmètre
 docs/features/models-catalogue.md#risques-connus
+docs/features/observabilite-navigateur.md
+docs/features/observabilite-navigateur.md#observabilité-navigateur-du-profil-ts-web
+docs/features/observabilite-navigateur.md#ce-que-ça-fait
+docs/features/observabilite-navigateur.md#preuves
+docs/features/observabilite-navigateur.md#hors-périmètre
+docs/features/observabilite-navigateur.md#risques-connus
 docs/features/pr-description.md
 docs/features/pr-description.md#description-de-pr-générée
 docs/features/pr-description.md#ce-que-ça-fait
