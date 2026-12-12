@@ -22,7 +22,7 @@ for f in "${files[@]}"; do [ -e "$f" ] && existing+=("$f"); done
 # Lint limité aux fichiers indexés (les recettes qui savent le faire lisent CHANGED_FILES) ;
 # au-delà de ~100 ko de chemins (limite de taille d'une variable d'environnement), lint complet.
 if [ "${#staged}" -lt 100000 ]; then export CHANGED_FILES="$staged"; fi
-recipes='guard lint'
+recipes='guard lint secrets'
 # Tout premier commit du dépôt (bootstrap) : aucune base à comparer, seul le lint s'applique.
 git rev-parse -q --verify HEAD >/dev/null || recipes='lint'
 for recipe in $recipes; do
