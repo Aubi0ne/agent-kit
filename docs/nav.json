@@ -10,7 +10,8 @@
     {
       "title": "Comprendre",
       "entries": [
-        { "label": "Les 3 couches", "path": "docs/learn/les-3-couches.md" }
+        { "label": "Les 3 couches", "path": "docs/learn/les-3-couches.md" },
+        { "label": "La boucle d'un ticket", "path": "docs/learn/la-boucle-d-un-ticket.md" }
       ]
     },
     {
