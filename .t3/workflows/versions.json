@@ -4,5 +4,5 @@
   "rework": { "version": 1, "sha256": "aa964e97a730642b" },
   "refresh": { "version": 1, "sha256": "d216669e1d9ca2f4" },
   "after-merge": { "version": 1, "sha256": "ecc35d1a4c37dcad" },
-  "weekly-retro": { "version": 3, "sha256": "6fc128023b6b2b59" }
+  "weekly-retro": { "version": 4, "sha256": "cee42d8ffcf2e318" }
 }

@@ -10,8 +10,10 @@ valide le frontmatter et le manifeste.
 - **Maison** : `characterize`, `init-project`, `new-project`, `property-testing`, `prune-context`,
   `verify`, `radar`, et `modernize` (grille reprise de tstack, crédits dans son `CREDITS.md`). On les
   modifie ici, avec leur preuve.
-- **Vendorisés** : les skills de `mattpocock/skills` (MIT), copiés à un commit précis. La source, le
-  ref, la date et la licence vivent dans
+- **Vendorisés** : les skills de `mattpocock/skills` (MIT), copiés à un commit précis — dont `retro`
+  (rétrospective de session, à invocation manuelle, dont les 7 catégories sont reprises par le brief
+  `analyse` de `weekly-retro`) et `wizard` (script bash interactif pour les étapes que seul l'humain
+  peut faire). La source, le ref, la date et la licence vivent dans
   [.agents/vendored-skills.json](../../.agents/vendored-skills.json) ; les licences dans
   [.agents/licenses/](../../.agents/licenses/). On ne les édite pas sans surcouche locale
   documentée (`CREDITS.md` du skill) : `just update-skills` réinstalle le dossier, donc la montée se
