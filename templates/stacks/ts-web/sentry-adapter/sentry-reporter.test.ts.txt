@@ -3,11 +3,19 @@
 // Le même événement, passé au port de base (createReporter) et à l'adapter
 // (createSentryReporter), produit le même payload masqué, les mêmes attributs
 // allowlistés et la même corrélation traceparent ; l'adapter ne forward que les erreurs.
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { TelemetryEvent } from "../events.ts";
 import { createReporter, traceparentFor } from "../reporter.ts";
 import { createSentryReporter, type SentryCaptureHint, type SentryInitOptions } from "../sentry-reporter.ts";
 import { isSampled } from "../sampling.ts";
+
+// Défauts réels du SDK (@sentry/browser) pour le test du chemin par défaut : les autres
+// tests injectent leurs fakes et ne les traversent pas.
+const sentrySdk = vi.hoisted(() => ({
+  init: vi.fn<(options: SentryInitOptions) => void>(),
+  captureException: vi.fn<(error: unknown, hint: SentryCaptureHint) => string>(() => "evt-reel"),
+}));
+vi.mock("@sentry/browser", () => ({ init: sentrySdk.init, captureException: sentrySdk.captureException }));
 
 const traceId = "0123456789abcdef0123456789abcdef";
 
@@ -204,4 +212,38 @@ it("échec silencieux comme le port de base : capture ou init en panne ne lève 
     },
   );
   expect(() => reportInitKO(event())).not.toThrow();
+});
+
+it("chemin par défaut : sans injection, l'adapter appelle le SDK réel (mocké) avec les mêmes options erreurs seulement", () => {
+  sentrySdk.init.mockClear();
+  sentrySdk.captureException.mockClear();
+  const report = createSentryReporter({ dsn: DSN, release: "test-1", sampleRate: 1 });
+  report(event());
+  expect(sentrySdk.init).toHaveBeenCalledWith({
+    dsn: DSN,
+    release: "test-1",
+    defaultIntegrations: false,
+    tracesSampleRate: 0,
+  });
+  expect(sentrySdk.captureException).toHaveBeenCalledTimes(1);
+  const error = asError(sentrySdk.captureException.mock.calls[0]?.[0]);
+  expect(error.message).toBe("boom");
+  expect(sentrySdk.captureException.mock.calls[0]?.[1]).toMatchObject({
+    contexts: { trace: { trace_id: traceId, span_id: traceId.slice(0, 16) } },
+    tags: { traceparent: traceparentFor(traceId) },
+  });
+});
+
+it("événement erreur sans attrs texte : repli explicite, ni message ni nom inventés au-delà du défaut", () => {
+  const sentry = sentryHarness(1);
+  sentry.report(event({ attrs: {} }));
+  expect(sentry.captures).toHaveLength(1);
+  const error = asError(sentry.captures[0]?.error);
+  expect(error.message).toBe("Erreur");
+  expect(error.name).toBe("Error");
+  sentry.report(event({ attrs: { message: 42, errorName: true, stack: 7 } }));
+  expect(sentry.captures).toHaveLength(2);
+  const numeric = asError(sentry.captures[1]?.error);
+  expect(numeric.message).toBe("Erreur");
+  expect(numeric.name).toBe("Error");
 });
