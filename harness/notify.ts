@@ -101,6 +101,9 @@ export const STALE_MS = 2 * 3_600_000;
 /** Rappel PR tant que le WIP est plein et retient des tickets prêts : au plus toutes les 24 h. */
 export const PR_REMIND_MS = 24 * 3_600_000;
 
+/** Rappel d'un run en pause tant qu'il l'est : au plus toutes les 24 h, sans autre condition. */
+export const PAUSED_REMIND_MS = 24 * 3_600_000;
+
 /** Pause du dispatch posée depuis plus de 30 min : elle attend un humain, on le signale. */
 export const PAUSE_MS = 30 * 60_000;
 
@@ -162,8 +165,9 @@ const wipFullWithRetained = (
 
 /**
  * Notifications à envoyer, dans un ordre stable (PR, pauses, questions, étapes figées, sortants).
- * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour le rappel PR 24 h (WIP plein
- * et tickets retenus) ; tous les autres rappels sont uniques.
+ * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour les rappels 24 h : PR (WIP
+ * plein et tickets retenus) et runs en pause (inconditionnel, tant que le run reste en pause) ;
+ * tous les autres rappels sont uniques.
  */
 export const computeNotifications = (
   observed: NotifyObserved,
@@ -236,6 +240,16 @@ export const computeNotifications = (
     }
   }
 
+  // Un run en pause occupe une place du WIP/pool tant qu'il n'est ni repris ni annulé : la
+  // notification initiale est rappelée toutes les 24 h (même clé, fenêtre réarmée à l'envoi),
+  // sans condition — contrairement au rappel PR, borné au WIP plein avec tickets retenus.
+  const pausedDue = (key: string): "initial" | "remind" | undefined => {
+    const sentAt = sent[key];
+    if (sentAt === undefined) return "initial";
+    const sentMs = ms(sentAt);
+    return sentMs === undefined || nowMs - sentMs < PAUSED_REMIND_MS ? undefined : "remind";
+  };
+
   for (const run of observed.runs) {
     if (run.status !== "paused") continue;
     // Seule la dernière étape en échec a mis le run en pause : les essais précédents d'une chaîne de
@@ -243,13 +257,18 @@ export const computeNotifications = (
     const failed = run.steps.filter((step) => step.status === "failed").slice(-1);
     if (failed.length === 0) {
       const key = `paused:${run.runId}`;
-      if (sent[key] !== undefined) continue;
+      const due = pausedDue(key);
+      if (due === undefined) continue;
+      const rappel = due === "remind";
       out.push({
         key,
-        title: `Run ${run.runId} en pause — ${run.workflow}`,
+        title: rappel
+          ? `Rappel : Run ${run.runId} toujours en pause — ${run.workflow}`
+          : `Run ${run.runId} en pause — ${run.workflow}`,
         body: [
-          `Run ${run.runId} « ${run.title} » (${run.workflow}@${String(run.version)}) en pause.`,
+          `Run ${run.runId} « ${run.title} » (${run.workflow}@${String(run.version)}) ${rappel ? "toujours " : ""}en pause.`,
           run.detail ? `Détail : ${run.detail}` : "",
+          rappel ? "Ce run occupe toujours une place du WIP/pool." : "",
           `Action : t3 workflow resume ${run.runId} ou t3 workflow cancel ${run.runId}.`,
         ]
           .filter((line) => line !== "")
@@ -261,16 +280,23 @@ export const computeNotifications = (
     }
     for (const step of failed) {
       const key = `paused:${run.runId}:${step.name}`;
-      if (sent[key] !== undefined) continue;
+      const due = pausedDue(key);
+      if (due === undefined) continue;
+      const rappel = due === "remind";
       const detail = step.detail ?? run.detail ?? "";
       out.push({
         key,
-        title: `Run ${run.runId} en pause — étape ${step.name} en échec`,
+        title: rappel
+          ? `Rappel : Run ${run.runId} toujours en pause — étape ${step.name} en échec`
+          : `Run ${run.runId} en pause — étape ${step.name} en échec`,
         body: [
-          `Run ${run.runId} « ${run.title} » (${run.workflow}) en pause.`,
+          `Run ${run.runId} « ${run.title} » (${run.workflow}) ${rappel ? "toujours " : ""}en pause.`,
           `Étape ${step.name} : ${detail}`,
+          rappel ? "Ce run occupe toujours une place du WIP/pool." : "",
           `Action : t3 workflow resume ${run.runId} ou t3 workflow cancel ${run.runId}.`,
-        ].join("\n"),
+        ]
+          .filter((line) => line !== "")
+          .join("\n"),
         ...(run.subjectUrl === undefined ? {} : { url: run.subjectUrl }),
         tags: ["rotating_light"],
       });

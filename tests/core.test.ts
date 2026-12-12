@@ -9824,6 +9824,75 @@ test("notify : run en pause → une seule notification, sur la dernière étape 
   assert.equal(notify.computeNotifications(observed, sent).length, 0, "second tick → rien");
 });
 
+test("notify : run en pause toujours là → rappel à 24 h, même clé, sans condition de WIP", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [
+      {
+        runId: "run1",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(y)",
+        status: "paused",
+        detail: "implement/try/again: boom",
+        subjectUrl: "https://example.invalid/issues/108",
+        updatedAt: "2026-12-09T07:19:24.676Z",
+        steps: [
+          { name: "implement/try/again", kind: "agent", status: "failed", detail: "boom", startedAt: "2026-12-09T07:19:08.287Z", endedAt: "2026-12-09T07:19:24.675Z" },
+        ],
+      },
+    ],
+  };
+  const key = "paused:run1:implement/try/again";
+  const sent: Record<string, string> = { [key]: "2026-12-09T08:00:00.000Z" };
+  const early: notify.NotifyObserved = { ...observed, now: "2026-12-09T20:00:00.000Z" };
+  assert.equal(notify.computeNotifications(early, sent).length, 0, "rappel avant 24 h → rien");
+
+  const late: notify.NotifyObserved = { ...observed, now: "2026-12-10T08:00:01.000Z" };
+  const reminder = notify.computeNotifications(late, sent);
+  assert.equal(reminder.length, 1, "run toujours en pause 24 h plus tard (projects: [] inclus) → un rappel");
+  assert.equal(reminder[0]?.key, key, "même clé : l'envoi réussi réarme la fenêtre");
+  assert.match(reminder[0]?.title ?? "", /Rappel/);
+  assert.match(reminder[0]?.body ?? "", /place du WIP\/pool/);
+  assert.match(reminder[0]?.body ?? "", /t3 workflow resume run1/);
+  assert.match(reminder[0]?.body ?? "", /t3 workflow cancel run1/);
+
+  const rearmed: Record<string, string> = { [key]: "2026-12-10T08:00:01.000Z" };
+  assert.equal(notify.computeNotifications(late, rearmed).length, 0, "fenêtre réarmée au rappel → rien au même tick");
+  assert.equal(
+    notify.computeNotifications(late, { [key]: "pas-une-date" }).length,
+    0,
+    "horodatage illisible → rien (pas de boucle de spam)",
+  );
+});
+
+test("notify : run en pause sans étape en échec → rappel à 24 h sur la clé du run", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    runs: [
+      {
+        runId: "run2",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(z)",
+        status: "paused",
+        steps: [],
+      },
+    ],
+  };
+  const first = notify.computeNotifications(observed, {});
+  assert.equal(first.length, 1);
+  assert.equal(first[0]?.key, "paused:run2");
+  const sent: Record<string, string> = { "paused:run2": "2026-12-09T08:00:00.000Z" };
+  const early: notify.NotifyObserved = { ...observed, now: "2026-12-09T20:00:00.000Z" };
+  assert.equal(notify.computeNotifications(early, sent).length, 0, "rappel avant 24 h → rien");
+  const late: notify.NotifyObserved = { ...observed, now: "2026-12-10T08:00:01.000Z" };
+  const reminder = notify.computeNotifications(late, sent);
+  assert.equal(reminder.length, 1, "24 h plus tard → un rappel");
+  assert.equal(reminder[0]?.key, "paused:run2");
+  assert.match(reminder[0]?.title ?? "", /Rappel/);
+});
+
 test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué), utilisables par fetch", () => {
   const headers = notify.ntfyHeaders({
     title: "PR #229 attend un humain — brouillon — feat(docs) ✨",
