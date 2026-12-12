@@ -2971,7 +2971,11 @@ export const openPullRequest = async (
 
 const clip = (text: unknown, max = 600) => tail(String(text ?? ""), max);
 
-/** PR/MR mergées depuis `since`, même forme pour les deux forges : reviews, commentaires et commentaires inline (tronqués). */
+/**
+ * PR/MR mergées depuis `since`, même forme pour les deux forges : reviews, commentaires et
+ * commentaires inline (tronqués), plus corps, branche de tête, SHA de merge et fichiers —
+ * la matière des outcomes post-merge (#311). Fichiers et SHA sont best-effort par PR.
+ */
 export const mergedPullRequests = async (remote: string, since: string): Promise<Array<Record<string, unknown>>> => {
   const forge = forgeOrFail(remote);
   if (forge.kind === "gitlab") {
@@ -2979,11 +2983,27 @@ export const mergedPullRequests = async (remote: string, since: string): Promise
     const out: Array<Record<string, unknown>> = [];
     for (const mr of mrs.filter((m) => String(m.merged_at ?? "") >= since)) {
       const notes: Array<any> = (await glabApi(forge.host, `${project(forge.path)}/merge_requests/${mr.iid}/notes?per_page=100`)).filter((n: any) => !n.system);
+      let files: Array<string> = [];
+      try {
+        const diffs: unknown = await glabApi(forge.host, `${project(forge.path)}/merge_requests/${mr.iid}/diffs?per_page=100`);
+        if (Array.isArray(diffs)) {
+          files = diffs
+            .map((d: any) => String(d?.new_path ?? d?.old_path ?? d?.path ?? ""))
+            .filter((path: string) => path !== "");
+        }
+      } catch {
+        files = [];
+      }
+      const mergeSha = typeof mr.merge_commit_sha === "string" && mr.merge_commit_sha !== "" ? mr.merge_commit_sha : typeof mr.squash_commit_sha === "string" && mr.squash_commit_sha !== "" ? mr.squash_commit_sha : undefined;
       out.push({
         number: mr.iid,
         title: mr.title,
         url: mr.web_url,
         mergedAt: mr.merged_at,
+        body: typeof mr.description === "string" ? mr.description : "",
+        headRefName: typeof mr.source_branch === "string" ? mr.source_branch : "",
+        ...(mergeSha === undefined ? {} : { mergeCommitSha: mergeSha }),
+        files,
         reviews: [],
         comments: notes.filter((n) => !n.position).map((n) => ({ author: n.author?.username, body: clip(n.body) })),
         inlineComments: notes.filter((n) => n.position).map((n) => ({ path: n.position.new_path, line: n.position.new_line, author: n.author?.username, body: clip(n.body) })),
@@ -2993,15 +3013,122 @@ export const mergedPullRequests = async (remote: string, since: string): Promise
   }
   const slug = forge.slug;
   const opts = { cwd: KIT_ROOT, timeoutMs: 120_000 };
-  const fields = "number,title,url,mergedAt,reviews,comments";
+  const fields = "number,title,url,mergedAt,reviews,comments,body,headRefName,closingIssuesReferences";
   const prs: Array<any> = JSON.parse(await sh("gh", ["pr", "list", "--repo", slug, "--state", "merged", "--search", `merged:>=${since.slice(0, 10)}`, "--limit", "50", "--json", fields], opts));
   for (const pr of prs) {
     const inline = await exec("gh", ["api", `repos/${slug}/pulls/${pr.number}/comments?per_page=100`], opts);
     pr.inlineComments = inline.code === 0 ? JSON.parse(inline.stdout).map((c: any) => ({ path: c.path, line: c.line, author: c.user?.login, body: clip(c.body) })) : [];
+    const filesResult = await exec("gh", ["api", `repos/${slug}/pulls/${pr.number}/files?per_page=100`], opts);
+    pr.files =
+      filesResult.code === 0
+        ? (JSON.parse(filesResult.stdout) as Array<any>)
+            .map((f: any) => String(f?.filename ?? f?.path ?? ""))
+            .filter((path: string) => path !== "")
+        : [];
+    const mergeResult = await exec("gh", ["api", `repos/${slug}/pulls/${pr.number}`], opts);
+    if (mergeResult.code === 0) {
+      try {
+        const detail = JSON.parse(mergeResult.stdout) as { merge_commit_sha?: unknown };
+        if (typeof detail?.merge_commit_sha === "string" && detail.merge_commit_sha !== "") pr.mergeCommitSha = detail.merge_commit_sha;
+      } catch {
+        // Réponse non-objet (fake, forge partielle) : le SHA reste inconnu, les autres liens priment.
+      }
+    }
     pr.reviews = (pr.reviews ?? []).map((v: any) => ({ state: v.state, author: v.author?.login, body: clip(v.body) }));
     pr.comments = (pr.comments ?? []).map((c: any) => ({ author: c.author?.login, body: clip(c.body) }));
   }
   return prs;
+};
+
+/** Issues `bug` de la forge (GitHub par label, GitLab par label), best-effort chez l'appelant. */
+const bugIssuesOf = async (remote: string): Promise<ReadonlyArray<OutcomeBugIssue>> => {
+  const forge = forgeOrFail(remote);
+  if (forge.kind === "gitlab") {
+    const raw: unknown = await glabApi(forge.host, `${project(forge.path)}/issues?state=all&labels=bug&per_page=50`);
+    if (!Array.isArray(raw)) return [];
+    return raw.map((issue: any) => ({
+      number: String(issue.iid ?? ""),
+      title: String(issue.title ?? ""),
+      ...(typeof issue.web_url === "string" && issue.web_url !== "" ? { url: issue.web_url } : {}),
+      ...(typeof issue.created_at === "string" ? { createdAt: issue.created_at } : {}),
+      ...(typeof issue.description === "string" ? { body: issue.description } : {}),
+      labels: Array.isArray(issue.labels) ? issue.labels.map((label: unknown) => String(label)) : ["bug"],
+    })).filter((issue: OutcomeBugIssue) => issue.number !== "");
+  }
+  const opts = { cwd: KIT_ROOT, timeoutMs: 120_000 };
+  const raw: Array<any> = JSON.parse(
+    await sh("gh", ["issue", "list", "--repo", forge.slug, "--label", "bug", "--state", "all", "--limit", "50", "--json", "number,title,url,createdAt,body,labels"], opts),
+  );
+  return raw.map((issue: any) => ({
+    number: String(issue.number ?? ""),
+    title: String(issue.title ?? ""),
+    ...(typeof issue.url === "string" && issue.url !== "" ? { url: issue.url } : {}),
+    ...(typeof issue.createdAt === "string" ? { createdAt: issue.createdAt } : {}),
+    ...(typeof issue.body === "string" ? { body: issue.body } : {}),
+    labels: Array.isArray(issue.labels)
+      ? issue.labels.map((label: any) => String(typeof label === "string" ? label : (label?.name ?? "")).trim()).filter((label: string) => label !== "")
+      : ["bug"],
+  })).filter((issue: OutcomeBugIssue) => issue.number !== "");
+};
+
+/** Commits de la semaine dans le clone local ; fichiers lus seulement pour les candidats revert/fix. */
+const outcomeCommitsOf = async (repoPath: string, since: string, until: string): Promise<ReadonlyArray<OutcomeCommit>> => {
+  const raw = await sh("git", ["log", `--since=${since}`, `--until=${until}`, "--format=%H%x1f%s%x1f%cI%x1f%b%x1e"], {
+    cwd: repoPath,
+    timeoutMs: 60_000,
+  });
+  const commits: Array<OutcomeCommit> = [];
+  for (const chunk of raw.split("\x1e")) {
+    const text = chunk.replace(/^\r?\n+/, "").trimEnd();
+    if (text.trim() === "") continue;
+    const [sha = "", subject = "", at = "", ...rest] = text.split("\x1f");
+    if (sha.trim() === "" || Number.isNaN(Date.parse(at))) continue;
+    commits.push({ sha: sha.trim(), subject: subject.trim(), body: rest.join("\x1f").trim(), at, files: [] });
+  }
+  const out: Array<OutcomeCommit> = [];
+  for (const commit of commits) {
+    if (!REVERT_SUBJECT.test(commit.subject) && !FIX_SUBJECT.test(commit.subject)) {
+      out.push(commit);
+      continue;
+    }
+    const shown = await exec("git", ["show", "--pretty=format:", "--name-only", commit.sha], { cwd: repoPath, timeoutMs: 60_000 });
+    const files = shown.code === 0 ? shown.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "") : [];
+    out.push({ ...commit, files });
+  }
+  return out;
+};
+
+/** Contexte d'origine d'une PR mergée : risque/preuve du corps, `bugClass` du run lié par `Closes`. */
+const prOutcomeContext = (repo: string, pr: Record<string, unknown>, recorded: ReadonlyArray<RecordedReview>): OutcomePrContext => {
+  const body = typeof pr.body === "string" ? pr.body : "";
+  const proof = parsePrProofFacts(body);
+  const closes = new Set<string>(closingIssueNumbers(body));
+  if (Array.isArray(pr.closingIssuesReferences)) {
+    for (const ref of pr.closingIssuesReferences as Array<any>) {
+      const num = ref?.number;
+      if (typeof num === "number" || (typeof num === "string" && num !== "")) closes.add(String(num));
+    }
+  }
+  const bugClasses = [
+    ...new Set(
+      recorded
+        .filter((record) => record.repo === repo && closes.has(/^#?(\d+)$/.exec(record.ticket.trim())?.[1] ?? ""))
+        .flatMap((record) => record.findings.map((finding) => finding.bugClass)),
+    ),
+  ].sort(compareText);
+  const headRef = typeof pr.headRefName === "string" ? pr.headRefName : "";
+  return {
+    repo,
+    number: String(pr.number ?? ""),
+    title: String(pr.title ?? ""),
+    ...(typeof pr.url === "string" && pr.url !== "" ? { url: pr.url } : {}),
+    ...(typeof pr.mergedAt === "string" && pr.mergedAt !== "" ? { mergedAt: pr.mergedAt } : {}),
+    files: Array.isArray(pr.files) ? (pr.files as Array<unknown>).map(String).filter((file) => file !== "") : [],
+    ...proof,
+    bugClasses,
+    agent: headRef.startsWith("agent/") || body.includes("`ticket-to-pr`"),
+    ...(typeof pr.mergeCommitSha === "string" && pr.mergeCommitSha !== "" ? { mergeCommitSha: pr.mergeCommitSha } : {}),
+  };
 };
 
 /** PR/MR ouverte dont la branche commence par `agent/` : elle retient une place de WIP. */
@@ -3123,7 +3250,298 @@ export interface RetroFacts {
   readonly prs: number;
   readonly findings: number;
   readonly skipped: ReadonlyArray<string>;
+  /** Outcomes post-merge observés dans la semaine (`outcomes` de `facts.json`). */
+  readonly outcomes: OutcomeFacts;
 }
+
+// ── Outcomes post-merge (#311) ─────────────────────────────────────────────────
+// Boucle externe sur les PR mergées : revert, fix-forward et issue `bug` qui surviennent
+// après le merge disent si `risk: low` et la review attrapent ce qui casse. Les événements
+// comptés sont ceux de la semaine de rétro ; leurs PR d'origine sont cherchées jusqu'à
+// `OUTCOME_WINDOW_DAYS` avant la semaine (un fix peut atterrir cette semaine pour une PR
+// mergée il y a trois semaines). Aucun outcome ne s'attribue sans preuve de lien.
+
+/** Fenêtre (jours) pendant laquelle un `fix(…)` compte comme fix-forward d'une PR mergée. */
+export const OUTCOME_WINDOW_DAYS = 30;
+
+export const OUTCOME_KINDS = ["revert", "fix-forward", "bug-issue"] as const;
+export type OutcomeKind = (typeof OUTCOME_KINDS)[number];
+
+/** PR mergée candidate comme origine d'outcome, avec les faits enregistrés au moment de la PR. */
+export interface OutcomePrContext {
+  readonly repo: string;
+  readonly number: string;
+  readonly title: string;
+  readonly url?: string;
+  readonly mergedAt?: string;
+  readonly files: ReadonlyArray<string>;
+  /** Rayon `risk.mjs` enregistré dans le corps de la PR ; absent = `unknown` sur l'outcome. */
+  readonly risk?: BlastRisk;
+  /** Niveau de preuve enregistré dans le corps de la PR. */
+  readonly proofLevel?: ProofLevel;
+  /** `bugClass` des findings de review du run à l'origine de la PR. */
+  readonly bugClasses?: ReadonlyArray<string>;
+  /** PR agent (branche `agent/…` ou corps produit par le harness) ; `false` = jamais origine. */
+  readonly agent?: boolean;
+  readonly mergeCommitSha?: string;
+}
+
+export interface OutcomeCommit {
+  readonly sha: string;
+  readonly subject: string;
+  readonly body?: string;
+  readonly at: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+export interface OutcomeBugIssue {
+  readonly number: string;
+  readonly title: string;
+  readonly url?: string;
+  /** Date de création (ISO) ; `at` est l'alias lu par le builder pour les fixtures. */
+  readonly at?: string;
+  readonly createdAt?: string;
+  readonly body?: string;
+  /** Absent = déjà filtré par l'appelant (label `bug` de la forge) ; présent = vérifié ici. */
+  readonly labels?: ReadonlyArray<string>;
+}
+
+export interface Outcome {
+  readonly kind: OutcomeKind;
+  readonly repo: string;
+  /** SHA du commit, ou `#N` de l'issue `bug`. */
+  readonly id: string;
+  readonly subject: string;
+  readonly at: string;
+  /** PR d'origine (`#N`), absente si le lien n'est pas prouvé. */
+  readonly pr?: string;
+  readonly prUrl?: string;
+  /** Rayon de la PR d'origine ; `unknown` sans PR liée ou sans risque enregistré. */
+  readonly risk: BlastRisk;
+  readonly proofLevel?: ProofLevel;
+  /** `bugClass` croisés avec les findings de la PR d'origine (jamais inventés). */
+  readonly bugClasses: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<string>;
+  readonly daysAfterMerge?: number;
+}
+
+export interface OutcomeKindCount {
+  readonly count: number;
+  /** Identifiants `<repo>:<id>` : le comptage s'explique par sa liste, jamais seul. */
+  readonly ids: ReadonlyArray<string>;
+}
+
+export interface OutcomeFacts {
+  readonly window_days: number;
+  readonly total: number;
+  readonly by_kind: Record<OutcomeKind, OutcomeKindCount>;
+  readonly by_risk: Record<BlastRisk, number>;
+  readonly unlinked: number;
+  /** Tous les identifiants `<repo>:<id>`, dans l'ordre des outcomes. */
+  readonly ids: ReadonlyArray<string>;
+  readonly outcomes: ReadonlyArray<Outcome>;
+  /** Sources illisibles (forge, git local) : la semaine reste comptée, le trou est nommé. */
+  readonly skipped: ReadonlyArray<string>;
+}
+
+const REVERT_SUBJECT = /^Revert\s+"(.*)"\s*$/;
+const FIX_SUBJECT = /^fix(?:\([A-Za-z0-9._/-]+\))?!?:\s+\S/;
+const PR_REF = /(?:^|[\s(])#(\d+)\b|\/pull\/(\d+)\b|\bpull\/(\d+)\b/g;
+
+/** Numéros de PR référencés dans un texte (`#N`, `pull/N`, URL `/pull/N`). */
+const prRefsOf = (text: string): ReadonlySet<string> =>
+  new Set([...text.matchAll(PR_REF)].flatMap((m) => [m[1], m[2], m[3]].filter((n): n is string => n !== undefined)));
+
+const shaMatches = (a: string | undefined, b: string | undefined): boolean => {
+  if (a === undefined || b === undefined || a === "" || b === "") return false;
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  return left === right || (Math.min(left.length, right.length) >= 7 && (left.startsWith(right) || right.startsWith(left)));
+};
+
+const normalizedTitle = (title: string): string => title.trim().replace(/\s+\(#\d+\)$/, "").replace(/\s+/g, " ");
+
+const daysAfter = (from: string | undefined, to: string): number | undefined => {
+  if (from === undefined) return undefined;
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
+  return Math.floor((end - start) / 86_400_000);
+};
+
+/** Risque et niveau de preuve enregistrés par `prBody` dans le corps de la PR à son ouverture. */
+export const parsePrProofFacts = (body: string | undefined): { readonly risk?: BlastRisk; readonly proofLevel?: ProofLevel } => {
+  const text = body ?? "";
+  const risk = /\*\*Risque :\*\*\s*\*\*(low|medium|high|unknown)\*\*/.exec(text)?.[1] as BlastRisk | undefined;
+  const level = /\*\*Niveau de preuve :\s*([1-5])\/5\*\*/.exec(text)?.[1];
+  return {
+    ...(risk === undefined ? {} : { risk }),
+    ...(level === undefined ? {} : { proofLevel: Number(level) as ProofLevel }),
+  };
+};
+
+/** Issues fermées par le corps de la PR (`Closes #N` ou URL `/issues/N`), sans inventer de lien. */
+export const closingIssueNumbers = (body: string | undefined): ReadonlyArray<string> => [
+  ...new Set(
+    [...(body ?? "").matchAll(/\bCloses\s+(?:https?:\/\/\S+\/issues\/(\d+)|\s*#(\d+))/g)].flatMap((m) =>
+      [m[1], m[2]].filter((n): n is string => n !== undefined),
+    ),
+  ),
+];
+
+const byRecentPr = (a: OutcomePrContext, b: OutcomePrContext): number => {
+  const timeA = Date.parse(a.mergedAt ?? "");
+  const timeB = Date.parse(b.mergedAt ?? "");
+  const order = (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
+  return order !== 0 ? order : Number(b.number) - Number(a.number);
+};
+
+interface OutcomeLinkInput {
+  readonly repo: string;
+  readonly kind: OutcomeKind;
+  readonly id: string;
+  readonly subject: string;
+  readonly at: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+const linkedOutcome = (base: OutcomeLinkInput, pr: OutcomePrContext): Outcome => ({
+  ...base,
+  pr: `#${pr.number}`,
+  ...(pr.url === undefined ? {} : { prUrl: pr.url }),
+  risk: pr.risk ?? "unknown",
+  ...(pr.proofLevel === undefined ? {} : { proofLevel: pr.proofLevel }),
+  bugClasses: pr.bugClasses ?? [],
+  ...(daysAfter(pr.mergedAt, base.at) === undefined ? {} : { daysAfterMerge: daysAfter(pr.mergedAt, base.at) }),
+});
+
+const unlinkedOutcome = (base: OutcomeLinkInput): Outcome => ({ ...base, risk: "unknown", bugClasses: [] });
+
+/**
+ * Outcomes d'un dépôt pour les événements de `[since, until]` : revert (`Revert "…"` de
+ * `conventional.sh`, relié par SHA reverti, référence ou titre), fix-forward (`fix(…)` dans
+ * les `windowDays` suivant le merge, touchant ses fichiers ou la référençant) et issue `bug`
+ * référençant une PR agent. Le squash d'une PR n'est jamais son propre fix-forward.
+ */
+export const buildRepoOutcomes = (input: {
+  readonly repo: string;
+  readonly prs: ReadonlyArray<OutcomePrContext>;
+  readonly commits: ReadonlyArray<OutcomeCommit>;
+  readonly bugs: ReadonlyArray<OutcomeBugIssue>;
+  readonly since: string;
+  readonly until: string;
+  readonly windowDays?: number;
+}): ReadonlyArray<Outcome> => {
+  const windowDays = input.windowDays ?? OUTCOME_WINDOW_DAYS;
+  const since = Date.parse(input.since);
+  const until = Date.parse(input.until);
+  const inWeek = (at: string): boolean => {
+    const time = Date.parse(at);
+    return !Number.isNaN(time) && time >= since && time <= until;
+  };
+  const candidates = input.prs
+    .filter((pr) => pr.agent !== false && (pr.repo === undefined || pr.repo === input.repo))
+    .sort(byRecentPr);
+  const mergedNotAfter = (pr: OutcomePrContext, at: string): boolean => {
+    if (pr.mergedAt === undefined) return true;
+    const merged = Date.parse(pr.mergedAt);
+    return Number.isNaN(merged) || merged <= Date.parse(at);
+  };
+  const outcomes: Array<Outcome> = [];
+  const seenCommits = new Set<string>();
+  for (const commit of input.commits) {
+    if (seenCommits.has(commit.sha) || !inWeek(commit.at)) continue;
+    seenCommits.add(commit.sha);
+    const base: OutcomeLinkInput = {
+      repo: input.repo,
+      kind: "revert",
+      id: commit.sha,
+      subject: commit.subject,
+      at: commit.at,
+      files: commit.files,
+    };
+    const revert = REVERT_SUBJECT.exec(commit.subject.trim());
+    if (revert !== null) {
+      const body = commit.body ?? "";
+      const revertedSha = /this reverts commit ([0-9a-f]{7,40})/i.exec(body)?.[1];
+      const bySha = candidates.find((pr) => mergedNotAfter(pr, commit.at) && shaMatches(pr.mergeCommitSha, revertedSha));
+      const refs = prRefsOf(`${commit.subject} ${body}`);
+      const byRef = candidates.find((pr) => mergedNotAfter(pr, commit.at) && refs.has(pr.number));
+      const inner = normalizedTitle(revert[1] ?? "");
+      const byTitle = candidates.find((pr) => mergedNotAfter(pr, commit.at) && normalizedTitle(pr.title) === inner);
+      const pr = bySha ?? byRef ?? byTitle;
+      outcomes.push(pr === undefined ? unlinkedOutcome(base) : linkedOutcome(base, pr));
+      continue;
+    }
+    if (!FIX_SUBJECT.test(commit.subject.trim())) continue;
+    const refs = prRefsOf(`${commit.subject} ${commit.body ?? ""}`);
+    const pr = candidates.find((candidate) => {
+      if (candidate.mergedAt === undefined || shaMatches(candidate.mergeCommitSha, commit.sha)) return false;
+      const merged = Date.parse(candidate.mergedAt);
+      const at = Date.parse(commit.at);
+      if (Number.isNaN(merged) || at <= merged || (at - merged) / 86_400_000 > windowDays) return false;
+      return refs.has(candidate.number) || candidate.files.some((file) => commit.files.includes(file));
+    });
+    // Un `fix` n'est un événement que s'il peut se rattacher à une PR mergée dans la fenêtre
+    // (fichiers ou référence) : hors fenêtre ou sans PR concernée, ce n'est pas un outcome —
+    // ni lié, ni « non lié ». Rattaché seulement à une PR non-agent, il compte non lié.
+    // Le squash qui LAND une PR ne se rattache pas à elle-même (`at > mergedAt` faux à l'instant
+    // du merge) ; s'il retouche une PR antérieure dans la fenêtre, il reste son fix-forward.
+    const matchesAnyPr = input.prs.some((candidate) => {
+      if (candidate.mergedAt === undefined || shaMatches(candidate.mergeCommitSha, commit.sha)) return false;
+      const merged = Date.parse(candidate.mergedAt);
+      const at = Date.parse(commit.at);
+      if (Number.isNaN(merged) || at <= merged || (at - merged) / 86_400_000 > windowDays) return false;
+      return refs.has(candidate.number) || candidate.files.some((file) => commit.files.includes(file));
+    });
+    if (pr === undefined && !matchesAnyPr) continue;
+    outcomes.push(pr === undefined ? unlinkedOutcome({ ...base, kind: "fix-forward" }) : linkedOutcome({ ...base, kind: "fix-forward" }, pr));
+  }
+  const seenBugs = new Set<string>();
+  for (const bug of input.bugs) {
+    const at = bug.at ?? bug.createdAt ?? "";
+    if (seenBugs.has(bug.number) || !inWeek(at)) continue;
+    seenBugs.add(bug.number);
+    if (bug.labels !== undefined && !bug.labels.some((label) => /(^|[:\s-])bug($|[:\s-])/i.test(label))) continue;
+    const base: OutcomeLinkInput = { repo: input.repo, kind: "bug-issue", id: `#${bug.number}`, subject: bug.title, at, files: [] };
+    const refs = prRefsOf(`${bug.title} ${bug.body ?? ""}`);
+    const pr = candidates.find((candidate) => mergedNotAfter(candidate, at) && refs.has(candidate.number));
+    outcomes.push(pr === undefined ? unlinkedOutcome(base) : linkedOutcome(base, pr));
+  }
+  return outcomes;
+};
+
+/** Agrège les outcomes de tous les dépôts : totaux explicites, identifiants toujours joints. */
+export const summarizeOutcomes = (outcomes: ReadonlyArray<Outcome>, skipped: ReadonlyArray<string> = []): OutcomeFacts => {
+  const kindOrder = (kind: OutcomeKind): number => OUTCOME_KINDS.indexOf(kind);
+  const sorted = [...outcomes].sort(
+    (a, b) =>
+      compareText(a.repo, b.repo) ||
+      compareText(a.at, b.at) ||
+      kindOrder(a.kind) - kindOrder(b.kind) ||
+      compareText(a.id, b.id),
+  );
+  const by_kind = Object.fromEntries(
+    OUTCOME_KINDS.map((kind) => [kind, { count: 0, ids: [] as Array<string> }]),
+  ) as Record<OutcomeKind, { count: number; ids: Array<string> }>;
+  const by_risk: Record<BlastRisk, number> = { low: 0, medium: 0, high: 0, unknown: 0 };
+  for (const outcome of sorted) {
+    const bucket = by_kind[outcome.kind];
+    bucket.count += 1;
+    bucket.ids.push(`${outcome.repo}:${outcome.id}`);
+    by_risk[outcome.risk] += 1;
+  }
+  return {
+    window_days: OUTCOME_WINDOW_DAYS,
+    total: sorted.length,
+    by_kind,
+    by_risk,
+    unlinked: sorted.filter((outcome) => outcome.pr === undefined).length,
+    ids: sorted.map((outcome) => `${outcome.repo}:${outcome.id}`),
+    outcomes: sorted,
+    skipped,
+  };
+};
 
 export interface RetryStat {
   readonly median: number;
@@ -3218,28 +3636,79 @@ const modelFacts = (recorded: ReadonlyArray<RecordedReview>): ModelFacts => {
   return { unmeasured_runs: recorded.length - measured, by_role_model };
 };
 
-/** Faits de la semaine pour les projets `actif`, écrits sur disque (le brief de l'analyste reste court). */
+/**
+ * Faits de la semaine pour les projets `actif`, écrits sur disque (le brief de l'analyste reste
+ * court). `outcomes` couvre les événements post-merge de la semaine ; leurs PR d'origine sont
+ * cherchées depuis `since - OUTCOME_WINDOW_DAYS` pour attraper les fix-forwards d'une PR mergée
+ * avant la semaine. Une source illisible (forge, git local) est nommée dans `outcomes.skipped`,
+ * jamais convertie en zéro.
+ */
 export const collectRetroFacts = async (until: string, recorded: ReadonlyArray<RecordedReview>, home?: string): Promise<RetroFacts> => {
   const homeDir = agentHome(home);
   const since = new Date(Date.parse(until) - 7 * 86_400_000).toISOString();
+  const outcomeSince = new Date(Date.parse(since) - OUTCOME_WINDOW_DAYS * 86_400_000).toISOString();
   const dir = join(stateDir(), "retro", until.slice(0, 10));
   const skipped: Array<string> = [];
+  const outcomeSkipped: Array<string> = [];
   const repos: Array<unknown> = [];
+  const allOutcomes: Array<Outcome> = [];
   let prs = 0;
   for (const project of readProjects(homeDir).filter((p) => p.status === "actif")) {
+    let mergedWeek: Array<Record<string, unknown>>;
     try {
-      const merged = await mergedPullRequests(project.remote, since);
-      prs += merged.length;
-      repos.push({ name: project.name, path: project.path, prs: merged });
+      mergedWeek = await mergedPullRequests(project.remote, since);
+      prs += mergedWeek.length;
+      repos.push({ name: project.name, path: project.path, prs: mergedWeek });
     } catch (error) {
       skipped.push(`${project.name} : ${clip((error as Error).message, 300)}`);
+      continue;
+    }
+    try {
+      let origin = mergedWeek;
+      try {
+        origin = await mergedPullRequests(project.remote, outcomeSince);
+      } catch (error) {
+        outcomeSkipped.push(`${project.name} : PR d'origine des outcomes illisibles (${clip((error as Error).message, 200)})`);
+      }
+      const byNumber = new Map<string, Record<string, unknown>>();
+      for (const pr of origin) byNumber.set(String(pr.number ?? ""), pr);
+      for (const pr of mergedWeek) byNumber.set(String(pr.number ?? ""), pr);
+      const contexts = [...byNumber.values()]
+        .filter((pr) => String(pr.number ?? "") !== "")
+        .map((pr) => prOutcomeContext(project.name, pr, recorded));
+      let bugs: ReadonlyArray<OutcomeBugIssue> = [];
+      try {
+        bugs = await bugIssuesOf(project.remote);
+      } catch (error) {
+        outcomeSkipped.push(`${project.name} : issues bug illisibles (${clip((error as Error).message, 200)})`);
+      }
+      let commits: ReadonlyArray<OutcomeCommit> = [];
+      try {
+        commits = await outcomeCommitsOf(project.path, since, until);
+      } catch (error) {
+        outcomeSkipped.push(`${project.name} : commits locaux illisibles (${clip((error as Error).message, 200)})`);
+      }
+      allOutcomes.push(
+        ...buildRepoOutcomes({
+          repo: project.name,
+          prs: contexts,
+          commits,
+          bugs,
+          since,
+          until,
+          windowDays: OUTCOME_WINDOW_DAYS,
+        }),
+      );
+    } catch (error) {
+      outcomeSkipped.push(`${project.name} : outcomes illisibles (${clip((error as Error).message, 200)})`);
     }
   }
   const findings = recorded.filter((r) => r.finishedAt >= since);
+  const outcomes = summarizeOutcomes(allOutcomes, outcomeSkipped);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "facts.json");
-  writeFileSync(file, JSON.stringify({ since, until, repos, findings, models: modelFacts(findings) }, null, 2));
-  return { since, dir, file, prs, findings: findings.length, skipped };
+  writeFileSync(file, JSON.stringify({ since, until, repos, findings, models: modelFacts(findings), outcomes }, null, 2));
+  return { since, dir, file, prs, findings: findings.length, skipped, outcomes };
 };
 
 /** Empreinte (HEAD + status) du Home Repo, pour constater qu'un agent en lecture seule n'y a rien écrit. */

@@ -1167,6 +1167,162 @@ test("rétro : faits par rôle et modèle — médianes/totaux de retries, legac
   assert.match(brief.analyse(facts, 5, home), /by_role_model/);
 });
 
+test("rétro outcomes : revert, fix-forward et bug reliés à la PR agent (risk, preuve, bugClass)", () => {
+  const mergedAt = "2026-11-20T10:00:00.000Z";
+  const mergeSha = "a".repeat(40);
+  const prs = [
+    {
+      repo: "app",
+      number: "7",
+      title: "feat(hello): saluer",
+      url: "https://github.com/o/app/pull/7",
+      mergedAt,
+      files: ["src/hello.ts"],
+      risk: "low" as const,
+      proofLevel: 4 as const,
+      bugClasses: ["logic"],
+      agent: true,
+      mergeCommitSha: mergeSha,
+    },
+    {
+      repo: "app",
+      number: "8",
+      title: "feat(other): chose",
+      url: "https://github.com/o/app/pull/8",
+      mergedAt,
+      files: ["src/other.ts"],
+      risk: "medium" as const,
+      proofLevel: 3 as const,
+      bugClasses: ["design"],
+      agent: false,
+    },
+  ];
+  const commits = [
+    // Le squash de la PR elle-même : ni fix-forward (même instant, même SHA), ni outcome.
+    { sha: mergeSha, subject: "fix(hello): saluer (#7)", at: mergedAt, files: ["src/hello.ts"] },
+    { sha: "1".repeat(40), subject: 'Revert "feat(hello): saluer"', body: `This reverts commit ${mergeSha}.`, at: "2026-11-25T10:00:00.000Z", files: ["src/hello.ts"] },
+    { sha: "2".repeat(40), subject: "fix(hello): corrige la salutation", at: "2026-11-27T10:00:00.000Z", files: ["src/hello.ts"] },
+    { sha: "3".repeat(40), subject: "fix(other): corrige autre chose", at: "2026-11-27T10:00:00.000Z", files: ["src/other.ts"] },
+    { sha: "4".repeat(40), subject: "fix(hello): beaucoup trop tard", at: "2026-12-25T10:00:00.000Z", files: ["src/hello.ts"] },
+    { sha: "5".repeat(40), subject: "feat(hello): autre évolution", at: "2026-11-28T10:00:00.000Z", files: ["src/hello.ts"] },
+  ];
+  const bugs = [
+    { number: "42", title: "Bug: salutation fausse", body: "constaté après #7", at: "2026-11-26T10:00:00.000Z", url: "https://github.com/o/app/issues/42", labels: ["bug"] },
+    { number: "43", title: "Bug: autre problème", body: "rien à voir", at: "2026-11-26T10:00:00.000Z", labels: ["bug"] },
+    { number: "44", title: "Évolution après #7", body: "#7", at: "2026-11-26T10:00:00.000Z", labels: ["enhancement"] },
+  ];
+  const window = { since: "2026-11-23T09:00:00.000Z", until: "2026-12-30T09:00:00.000Z", windowDays: core.OUTCOME_WINDOW_DAYS };
+  const outcomes = core.buildRepoOutcomes({ repo: "app", prs, commits, bugs, ...window });
+  const summary = core.summarizeOutcomes(outcomes, []);
+  assert.equal(core.OUTCOME_WINDOW_DAYS, 30, "fenêtre fix-forward explicite de 30 jours");
+  assert.equal(summary.total, 5, "3 outcomes liés + 2 non liés ; squash, hors fenêtre, feat et non-bug exclus");
+  assert.deepEqual(
+    [summary.by_kind.revert.count, summary.by_kind["fix-forward"].count, summary.by_kind["bug-issue"].count],
+    [1, 2, 2],
+    "comptage par type",
+  );
+  assert.equal(summary.unlinked, 2, "fix sur PR non-agent et bug sans référence : non liés, jamais attribués");
+  assert.deepEqual(summary.by_risk, { low: 3, medium: 0, high: 0, unknown: 2 }, "chaque outcome lié porte le risque de sa PR");
+  assert.equal(summary.ids.length, 5, "explain-the-number : chaque comptage liste ses identifiants");
+  const byId = new Map(outcomes.map((o) => [o.id, o]));
+  const revert = byId.get("1".repeat(40));
+  assert.deepEqual(
+    [revert?.pr, revert?.risk, revert?.proofLevel, revert?.bugClasses, revert?.daysAfterMerge],
+    ["#7", "low", 4, ["logic"], 5],
+    "revert relié par le SHA reverti, avec risk/preuve/bugClass de la PR",
+  );
+  const fix = byId.get("2".repeat(40));
+  assert.deepEqual(
+    [fix?.kind, fix?.pr, fix?.risk, fix?.proofLevel, fix?.daysAfterMerge],
+    ["fix-forward", "#7", "low", 4, 7],
+    "fix-forward dans la fenêtre, sur les fichiers de la PR",
+  );
+  const untrackedFix = byId.get("3".repeat(40));
+  assert.equal(untrackedFix?.pr, undefined, "une PR non-agent n'est jamais l'origine d'un outcome");
+  assert.equal(untrackedFix?.risk, "unknown");
+  const bug = byId.get("#42");
+  assert.deepEqual([bug?.kind, bug?.pr, bug?.bugClasses, bug?.daysAfterMerge], ["bug-issue", "#7", ["logic"], 6]);
+  assert.equal(byId.get("#43")?.pr, undefined, "bug sans référence à une PR agent : outcome non lié");
+  assert.equal(byId.has("4".repeat(40)), false, "fix après la fenêtre de 30 jours : exclu");
+  assert.equal(byId.has(mergeSha), false, "le squash de la PR n'est pas son propre fix-forward");
+});
+
+test("rétro outcomes : collectRetroFacts relie une semaine de git et de forge à la PR mergée avant la semaine", async () => {
+  const { home, repo } = fixture("retro-outcomes");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  const timedCommit = (subject: string, file: string, content: string, date: string) => {
+    mkdirSync(dirname(join(repo, file)), { recursive: true });
+    writeFileSync(join(repo, file), content);
+    git(repo, "add", "-A");
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", subject], {
+      cwd: repo,
+      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    });
+  };
+  timedCommit("feat(hello): saluer", "src/hello.ts", "v1\n", "2026-11-20T10:00:00Z");
+  const squashSha = git(repo, "rev-parse", "HEAD");
+  timedCommit('Revert "feat(hello): saluer"', "src/hello.ts", "v0\n", "2026-11-25T10:00:00Z");
+  timedCommit("fix(hello): corrige la salutation", "src/hello.ts", "v2\n", "2026-11-27T10:00:00Z");
+
+  const bin = join(root, "retro-outcomes", "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "gh"),
+    "#!/usr/bin/env bash\n" +
+      'case "$*" in\n' +
+      "  *\"issue list\"*) echo '[{\"number\":42,\"title\":\"Bug: salutation fausse\",\"url\":\"https://github.com/o/app/issues/42\",\"createdAt\":\"2026-11-26T10:00:00.000Z\",\"body\":\"constaté après #7\",\"labels\":[{\"name\":\"bug\"}]}]' ;;\n" +
+      "  *\"pr list\"*\"merged:>=2026-11-23\"*) echo '[]' ;;\n" +
+      "  *\"pr list\"*) echo '[{\"number\":7,\"title\":\"feat(hello): saluer\",\"url\":\"https://github.com/o/app/pull/7\",\"mergedAt\":\"2026-11-20T10:00:00.000Z\",\"headRefName\":\"agent/issue-7-hello\",\"body\":\"Ticket : #1\\nCloses #1\\n\\n## Risque & Preuves\\n- **Risque :** **low** — porte réversible.\\n- **Niveau de preuve : 4/5** — scénario AC-n observé.\\n\\nrun_1 · `ticket-to-pr`\",\"reviews\":[],\"comments\":[]}]' ;;\n" +
+      "  *\"/pulls/7/files\"*) echo '[{\"filename\":\"src/hello.ts\"}]' ;;\n" +
+      "  *\"/pulls/7/comments\"*) echo '[]' ;;\n" +
+      `  *"/pulls/7"*) echo '{"merge_commit_sha":"${squashSha}"}' ;;\n` +
+      "  *) echo \"gh fake: appel inconnu: $*\" >&2; exit 1 ;;\n" +
+      "esac\n",
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const recorded = [
+      {
+        repo: "app",
+        ticket: "#1",
+        finishedAt: "2026-11-19T10:00:00.000Z",
+        rounds: 1,
+        findings: [
+          { id: "R1-1", severity: "blocker" as const, bugClass: "logic" as const, file: "src/hello.ts", line: 1, rule: "STD-002", summary: "s", axis: "standards" as const, round: 1, status: "resolved" as const },
+        ],
+      },
+    ];
+    const facts = await core.collectRetroFacts("2026-11-30T09:00:00.000Z", recorded, home);
+    assert.equal(facts.prs, 0, "aucune PR mergée cette semaine : les outcomes ne dépendent pas de ce compteur");
+    assert.equal(facts.outcomes.total, 3, "revert + fix-forward + bug de la semaine");
+    assert.deepEqual(
+      [facts.outcomes.by_kind.revert.count, facts.outcomes.by_kind["fix-forward"].count, facts.outcomes.by_kind["bug-issue"].count],
+      [1, 1, 1],
+    );
+    assert.equal(facts.outcomes.unlinked, 0);
+    const written = JSON.parse(readFileSync(facts.file, "utf8"));
+    assert.equal(written.outcomes.total, 3, "section outcomes dans facts.json");
+    assert.deepEqual(
+      written.outcomes.outcomes.map((o: any) => [o.kind, o.pr, o.risk, o.proofLevel, o.bugClasses]),
+      [
+        ["revert", "#7", "low", 4, ["logic"]],
+        ["bug-issue", "#7", "low", 4, ["logic"]],
+        ["fix-forward", "#7", "low", 4, ["logic"]],
+      ],
+      "chaque outcome porte PR, risque, preuve et bugClass enregistrés pour la PR",
+    );
+    assert.match(brief.analyse(facts, 5, home), /outcomes/);
+    assert.match(brief.analyse(facts, 5, home), /bugClass/);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("rétro : faits de la forge + findings de la semaine, ticket au format du template", async () => {
   const { home } = fixture("retro");
   const bin = join(root, "retro", "bin");

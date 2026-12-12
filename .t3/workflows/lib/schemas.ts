@@ -2,7 +2,7 @@
 // Les formes et les listes fermées viennent du cœur (harness/core.ts), seule source de vérité.
 // `Schema` est le global injecté par T3 : ne jamais importer `effect`.
 import { PR_GATES, SANDBOX_NETWORKS, SHOTS_KINDS, SHOTS_PUBLISH } from "../../../harness/capabilities.ts";
-import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, RETRY_KEYS, RUN_MODEL_ROLES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
+import { BUG_CLASSES, FAILURE_REASONS, MACHINE_OUTCOMES, OUTCOME_KINDS, RETRY_KEYS, RUN_MODEL_ROLES, SEVERITIES, VERDICTS } from "../../../harness/core.ts";
 
 const proofFields = {
   verdict: Schema.Literals(VERDICTS),
@@ -224,6 +224,31 @@ export const Proposal = Schema.Struct({
   evidence: Schema.Array(Schema.String),
 });
 export const Analysis = Schema.Struct({ summary: Schema.String, proposals: Schema.Array(Proposal) });
+/** Outcome post-merge (#311) : événement lié ou non à sa PR d'origine, risk/preuve/bugClass de la PR. */
+export const Outcome = Schema.Struct({
+  kind: Schema.Literals(OUTCOME_KINDS),
+  repo: Schema.String,
+  id: Schema.String,
+  subject: Schema.String,
+  at: Schema.String,
+  pr: Schema.optional(Schema.String),
+  prUrl: Schema.optional(Schema.String),
+  risk: Schema.Literals(["low", "medium", "high", "unknown"]),
+  proofLevel: Schema.optional(Schema.Literals([1, 2, 3, 4, 5])),
+  bugClasses: Schema.Array(Schema.String),
+  files: Schema.Array(Schema.String),
+  daysAfterMerge: Schema.optional(Schema.Number),
+});
+export const OutcomeFacts = Schema.Struct({
+  window_days: Schema.Number,
+  total: Schema.Number,
+  by_kind: Schema.Record(Schema.String, Schema.Struct({ count: Schema.Number, ids: Schema.Array(Schema.String) })),
+  by_risk: Schema.Record(Schema.String, Schema.Number),
+  unlinked: Schema.Number,
+  ids: Schema.Array(Schema.String),
+  outcomes: Schema.Array(Outcome),
+  skipped: Schema.Array(Schema.String),
+});
 export const RetroFacts = Schema.Struct({
   since: Schema.String,
   dir: Schema.String,
@@ -231,6 +256,7 @@ export const RetroFacts = Schema.Struct({
   prs: Schema.Number,
   findings: Schema.Number,
   skipped: Schema.Array(Schema.String),
+  outcomes: OutcomeFacts,
 });
 
 /**
