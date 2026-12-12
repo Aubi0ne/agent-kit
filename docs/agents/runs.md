@@ -199,7 +199,9 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
   pause, et aucun run ne démarre.
 - Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
-  `t3 workflow resume <run>` ou `t3 workflow cancel <run>`.
+  `t3 workflow resume <run>` ou `t3 workflow cancel <run>`. Répétée au plus toutes les 24 h
+  (même clé) tant que le run reste `paused` — un run en pause occupe une place du WIP/pool
+  jusqu'à sa reprise ou son annulation.
 - Question ouverte depuis plus de 2 h (`run, question`, date de création de la question ou
   `updatedAt` du run) : titre et `t3 workflow signal --run … --wait …` ou `cancel`.
 - Étape `running` sans activité depuis plus de 2 h (`run, étape`, `ask` et `queue` exclus) :
