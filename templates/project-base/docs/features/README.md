@@ -47,9 +47,11 @@ Une carte UI peut y déclarer une **référence visuelle** versionnée et le vie
 - Référence visuelle : `docs/features/assets/<feature>.png` — viewport `1280x800`.
 ```
 
-Quand cette carte est ciblée par le diff, `/verify` exige une capture (ou une vidéo) du parcours au
-même viewport dans `$VERIFY_ARTIFACTS_DIR`, puis une comparaison explicite à la référence : écarts
-listés, ou « Non prouvé » si la référence manque. Un build vert ne vaut jamais preuve visuelle.
+La référence est la capture de la variante retenue du prototype UI (`prototype/UI.md`, cf.
+`docs/agents/specs.md`, « Écrans et états »). Quand cette carte est ciblée par le diff, `/verify`
+exige une capture (ou une vidéo) du parcours au même viewport dans `$VERIFY_ARTIFACTS_DIR`, puis une
+comparaison explicite à la référence : écarts listés, ou « Non prouvé » si la référence manque. Un
+build vert ne vaut jamais preuve visuelle.
 `just features` refuse une référence déclarée dont le fichier n'existe pas.
 
 Une carte se met à jour **dans le même ticket** que le comportement qu'elle décrit.
