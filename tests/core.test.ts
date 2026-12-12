@@ -466,6 +466,16 @@ test("schéma T3 : Resolved conserve les commentaires figés de l'étape resolve
       base,
       "un ticket sans commentaire reste accepté, champ absent",
     );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, { ...base, hasDesign: true }),
+      { ...base, hasDesign: true },
+      "le décodage de l'étape resolve ne retire pas hasDesign (sinon le brief implement perd le contrat de design)",
+    );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, base),
+      base,
+      "un dépôt sans DESIGN.md reste accepté, hasDesign absent",
+    );
   } finally {
     if (previous === undefined) delete globals.Schema;
     else globals.Schema = previous;
@@ -1964,6 +1974,37 @@ test("briefs : doc-signal (STD-027) borne la mise à jour documentaire à la con
   const standards = readFileSync(join(core.KIT_ROOT, "standards/CODING_STANDARDS.md"), "utf8");
   assert.match(standards, /\*\*STD-027\*\* ⛔/, "la règle citée existe et bloque");
   assert.match(standards, /STD-027[\s\S]*spec-drift/);
+});
+
+test("briefs : implement rappelle le contrat de design si DESIGN.md est présent, inchangé sans lui (AC-1, AC-2)", async () => {
+  const { home, repo } = fixture("briefs-implement-design");
+  commit(repo, "docs/design/DESIGN.md", "# Contrat de design\n");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  assert.equal(r.hasDesign, true, "la présence de DESIGN.md est calculée à la résolution, hors du brief");
+  assert.equal(core.hasDesignContract(repo), true);
+  const wt = await core.createWorktree(r, "run_design1");
+  const impl = brief.implement(r, wt);
+  assert.match(impl, /docs\/design\/DESIGN\.md/);
+  assert.match(impl, /lis `docs\/design\/DESIGN\.md`.*tokens/, "lire DESIGN.md, les tokens");
+  assert.match(impl, /index des composants s'ils existent/);
+  assert.match(impl, /que des tokens/, "n'utiliser que des tokens");
+  assert.match(impl, /composant existant avant d'en créer un \(DR-4\)/);
+  assert.match(impl, /chargement, vide, erreur et succès \(UI-09\)/);
+  assert.doesNotMatch(impl, /shots/i, "l'implémenteur (texte seul) ne lance pas la recette de captures");
+  assert.doesNotMatch(impl, /capture/i, "l'implémenteur ne juge pas de captures");
+  assert.equal(brief.implement(r, wt), brief.implement(r, wt, true), "le champ résolu sert par défaut");
+  assert.equal(brief.implement(r, wt, false), brief.implement({ ...r, hasDesign: false }, wt), "le paramètre explicite prime : le brief reste pur");
+
+  const absent = fixture("briefs-implement-design-absent");
+  const r2 = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, absent.home);
+  assert.equal(r2.hasDesign, false, "sans DESIGN.md, la résolution le dit");
+  assert.equal(core.hasDesignContract(absent.repo), false);
+  const wt2 = await core.createWorktree(r2, "run_design2");
+  const impl2 = brief.implement(r2, wt2);
+  assert.doesNotMatch(impl2, /DESIGN\.md/, "sans DESIGN.md, le brief ne le cite pas");
+  assert.doesNotMatch(impl2, /DR-4|UI-09/, "sans DESIGN.md, ni DR-4 ni UI-09");
+  assert.equal(impl2, brief.implement(r2, wt2, false), "sans DESIGN.md, le brief est inchangé");
+  assert.match(brief.implement(r2, wt2, true), /docs\/design\/DESIGN\.md/, "la présence injectée suffit : aucun accès disque dans le brief");
 });
 
 test("briefs : verify/review injectent les cartes ciblées et exigent la comparaison visuelle", async () => {

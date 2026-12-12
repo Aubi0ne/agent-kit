@@ -14,6 +14,12 @@ le registre avec l'axe `design`, un blocker empêche la PR, et les corrections p
 ou hors Cage, la passe est sautée avec une raison dans le journal. Avec `shots.publish: "pr-attach"`,
 les captures du commit livré sont jointes à la PR GitHub (`gh pr create --attach`) ou téléversées sur
 GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune capture n'est commitée.
+En amont, quand `docs/design/DESIGN.md` est présent à la résolution, le brief `implement` rappelle de
+le lire (tokens et index des composants s'ils existent), de n'utiliser que des tokens, de réutiliser
+un composant existant avant d'en créer un (`DR-4`) et de couvrir chargement, vide, erreur et succès
+(`UI-09`) ; sans `DESIGN.md`, le brief est inchangé, et l'implémenteur (texte seul) ne lance jamais
+la recette `shots` ni ne juge de captures. Le template `project-base` pointe en une ligne vers
+`DESIGN.md` et la grille, seulement pour les profils qui posent `DESIGN.md` (ex. `ts-web`).
 
 ## Preuves
 
@@ -23,6 +29,8 @@ GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune c
 | Déclenchement sur diff UI, saut journalisé (non-UI, docs manquantes), relance après `review-fix`, axe `design` et blocker résolu | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » |
 | Registre : axe `design`, `DR-n` citable, blocker qui bloque puis se résout | `just check-core` | `ok` sur « review design : axe design… » |
 | Brief sans findings de code, captures + DESIGN + tokens + grille | `just check-core` | `ok` sur « briefs : le relecteur de design… » |
+| Brief `implement` avec/sans `DESIGN.md` (rappel tokens, `DR-4`, `UI-09` ; jamais `shots`), champ `hasDesign` conservé par le schéma | `just check-core` | `ok` sur « briefs : implement rappelle le contrat de design… » et « schéma T3 : Resolved conserve… » |
+| Pointeur design en une ligne du template (ts-web et retrofit seulement, sans fuite hors ts-web) | `./tests/ui-rules.test.sh` | `ok` sur « pointeur design… » |
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |

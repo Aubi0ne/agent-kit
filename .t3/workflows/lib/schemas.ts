@@ -115,6 +115,9 @@ export const Resolved = Schema.Struct({
       profile: Schema.optional(Schema.String),
     }),
   ),
+  // DESIGN.md présent à la résolution (#297) : sans cette entrée, le décodage le retire et le
+  // brief implement perd le rappel du contrat de design. Absent avant #297 = aucun rappel.
+  hasDesign: Schema.optional(Schema.Boolean),
   // Capacité de captures (absent des runs journalisés avant #150 = aucune passe de design).
   shots: Schema.optional(
     Schema.Struct({
