@@ -56,6 +56,20 @@ integration:
     {{ x }}vitest run --project integration --passWithNoTests
     [ ! -d {{ e2e }} ] || PLAYWRIGHT_PORT=$(just _free-port) {{ x }}playwright test
 
+# Budget de bundle du socle (AC-7) : build de production, puis plafond gzip dans
+# scripts/bundle-budget.mjs. Appelé par `just check` comme étape optionnelle `contract`.
+# Sans SPA à builder (index.html ou script absent, retrofit legacy), l'étape se saute avec
+# message plutôt que de rougir un legacy que le socle n'a pas à restructurer.
+contract:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f index.html ] || [ ! -f scripts/bundle-budget.mjs ]; then
+      echo "contract: pas de build SPA à plafonner (index.html ou scripts/bundle-budget.mjs absent), budget sauté" >&2
+      exit 0
+    fi
+    {{ x }}vite build --logLevel warn
+    node scripts/bundle-budget.mjs
+
 # Contrats contre les vrais services ou leurs sandbox (STD-037, projet Vitest `live`) : hors `check`
 # et `test`, à lancer à la main ou en CI planifiée avec les variables du service. Échoue sans elles.
 integration-live:

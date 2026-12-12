@@ -8,6 +8,16 @@ const envSchema = z.object({
   // Optionnel strict : absent ou URL valide ; un `undefined` explicite est refusé
   // (`.exactOptional()`, `exactOptionalPropertyTypes`).
   VITE_DIRECTORY_URL: z.url().exactOptional(),
+  // Télémétrie navigateur (src/observability/) : opt-in par build — sans endpoint, le port
+  // `report()` ne fait rien. Le taux arrive en chaîne depuis l'environnement, parsé en nombre [0, 1].
+  VITE_TELEMETRY_ENDPOINT: z.url().exactOptional(),
+  VITE_TELEMETRY_SAMPLE_RATE: z
+    .string()
+    .regex(/^\d*\.?\d+$/)
+    .transform((value) => Number(value))
+    .pipe(z.number().min(0).max(1))
+    .exactOptional(),
+  VITE_APP_RELEASE: z.string().min(1).max(64).exactOptional(),
 });
 
 /** Environnement parsé au démarrage : le type est inféré du schéma. */

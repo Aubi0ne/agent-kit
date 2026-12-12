@@ -13,7 +13,9 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `node_modules/.bin/vite build --logLevel warn && node_modules/.bin/vite preview --host 127.0.0.1 --port ${port} --strictPort`,
+    // L'endpoint de télémétrie est injecté au build (opt-in par build) : e2e/observability.spec.ts
+    // intercepte ce beacon sur le build de production servi ci-dessous.
+    command: `VITE_TELEMETRY_ENDPOINT=http://127.0.0.1:${port}/telemetry node_modules/.bin/vite build --logLevel warn && node_modules/.bin/vite preview --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
   },

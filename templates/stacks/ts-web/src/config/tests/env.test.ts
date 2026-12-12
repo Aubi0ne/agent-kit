@@ -37,3 +37,25 @@ it("undefined explicite sur l'optionnel : refusé (exactOptional), absent ou cha
   expect(() => parseEnv({ VITE_DIRECTORY_URL: undefined })).toThrow(InvalidEnvError);
   expect(() => parseEnv({ VITE_DIRECTORY_URL: undefined })).toThrow(/VITE_DIRECTORY_URL/);
 });
+
+it("télémétrie : endpoint, taux d'échantillonnage et release lus et parsés une fois", () => {
+  expect(
+    parseEnv({
+      VITE_TELEMETRY_ENDPOINT: "https://collecteur.example.invalid/telemetry",
+      VITE_TELEMETRY_SAMPLE_RATE: "0.25",
+      VITE_APP_RELEASE: "2026.12.1",
+    }),
+  ).toEqual({
+    VITE_APP_NAME: "app",
+    VITE_TELEMETRY_ENDPOINT: "https://collecteur.example.invalid/telemetry",
+    VITE_TELEMETRY_SAMPLE_RATE: 0.25,
+    VITE_APP_RELEASE: "2026.12.1",
+  });
+});
+
+it("télémétrie : un endpoint ou un taux invalide nomme la variable, jamais sa valeur", () => {
+  expect(() => parseEnv({ VITE_TELEMETRY_ENDPOINT: "pas une url" })).toThrow(/VITE_TELEMETRY_ENDPOINT/);
+  expect(() => parseEnv({ VITE_TELEMETRY_SAMPLE_RATE: "abc" })).toThrow(/VITE_TELEMETRY_SAMPLE_RATE/);
+  expect(() => parseEnv({ VITE_TELEMETRY_SAMPLE_RATE: "2" })).toThrow(/VITE_TELEMETRY_SAMPLE_RATE/);
+  expect(() => parseEnv({ VITE_TELEMETRY_SAMPLE_RATE: "-0.5" })).toThrow(/VITE_TELEMETRY_SAMPLE_RATE/);
+});
