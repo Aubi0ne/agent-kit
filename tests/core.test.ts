@@ -2077,6 +2077,24 @@ test("briefs : analyse cherche les no-ops à élaguer (prune) dans AGENTS.md, gl
   assert.match(prompt, /harness\/briefs\.ts/);
 });
 
+test("briefs : analyse classe ses propositions selon les 7 catégories de retro, mécanique → check jamais standard (AC-2)", () => {
+  const home = join(root, "briefs-retro-home");
+  const prompt = brief.analyse({ since: "2026-11-20T00:00:00Z", dir: join(home, "retro"), file: join(home, "retro", "facts.json"), prs: 1, findings: 0, skipped: [] }, 5, home);
+  assert.match(prompt, /7 catégories de `retro`/);
+  assert.match(prompt, /navigation/);
+  assert.match(prompt, /checks automatiques/);
+  assert.match(prompt, /standards/);
+  assert.match(prompt, /économie d'outils/);
+  assert.match(prompt, /no-ops/);
+  assert.match(prompt, /accès à l'information/);
+  assert.match(prompt, /classe chaque proposition/i);
+  assert.match(prompt, /violation mécanique[\s\S]*devient un check/);
+  assert.match(prompt, /lint, hook ou CI/);
+  assert.match(prompt, /jamais une ligne de standard/);
+  assert.match(prompt, /CODING_STANDARDS\.md`? ne garde que les jugements/);
+  assert.match(prompt, /relecteur, pas l'implémenteur, qui impose les standards/);
+});
+
 test("briefs : review exige le critère test-signal (STD-038)", async () => {
   const { home } = fixture("briefs-test-signal");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);

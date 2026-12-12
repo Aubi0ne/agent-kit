@@ -26,7 +26,7 @@ const Dispatched = Schema.Array(Schema.Struct({ repo: Schema.String, ticket: Sch
 
 export default workflow(
   "weekly-retro",
-  { version: 3, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
+  { version: 4, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
   Effect.fn(function* (tick) {
     const home = core.agentHome();
     yield* title(`Rétro du ${tick.scheduledAt.slice(0, 10)}`);
