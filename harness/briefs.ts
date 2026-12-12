@@ -164,15 +164,24 @@ export const CAGE_BLAST =
 export const CAGE_DESIGN =
   '{"standardsIssues":[],"specIssues":[],"designIssues":[{"id":"D1","severity":"blocker","bugClass":"design","file":"src/web/app.tsx","line":12,"rule":"DR-1","proof":{"kind":"citation","file":"docs/agents/design-review.md","line":8,"excerpt":"1. Texte tronqué"},"summary":"texte tronqué sur la capture mobile ; prévoir un retour à la ligne"}],"resolvedIds":[]}';
 
-export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
+export const implement = (r: Resolved, wt: Worktree, hasDesign?: boolean): string => {
+  // Présence de DESIGN.md calculée hors du brief (résolution, `Resolved.hasDesign`) : le brief
+  // reste pur. Sans contrat de design, aucune ligne de plus. L'implémenteur, texte seul, ne lance
+  // aucune capture ni ne juge d'images : ce rappel ne le lui demande jamais (#297).
+  const designLine =
+    (hasDesign ?? r.hasDesign ?? false)
+      ? "- Contrat de design : lis `docs/design/DESIGN.md`, les tokens et l'index des composants s'ils existent ; n'utilise que des tokens ; réutilise un composant existant avant d'en créer un (DR-4) ; couvre chargement, vide, erreur et succès (UI-09).\n"
+      : "";
+  return `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
 - Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
 - Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change, et la carte docs/features/ de toute capacité visible qui change (une capacité nouvelle a sa carte). Sinon, ne touche pas à la doc.
-${RULES}
+${designLine}${RULES}
 Rends : summary (vue concise pour un relecteur humain : diff-sketch, pseudocode, arbre ou 3 lignes max de ce qui change et pourquoi, sans inventaire AC-n, commit SHA, ni état git/guard) et prTitle (Conventional Commits, ≤ 72 caractères).
 
 --- TICKET ${ticketRelative(r)} ---
 ${ticketForBrief(r)}`;
+};
 
 /**
  * Brief d'un `rework` : corriger UNIQUEMENT le check requis en échec d'une PR existante, sans
@@ -353,7 +362,7 @@ resolvedIds : ids des blockers de design ouverts ci-dessus que les nouvelles cap
 }
 
 --- TICKET ---
-${r.ticket}`;
+${ticketForBrief(r)}`;
 
 export const testAudit = (r: Resolved, diff: string): string => `Tu audites, en contexte vierge et en lecture seule, les preuves EXISTANTES (tests, cartes de feature docs/features/) qu'un changement que tu n'as pas écrit a retouchées. Tu ne juges que ce diff au regard du ticket ; n'écris, ne modifie et ne commite rien.
 Cherche chaque affaiblissement (STD-034 ⛔ de ${STANDARDS}) : assertion supprimée ou prédicat élargi (toEqual(x) → toBeDefined()/toBeTruthy()), erreur attendue sans son type ou son message, cas retiré d'un it.each/parametrize, tolérance numérique élargie, timeout allongé pour masquer, snapshot régénéré, preuve d'une carte de feature retirée ou rendue moins exigeante.

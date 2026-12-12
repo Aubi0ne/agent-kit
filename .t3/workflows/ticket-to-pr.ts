@@ -35,8 +35,8 @@ import * as brief from "../../harness/briefs.ts";
 import * as cage from "../../harness/cage.ts";
 import * as quota from "../../harness/quota.ts";
 import { join } from "node:path";
-import { agentModels, cageModel, designReviewCageModel, reportedModel } from "./lib/models.ts";
-import type { T3Model } from "./lib/models.ts";
+import { agentModels, cageAgent, designReviewCageAgent, reportedModel } from "./lib/models.ts";
+import type { CageAgentSpec, T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { createCageExecutor } from "./lib/executor.ts";
@@ -246,7 +246,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 21, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 23, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -274,11 +274,22 @@ export default workflow(
       workspace: { type: "existing_worktree", worktreePath: wt.path, branch: wt.branch },
       runtimeMode: "full-access",
     };
-    const model = (role: WorkflowRole) => cageModel(role, r.name);
+    // Agents de Cage résolus au démarrage (#293) : le provider de chaque route choisit l'agent
+    // Sandcastle (OpenCode, Claude Code ou Codex) ; un provider sans agent Cage (antigravity)
+    // refuse le run avant la boucle, en nommant le rôle et le provider.
+    const cageAgents = sandboxed
+      ? { implement: cageAgent("implement", r.name), verify: cageAgent("verify", r.name), review: cageAgent("review", r.name) }
+      : undefined;
+    const forRole = (agent: CageAgentSpec, role: string) => ({
+      model: agent.model,
+      provider: agent.provider,
+      ...(agent.effort === undefined ? {} : { effort: agent.effort }),
+      role,
+    });
     // AC-3 : le routage du relecteur de design est résolu au démarrage (rôle design-review, repli
     // review) ; un modèle absent échoue avant la boucle. La capacité multimodale relève du modèle
     // configuré par le Home.
-    const designModel = sandboxed && r.shots?.kind === "recipe" ? designReviewCageModel(r.name) : undefined;
+    const designAgent = sandboxed && r.shots?.kind === "recipe" ? designReviewCageAgent(r.name) : undefined;
     // Ce que l'humain peut corriger à la main : le worktree local, ou le clone de la Cage.
     const humanWorkspace = sandboxed ? join(cwt!.cage.runDir, "clone") : wt.path;
     const humanFix = sandboxed
@@ -327,7 +338,7 @@ export default workflow(
             cage.cageImplement(execute!, cwt!, {
               step: "implement",
               prompt: brief.cageResult(brief.implement(r, wt), brief.CAGE_IMPLEMENT),
-              model: model("implement"),
+              ...forRole(cageAgents!.implement, "implement"),
               timeoutMs: 3 * 60 * 60_000,
             }),
           ),
@@ -351,7 +362,7 @@ export default workflow(
           cage.cageFix(execute!, cwt!, {
             step: stepName,
             prompt: brief.cageResult(prompt, brief.CAGE_TEXT),
-            model: model("implement"),
+            ...forRole(cageAgents!.implement, "implement"),
             ...(authorSession === undefined ? {} : { sessionId: authorSession }),
             timeoutMs,
           }),
@@ -528,7 +539,7 @@ export default workflow(
                     brief.verify(r, "/run/evidence", machine.outcome === "absent" ? machine : { ...machine, log: "/run/evidence/verify.log" }, cards, visuals),
                     brief.CAGE_PROOF,
                   ),
-                  model: model("verify"),
+                  ...forRole(cageAgents!.verify, "verify"),
                   dir,
                   timeoutMs: 60 * 60_000,
                 }),
@@ -658,7 +669,7 @@ export default workflow(
                   cage.cageReview(execute!, cwt!, {
                     step: `proof-audit-${round}`,
                     prompt: brief.cageResult(brief.testAudit(r, proofDiff), brief.CAGE_REVIEW),
-                    model: model("review"),
+                    ...forRole(cageAgents!.review, "review"),
                     timeoutMs: 20 * 60_000,
                   }),
                 ),
@@ -677,7 +688,7 @@ export default workflow(
               cage.cageReview(execute!, cwt!, {
                 step: `review-${round}`,
                 prompt: brief.cageResult(brief.review(r, round, range, ledger, authorNote, cards), brief.CAGE_REVIEW),
-                model: model("review"),
+                ...forRole(cageAgents!.review, "review"),
                 timeoutMs: 45 * 60_000,
               }),
             ),
@@ -709,7 +720,7 @@ export default workflow(
         core.designPassPlan({ ...(r.shots === undefined ? {} : { shots: r.shots }), sandboxed, repo: r.repo, files: changed }),
       ));
       let designReviewValue: Review | undefined;
-      if (plan.run && r.shots?.kind === "recipe" && designModel !== undefined) {
+      if (plan.run && r.shots?.kind === "recipe" && designAgent !== undefined) {
         const shots = yield* step(`shots/${round}`, { returns: CageShots }, io(() =>
           cage.cageShots(execute!, cwt!, {
             step: `shots-${round}`,
@@ -730,8 +741,11 @@ export default workflow(
           const design = yield* step(`design-review/${round}`, { returns: CageReview }, io(() =>
             cage.cageReview(execute!, cwt!, {
               step: `design-review-${round}`,
-              prompt: brief.cageResult(brief.designReview(r, "/run/evidence/shots", shots.captures, designTokens, previous), brief.CAGE_DESIGN),
-              model: designModel,
+              prompt: brief.cageResult(
+                brief.designReview(r, "/run/evidence/shots", shots.captures, designTokens, previous, authorNote),
+                brief.CAGE_DESIGN,
+              ),
+              ...forRole(designAgent, "design-review"),
               evidenceSeed: shots.dir,
               evidenceOut: shots.dir,
               timeoutMs: 30 * 60_000,
@@ -817,7 +831,7 @@ export default workflow(
               cage.cageBlast(execute!, cwt!, {
                 step: "blast-radius-agent",
                 prompt: brief.cageResult(brief.blastRadius(r, `${wt.baseSha}..${head}`, proof), brief.CAGE_BLAST),
-                model: model("review"),
+                ...forRole(cageAgents!.review, "review"),
                 timeoutMs: 20 * 60_000,
               }),
             ),

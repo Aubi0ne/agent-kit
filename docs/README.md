@@ -43,6 +43,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Outils retirés](features/retired-tools.md)
 - [Catalogue de modèles](features/models-catalogue.md)
 - [Règles UI](features/ui-rules.md)
+- [Specs UI : écrans et états](features/specs-ui.md)
 - [Diagnostics Effect](features/effect-diagnostics.md)
 - [Schémas zod](features/zod-schemas.md)
 - [Schémas pydantic](features/pydantic-schemas.md)

@@ -10,7 +10,7 @@ import * as core from "../../harness/core.ts";
 import * as capabilities from "../../harness/capabilities.ts";
 import * as followups from "../../harness/followups.ts";
 import * as tickets from "../../harness/tickets.ts";
-import { ntfyTopicUrl } from "./lib/service-env.ts";
+import { ntfyAccessToken, ntfyTopicUrl } from "./lib/service-env.ts";
 import { Resolved, io } from "./lib/schemas.ts";
 
 const { workflow, step, stop, title, tags } = T3;
@@ -28,7 +28,7 @@ const Channel = Schema.Literals(["ntfy", "journal"]);
 
 export default workflow(
   "after-merge",
-  { version: 1, payload: Payload, concurrency: 1 },
+  { version: 2, payload: Payload, concurrency: 1 },
   Effect.fn(function* (input) {
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
@@ -57,7 +57,7 @@ export default workflow(
     const message = followups.mergeMessage(next);
 
     const delivered = yield* step.try("notify", { returns: Channel }, io(() =>
-      followups.publishNtfy(ntfyTopicUrl(), message),
+      followups.publishNtfy(ntfyTopicUrl(), message, { token: ntfyAccessToken() }),
     ));
     const channel: "ntfy" | "journal" = delivered.outcome === "done" ? delivered.value : "journal";
     const journal = yield* step("journal", { returns: Schema.String }, io(() =>

@@ -93,6 +93,8 @@ export interface NotifyMessage {
   readonly url?: string;
   /** En-tête ntfy `Tags` (noms d'emoji, séparés par des virgules à l'envoi). */
   readonly tags: ReadonlyArray<string>;
+  /** Priorité ntfy (1=min … 5=max) ; absente = défaut ntfy (3, PR à merger). */
+  readonly priority?: number;
 }
 
 /** Question ou étape sans activité depuis plus de 2 h : à signaler. */
@@ -106,6 +108,12 @@ export const PAUSED_REMIND_MS = 24 * 3_600_000;
 
 /** Pause du dispatch posée depuis plus de 30 min : elle attend un humain, on le signale. */
 export const PAUSE_MS = 30 * 60_000;
+
+/** Priorité ntfy « bloque un humain » : pause du dispatch, run en pause, question ou étape figée. */
+export const PRIORITY_HIGH = 4;
+
+/** Priorité ntfy d'infrastructure : run sur une version sortante, à drainer avant déploiement. */
+export const PRIORITY_URGENT = 5;
 
 /** Clé d'une PR : une notification par (projet, PR, SHA de tête). */
 export const prKey = (project: string, number: number, headSha: string): string =>
@@ -135,6 +143,7 @@ export const ntfyHeaders = (message: {
   readonly title: string;
   readonly url?: string;
   readonly tags: ReadonlyArray<string>;
+  readonly priority?: number;
 }): Record<string, string> => {
   const title = message.title.slice(0, 200);
   const ascii = /^[\x20-\x7e]*$/.test(title);
@@ -144,6 +153,7 @@ export const ntfyHeaders = (message: {
     Title: ascii ? title : `=?UTF-8?B?${btoa(binary)}?=`,
     ...(message.url === undefined ? {} : { Click: message.url }),
     Tags: message.tags.join(","),
+    ...(message.priority === undefined ? {} : { Priority: String(message.priority) }),
   };
 };
 
@@ -235,6 +245,7 @@ export const computeNotifications = (
             "Action : just dispatch-resume (traiter la cause d'abord).",
           ].join("\n"),
           tags: ["pause_button"],
+          priority: PRIORITY_HIGH,
         });
       }
     }
@@ -275,6 +286,7 @@ export const computeNotifications = (
           .join("\n"),
         ...(run.subjectUrl === undefined ? {} : { url: run.subjectUrl }),
         tags: ["rotating_light"],
+        priority: PRIORITY_HIGH,
       });
       continue;
     }
@@ -299,6 +311,7 @@ export const computeNotifications = (
           .join("\n"),
         ...(run.subjectUrl === undefined ? {} : { url: run.subjectUrl }),
         tags: ["rotating_light"],
+        priority: PRIORITY_HIGH,
       });
     }
   }
@@ -320,6 +333,7 @@ export const computeNotifications = (
       ].join("\n"),
       ...(subject === undefined ? {} : { url: subject }),
       tags: ["question"],
+      priority: PRIORITY_HIGH,
     });
   }
 
@@ -341,6 +355,7 @@ export const computeNotifications = (
         ].join("\n"),
         ...(run.subjectUrl === undefined ? {} : { url: run.subjectUrl }),
         tags: ["warning"],
+        priority: PRIORITY_HIGH,
       });
     }
   }
@@ -358,6 +373,7 @@ export const computeNotifications = (
       ].join("\n"),
       ...(run.subjectUrl === undefined ? {} : { url: run.subjectUrl }),
       tags: ["package"],
+      priority: PRIORITY_URGENT,
     });
   }
 

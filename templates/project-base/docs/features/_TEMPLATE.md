@@ -20,7 +20,9 @@ les pièges connus : données à préparer, état à éviter, limite déjà obse
 composants internes.
 
 <!-- Carte UI : déclarer la référence visuelle versionnée et son viewport, pour que /verify produise
-     une capture au même viewport et liste les écarts avec la référence :
+     une capture au même viewport et liste les écarts avec la référence. La référence est la capture
+     de la variante retenue du prototype UI (`prototype/UI.md`, cf. `docs/agents/specs.md`,
+     « Écrans et états »), au format lu par `featureCardVisuals` :
 - Référence visuelle : `docs/features/assets/<feature>.png` — viewport `1280x800`. -->
 
 ## Preuves

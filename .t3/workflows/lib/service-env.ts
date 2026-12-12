@@ -48,3 +48,12 @@ export const ntfyTopicUrl = (
   const url = (env.NTFY_TOPIC_URL ?? env.NTFY_URL ?? "").trim();
   return url === "" ? undefined : url;
 };
+
+/** Jeton d'accès ntfy de l'hôte (`NTFY_ACCESS_TOKEN`), ou `undefined` (serveur sans auth). */
+export const ntfyAccessToken = (
+  options: { readonly file?: string; readonly env?: Readonly<Record<string, string | undefined>> } = {},
+): string | undefined => {
+  const env = readServiceEnv(options);
+  const token = (env.NTFY_ACCESS_TOKEN ?? "").trim();
+  return token === "" ? undefined : token;
+};

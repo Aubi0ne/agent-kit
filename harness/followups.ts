@@ -607,9 +607,14 @@ type FetchLike = (url: string | URL | Request, init?: RequestInit) => Promise<Re
 
 export interface PublishOptions {
   readonly fetch?: FetchLike;
+  /** Jeton d'accès ntfy de l'hôte (`NTFY_ACCESS_TOKEN`) ; absent = aucun en-tête d'auth. */
+  readonly token?: string;
 }
 
-/** Notifie sur ntfy si l'hôte fournit l'URL du sujet ; sinon la notification reste au journal. */
+/**
+ * Notifie sur ntfy si l'hôte fournit l'URL du sujet ; sinon la notification reste au journal.
+ * Message informatif d'après-merge : priorité basse (2), comme les autres canaux informatifs.
+ */
 export const publishNtfy = async (
   url: string | undefined,
   message: string,
@@ -618,9 +623,15 @@ export const publishNtfy = async (
   const target = url?.trim() ?? "";
   if (target === "") return "journal";
   const doFetch = options.fetch ?? fetch;
+  const token = options.token?.trim() ?? "";
   const response = await doFetch(target, {
     method: "POST",
-    headers: { Title: "agent-kit", Tags: "white_check_mark" },
+    headers: {
+      Title: "agent-kit",
+      Tags: "white_check_mark",
+      Priority: "2",
+      ...(token === "" ? {} : { Authorization: `Bearer ${token}` }),
+    },
     body: message,
   });
   if (!response.ok) throw new Error(`ntfy → ${response.status}`);
