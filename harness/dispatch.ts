@@ -11,6 +11,7 @@
  */
 import type { DispatchCapabilities } from "./capabilities.ts";
 import { planFollowups, type FollowupPlan, type FollowupPr, type FollowupState } from "./followups.ts";
+import { emptyRatchetState, planRatchet, type RatchetPlan, type RatchetTickInput } from "./ratchet.ts";
 import type { TicketRef } from "./tickets.ts";
 
 export interface DispatchState {
@@ -133,19 +134,25 @@ export interface ProjectTickInput {
   readonly dispatch: DispatchCapabilities | undefined;
   readonly candidates: ReadonlyArray<TicketRef>;
   readonly followups: FollowupTick;
+  /** Ratchet quotidien (#233) ; absent = pas de tâche ce tick (ratchet non activé côté adapter). */
+  readonly ratchet?: RatchetTickInput;
   readonly state: DispatchState;
 }
 
 export interface ProjectTickPlan {
   /** Suivis décidés avant tout nouveau ticket (AC-5). */
   readonly followups: FollowupPlan;
+  /** Ratchet du jour, après les suivis et avant les nouveaux tickets (#233). */
+  readonly ratchet: RatchetPlan;
   readonly tickets: DispatchPlan;
 }
 
 /**
  * Plan d'un Projet : les suivis (rework, refresh) passent avant les nouveaux `ticket-to-pr` et
  * consomment une place du pool et du plafond machine (ainsi qu'un run actif du WIP). Un suivi ne
- * demande pas de place WIP pour lui-même : la PR qu'il corrige en occupe déjà une.
+ * demande pas de place WIP pour lui-même : la PR qu'il corrige en occupe déjà une. Le ratchet du
+ * jour suit les suivis — une place restante suffit, sinon il attend le tick suivant sans
+ * consommer le jour — et consomme sa place comme un run neuf.
  */
 export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
   const poolFree = input.state.pool?.free ?? Number.POSITIVE_INFINITY;
@@ -163,19 +170,30 @@ export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
   const followupRuns = followups.actions.filter(
     (action) => action.type === "rework" || action.type === "refresh",
   ).length;
+  const ratchetPlan: RatchetPlan =
+    input.ratchet === undefined
+      ? { skipped: [], state: emptyRatchetState }
+      : planRatchet({
+          ...input.ratchet,
+          slots:
+            input.ratchet.slots ??
+            (Number.isFinite(slots) ? Math.max(0, slots - followupRuns) : undefined),
+        });
+  const extraRuns = followupRuns + (ratchetPlan.action === undefined ? 0 : 1);
   return {
     followups,
+    ratchet: ratchetPlan,
     tickets: planDispatch(input.dispatch, input.candidates, {
       ...input.state,
-      activeRuns: input.state.activeRuns + followupRuns,
+      activeRuns: input.state.activeRuns + extraRuns,
       ...(input.state.pool === undefined
         ? {}
-        : { pool: { free: Math.max(0, input.state.pool.free - followupRuns), size: input.state.pool.size } }),
+        : { pool: { free: Math.max(0, input.state.pool.free - extraRuns), size: input.state.pool.size } }),
       ...(input.state.machine === undefined
         ? {}
         : {
             machine: {
-              free: Math.max(0, input.state.machine.free - followupRuns),
+              free: Math.max(0, input.state.machine.free - extraRuns),
               limit: input.state.machine.limit,
             },
           }),

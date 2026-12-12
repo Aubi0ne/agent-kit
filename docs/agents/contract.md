@@ -201,3 +201,17 @@ du Projet.
 
 Entier ≥ 1, obligatoire dans le bloc. Travaux en cours autorisés pour le Projet, avant les plafonds
 du Home (`machine.json`) et du pool global.
+
+### ratchet
+
+Objet, optionnel. Absent, le ratchet quotidien est désactivé. Présent, le tick de `dispatch` peut
+lancer au plus un run par jour qui résorbe une entrée de la dette enregistrée dans les baselines
+déclarées ([runs.md](runs.md#tâche-ratchet-quotidienne), [carte](../features/ratchet.md)). Le Projet
+choisit ses listes d'exceptions ; le kit ne choisit aucune règle à activer. Exige le bloc
+`dispatch` (l'horloge du ratchet est son tick) ; `just check-contract` refuse l'absence.
+
+### ratchet.files
+
+Liste non vide de baselines de dette (chemins relatifs au dépôt, ex. `"lint-baseline.tsv"`),
+obligatoire dans le bloc. Chaque fichier doit exister dans le dépôt (`just check-contract` le
+vérifie) ; ses lignes `fichier<TAB>règle<TAB>compte` forment la liste des entrées résorbables.

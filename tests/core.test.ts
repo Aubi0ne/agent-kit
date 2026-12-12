@@ -14,6 +14,7 @@ import * as ci from "../harness/ci.ts";
 import * as tickets from "../harness/tickets.ts";
 import * as dispatch from "../harness/dispatch.ts";
 import * as followups from "../harness/followups.ts";
+import * as ratchet from "../harness/ratchet.ts";
 import * as serviceEnv from "../.t3/workflows/lib/service-env.ts";
 import { POOL_CONCURRENCY } from "../harness/pool.ts";
 import * as status from "../harness/status.ts";
@@ -3589,7 +3590,7 @@ test("shots.uiPaths : optionnel, globs validés, avertissement pour un glob sans
   assert.match(bad.errors.join(" "), /shots\.uiPaths.*liste de chaînes/);
 });
 
-test("capacités : une recette incomplète ou un dispatch invalide est refusé avant le worktree", () => {
+test("capacités : une recette incomplète ou un dispatch invalide est refusé avant le worktree", async () => {
   const dir = join(root, "capabilities-errors");
   mkdirSync(dir, { recursive: true });
 
@@ -3613,6 +3614,50 @@ test("capacités : une recette incomplète ou un dispatch invalide est refusé a
   const dispatch = capabilities.readCapabilities(dir);
   assert.equal(dispatch.ok, false);
   assert.match(dispatch.errors.join(" "), /dispatch\.wip.*entier ≥ 1/);
+
+  // Ratchet (#233, AC-2) : opt-in par `ratchet.files`, absent = désactivé, malformé = refusé.
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1 }));
+  const noRatchet = capabilities.readCapabilities(dir);
+  assert.equal(noRatchet.ok, true);
+  assert.equal(noRatchet.capabilities?.ratchet, undefined, "sans bloc ratchet, la tâche quotidienne est désactivée");
+
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, ratchet: { files: ["lint-baseline.tsv", "lint-baseline.tsv", "typecheck-baseline.tsv"] } }),
+  );
+  const withRatchet = capabilities.readCapabilities(dir);
+  assert.equal(withRatchet.ok, true);
+  assert.deepEqual(withRatchet.capabilities?.ratchet, { files: ["lint-baseline.tsv", "typecheck-baseline.tsv"] });
+
+  for (const [value, pattern] of [
+    [{ version: 1, ratchet: "oui" }, /ratchet.*objet/],
+    [{ version: 1, ratchet: {} }, /ratchet\.files.*obligatoire/],
+    [{ version: 1, ratchet: { files: [] } }, /ratchet\.files.*non vide/],
+    [{ version: 1, ratchet: { files: ["/abs/lint.tsv"] } }, /ratchet\.files\[0\].*relatif/],
+    [{ version: 1, ratchet: { files: ["../lint.tsv"] } }, /ratchet\.files\[0\].*relatif/],
+    [{ version: 1, ratchet: { files: [""] } }, /ratchet\.files\[0\].*non vide/],
+  ] as const) {
+    writeFileSync(join(dir, "harness.json"), JSON.stringify(value));
+    const refused = capabilities.readCapabilities(dir);
+    assert.equal(refused.ok, false, JSON.stringify(value));
+    assert.match(refused.errors.join(" "), pattern);
+  }
+
+  // Cohérence contrat/dépôt : une baseline déclarée mais absente est une erreur actionnable.
+  writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, ratchet: { files: ["lint-baseline.tsv"] } }));
+  const missingFile = await capabilities.validateProjectContract(dir, { recipes: [], remote: "https://github.com/o/r.git" });
+  assert.equal(missingFile.ok, false);
+  assert.match(missingFile.errors.join(" "), /ratchet\.files.*lint-baseline\.tsv.*absent/);
+  writeFileSync(join(dir, "lint-baseline.tsv"), "src/a.ts\trule-x\t1\n");
+  const present = await capabilities.validateProjectContract(dir, { recipes: [], remote: "https://github.com/o/r.git" });
+  assert.equal(present.ok, false, "sans bloc dispatch, le tick ne lancerait jamais le ratchet");
+  assert.match(present.errors.join(" "), /ratchet.*dispatch/);
+  writeFileSync(
+    join(dir, "harness.json"),
+    JSON.stringify({ version: 1, dispatch: { every: "1 hour", wip: 1 }, ratchet: { files: ["lint-baseline.tsv"] } }),
+  );
+  const withDispatch = await capabilities.validateProjectContract(dir, { recipes: [], remote: "https://github.com/o/r.git" });
+  assert.equal(withDispatch.ok, true);
 
   writeFileSync(join(dir, "harness.json"), "{");
   const broken = capabilities.readCapabilities(dir);
@@ -6620,6 +6665,166 @@ test("followups : un refresh en attente passe avant un nouveau ticket et consomm
   });
   assert.deepEqual(blocked.followups.actions, [], "un refresh actif est transmis au planificateur des suivis");
   assert.match(blocked.followups.skipped[0]?.reason ?? "", /refresh déjà en cours/);
+});
+
+// ── ratchet quotidien (#233) ───────────────────────────────────────────────────
+
+const ratchetEntry = (over: Partial<ratchet.RatchetEntry> = {}): ratchet.RatchetEntry => ({
+  baseline: "lint-baseline.tsv",
+  file: "src/b.ts",
+  rule: "rule-b",
+  count: 2,
+  ...over,
+});
+const ratchetTick = (over: Partial<ratchet.RatchetTickInput> = {}): ratchet.RatchetTickInput => ({
+  enabled: true,
+  entries: [ratchetEntry({ file: "src/a.ts", rule: "rule-a", count: 1 }), ratchetEntry()],
+  state: ratchet.emptyRatchetState,
+  now: "2026-12-12T08:00:00Z",
+  ...over,
+});
+
+test("ratchet : lecture des baselines, entrées triées, compte nul ou malformé ignoré", () => {
+  const entries = ratchet.parseRatchetBaseline(
+    "src/b.ts\trule-b\t2\nsrc/a.ts\trule-a\t1\nsrc/z.ts\trule-z\t0\nligne sans tabulation\nsrc/c.ts\trule-c\n",
+    "lint-baseline.tsv",
+  );
+  assert.deepEqual(
+    entries.map((entry) => [entry.file, entry.rule, entry.count]),
+    [
+      ["src/a.ts", "rule-a", 1],
+      ["src/b.ts", "rule-b", 2],
+      ["src/c.ts", "rule-c", 1],
+    ],
+  );
+  const dir = join(root, "ratchet-debt");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "lint-baseline.tsv"), "src/a.ts\trule-a\t1\n");
+  assert.deepEqual(
+    ratchet.readRatchetDebt(dir, ["absente.tsv", "lint-baseline.tsv"]).map((entry) => entry.file),
+    ["src/a.ts"],
+    "une baseline absente ne produit aucune entrée (pas d'erreur)",
+  );
+});
+
+test("ratchet : dette non vide → un run par jour, puis rien le même jour (AC-2)", () => {
+  const first = ratchet.planRatchet(ratchetTick());
+  assert.equal(first.action?.entry.file, "src/a.ts", "la première entrée (ordre déterministe) est prise");
+  assert.equal(first.action?.key, `ratchet:2026-12-12:${ratchet.ratchetEntryKey(first.action.entry)}`);
+  assert.deepEqual(first.state, { lastRunDate: "2026-12-12" });
+
+  const sameDay = ratchet.planRatchet(ratchetTick({ state: first.state, now: "2026-12-12T23:59:00Z" }));
+  assert.equal(sameDay.action, undefined, "un second tick le même jour ne lance rien");
+  assert.match(sameDay.skipped[0]?.reason ?? "", /déjà lancé aujourd'hui/);
+
+  const nextDay = ratchet.planRatchet(ratchetTick({ state: first.state, now: "2026-12-13T08:00:00Z" }));
+  assert.equal(nextDay.action?.entry.file, "src/a.ts", "le lendemain, un nouveau run repart");
+});
+
+test("ratchet : dette vide → aucun run (AC-2)", () => {
+  const plan = ratchet.planRatchet(ratchetTick({ entries: [] }));
+  assert.equal(plan.action, undefined);
+  assert.match(plan.skipped[0]?.reason ?? "", /dette vide/);
+  assert.deepEqual(plan.state, ratchet.emptyRatchetState, "l'état n'est pas consommé : une dette demain aura son run");
+});
+
+test("ratchet : entrée déjà en PR → ignorée, l'entrée suivante est prise (AC-3)", () => {
+  const inPr = ratchetEntry({ file: "src/a.ts", rule: "rule-a", count: 1 });
+  const plan = ratchet.planRatchet(
+    ratchetTick({ openPrs: [{ body: `# titre\n\n${ratchet.ratchetEntryMarker(inPr)}\n\nreste` }] }),
+  );
+  assert.equal(plan.action?.entry.file, "src/b.ts", "l'entrée déjà en PR est sautée, pas le run entier");
+  assert.match(plan.skipped[0]?.reason ?? "", /déjà en PR/);
+
+  const onlyInPr = ratchet.planRatchet(
+    ratchetTick({
+      entries: [inPr],
+      openPrs: [{ body: ratchet.ratchetEntryMarker(inPr) }],
+    }),
+  );
+  assert.equal(onlyInPr.action, undefined, "toutes les entrées en PR → aucun run, jamais de doublon");
+  assert.deepEqual(onlyInPr.state, ratchet.emptyRatchetState);
+});
+
+test("ratchet : désactivé, sandboxé, run actif ou sans place → aucun run, jour non consommé", () => {
+  const disabled = ratchet.planRatchet(ratchetTick({ enabled: false }));
+  assert.equal(disabled.action, undefined);
+  assert.match(disabled.skipped[0]?.reason ?? "", /non activé/);
+
+  const sandboxed = ratchet.planRatchet(ratchetTick({ sandboxRequired: true }));
+  assert.equal(sandboxed.action, undefined);
+  assert.match(sandboxed.skipped[0]?.reason ?? "", /sandbox/);
+  assert.deepEqual(sandboxed.state, ratchet.emptyRatchetState);
+
+  const active = ratchet.planRatchet(ratchetTick({ activeRuns: 1 }));
+  assert.equal(active.action, undefined);
+  assert.match(active.skipped[0]?.reason ?? "", /déjà en cours/);
+
+  const noSlot = ratchet.planRatchet(ratchetTick({ slots: 0 }));
+  assert.equal(noSlot.action, undefined);
+  assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
+  assert.deepEqual(noSlot.state, ratchet.emptyRatchetState);
+});
+
+test("ratchet : mémoire locale du dernier jour, fichier illisible → repart de zéro", () => {
+  ratchet.writeRatchetState("ratchet-projet", { lastRunDate: "2026-12-12" });
+  assert.deepEqual(ratchet.readRatchetState("ratchet-projet"), { lastRunDate: "2026-12-12" });
+  ratchet.writeRatchetState("ratchet-projet", { lastRunDate: "hier" });
+  assert.deepEqual(ratchet.readRatchetState("ratchet-projet"), ratchet.emptyRatchetState);
+});
+
+test("ratchet : dans le tick du projet, après les suivis et avant un nouveau ticket", () => {
+  const base = {
+    dispatch: { every: "1 minute", wip: 1 },
+    candidates: [{ ref: "#9", title: "neuf", blockedBy: [] }],
+    state: {
+      activeRuns: 0,
+      openAgentPrs: 0,
+      running: [] as string[],
+      pool: { free: 1, size: 3 },
+      machine: { free: 1, limit: 1 },
+    },
+  };
+  const plan = dispatch.planProjectTick({
+    ...base,
+    followups: { facts: [], state: followups.emptyFollowupState },
+    ratchet: ratchetTick(),
+  });
+  assert.equal(plan.ratchet.action?.entry.file, "src/a.ts");
+  assert.deepEqual(plan.tickets.actions, [], "la place passe au ratchet du jour, pas au nouveau ticket");
+
+  const blocked = dispatch.planProjectTick({
+    ...base,
+    followups: { facts: [followupPr()], state: followups.emptyFollowupState },
+    ratchet: ratchetTick(),
+  });
+  assert.deepEqual(blocked.followups.actions.map((action) => action.type), ["rework"]);
+  assert.equal(blocked.ratchet.action, undefined, "un rework en attente passe avant le ratchet");
+  assert.match(blocked.ratchet.skipped[0]?.reason ?? "", /aucune place/);
+});
+
+test("ratchet : résolution synthétique, worktree et brief bornés à l'entrée (AC-2)", async () => {
+  const { home } = fixture("ratchet-resolve");
+  const entry = ratchetEntry({ file: "src/a.ts", rule: "rule-a", count: 1 });
+  const r = await core.resolveSyntheticTicket(
+    "app",
+    {
+      ref: ratchet.ratchetRef(entry),
+      title: `ratchet : résorber ${entry.rule} dans ${entry.file}`,
+      body: `# ratchet\n\n${ratchet.ratchetEntryMarker(entry)}\n`,
+    },
+    undefined,
+    home,
+  );
+  assert.equal(r.ticketTitle, "ratchet : résorber rule-a dans src/a.ts");
+  assert.equal(r.ticketFile, ratchet.ratchetRef(entry));
+  const wt = await core.createWorktree(r, "run_ratchet1");
+  assert.match(wt.branch, /^agent\/ratchet-/);
+  const text = brief.ratchet(r, wt, entry);
+  assert.match(text, /src\/a\.ts/);
+  assert.match(text, /rule-a/);
+  assert.match(text, /lint-baseline\.tsv/);
+  assert.match(text, /debt-update/, "le brief impose d'abaisser la baseline après correction");
 });
 
 test("project-status : ordre des 8 étapes, repo, cadre, enregistre et dispatche (non bloquant)", async () => {

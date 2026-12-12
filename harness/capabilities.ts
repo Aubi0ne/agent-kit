@@ -3,7 +3,7 @@
  *
  * Absent, le fichier produit les défauts historiques : ticket fichier, pas de shots, pas de CI,
  * gate humain avant PR, run non sandboxé (`sandbox` absent : `required: false`, avertissement),
- * dispatch manuel. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
+ * dispatch manuel, ratchet quotidien désactivé. Partiel, chaque section absente reprend son défaut. `kind` inconnu, version
  * future ou recette incomplète sont des erreurs actionnables, rendues avant le worktree.
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
@@ -56,6 +56,8 @@ export const CAPABILITIES_KEYS = [
   "dispatch",
   "dispatch.every",
   "dispatch.wip",
+  "ratchet",
+  "ratchet.files",
 ] as const;
 
 export const TICKET_KINDS = ["files", "github", "recipe"] as const;
@@ -165,6 +167,16 @@ export interface DispatchCapabilities {
   readonly wip: number;
 }
 
+/**
+ * Ratchet quotidien (#233) : un run par jour résorbe une entrée de la dette enregistrée dans les
+ * baselines déclarées (`fichier<TAB>règle<TAB>compte`, format de `ratchet.sh debt`). Bloc absent
+ * = tâche désactivée ; le Projet choisit ses propres listes d'exceptions, le kit ne choisit aucune
+ * règle à activer.
+ */
+export interface RatchetCapabilities {
+  readonly files: ReadonlyArray<string>;
+}
+
 export interface Capabilities {
   readonly version: typeof CAPABILITIES_VERSION;
   readonly tickets: TicketsCapabilities;
@@ -175,6 +187,8 @@ export interface Capabilities {
   readonly sandbox: SandboxCapabilities;
   /** Absent = démarrage manuel uniquement. */
   readonly dispatch?: DispatchCapabilities;
+  /** Absent = ratchet quotidien désactivé (#233). */
+  readonly ratchet?: RatchetCapabilities;
 }
 
 export interface CapabilitiesCheck {
@@ -489,6 +503,40 @@ const parseDispatch = (value: unknown, errors: Array<string>): DispatchCapabilit
   return { every: every ?? "", wip: typeof wip === "number" ? wip : 0 };
 };
 
+const parseRatchet = (
+  value: unknown,
+  errors: Array<string>,
+): RatchetCapabilities | undefined => {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    errors.push('harness.json : "ratchet" doit être un objet');
+    return undefined;
+  }
+  if (!Array.isArray(value.files) || value.files.length === 0) {
+    errors.push('harness.json : "ratchet.files" obligatoire et non vide (baselines de dette, ex. "lint-baseline.tsv")');
+    return undefined;
+  }
+  const files: Array<string> = [];
+  value.files.forEach((entry, index) => {
+    const parsed = text(entry);
+    if (parsed === undefined) {
+      errors.push(`harness.json : "ratchet.files[${index}]" doit être une chaîne non vide`);
+      return;
+    }
+    if (
+      parsed.startsWith("/") ||
+      parsed.startsWith("~") ||
+      parsed.split("/").includes("..") ||
+      parsed.includes("\\")
+    ) {
+      errors.push(`harness.json : "ratchet.files[${index}]" doit être un chemin relatif au dépôt : "${parsed}"`);
+      return;
+    }
+    if (!files.includes(parsed)) files.push(parsed);
+  });
+  return { files };
+};
+
 /** Valide un contrat déjà parsé ; `source` sert aux messages (fichier ou `<défauts>`). */
 export const parseCapabilities = (raw: unknown, source = CAPABILITIES_FILE): CapabilitiesCheck => {
   if (!isRecord(raw)) return fail(source, `${CAPABILITIES_FILE} : objet JSON attendu`);
@@ -511,6 +559,7 @@ export const parseCapabilities = (raw: unknown, source = CAPABILITIES_FILE): Cap
     pr: parsePr(raw.pr, errors),
     sandbox: parseSandbox(raw.sandbox, errors, warnings),
     ...(raw.dispatch === undefined ? {} : { dispatch: parseDispatch(raw.dispatch, errors) }),
+    ...(raw.ratchet === undefined ? {} : { ratchet: parseRatchet(raw.ratchet, errors) }),
   };
   return errors.length === 0
     ? { ok: true, source, capabilities, errors: [], warnings }
@@ -795,6 +844,22 @@ export const validateProjectContract = async (
       errors.push(
         `${CAPABILITIES_FILE} : "ci.kind": "gitlab-ci" exige un fichier .gitlab-ci.yml à la racine — créer le pipeline ou corriger ${CAPABILITIES_FILE}`,
       );
+    }
+  }
+
+  if (caps.ratchet !== undefined) {
+    if (caps.dispatch === undefined) {
+      errors.push(
+        `${CAPABILITIES_FILE} : "ratchet" exige un bloc "dispatch" (le tick de dispatch est l'horloge du ratchet quotidien) — ajouter "dispatch" ou retirer "ratchet"`,
+      );
+    }
+    for (const file of caps.ratchet.files) {
+      const full = join(repo, file);
+      if (!existsSync(full) || !statSync(full).isFile()) {
+        errors.push(
+          `${CAPABILITIES_FILE} : "ratchet.files" : le fichier « ${file} » est absent du dépôt — enregistrer la baseline dans le Projet (just debt-init) ou corriger ${CAPABILITIES_FILE}`,
+        );
+      }
     }
   }
 

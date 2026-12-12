@@ -707,14 +707,20 @@ const sandboxPreflight = async (
   );
 };
 
-/** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
-export const resolveTicket = async (
+interface ResolvedProject {
+  readonly proj: Project;
+  readonly repo: string;
+  readonly remote: string;
+  readonly recipes: ReadonlyArray<string>;
+  readonly capabilities: import("./capabilities.ts").Capabilities;
+}
+
+/** Valide le projet et son contrat (just guard + just check + skill verify) ; partagé ticket/synthétique. */
+const resolveProjectContract = async (
   repoPath: string,
-  ticketPath: string,
-  baseBranch?: string,
   home?: string,
   executorAvailable: ExecutorProbe = noExecutor,
-): Promise<Resolved> => {
+): Promise<ResolvedProject> => {
   const proj = resolveProject(repoPath, home);
   const modelsCheck = readModelsConfig(agentHome(home));
   if (!modelsCheck.ok) throw new Error(modelsCheck.errors.join("\n"));
@@ -731,20 +737,60 @@ export const resolveTicket = async (
   }
   for (const warning of contract.warnings) console.warn(`WARN ${warning}`);
   await sandboxPreflight(contract.capabilities.sandbox, executorAvailable);
-  const loaded = existsSync(join(repo, "harness.json"))
-    ? await loadTicketFromContract(repo, remote, ticketPath, contract.capabilities.tickets)
-    : await loadTicket(repo, remote, recipes, ticketPath);
-  return {
-    name: proj.name,
-    repo,
-    remote,
-    base: baseBranch ?? proj.base,
-    prGate: contract.capabilities.pr.gate,
-    allowGuardLabel: contract.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes",
-    sandbox: contract.capabilities.sandbox,
-    shots: contract.capabilities.shots,
-    ...loaded,
-  };
+  return { proj, repo, remote, recipes, capabilities: contract.capabilities };
+};
+
+const resolvedBlank = (base: ResolvedProject, baseBranch: string | undefined, loaded: {
+  ticketFile?: string;
+  ticketUrl?: string;
+  ticket: string;
+  ticketTitle: string;
+  comments?: ReadonlyArray<TicketComment>;
+}): Resolved => ({
+  name: base.proj.name,
+  repo: base.repo,
+  remote: base.remote,
+  base: baseBranch ?? base.proj.base,
+  prGate: base.capabilities.pr.gate,
+  allowGuardLabel: base.capabilities.tickets.labels.allowGuardChanges ?? "allow-guard-changes",
+  sandbox: base.capabilities.sandbox,
+  shots: base.capabilities.shots,
+  ...loaded,
+});
+
+/** Résout le projet et valide son contrat (just guard + just check + skill verify). Rejette avec la consigne à suivre. */
+export const resolveTicket = async (
+  repoPath: string,
+  ticketPath: string,
+  baseBranch?: string,
+  home?: string,
+  executorAvailable: ExecutorProbe = noExecutor,
+): Promise<Resolved> => {
+  const base = await resolveProjectContract(repoPath, home, executorAvailable);
+  const loaded = existsSync(join(base.repo, "harness.json"))
+    ? await loadTicketFromContract(base.repo, base.remote, ticketPath, base.capabilities.tickets)
+    : await loadTicket(base.repo, base.remote, base.recipes, ticketPath);
+  return resolvedBlank(base, baseBranch, loaded);
+};
+
+/**
+ * Résout un run sans ticket du tracker (ratchet quotidien, #233) : même validation de contrat,
+ * mais le « ticket » est synthétique — référence stable `ref` (branche du worktree), titre et
+ * corps fournis par l'appelant. Aucune lecture du tracker, aucun commentaire.
+ */
+export const resolveSyntheticTicket = async (
+  repoPath: string,
+  local: { readonly ref: string; readonly title: string; readonly body: string },
+  baseBranch?: string,
+  home?: string,
+  executorAvailable: ExecutorProbe = noExecutor,
+): Promise<Resolved> => {
+  const base = await resolveProjectContract(repoPath, home, executorAvailable);
+  return resolvedBlank(base, baseBranch, {
+    ticketFile: local.ref,
+    ticket: local.body,
+    ticketTitle: local.title,
+  });
 };
 
 export interface PrGateFacts {
