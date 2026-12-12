@@ -6,3 +6,5 @@ canaries/(a11y|rules-of-hooks|only-export-components)/
 docs/adr/0003-
 docs/adr/0004-
 docs/adr/0005-
+docs/adr/0007-
+scripts/bundle-budget.mjs
