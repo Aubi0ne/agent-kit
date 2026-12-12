@@ -12,6 +12,7 @@ variables:
   CI_IMAGE: "node:24-bookworm"
   JUST_INSTALL_URL: "https://just.systems/install.sh"
   UV_INSTALL_URL: "https://astral.sh/uv/install.sh"
+  GITLEAKS_DOWNLOAD_URL: "https://github.com/gitleaks/gitleaks/releases/download"
 
 workflow:
   rules:
@@ -39,6 +40,7 @@ check:
     - export AGENT_GUARD_BASE="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
     - git fetch --quiet origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
     - case ",${CI_MERGE_REQUEST_LABELS:-}," in *,allow-guard-changes,*) export ALLOW_GUARD_CHANGES=1 ;; *,allow-protected-changes,*) export ALLOW_GUARD_CHANGES=protected ;; esac
+    - just secrets
     - just guard
     - just check
 
