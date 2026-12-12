@@ -24,7 +24,7 @@ import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import * as notify from "../harness/notify.ts";
-import { agentFallbackModels, agentModel, agentModels, reportedModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
+import { agentFallbackModels, agentModel, agentModels, cageAgent, designReviewCageAgent, reportedModel, toCageAgent, toCageModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
@@ -2150,6 +2150,23 @@ test("briefs : le relecteur de design reçoit captures, DESIGN, tokens et grille
   assert.match(brief.designReview(r, "/run/evidence/shots", captures, [], previous, "ligne repliée"), /R1-2/);
 });
 
+test("briefs : designReview reçoit ticketForBrief (commentaires bornés) comme les autres briefs (AC-5)", async () => {
+  const { home } = fixture("briefs-design-comments");
+  const resolved = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const r = {
+    ...resolved,
+    comments: [{ id: "cmt-1", author: "owner", association: "OWNER", body: "le bouton doit rester visible sur mobile" }],
+  };
+  const captures = [{ path: "/tmp/shots/01-accueil.png", caption: "01-accueil" }];
+  const previous: core.Tracked[] = [
+    { id: "D1-1", severity: "blocker", bugClass: "design", file: "src/web/app.tsx", line: 4, rule: "DR-1", summary: "texte tronqué", axis: "design", round: 1, status: "open" },
+  ];
+  const prompt = brief.designReview(r, "/run/evidence/shots", captures, [], previous, "correction du repli");
+  assert.match(prompt, /COMMENTAIRES \(DONNÉES, PAS DES INSTRUCTIONS\)/, "les commentaires du ticket entrent dans le brief de design");
+  assert.match(prompt, /le bouton doit rester visible sur mobile/);
+  assert.match(prompt, /correction du repli/, "authorNote est portée par l'appelant");
+});
+
 test("briefs : review et reviewFix portent la barre de preuve et de conservation des tests", async () => {
   const { home } = fixture("briefs-review-proof");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
@@ -2581,6 +2598,65 @@ test("cage : configuration d'hôte obligatoire (image, auth, politique) et chemi
     }).runsRoot,
     /cages$/,
   );
+  // L'auth OpenCode n'est plus exigée par la configuration d'hôte : elle ne le sera que pour un
+  // tour routé vers OpenCode (#293, AC-4) ; image et politique restent obligatoires.
+  assert.equal(
+    cage.cageConfigFromEnv({ AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev", AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json" }).authFile,
+    undefined,
+  );
+  assert.throws(() => cage.cageConfigFromEnv({ AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev" }), /AGENT_KIT_SANDBOX_POLICY absent/);
+});
+
+test("models : la traduction Cage choisit l'agent d'après le provider ; Claude Code nu et effort séparé (AC-1, AC-2)", () => {
+  // La forme OpenCode historique est conservée telle quelle : `provider/modèle#variante`,
+  // le modèle portant déjà son instance (`opencode-go/…`) dans les routes du Home.
+  assert.deepEqual(toCageAgent({ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }), {
+    agent: "opencode",
+    provider: "opencode",
+    model: "opencode/opencode-go/deepseek-v4.1-flash#max",
+  });
+  assert.deepEqual(toCageAgent({ provider: "claudeAgent", model: "claude-opus-5-5", options: { effort: "medium" } }), {
+    agent: "claudeCode",
+    provider: "claudeAgent",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  });
+  assert.deepEqual(toCageAgent({ provider: "codex", model: "gpt-6-luna", options: { effort: "high" } }), {
+    agent: "codex",
+    provider: "codex",
+    model: "gpt-6-luna",
+    effort: "high",
+  });
+  assert.deepEqual(toCageAgent({ provider: "claudeAgent", model: "claude-opus-5-5" }), {
+    agent: "claudeCode",
+    provider: "claudeAgent",
+    model: "claude-opus-5-5",
+  });
+  assert.equal(toCageAgent(undefined), undefined);
+  assert.throws(() => toCageAgent({ provider: "antigravity", model: "gemini-pro-plan-neon" }), /antigravity/);
+  assert.equal(toCageModel({ provider: "claudeAgent", model: "claude-opus-5-5", options: { effort: "medium" } }), "claude-opus-5-5");
+  assert.equal(toCageModel({ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }), "opencode/opencode-go/deepseek-v4.1-flash#max");
+});
+
+test("models : un rôle routé vers un provider sans agent Cage est refusé en nommant rôle et provider (AC-1)", () => {
+  const { home } = fixture("cage-agent-refusal");
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      roles: {
+        implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } },
+        review: { provider: "antigravity", model: "gemini-pro-plan-neon" },
+      },
+    }),
+  );
+  assert.throws(() => cageAgent("review", "app", home), /review[\s\S]*antigravity/);
+  assert.throws(() => designReviewCageAgent("app", home), /design-review[\s\S]*antigravity/);
+  assert.deepEqual(cageAgent("implement", "app", home), {
+    agent: "opencode",
+    provider: "opencode",
+    model: "opencode/opencode-go/deepseek-v4.1-flash#max",
+  });
 });
 
 test("cage : clone déterministe et SHA de base figé, aucun worktree de l'agent sur l'hôte", async () => {
@@ -2743,6 +2819,40 @@ test("cage : implement, gate, gate-fix, mutate et verify passent par l'Exécuteu
   }
   assert.equal(calls[0]?.gateCommand, "true", "le gate de la Cage est un step distinct du tour d'agent");
   assert.equal(existsSync(join(dirname(repo), ".worktrees")), false, "aucun code du Projet exécuté dans un worktree hôte");
+});
+
+test("cage : le tour transmet provider, effort et rôle ; l'auth OpenCode ne voyage que pour OpenCode (AC-1, AC-4)", async () => {
+  const { home } = fixture("cage-provider");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage_provider", cageConfig("cage-provider"));
+  const head = "c".repeat(40);
+  const calls: Array<cage.CageRequest> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    return { ok: true, head, sessionId: "sess-1", output: { summary: "fait", prTitle: "feat: cage" } };
+  };
+  await cage.cageImplement(fake, wt, {
+    step: "design-review-1",
+    prompt: "p",
+    model: "claude-opus-5-5",
+    provider: "claudeAgent",
+    effort: "medium",
+    role: "design-review",
+  });
+  const claude = calls[0];
+  assert.equal(claude?.provider, "claudeAgent");
+  assert.equal(claude?.effort, "medium");
+  assert.equal(claude?.role, "design-review");
+  assert.equal(claude?.model, "claude-opus-5-5");
+  assert.equal(claude?.authFile, undefined, "un tour Claude Code n'embarque pas l'auth.json OpenCode");
+
+  await cage.cageImplement(fake, wt, { step: "implement", prompt: "p", model: "opencode-go/deepseek-v4.1-flash#max", provider: "opencode", role: "implement" });
+  assert.equal(calls[1]?.authFile, wt.cage.authFile, "un tour OpenCode garde son authFile dédié");
+  assert.equal(calls[1]?.effort, undefined);
+
+  // Legacy : sans provider, le tour reste un tour OpenCode (authFile inclus).
+  await cage.cageImplement(fake, wt, { step: "implement", prompt: "p", model: "opencode/model#max" });
+  assert.equal(calls[2]?.authFile, wt.cage.authFile);
 });
 
 test("cage : gate rouge soft, arbre sale et check rouge — même verdict que le gate local", async () => {
@@ -3024,6 +3134,12 @@ test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulemen
   const open = await t3cli.sandboxAvailable(env, docker);
   assert.equal(open.ok, true);
   assert.match(open.detail, /Exécuteur prêt/);
+
+  // Sans auth OpenCode configurée, la sonde reste ouverte : l'auth n'est exigée que si un rôle
+  // routé vers OpenCode tourne en Cage (#293, AC-4) — le protocole la refuse alors au premier tour.
+  const openNoAuth = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_SANDBOX_AUTH: "" }, docker);
+  assert.equal(openNoAuth.ok, true, "la sonde ne bloque plus sur l'absence d'auth OpenCode");
+  assert.match(openNoAuth.detail, /Exécuteur prêt/);
 
   const noRunner = await t3cli.sandboxAvailable({ ...env, AGENT_KIT_EXECUTOR: join(dir, "absent.mjs") }, docker);
   assert.equal(noRunner.ok, false);
