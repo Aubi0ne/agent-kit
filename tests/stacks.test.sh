@@ -73,4 +73,27 @@ if ! env -u DIRECTORY_URL just integration-live >"$work/out" 2>&1 && grep -q 'DI
   ok "integration-live : sans service réel, échoue en nommant la variable (jamais sauté)"
 else ko "integration-live"; fi
 
+# Adapter Sentry opt-in (#289) : absent avant la recette, installé puis retiré par la recette.
+if [ "$stack" = ts-web ]; then
+  if ! grep -rq '"@sentry/browser"' package.json && ! grep -rq '@sentry/browser' src; then
+    ok "sentry absent avant la recette : ni import dans src/, ni dépendance"
+  else ko "sentry absent avant la recette"; fi
+  if just observe-sentry >"$work/out" 2>&1 && grep -q '"@sentry/browser"' package.json \
+    && [ -f src/observability/sentry-reporter.ts ] && [ -f src/observability/tests/sentry-reporter.test.ts ] \
+    && grep -q 'createSentryReporter' src/main.ts; then
+    ok "observe-sentry : adapter, conformité et dépendance épinglée installés"
+  else ko "observe-sentry"; fi
+  git add -A
+  if git commit -q -m "feat: adapter sentry opt-in" >"$work/out" 2>&1 \
+    && VERBOSE=1 just check >"$work/out" 2>&1 && grep -qx 'RESULT: PASS' "$work/out"; then
+    ok "sentry installé : just check vert (conformité, knip, budget séparé)"
+  else ko "sentry installé : just check"; fi
+  if just observe-sentry remove >"$work/out" 2>&1 && ! grep -rq '"@sentry/browser"' package.json \
+    && ! grep -rq '@sentry/browser' src && [ ! -e src/observability/sentry-reporter.ts ] \
+    && just lint >>"$work/out" 2>&1 && just typecheck >>"$work/out" 2>&1 \
+    && just unit >>"$work/out" 2>&1 && just contract >>"$work/out" 2>&1; then
+    ok "observe-sentry remove : socle restauré, lint/types/tests/budget ciblés verts"
+  else ko "observe-sentry remove"; fi
+fi
+
 [ "$failures" -eq 0 ] && echo "stack $stack : tous les cas passent" || { echo "stack $stack : $failures cas en échec" >&2; exit 1; }

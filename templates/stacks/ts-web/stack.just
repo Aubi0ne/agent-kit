@@ -70,6 +70,13 @@ contract:
     {{ x }}vite build --logLevel warn
     node scripts/bundle-budget.mjs
 
+# Adapter Sentry opt-in (#289) : installe @sentry/browser épinglé, copie l'adapter et son test
+# de conformité inertes (sentry-adapter/) dans src/, branche le port report() sur le DSN
+# VITE_SENTRY_DSN (mode erreurs seulement). `just observe-sentry remove` défait l'installation.
+# Sans cette recette, aucun import ni dépendance Sentry n'existe dans le projet.
+observe-sentry mode="install":
+    @node scripts/observe-sentry.mjs {{ mode }}
+
 # Contrats contre les vrais services ou leurs sandbox (STD-037, projet Vitest `live`) : hors `check`
 # et `test`, à lancer à la main ou en CI planifiée avec les variables du service. Échoue sans elles.
 integration-live:

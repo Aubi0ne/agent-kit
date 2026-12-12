@@ -46,7 +46,42 @@ sans l'observabilité, 96 725 o avec). Relever le plafond exige une mesure, pas 
 Un projet legacy en retrofit sans `index.html` n'a pas de build SPA à plafonner : la recette
 se saute avec message au lieu de rougir un existant que le socle ne restructure pas.
 
+## Adapter Sentry opt-in (`just observe-sentry`)
+
+Sentry est un adapter derrière le même port `report(event)`, installé à la demande par la
+recette `just observe-sentry` — sans elle, le projet ne contient ni import Sentry dans
+`src/` ni dépendance épinglée, et `knip` reste vert. La recette copie l'adapter et son test
+de conformité inertes (`sentry-adapter/*.ts.txt`) dans `src/observability/`, déclare
+`VITE_SENTRY_DSN` dans `src/config/env.ts`, branche le port à la racine (`src/main.ts`, via le
+reporter injecté de `installTelemetry`) et installe `@sentry/browser` épinglé par pnpm.
+
+- **Endpoint / DSN** : l'endpoint est celui du DSN Sentry du projet
+  (`VITE_SENTRY_DSN=https://<clé>@<org>.ingest.<région>.sentry.io/<projet>`, URL parsée dans
+  `src/config/env.ts`, jamais codée en dur). Sans DSN au build, l'adapter n'est pas créé et le
+  reporter de base (endpoint de télémétrie ou no-op) est utilisé.
+- **Mode erreurs seulement** : l'initialisation pose `defaultIntegrations: false` et
+  `tracesSampleRate: 0` — aucun tracing, replay ni profiling. Seuls les événements `error`
+  sont forwardés, après le même `sanitizeEvent` (masquage, allowlist, troncature) et le même
+  échantillonnage par session que le port de base ; le `traceId` de l'événement est porté
+  dans le contexte `trace` et l'en-tête `traceparent` des tags. Les vitals et navigations
+  restent sur le port de base, jamais chez Sentry.
+- **Échantillonnage** : `VITE_TELEMETRY_SAMPLE_RATE` (défaut 1), décision déterministe par
+  `sessionId`, identique des deux côtés — prouvé par le test de conformité
+  `src/observability/tests/sentry-reporter.test.ts`, livré par la recette.
+- **Rétention** : portée par le projet Sentry (réglage organisation/projet, hors code) ;
+  même repère que le collecteur de base (30 à 90 jours), puis purge — les événements
+  forwardés sont masqués avant envoi (preuve par propriété de `redact()`).
+- **Budget** : l'adapter a son plafond séparé dans `scripts/bundle-budget.mjs`
+  (127 981 o gzip mesurés le 2026-12-12 avec `@sentry/browser` 11.27.0 en mode erreurs
+  seulement, plafond 136 173 o), appliqué seulement quand `src/observability/sentry-reporter.ts`
+  est présent ; `just check` vérifie les deux plafonds dans `contract`.
+- **Réversion** : `just observe-sentry remove` défait l'installation (fichiers copiés retirés,
+  `src/main.ts` et `src/config/env.ts` restaurés à leur forme du socle, dépendance retirée
+  par pnpm). Le retrait supprime le test livré par la recette : son commit peut exiger la
+  levée du guard (fichier de test supprimé), décision humaine ordinaire.
+
 ## Hors périmètre
 
-OpenTelemetry navigateur, Grafana Faro, Sentry (adapter opt-in d'une tranche suivante),
-logs serveur et request-id (aucun profil serveur dans le kit), seuils de performance labo.
+OpenTelemetry navigateur, Grafana Faro, tracing/replay/profiling Sentry, Sentry côté
+serveur ou mobile, logs serveur et request-id (aucun profil serveur dans le kit), seuils de
+performance labo.

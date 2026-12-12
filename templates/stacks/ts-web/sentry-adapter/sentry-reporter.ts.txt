@@ -1,0 +1,115 @@
+// Adapter Sentry opt-in (recette `just observe-sentry`, AC-1/AC-2) : copié dans
+// src/observability/ par scripts/observe-sentry.mjs — absent du socle sans la recette,
+// aucune dépendance Sentry n'existe alors dans le projet. Derrière le même port
+// `report(event)` : mêmes événements masqués (sanitizeEvent), même échantillonnage
+// par session, même traceparent ; seuls les événements `error` sont forwardés.
+import { captureException, init } from "@sentry/browser";
+import { sanitizeEvent, type TelemetryEvent } from "./events.ts";
+import { type Reporter, traceparentFor } from "./reporter.ts";
+import { isSampled } from "./sampling.ts";
+
+/** Options d'initialisation passées au SDK : erreurs seulement, jamais de tracing ni replay. */
+export type SentryInitOptions = {
+  readonly dsn: string;
+  readonly release: string;
+  readonly defaultIntegrations: false;
+  readonly tracesSampleRate: 0;
+};
+
+/** Hint transmis à `captureException` : corrélation du port (trace-id, session, route, release). */
+export type SentryCaptureHint = {
+  readonly contexts: {
+    readonly trace: { readonly trace_id: string; readonly span_id: string };
+    readonly telemetry: { readonly session_id: string; readonly page_load_id: string; readonly route: string };
+  };
+  readonly tags: {
+    readonly release: string;
+    readonly route: string;
+    readonly session_id: string;
+    readonly page_load_id: string;
+    readonly traceparent: string;
+  };
+};
+
+export type SentryReporterDeps = {
+  readonly initFn?: ((options: SentryInitOptions) => void) | undefined;
+  readonly captureExceptionFn?: ((error: unknown, hint: SentryCaptureHint) => string) | undefined;
+};
+
+export type SentryReporterOptions = {
+  readonly dsn: string;
+  readonly release: string;
+  readonly sampleRate: number;
+};
+
+const defaultInit = (options: SentryInitOptions): void => {
+  init(options);
+};
+
+const defaultCapture = (error: unknown, hint: SentryCaptureHint): string => captureException(error, hint);
+
+const textAttr = (event: TelemetryEvent, key: string): string | undefined => {
+  const value = event.attrs[key];
+  return typeof value === "string" ? value : undefined;
+};
+
+/** Reconstruit l'Error masquée de l'événement : message, nom et pile déjà tronqués et allowlistés. */
+const toError = (event: TelemetryEvent): Error => {
+  const error = new Error(textAttr(event, "message") ?? "Erreur");
+  const errorName = textAttr(event, "errorName");
+  if (errorName !== undefined) {
+    error.name = errorName;
+  }
+  const stack = textAttr(event, "stack");
+  if (stack !== undefined) {
+    error.stack = stack;
+  }
+  return error;
+};
+
+/**
+ * Crée le port `report(event)` adossé à Sentry. `defaultIntegrations: false` coupe les
+ * integrations par défaut du SDK (dont la capture globale des erreurs) : tout passe par
+ * `sanitizeEvent`, comme le port de base, et `tracesSampleRate: 0` garde le mode erreurs
+ * seulement. Tout échec (init, capture) est silencieux, comme le port de base.
+ */
+export const createSentryReporter = (options: SentryReporterOptions, deps: SentryReporterDeps = {}): Reporter => {
+  const initFn = deps.initFn ?? defaultInit;
+  const capture = deps.captureExceptionFn ?? defaultCapture;
+  try {
+    initFn({
+      dsn: options.dsn,
+      release: options.release,
+      defaultIntegrations: false,
+      tracesSampleRate: 0,
+    });
+  } catch {
+    return () => undefined;
+  }
+  return (event) => {
+    try {
+      if (!isSampled(event.sessionId, options.sampleRate)) {
+        return;
+      }
+      const clean = sanitizeEvent(event);
+      if (clean.name !== "error") {
+        return;
+      }
+      capture(toError(clean), {
+        contexts: {
+          trace: { trace_id: clean.traceId, span_id: clean.traceId.slice(0, 16) },
+          telemetry: { session_id: clean.sessionId, page_load_id: clean.pageLoadId, route: clean.route },
+        },
+        tags: {
+          release: clean.release,
+          route: clean.route,
+          session_id: clean.sessionId,
+          page_load_id: clean.pageLoadId,
+          traceparent: traceparentFor(clean.traceId),
+        },
+      });
+    } catch {
+      return;
+    }
+  };
+};
