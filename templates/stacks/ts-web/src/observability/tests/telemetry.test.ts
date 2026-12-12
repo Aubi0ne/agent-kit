@@ -139,6 +139,38 @@ it("installTelemetry sans endpoint : le port est branché mais ne fait rien (AC-
   }
 });
 
+it("installTelemetry avec reporter injecté : le port fourni reçoit l'erreur masquée, le beacon de base ne part pas", () => {
+  const beacon = vi.fn<(url: string, body: Blob) => boolean>(() => true);
+  const seen: TelemetryEvent[] = [];
+  const remove = installTelemetry(
+    { endpoint: undefined, sampleRate: 1, release: "test-1" },
+    {
+      beacon,
+      reporter: (event) => {
+        seen.push(event);
+      },
+      newId: () => "id-fixee",
+      newTraceId: () => "d".repeat(32),
+      registerVitals: {
+        onLCP: () => undefined,
+        onCLS: () => undefined,
+        onINP: () => undefined,
+        onTTFB: () => undefined,
+      },
+    },
+  );
+  try {
+    window.dispatchEvent(new ErrorEvent("error", { error: new Error("boom ada@example.com") }));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.name).toBe("error");
+    expect(seen[0]?.attrs["message"]).toBe("boom [REDACTED]");
+    expect(seen[0]?.traceId).toBe("d".repeat(32));
+    expect(beacon).not.toHaveBeenCalled();
+  } finally {
+    remove();
+  }
+});
+
 it("installTelemetry avec endpoint : une erreur window produit le beacon masqué", async () => {
   const bodies: string[] = [];
   const beacon = (_url: string, body: Blob): boolean => {

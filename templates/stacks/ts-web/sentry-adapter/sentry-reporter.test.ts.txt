@@ -1,0 +1,207 @@
+// Test de conformité de l'adapter Sentry (recette opt-in, AC-3) : copié dans
+// src/observability/tests/ par scripts/observe-sentry.mjs — absent du socle sans la recette.
+// Le même événement, passé au port de base (createReporter) et à l'adapter
+// (createSentryReporter), produit le même payload masqué, les mêmes attributs
+// allowlistés et la même corrélation traceparent ; l'adapter ne forward que les erreurs.
+import { expect, it } from "vitest";
+import type { TelemetryEvent } from "../events.ts";
+import { createReporter, traceparentFor } from "../reporter.ts";
+import { createSentryReporter, type SentryCaptureHint, type SentryInitOptions } from "../sentry-reporter.ts";
+import { isSampled } from "../sampling.ts";
+
+const traceId = "0123456789abcdef0123456789abcdef";
+
+const DSN = "https://clepublique@o123.ingest.example.invalid/456";
+
+const event = (overrides: Partial<TelemetryEvent> = {}): TelemetryEvent => ({
+  name: "error",
+  level: "error",
+  occurredAt: "2026-12-12T00:00:00.000Z",
+  sessionId: "session-test",
+  pageLoadId: "page-load-test",
+  release: "test-1",
+  route: "/accueil",
+  traceId,
+  attrs: { message: "boom", errorName: "Error" },
+  ...overrides,
+});
+
+type Sent = { url: string; init: RequestInit; payload: unknown };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
+
+const keysOf = (value: unknown): string[] => (isRecord(value) ? Object.keys(value).toSorted() : []);
+
+const asError = (value: unknown): Error => {
+  if (value instanceof Error) {
+    return value;
+  }
+  throw new Error("capture sans Error");
+};
+
+const baseHarness = (sampleRate: number) => {
+  const sent: Sent[] = [];
+  const report = createReporter(
+    { endpoint: "https://collecteur.invalid/telemetry", sampleRate },
+    {
+      beacon: () => false,
+      fetchFn: (url, init) => {
+        const body = typeof init.body === "string" ? init.body : "";
+        const parsed: unknown = JSON.parse(body);
+        sent.push({ url, init, payload: parsed });
+        return Promise.resolve({ ok: true });
+      },
+    },
+  );
+  return { report, sent };
+};
+
+const sentryHarness = (sampleRate: number) => {
+  const inits: SentryInitOptions[] = [];
+  const captures: { error: unknown; hint: SentryCaptureHint }[] = [];
+  const report = createSentryReporter(
+    { dsn: DSN, release: "test-1", sampleRate },
+    {
+      initFn: (options) => {
+        inits.push(options);
+      },
+      captureExceptionFn: (error, hint) => {
+        captures.push({ error, hint });
+        return "evt-sentry";
+      },
+    },
+  );
+  return { report, inits, captures };
+};
+
+const dirtyEvent = (): TelemetryEvent =>
+  event({
+    release: "test ada@example.com",
+    route: "/accueil?token=secret-token#fragment",
+    attrs: {
+      message: "boom pour ada@example.com, jeton ghp_abcdef0123456789",
+      errorName: "TypeError",
+      stack: "TypeError: boom pour ada@example.com",
+      inconnu: "valeur-inconnue",
+      password: "motdepasse",
+    },
+  });
+
+it("conformité : le même événement erreur donne le même payload masqué et allowlisté des deux côtés", () => {
+  const base = baseHarness(1);
+  const sentry = sentryHarness(1);
+  base.report(dirtyEvent());
+  sentry.report(dirtyEvent());
+
+  expect(base.sent).toHaveLength(1);
+  const payload = base.sent[0]?.payload;
+  const attrs = field(payload, "attrs");
+  expect(keysOf(attrs)).toEqual(["errorName", "message", "stack"]);
+  expect(field(attrs, "message")).toBe("boom pour [REDACTED], jeton [REDACTED]");
+  expect(field(payload, "route")).toBe("/accueil");
+  expect(field(payload, "release")).toBe("test [REDACTED]");
+
+  expect(sentry.captures).toHaveLength(1);
+  const capture = sentry.captures[0];
+  expect(capture?.error).toBeInstanceOf(Error);
+  const error = asError(capture?.error);
+  expect(error.message).toBe(field(attrs, "message"));
+  expect(error.name).toBe("TypeError");
+  expect(error.stack).toBe(field(attrs, "stack"));
+  expect(capture?.hint.contexts.trace).toEqual({ trace_id: traceId, span_id: traceId.slice(0, 16) });
+  expect(capture?.hint.tags).toEqual({
+    release: "test [REDACTED]",
+    route: "/accueil",
+    session_id: "session-test",
+    page_load_id: "page-load-test",
+    traceparent: traceparentFor(traceId),
+  });
+
+  const sentryRaw = JSON.stringify(sentry.captures) + JSON.stringify(error.message) + String(error.stack);
+  for (const secret of ["ada@example.com", "ghp_abcdef0123456789", "valeur-inconnue", "motdepasse", "secret-token"]) {
+    expect(sentryRaw).not.toContain(secret);
+  }
+});
+
+it("conformité : même corrélation traceparent — l'en-tête du port de base et le hint Sentry portent le trace-id de l'événement", () => {
+  const base = baseHarness(1);
+  const sentry = sentryHarness(1);
+  base.report(event());
+  sentry.report(event());
+  const traceparent = field(base.sent[0]?.init.headers, "traceparent");
+  expect(traceparent).toBe(traceparentFor(traceId));
+  expect(traceparent).toContain(traceId);
+  expect(sentry.captures[0]?.hint.contexts.trace.trace_id).toBe(traceId);
+  expect(sentry.captures[0]?.hint.tags.traceparent).toBe(traceparent);
+});
+
+it("init erreurs seulement (AC-2) : aucun tracing, replay ou profiling n'est activé", () => {
+  const sentry = sentryHarness(1);
+  expect(sentry.inits).toEqual([{ dsn: DSN, release: "test-1", defaultIntegrations: false, tracesSampleRate: 0 }]);
+});
+
+it("erreurs seulement (AC-2) : vital et navigation restent sur le port de base, jamais chez Sentry", () => {
+  const base = baseHarness(1);
+  const sentry = sentryHarness(1);
+  const vital = event({
+    name: "vital",
+    level: "info",
+    attrs: { vital: "LCP", value: 1234.5, rating: "good", delta: 1234.5 },
+  });
+  const navigation = event({ name: "navigation", level: "info", attrs: {} });
+  base.report(vital);
+  base.report(navigation);
+  sentry.report(vital);
+  sentry.report(navigation);
+  expect(base.sent).toHaveLength(2);
+  expect(sentry.captures).toHaveLength(0);
+});
+
+it("conformité : même échantillonnage déterministe par session des deux côtés (taux 0, 1 et intermédiaire)", () => {
+  for (const sampleRate of [0, 1]) {
+    const base = baseHarness(sampleRate);
+    const sentry = sentryHarness(sampleRate);
+    base.report(event());
+    sentry.report(event());
+    expect(base.sent).toHaveLength(sampleRate);
+    expect(sentry.captures).toHaveLength(sampleRate);
+  }
+  const candidates = ["session-a", "session-b", "session-c", "visite-1", "visite-2", "session-fixee"];
+  const retained = candidates.find((s) => isSampled(s, 0.5));
+  const dropped = candidates.find((s) => !isSampled(s, 0.5));
+  expect(retained).toBeDefined();
+  expect(dropped).toBeDefined();
+  const base = baseHarness(0.5);
+  const sentry = sentryHarness(0.5);
+  base.report(event({ sessionId: retained ?? "" }));
+  sentry.report(event({ sessionId: retained ?? "" }));
+  base.report(event({ sessionId: dropped ?? "" }));
+  sentry.report(event({ sessionId: dropped ?? "" }));
+  expect(base.sent).toHaveLength(1);
+  expect(sentry.captures).toHaveLength(1);
+});
+
+it("échec silencieux comme le port de base : capture ou init en panne ne lève jamais", () => {
+  const report = createSentryReporter(
+    { dsn: DSN, release: "test-1", sampleRate: 1 },
+    {
+      initFn: () => undefined,
+      captureExceptionFn: () => {
+        throw new Error("sentry en panne");
+      },
+    },
+  );
+  expect(() => report(event())).not.toThrow();
+  const reportInitKO = createSentryReporter(
+    { dsn: DSN, release: "test-1", sampleRate: 1 },
+    {
+      initFn: () => {
+        throw new Error("init en panne");
+      },
+      captureExceptionFn: () => "jamais",
+    },
+  );
+  expect(() => reportInitKO(event())).not.toThrow();
+});
