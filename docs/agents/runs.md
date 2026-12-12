@@ -269,6 +269,54 @@ traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/
 (`followups : …`, `rework : worktree …`, `refresh : mergeBase …`) et
 [docs/features/followups.md](../features/followups.md).
 
+## Tâche ratchet quotidienne
+
+Le ratchet fait descendre la dette enregistrée (ADR 0004, 0006) une entrée par jour : un run résorbe
+une ligne d'une baseline déclarée (`ratchet.files` de `harness.json`, format `fichier,règle,compte`
+de `ratchet.sh debt`), corrige le fichier jusqu'à ce que la règle passe, abaisse la baseline
+(`just debt-update`), repasse gate et `/verify` machine, puis ouvre une petite PR. Décision pure
+dans `harness/ratchet.ts`, run dans `.t3/workflows/ratchet.ts` (`ratchet@1`, `dispatch@11`) ;
+[carte](../features/ratchet.md).
+
+Les cinq questions d'ADR 0025, dans son ordre :
+
+1. **Déclencheur** : l'horloge du tick de `dispatch`, pour un Projet qui a opté (`ratchet.files`
+   présent). Le plan du tick exige : dette non vide dans les baselines déclarées, jour UTC
+   différent du dernier lancement (mémoire locale `ratchet/<projet>.json`), aucun run ratchet
+   actif, une place libre après les suivis (le ratchet passe avant un nouveau `ticket-to-pr`, un
+   `rework` en attente passe avant lui). Liste vide → aucun run, jour non consommé.
+2. **Ce qu'elle lit et écrit** : elle lit les baselines du checkout du Projet et les PR `agent/`
+   ouvertes (leur marqueur `ratchet-entry: <baseline>:<fichier>:<règle>` en tête de corps) ; elle
+   écrit le jour du lancement dans l'état local, une branche `agent/ratchet-…`, le commit de
+   l'agent (correction + baseline abaissée) et la PR. Aucune issue n'est lue ni étiquetée : la PR
+   ratchet n'a pas de ticket, donc ni `rework`/`refresh`/`after-merge` ne la suit — l'humain la
+   relit et la merge comme toute PR.
+3. **Ce qu'elle déclenche ensuite** : rien enchaîné. La PR ouverte se relit au tick suivant par son
+   marqueur (l'entrée est ignorée tant qu'elle est ouverte) ; mergée, l'entrée a disparu de la
+   baseline de la base et le lendemain prend l'entrée suivante ; fermée sans merge, elle redevient
+   disponible le lendemain.
+4. **Où l'humain reprend la main** : au merge (toujours — le run n'active pas l'auto-merge et ne
+   ferme rien). La PR s'ouvre sans question (un run n'attend jamais un humain) : brouillon avec
+   `## À regarder` si le rayon d'impact n'est pas `low`, prête sinon (sémantique ADR 0020). Gate
+   rouge après correction, `/verify` machine rouge ou entrée toujours dans la baseline après le
+   fix (`debt-after`, vérifié mécaniquement par le run) : arrêt sans PR, visible dans le run. Un
+   Projet `sandbox.required: true` refuse le ratchet (pas de Cage pour cette tâche courte, comme
+   `rework`) : le tick le journalise en `skipped`, sans consommer le jour.
+5. **Ce qui empêche deux runs de faire le même travail** : clé T3 `ratchet:<jour>:<entrée>`
+   (idempotente), mémoire locale du dernier jour lancé (un run par jour et par Projet, même si la
+   PR est mergée dans la journée), runs ratchet actifs lus par l'adapter, et le marqueur de corps
+   de PR : une entrée déjà en PR est ignorée et l'entrée suivante est prise — jamais deux PR
+   ratchet ouvertes sur la même entrée.
+
+| Critère | Preuve |
+| :--- | :--- |
+| Dette non vide → un run par jour ; même jour → rien ; lendemain → repart | `ratchet : dette non vide → un run par jour…` dans `tests/core.test.ts` |
+| Dette vide → aucun run, jour non consommé | `ratchet : dette vide → aucun run (AC-2)` |
+| Entrée déjà en PR → ignorée, suivante prise ; toutes en PR → aucun run | `ratchet : entrée déjà en PR → ignorée… (AC-3)` |
+| Désactivé / sandbox / actif / sans place → aucun run | `ratchet : désactivé, sandboxé, run actif ou sans place…` ; tick : `ratchet : dans le tick du projet…` |
+| Opt-in et baselines au contrat | `capacités : une recette incomplète ou un dispatch invalide…` (`ratchet.files`, fichier absent refusé) |
+| Versions `ratchet@1`, `dispatch@11` | `just check-workflows` |
+
 ## Labels du cycle de vie
 
 - `ready-for-agent` : ticket prêt à dispatcher.
