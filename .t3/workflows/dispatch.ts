@@ -75,16 +75,29 @@ const knownWorkflows = (): Array<string> => {
   }
 };
 
-/** Envoi ntfy best-effort : `false` quand l'envoi a échoué (la clé n'est pas enregistrée). */
+/**
+ * Envoi ntfy best-effort : `false` quand l'envoi a échoué (la clé n'est pas enregistrée). Le jeton
+ * d'accès de l'hôte (`NTFY_ACCESS_TOKEN`), quand il est fourni, part en `Authorization: Bearer`.
+ */
 const postNtfy = async (
   topic: string,
-  message: { readonly title: string; readonly body: string; readonly url?: string; readonly tags: ReadonlyArray<string> },
+  message: {
+    readonly title: string;
+    readonly body: string;
+    readonly url?: string;
+    readonly tags: ReadonlyArray<string>;
+    readonly priority?: number;
+  },
+  token?: string,
 ): Promise<boolean> => {
   try {
     const response = await fetch(topic, {
       method: "POST",
       body: message.body,
-      headers: notify.ntfyHeaders(message),
+      headers: {
+        ...notify.ntfyHeaders(message),
+        ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
+      },
       signal: AbortSignal.timeout(10_000),
     });
     return response.ok;
@@ -95,7 +108,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 11, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 12, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -524,8 +537,9 @@ export default workflow(
           // Sans sujet, le rapport du tick est le seul canal : la clé y est livrée une fois, sinon
           // chaque tick répéterait les mêmes notifications et ne serait plus jamais `skipped`.
           const topic = (process.env.NTFY_TOPIC_URL ?? "").trim();
+          const token = (process.env.NTFY_ACCESS_TOKEN ?? "").trim() || undefined;
           for (const message of messages) {
-            const ok = topic === "" ? true : await postNtfy(topic, message);
+            const ok = topic === "" ? true : await postNtfy(topic, message, token);
             if (ok) {
               core.recordNotifySent(message.key, tick.scheduledAt);
               delivered.push({ ...message, tags: [...message.tags] });

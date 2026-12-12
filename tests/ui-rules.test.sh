@@ -23,6 +23,12 @@ if [ -f "$work/web/docs/agents/ui-rules.md" ] \
   ok "ts-web : fichiers et références posés, pointeur unique, marqueurs retirés"
 else ko "ts-web compose"; fi
 
+if [ "$(grep -F 'docs/design/DESIGN.md' "$work/web/AGENTS.md" | grep -cF 'docs/agents/design-review.md')" -eq 1 ] \
+  && [ "$(wc -l <"$work/web/AGENTS.md")" -le 119 ] \
+  && ! grep -q '>>> design' "$work/web/AGENTS.md"; then
+  ok "ts-web : pointeur design en une ligne (DESIGN.md + grille), marqueurs retirés, AGENTS.md ≤ 119 lignes"
+else ko "pointeur design ts-web"; fi
+
 if ! grep -q 'docs/agents/ui-rules.md' "$repo/templates/stacks/ts-web/.example-files" \
   && ! grep -q 'docs/agents/ui-references/' "$repo/templates/stacks/ts-web/.example-files"; then
   ok "hors .example-files (posé aussi en retrofit)"
@@ -36,11 +42,20 @@ if [ -f "$work/legacy/docs/agents/ui-rules.md" ] \
   ok "retrofit ts-web : fichiers, références et pointeur posés"
 else ko "retrofit ts-web"; fi
 
+if grep -F 'docs/design/DESIGN.md' "$work/legacy/AGENTS.md" | grep -qF 'docs/agents/design-review.md'; then
+  ok "retrofit ts-web : pointeur design en une ligne posé avec DESIGN.md"
+else ko "pointeur design en retrofit"; fi
+
 "$repo/scripts/compose.sh" ts "$work/ts" >/dev/null 2>&1
 if [ ! -e "$work/ts/docs/agents/ui-rules.md" ] \
   && [ ! -e "$work/ts/docs/agents/ui-references" ] \
   && ! grep -q 'docs/agents/ui-rules.md' "$work/ts/AGENTS.md"; then
   ok "hors ts-web : ni fichier ni référence ni pointeur"
 else ko "fuite hors ts-web"; fi
+
+if ! grep -q 'docs/design/DESIGN.md' "$work/ts/AGENTS.md" \
+  && ! grep -q 'docs/agents/design-review.md' "$work/ts/AGENTS.md"; then
+  ok "hors ts-web : aucun pointeur design"
+else ko "fuite du pointeur design"; fi
 
 [ "$failures" -eq 0 ] && echo "ui-rules : tous les cas passent" || { echo "ui-rules : $failures cas en échec" >&2; exit 1; }

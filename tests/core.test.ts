@@ -466,6 +466,16 @@ test("schéma T3 : Resolved conserve les commentaires figés de l'étape resolve
       base,
       "un ticket sans commentaire reste accepté, champ absent",
     );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, { ...base, hasDesign: true }),
+      { ...base, hasDesign: true },
+      "le décodage de l'étape resolve ne retire pas hasDesign (sinon le brief implement perd le contrat de design)",
+    );
+    assert.deepEqual(
+      decodeFakeSchema(schemas.Resolved, base),
+      base,
+      "un dépôt sans DESIGN.md reste accepté, hasDesign absent",
+    );
   } finally {
     if (previous === undefined) delete globals.Schema;
     else globals.Schema = previous;
@@ -1964,6 +1974,37 @@ test("briefs : doc-signal (STD-027) borne la mise à jour documentaire à la con
   const standards = readFileSync(join(core.KIT_ROOT, "standards/CODING_STANDARDS.md"), "utf8");
   assert.match(standards, /\*\*STD-027\*\* ⛔/, "la règle citée existe et bloque");
   assert.match(standards, /STD-027[\s\S]*spec-drift/);
+});
+
+test("briefs : implement rappelle le contrat de design si DESIGN.md est présent, inchangé sans lui (AC-1, AC-2)", async () => {
+  const { home, repo } = fixture("briefs-implement-design");
+  commit(repo, "docs/design/DESIGN.md", "# Contrat de design\n");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  assert.equal(r.hasDesign, true, "la présence de DESIGN.md est calculée à la résolution, hors du brief");
+  assert.equal(core.hasDesignContract(repo), true);
+  const wt = await core.createWorktree(r, "run_design1");
+  const impl = brief.implement(r, wt);
+  assert.match(impl, /docs\/design\/DESIGN\.md/);
+  assert.match(impl, /lis `docs\/design\/DESIGN\.md`.*tokens/, "lire DESIGN.md, les tokens");
+  assert.match(impl, /index des composants s'ils existent/);
+  assert.match(impl, /que des tokens/, "n'utiliser que des tokens");
+  assert.match(impl, /composant existant avant d'en créer un \(DR-4\)/);
+  assert.match(impl, /chargement, vide, erreur et succès \(UI-09\)/);
+  assert.doesNotMatch(impl, /shots/i, "l'implémenteur (texte seul) ne lance pas la recette de captures");
+  assert.doesNotMatch(impl, /capture/i, "l'implémenteur ne juge pas de captures");
+  assert.equal(brief.implement(r, wt), brief.implement(r, wt, true), "le champ résolu sert par défaut");
+  assert.equal(brief.implement(r, wt, false), brief.implement({ ...r, hasDesign: false }, wt), "le paramètre explicite prime : le brief reste pur");
+
+  const absent = fixture("briefs-implement-design-absent");
+  const r2 = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, absent.home);
+  assert.equal(r2.hasDesign, false, "sans DESIGN.md, la résolution le dit");
+  assert.equal(core.hasDesignContract(absent.repo), false);
+  const wt2 = await core.createWorktree(r2, "run_design2");
+  const impl2 = brief.implement(r2, wt2);
+  assert.doesNotMatch(impl2, /DESIGN\.md/, "sans DESIGN.md, le brief ne le cite pas");
+  assert.doesNotMatch(impl2, /DR-4|UI-09/, "sans DESIGN.md, ni DR-4 ni UI-09");
+  assert.equal(impl2, brief.implement(r2, wt2, false), "sans DESIGN.md, le brief est inchangé");
+  assert.match(brief.implement(r2, wt2, true), /docs\/design\/DESIGN\.md/, "la présence injectée suffit : aucun accès disque dans le brief");
 });
 
 test("briefs : verify/review injectent les cartes ciblées et exigent la comparaison visuelle", async () => {
@@ -6463,6 +6504,16 @@ test("followups : after-merge ferme l'issue, retire le label, journalise et noti
     "journal",
     "sans URL, la notification ne part que dans le journal",
   );
+  const authed: Array<Record<string, string>> = [];
+  await followups.publishNtfy("https://ntfy.example/agent", "mergé, prochain ticket prêt : #1", {
+    token: "tk_secret",
+    fetch: async (_url, init) => {
+      authed.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response("ok");
+    },
+  });
+  assert.equal(authed[0]?.Authorization, "Bearer tk_secret", "jeton d'accès porté en Bearer quand l'hôte en fournit un");
+  assert.equal(authed[0]?.Priority, "2", "after-merge informatif → priorité basse");
 
   const journal = join(root, "followups-journal.jsonl");
   followups.recordMerge(
@@ -6476,8 +6527,15 @@ test("followups : after-merge ferme l'issue, retire le label, journalise et noti
 
 test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)", () => {
   const file = join(root, "service.env");
-  writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\n');
+  writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\nNTFY_ACCESS_TOKEN="tk_from_file"\n');
   assert.equal(serviceEnv.ntfyTopicUrl({ file, env: {} }), "https://ntfy.example/agent");
+  assert.equal(serviceEnv.ntfyAccessToken({ file, env: {} }), "tk_from_file", "jeton lu dans service.env");
+  assert.equal(
+    serviceEnv.ntfyAccessToken({ file: join(root, "absent.env"), env: { NTFY_ACCESS_TOKEN: "tk_from_env" } }),
+    "tk_from_env",
+    "l'environnement du processus prime sur le fichier",
+  );
+  assert.equal(serviceEnv.ntfyAccessToken({ file: join(root, "absent.env"), env: {} }), undefined);
   assert.equal(
     serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: { NTFY_URL: "https://ntfy.example/autre" } }),
     "https://ntfy.example/autre",
@@ -10406,6 +10464,80 @@ test("notify : run en pause sans étape en échec → rappel à 24 h sur la clé
   assert.match(reminder[0]?.title ?? "", /Rappel/);
 });
 
+test("notify : priorités — bloquant=4 (pause dispatch, run en pause, question, étape figée), sortant=5, PR=défaut", () => {
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-09T08:00:00.000Z"),
+    pause: { reason: "maintenance", at: "2026-12-09T06:00:00.000Z" },
+    prs: [
+      {
+        project: "agent-kit",
+        number: 229,
+        title: "feat(x)",
+        url: "https://example.invalid/pr/229",
+        isDraft: true,
+        headSha: "a".repeat(40),
+        reasons: [],
+      },
+    ],
+    runs: [
+      {
+        runId: "runP",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(p)",
+        status: "paused",
+        updatedAt: "2026-12-09T07:00:00.000Z",
+        steps: [{ name: "implement/try", kind: "agent", status: "failed", detail: "boom" }],
+      },
+      {
+        runId: "runQ",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(q)",
+        status: "running",
+        updatedAt: "2026-12-09T05:00:00.000Z",
+        steps: [{ name: "implement", kind: "agent", status: "completed" }],
+      },
+      {
+        runId: "runS",
+        workflow: "ticket-to-pr",
+        version: 15,
+        title: "agent-kit · feat(s)",
+        status: "running",
+        updatedAt: "2026-12-09T05:00:00.000Z",
+        steps: [
+          { name: "implement", kind: "agent", status: "running", startedAt: "2026-12-09T05:00:00.000Z" },
+        ],
+      },
+      {
+        runId: "runO",
+        workflow: "ticket-to-pr",
+        version: 99,
+        title: "agent-kit · feat(o)",
+        status: "running",
+        updatedAt: "2026-12-09T08:00:00.000Z",
+        steps: [],
+      },
+    ],
+    questions: [
+      {
+        runId: "runQ",
+        name: "gate/pr",
+        title: "Ouvrir la PR ?",
+        createdAt: "2026-12-09T04:00:00.000Z",
+      },
+    ],
+  };
+  const byKey = new Map(notify.computeNotifications(observed, {}).map((m) => [m.key, m]));
+  assert.equal(byKey.get("pause:maintenance:2026-12-09T06:00:00.000Z")?.priority, 4, "pause du dispatch → high");
+  assert.equal(byKey.get("paused:runP:implement/try")?.priority, 4, "run en pause → high");
+  assert.equal(byKey.get("question:runQ:gate/pr")?.priority, 4, "question bloquante → high");
+  assert.equal(byKey.get("stale:runS:implement")?.priority, 4, "étape figée → high");
+  assert.equal(byKey.get("outgoing:runO")?.priority, 5, "version sortante → urgent (infra)");
+  const prMessage = [...byKey.values()].find((m) => m.key.startsWith("pr:"));
+  assert.equal(prMessage?.priority, undefined, "PR à merger → priorité par défaut (pas d'en-tête)");
+});
+
 test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué), utilisables par fetch", () => {
   const headers = notify.ntfyHeaders({
     title: "PR #229 attend un humain — brouillon — feat(docs) ✨",
@@ -10420,6 +10552,12 @@ test("notify : en-têtes ntfy toujours ASCII (RFC 2047 pour un titre accentué),
   assert.doesNotThrow(() => new Headers(headers), "fetch accepte les en-têtes");
   assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Title, "PR 1 ok", "titre ASCII inchangé");
   assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Click, undefined);
+  assert.equal(notify.ntfyHeaders({ title: "PR 1 ok", tags: [] }).Priority, undefined, "sans priorité → défaut ntfy");
+  assert.equal(
+    notify.ntfyHeaders({ title: "PR 1 ok", tags: [], priority: 4 }).Priority,
+    "4",
+    "priorité portée en en-tête Priority",
+  );
 });
 
 test("notify : question de 3 h → une notification, question récente → rien", () => {

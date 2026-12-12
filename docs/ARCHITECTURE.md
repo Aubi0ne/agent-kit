@@ -99,8 +99,11 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    `shots` tourne dans la Cage (`SHOTS_DIR`, PNG récoltés), puis un relecteur frais et en lecture
    seule compare les captures au `DESIGN.md` du projet, aux tokens et à sa grille
    `design-review.md` (`DR-n`), sans voir les findings de code. Ses findings entrent dans le
-   registre (axe `design`) ; après `review-fix`, capture et relecture sont relancées. Docs
-   manquantes, diff non UI, `shots` absent ou run non sandboxé : passe sautée, raison journalisée.
+   registre (axe `design`) ; après `review-fix`, capture et relecture sont relancées. En amont, si
+   `DESIGN.md` est présent à la résolution, le brief `implement` rappelle le contrat (tokens,
+   réutilisation `DR-4`, états `UI-09`) sans demander de capture à l'implémenteur, qui ne les voit
+   pas. Docs manquantes, diff non UI, `shots` absent ou run non sandboxé : passe sautée, raison
+   journalisée.
    Détail et preuve : [features/design-review.md](features/design-review.md).
 8. **Gate PR** : le [rayon d'impact](agents/runs.md#gate-pr) est calculé ; `high` déclenche une
    analyse fraîche en lecture seule. `human` pose la question, `auto` ouvre la PR prête ou en
