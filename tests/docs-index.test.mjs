@@ -285,6 +285,104 @@ test("le guide « Débloquer un run depuis son téléphone » tient à 390 px et
   }
 });
 
+test("la page Learn « La boucle d'un ticket » suit Les 3 couches, cite les bornes du code et reste lisible sur téléphone (#256)", () => {
+  const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
+  const comprendre = nav.sections.find((section) => section.title === "Comprendre");
+  assert.deepEqual(
+    comprendre?.entries?.map((entry) => entry.path),
+    ["docs/learn/les-3-couches.md", "docs/learn/la-boucle-d-un-ticket.md"],
+    "la page doit suivre Les 3 couches dans Comprendre",
+  );
+  const entry = comprendre.entries[1];
+  assert.equal(entry.label, "La boucle d'un ticket");
+  assert.ok(
+    renderIndex(nav).includes("- [La boucle d'un ticket](learn/la-boucle-d-un-ticket.md)"),
+    "docs/README.md généré sans l'entrée de la page",
+  );
+
+  const page = readFileSync(join(kit, entry.path), "utf8");
+
+  // AC-1 : le problème d'abord, puis les rôles en clair, puis les étapes.
+  const problem = page.indexOf("produire une PR fiable sans relire chaque diff");
+  const roles = page.indexOf("## Les rôles en clair");
+  const steps = page.indexOf("## Les étapes");
+  assert.ok(problem > page.indexOf("## Le problème") && problem < roles, "la page n'ouvre pas sur le problème attendu");
+  assert.ok(roles > problem && steps > roles, "les rôles ne précèdent pas les étapes");
+  let cursor = roles;
+  for (const role of ["Le dispatch", "L'agent qui code", "La machine qui vérifie", "L'agent qui relit", "L'humain qui merge"]) {
+    const at = page.indexOf(role, cursor);
+    assert.ok(at > roles && at < steps, `rôle absent ou hors de sa section : ${role}`);
+    cursor = at;
+  }
+
+  // AC-1/AC-2 : six étapes dans l'ordre, deux ou trois phrases chacune hors blocs repliables.
+  const stepsText = page.slice(steps, page.indexOf("## Après la PR"));
+  const chunks = stepsText.split(/^### /m).slice(1);
+  assert.equal(chunks.length, 6, "la boucle doit tenir en six étapes");
+  const expectedHeadings = ["1. Ticket prêt", "2. La boucle du gate", "3. La preuve", "4. La relecture", "5. PR prête ou brouillon", "6. Borne atteinte"];
+  chunks.forEach((chunk, index) => {
+    assert.ok(chunk.startsWith(expectedHeadings[index]), `étape ${index + 1} inattendue : ${chunk.slice(0, 60)}`);
+    const body = chunk
+      .replace(/<details>[\s\S]*?<\/details>/g, "")
+      .replace(/^.*\n/, "")
+      .replace(/\]\([^)]*\)/g, ")")
+      .replace(/\s+/g, " ")
+      .trim();
+    const sentences = body.match(/[.!?]+(?=\s|$)/g) ?? [];
+    assert.ok(sentences.length >= 2 && sentences.length <= 3, `étape ${index + 1} : ${sentences.length} phrase(s), attendu 2 ou 3`);
+  });
+  assert.match(chunks[0], /l'agent code/, "l'étape 1 ne dit pas que l'agent code");
+  assert.match(chunks[0], /gate/, "l'étape 1 ne mentionne pas le premier passage du gate");
+  assert.match(chunks[5], /branche est sauvée/, "l'étape 6 ne sauve pas la branche");
+
+  // AC-2 : les bornes citées en clair valent celles du code.
+  const bound = (file, name) => {
+    const source = readFileSync(join(kit, file), "utf8");
+    const match = source.match(new RegExp(`(?:export )?const ${name} = (\\d+);`));
+    assert.ok(match, `constante introuvable : ${name}`);
+    return Number(match[1]);
+  };
+  const word = (n) => ({ 0: "zéro", 1: "un", 2: "deux", 3: "trois", 4: "quatre" })[n];
+  assert.ok(
+    page.includes(`${word(bound(".t3/workflows/ticket-to-pr.ts", "MAX_GATE_FIXES"))} corrections du gate`),
+    "borne des corrections du gate absente ou fausse",
+  );
+  assert.ok(
+    page.includes(`${word(bound("harness/core.ts", "MAX_VERIFY_SENDS"))} envois`),
+    "borne des envois de vérification absente ou fausse",
+  );
+  assert.ok(
+    page.includes(`${word(bound(".t3/workflows/ticket-to-pr.ts", "MAX_REVIEW_ROUNDS"))} tours`),
+    "borne des tours de relecture absente ou fausse",
+  );
+
+  // AC-2 : les suivis d'une PR sont expliqués après l'étape PR.
+  const afterPr = page.indexOf("## Après la PR");
+  assert.ok(afterPr > page.indexOf("### 5. PR prête ou brouillon"), "les suivis ne viennent pas après la PR");
+  for (const token of ["Rework", "Refresh", "After-merge"]) {
+    assert.ok(page.indexOf(token, afterPr) > afterPr, `suivi absent après la PR : ${token}`);
+  }
+
+  // AC-3 : aucun identifiant interne dans le corps de la page.
+  assert.doesNotMatch(page, /\bcore\.|STD-\d|INV-\d|ADR\s*\d/i);
+
+  // AC-4 : les faits restent dans l'architecture et la référence des runs.
+  for (const anchor of [
+    "](les-3-couches.md)",
+    "](../ARCHITECTURE.md#4-la-boucle-dun-ticket)",
+    "](../agents/runs.md#étapes-et-questions)",
+    "](../agents/runs.md#vérification-bloquée)",
+    "](../agents/runs.md#gate-pr)",
+    "](../agents/runs.md#run-qui-naboutit-pas)",
+    "](../agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)",
+  ]) {
+    assert.ok(page.includes(anchor), `lien de référence absent : ${anchor}`);
+  }
+
+  // AC-5 : pas de tableau large dans le flux principal, lisible à 390 px.
+  assert.doesNotMatch(page, /^\|/m, "la page contient un tableau large dans le flux principal");
+});
+
 test("le manifeste du kit déclare les cinq sections et le placement attendu", () => {
   const nav = JSON.parse(readFileSync(join(kit, "docs/nav.json"), "utf8"));
   assert.deepEqual(validateNav(nav), []);
