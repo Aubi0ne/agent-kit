@@ -246,7 +246,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 22, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 23, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];

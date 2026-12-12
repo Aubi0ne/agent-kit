@@ -164,15 +164,24 @@ export const CAGE_BLAST =
 export const CAGE_DESIGN =
   '{"standardsIssues":[],"specIssues":[],"designIssues":[{"id":"D1","severity":"blocker","bugClass":"design","file":"src/web/app.tsx","line":12,"rule":"DR-1","proof":{"kind":"citation","file":"docs/agents/design-review.md","line":8,"excerpt":"1. Texte tronqué"},"summary":"texte tronqué sur la capture mobile ; prévoir un retour à la ligne"}],"resolvedIds":[]}';
 
-export const implement = (r: Resolved, wt: Worktree): string => `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
+export const implement = (r: Resolved, wt: Worktree, hasDesign?: boolean): string => {
+  // Présence de DESIGN.md calculée hors du brief (résolution, `Resolved.hasDesign`) : le brief
+  // reste pur. Sans contrat de design, aucune ligne de plus. L'implémenteur, texte seul, ne lance
+  // aucune capture ni ne juge d'images : ce rappel ne le lui demande jamais (#297).
+  const designLine =
+    (hasDesign ?? r.hasDesign ?? false)
+      ? "- Contrat de design : lis `docs/design/DESIGN.md`, les tokens et l'index des composants s'ils existent ; n'utilise que des tokens ; réutilise un composant existant avant d'en créer un (DR-4) ; couvre chargement, vide, erreur et succès (UI-09).\n"
+      : "";
+  return `Tu implémentes UN ticket en TDD, dans le worktree isolé où tu te trouves (branche ${wt.branch}, base ${r.base}).
 - TDD (skills \`tdd\` / \`implement\` s'ils sont installés) : test rouge, code minimal, refactor ; teste par l'interface publique.
 - Itère vite avec \`just check-changed\` ; garde \`just guard && just check\` pour la fin.
 - Reste dans le périmètre du ticket, « Hors périmètre » compris. Mets à jour docs/ARCHITECTURE.md si une frontière ou un invariant change, et la carte docs/features/ de toute capacité visible qui change (une capacité nouvelle a sa carte). Sinon, ne touche pas à la doc.
-${RULES}
+${designLine}${RULES}
 Rends : summary (vue concise pour un relecteur humain : diff-sketch, pseudocode, arbre ou 3 lignes max de ce qui change et pourquoi, sans inventaire AC-n, commit SHA, ni état git/guard) et prTitle (Conventional Commits, ≤ 72 caractères).
 
 --- TICKET ${ticketRelative(r)} ---
 ${ticketForBrief(r)}`;
+};
 
 /**
  * Brief d'un `rework` : corriger UNIQUEMENT le check requis en échec d'une PR existante, sans
