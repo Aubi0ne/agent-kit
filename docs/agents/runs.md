@@ -187,7 +187,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@10`).
+`dispatch@12`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -213,6 +213,12 @@ Rien à signaler : aucune notification. Deux ticks sur le même état n'envoient
 second (journal local des clés envoyées, hors dépôt, à côté de l'état du dispatch :
 `~/.local/state/home-repo/dispatch/notify.json` ; le rappel PR 24 h y compare les dates).
 
+Priorités ntfy (canaux Android distincts possibles côté téléphone) : `4` pour ce qui bloque un
+humain (pause du dispatch, run en pause, question ou étape figée), `5` pour un run sur une
+version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2` pour l'info
+d'après-merge. Aucun bouton de mutation depuis la notification : seul le lien (`Click`) mène à
+la PR ou au run, où l'humain décide avec le contexte.
+
 Configuration : poser le sujet dans `~/.t3/service.env`, puis redémarrer T3 pour qu'il le charge :
 
 ```bash
@@ -220,7 +226,17 @@ NTFY_TOPIC_URL=https://ntfy.exemple/…
 ```
 
 L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il n'est pas ASCII,
-`Click` quand le sujet porte une URL, `Tags`). Variable absente : chaque notification apparaît une
+`Click` quand le sujet porte une URL, `Tags`, `Priority` quand la décision en pose une). Si
+l'hôte pose aussi un jeton dans le même fichier, il part en `Authorization: Bearer …` des deux
+côtés (`dispatch` et `after-merge`) — nécessaire seulement quand le serveur ntfy exige une auth
+(`auth-default-access: deny-all`) :
+
+```bash
+NTFY_TOPIC_URL=https://ntfy.exemple/…
+NTFY_ACCESS_TOKEN=tk_…
+```
+
+Variable absente : chaque notification apparaît une
 fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
 suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
 
