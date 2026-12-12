@@ -366,6 +366,16 @@ docs/guides/reprendre-un-run-echoue.md
 docs/guides/reprendre-un-run-echoue.md#reprendre-un-run-échoué
 docs/guides/reprendre-un-run-echoue.md#étapes
 docs/guides/reprendre-un-run-echoue.md#résultat
+docs/learn/garde-fous-et-preuves.md
+docs/learn/garde-fous-et-preuves.md#garde-fous-et-preuves
+docs/learn/garde-fous-et-preuves.md#le-problème
+docs/learn/garde-fous-et-preuves.md#le-guard
+docs/learn/garde-fous-et-preuves.md#le-check
+docs/learn/garde-fous-et-preuves.md#la-preuve-verify
+docs/learn/garde-fous-et-preuves.md#le-rayon-dimpact
+docs/learn/garde-fous-et-preuves.md#le-gate-pr
+docs/learn/garde-fous-et-preuves.md#ce-que-«-terminé-»-veut-dire
+docs/learn/garde-fous-et-preuves.md#ce-que-ça-débloque
 docs/learn/la-boucle-d-un-ticket.md
 docs/learn/la-boucle-d-un-ticket.md#la-boucle-dun-ticket
 docs/learn/la-boucle-d-un-ticket.md#le-problème

@@ -9,6 +9,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 ## Comprendre
 - [Les 3 couches](learn/les-3-couches.md)
 - [La boucle d'un ticket](learn/la-boucle-d-un-ticket.md)
+- [Garde-fous et preuves](learn/garde-fous-et-preuves.md)
 
 ## Guides
 - [Reprendre un run échoué](guides/reprendre-un-run-echoue.md)
