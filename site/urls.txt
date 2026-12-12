@@ -247,6 +247,7 @@ docs/agents/specs.md
 docs/agents/specs.md#specs-fichiers-git-jamais-dissue-chapeau
 docs/agents/specs.md#où-vit-une-spec
 docs/agents/specs.md#jamais-dissue-chapeau
+docs/agents/specs.md#écrans-et-états-quand-la-spec-touche-une-interface
 docs/agents/specs.md#préséance
 docs/agents/triage-labels.md
 docs/agents/triage-labels.md#triage-labels
@@ -338,6 +339,12 @@ docs/features/secret-scan.md#ce-que-ça-fait
 docs/features/secret-scan.md#preuves
 docs/features/secret-scan.md#hors-périmètre
 docs/features/secret-scan.md#risques-connus
+docs/features/specs-ui.md
+docs/features/specs-ui.md#specs-ui-écrans-et-états
+docs/features/specs-ui.md#ce-que-ça-fait
+docs/features/specs-ui.md#preuves
+docs/features/specs-ui.md#hors-périmètre
+docs/features/specs-ui.md#risques-connus
 docs/features/t3-restart.md
 docs/features/t3-restart.md#redémarrage-de-t3-just-t3-restart
 docs/features/t3-restart.md#ce-que-ça-fait

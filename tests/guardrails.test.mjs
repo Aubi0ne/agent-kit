@@ -267,6 +267,45 @@ test("une référence visuelle sans viewport est refusée", () => {
   assert.match(out, /viewport/);
 });
 
+// ── Specs UI : « Écrans et états », prototype UI et référence visuelle (#299) ───────────────────
+
+test("specs UI : les deux specs.md exigent Écrans et états, prototype/UI.md et Claude Opus", () => {
+  for (const rel of ["docs/agents/specs.md", "templates/project-base/docs/agents/specs.md"]) {
+    const specs = readFileSync(resolve(import.meta.dirname, "..", rel), "utf8");
+    assert.match(specs, /^## Écrans et états/m, rel);
+    for (const state of ["chargement", "vide", "erreur", "succès"]) {
+      assert.ok(specs.toLowerCase().includes(state), `${rel} : état « ${state} » absent`);
+    }
+    assert.match(specs, /parcours/, rel);
+    assert.match(specs, /prototype\/UI\.md/, rel);
+    assert.match(specs, /Référence visuelle/, rel);
+    assert.match(specs, /viewport/, rel);
+    assert.match(specs, /Claude Opus/, rel);
+  }
+  const template = readFileSync(
+    resolve(import.meta.dirname, "../templates/project-base/docs/features/_TEMPLATE.md"),
+    "utf8",
+  );
+  assert.match(template, /variante retenue/, "le template de carte nomme la provenance prototype");
+  assert.match(template, /prototype\/UI\.md|docs\/agents\/specs\.md/, "le template renvoie au contrat de spec");
+});
+
+test("fixture specs UI : spec « Écrans et états » et carte à référence visuelle passent just features (#299)", () => {
+  const dir = featureRepo("spec-ui-fixture", {
+    proofs: ["just test"],
+    files: ["docs/features/assets/carte.png"],
+    pilotage: "## Pilotage et pièges\n\n- Référence visuelle : `docs/features/assets/carte.png` — viewport `1280x800`.\n\n",
+  });
+  mkdirSync(join(dir, "docs/specs"), { recursive: true });
+  writeFileSync(
+    join(dir, "docs/specs/2026-12-12-exemple-design.md"),
+    "# Exemple\n\n## Écrans et états\n\n- Écran accueil — parcours : accueil → détail.\n  - chargement : squelette ; vide : explication + action ; erreur : cause + « Réessayer » ; succès : confirmation.\n",
+  );
+  const { code, out } = featureCheck(dir);
+  assert.equal(code, 0, out);
+  assert.match(out, /PASS/);
+});
+
 test("le blast radius classe docs, serveur et migration", () => {
   assert.equal(classify(["docs/a.md"]).risk, "low");
   assert.equal(classify(["src/server/app.ts"]).risk, "medium");
