@@ -9,7 +9,8 @@ import { INDEX_PATH, NAV_PATH, navEntries, readNav, validateNav } from "./docs-n
 
 const LINK = /\[[^\]]*\]\(([^)]+)\)/g;
 const EXTERNAL = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
-// Périmètre publié par le site docsify : même règle que `scripts/docs-site.mjs`.
+// Périmètre classifié par la navigation (docs-site.mjs applique la même règle aux pages du
+// site, sauf AGENTS.md qu'il exclut du site : ici AGENTS.md reste classé via son lien externe).
 const PUBLISHED = /^(README\.md|AGENTS\.md|GLOSSARY\.md|docs\/.+|standards\/.+)$/;
 const ARCHIVES_HINT = "barre latérale, sous-index ou archives";
 

@@ -1,0 +1,58 @@
+---
+import Default from "@astrojs/starlight/components/Head.astro";
+import redirectsRaw from "../../redirects.json";
+
+const { anchors = {}, ...pages } = redirectsRaw as { anchors?: Record<string, string>; [key: string]: unknown };
+const isHome = Astro.url.pathname === "/";
+---
+
+<Default {...Astro.props}><slot /></Default>
+{
+  isHome && (
+    <script define:vars={{ pages, anchors }}>
+      // Anciens liens hash docsify (`/#/docs/...`) : le serveur ne voit jamais le fragment,
+      // un court script client sur la page d'accueil redirige vers l'URL Starlight (spike §3.3.3.4).
+      const hash = window.location.hash;
+      if (hash.startsWith("#/")) {
+        const raw = hash.slice(1);
+        const hashIndex = raw.indexOf("#");
+        let pathPart = hashIndex === -1 ? raw : raw.slice(0, hashIndex);
+        let fragmentPart = hashIndex === -1 ? "" : raw.slice(hashIndex + 1);
+        // Forme native docsify de l'ancre : `#/docs/agents/runs?id=gate-pr`.
+        const queryIndex = pathPart.indexOf("?");
+        if (queryIndex !== -1) {
+          if (!fragmentPart) fragmentPart = new URLSearchParams(pathPart.slice(queryIndex + 1)).get("id") ?? "";
+          pathPart = pathPart.slice(0, queryIndex);
+        }
+        const toUrl = (repoPath) => {
+          const clean = repoPath.replace(/\.mdx?$/, "");
+          if (clean === "README") return "/";
+          if (clean === "AGENTS") return "https://github.com/Aubi0ne/agent-kit/blob/main/AGENTS.md";
+          if (clean.endsWith("/README")) return `/${clean.slice(0, -"/README".length)}/`;
+          if (clean === "GLOSSARY") return "/glossary/";
+          return `/${clean.toLowerCase()}/`;
+        };
+        const cleanFragment = (fragment) => fragment.replace(/^_(\d)/, "$1");
+        const repoKey = pathPart.replace(/^\//, "");
+        const repoKeyMd = repoKey.endsWith(".md") ? repoKey : `${repoKey.replace(/\/$/, "")}.md`;
+        const anchorKey = fragmentPart ? `${repoKey}#${fragmentPart}` : repoKey;
+        const anchorKeyMd = fragmentPart ? `${repoKeyMd}#${fragmentPart}` : repoKeyMd;
+        const anchorTarget = anchors[anchorKey] ?? anchors[anchorKeyMd];
+        const pageTarget = pages[repoKey] ?? pages[repoKeyMd];
+        let target;
+        if (anchorTarget) {
+          const [targetPath, targetFragment] = anchorTarget.split("#");
+          target = toUrl(targetPath) + (targetFragment ? `#${cleanFragment(targetFragment)}` : "");
+        } else if (pageTarget) {
+          target = toUrl(pageTarget.split("#")[0]) + (fragmentPart ? `#${cleanFragment(fragmentPart)}` : "");
+        } else if (repoKey !== "") {
+          const repoPath = repoKey.endsWith(".md") ? repoKey : `${repoKey.replace(/\/$/, "")}.md`;
+          target = toUrl(repoPath) + (fragmentPart ? `#${cleanFragment(fragmentPart)}` : "");
+        }
+        if (target && target !== window.location.pathname + window.location.hash) {
+          window.location.replace(target);
+        }
+      }
+    </script>
+  )
+}

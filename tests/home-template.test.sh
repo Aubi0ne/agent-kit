@@ -13,7 +13,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 # 1. Kit distant nu + clone local voisin `agent-kit`, taggé v0.1.0 puis avancé sur main.
 git init -q --bare -b main "$work/kit.git"
 git clone -q "$work/kit.git" "$work/kit-seed" 2>/dev/null
-(cd "$repo" && git ls-files -z --cached --others --exclude-standard | xargs -0 cp --parents -P -t "$work/kit-seed")
+(cd "$repo" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' file; do [ -e "$file" ] && printf '%s\0' "$file" || true; done | xargs -0 cp --parents -P -t "$work/kit-seed")
 cd "$work/kit-seed"
 git checkout -q -b main && git add -A && git commit -qm "chore: kit v0.1.0"
 git tag v0.1.0

@@ -367,15 +367,16 @@ adr-index:
 docs-index:
     node scripts/docs-nav.mjs
 
-# Construit le site docsify dans dist/ (git archive + sidebar).
+# Stage les sources du site Starlight sous site/ + régénère site/urls.txt (hors réseau, sans npm ;
+# le build npm `astro build` vit dans le Dockerfile et sur l'hôte).
 docs-build:
-    node scripts/docs-site.mjs --out dist
+    node scripts/docs-site.mjs --out site/src/content/docs --sidebar site/sidebar.generated.json --nav-out site/nav.json --nginx-out site/nginx-redirects.generated.conf --write-urls
 
-# Vérifie le site docsify : archive filtrée, sidebar, liens et ancres.
+# Vérifie le site Starlight hors réseau : staging temporaire, sidebar, liens et ancres.
 docs-check:
     node scripts/docs-site.mjs --check
 
-# Garde-fous documentaires : AGENTS.md, index des docs, ADR et site docsify.
+# Garde-fous documentaires : AGENTS.md, index des docs, ADR et site Starlight.
 # Vérifie les liens, les ancres et les champs du contrat.
 check-docs:
     test "$(wc -l < AGENTS.md)" -lt 120 || { echo "AGENTS.md : $(wc -l < AGENTS.md) lignes (max 119)" >&2; exit 1; }
