@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-11.
+vérification : 2026-12-12.
 
 ## 1. Objectif
 
@@ -126,7 +126,11 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
-`ticket-to-pr`).
+`ticket-to-pr`). `collectRetroFacts` collecte aussi les outcomes post-merge de la semaine
+(revert, fix-forward dans une fenêtre de 30 jours, issue `bug` liée à une PR agent), chacun relié
+à sa PR d'origine, son risque et son niveau de preuve enregistrés à l'ouverture, et ses
+`bugClasses` de review — comptages toujours accompagnés de leurs identifiants
+([features/outcomes.md](features/outcomes.md)).
 
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
 de l'Exécuteur ; `ticket-to-pr` branche les deux modes quand `sandbox.required` est vrai. État
@@ -215,7 +219,9 @@ kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protég
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
-- **Après le merge** : rien ne suit la PR (#110).
+- **Après le merge** : aucun suivi automatique au-delà du journal `after-merge` (#110) ; les
+  outcomes post-merge sont collectés chaque semaine par `weekly-retro` pour lecture humaine
+  ([features/outcomes.md](features/outcomes.md), #311).
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),
