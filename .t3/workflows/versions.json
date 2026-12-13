@@ -5,5 +5,5 @@
   "refresh": { "version": 1, "sha256": "d216669e1d9ca2f4" },
   "after-merge": { "version": 2, "sha256": "0d0b215c93bd4d19" },
   "ratchet": { "version": 1, "sha256": "769fe931ba483874" },
-  "weekly-retro": { "version": 4, "sha256": "cee42d8ffcf2e318" }
+  "weekly-retro": { "version": 5, "sha256": "9b981fe508dabd9f" }
 }

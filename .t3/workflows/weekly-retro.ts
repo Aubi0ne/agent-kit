@@ -1,6 +1,7 @@
 /**
- * weekly-retro — adapter T3 Code. Chaque semaine, transforme les retours de review en durcissements
- * mécaniques ; rien n'est appliqué sans validation humaine. Faits et tickets : harness/core.ts.
+ * weekly-retro — adapter T3 Code. Chaque semaine, transforme les retours de review et les
+ * outcomes post-merge en durcissements mécaniques ; rien n'est appliqué sans validation humaine.
+ * Faits et tickets : harness/core.ts.
  *
  *   facts (step) → analyse (agent, lecture seule) → approve (ask) → dispatch (step : ticket-to-pr)
  *
@@ -26,7 +27,7 @@ const Dispatched = Schema.Array(Schema.Struct({ repo: Schema.String, ticket: Sch
 
 export default workflow(
   "weekly-retro",
-  { version: 4, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
+  { version: 5, payload: Tick, concurrency: 1, triggers: [daily(RETRO_AT, { weekdays: [RETRO_DAY] })] },
   Effect.fn(function* (tick) {
     const home = core.agentHome();
     yield* title(`Rétro du ${tick.scheduledAt.slice(0, 10)}`);
@@ -39,7 +40,7 @@ export default workflow(
         return yield* io(() => core.collectRetroFacts(tick.scheduledAt, recorded, home));
       }),
     );
-    if (facts.prs === 0 && facts.findings === 0) return yield* skip("aucune PR mergée ni finding cette semaine");
+    if (facts.prs === 0 && facts.findings === 0 && facts.outcomes.total === 0) return yield* skip("aucune PR mergée, finding ni outcome cette semaine");
 
     const before = yield* step("home-before", { returns: Schema.String }, io(() => core.homeState(home)));
     const analysis = yield* agent("analyse", {

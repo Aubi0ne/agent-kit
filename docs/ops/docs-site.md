@@ -1,8 +1,12 @@
 # Site de documentation (Dokploy, tailnet-only)
 
-Rendu docsify du dépôt : `site/` + `scripts/docs-site.mjs` (archive de l'arbre de travail filtré par
-`.gitignore` + sidebar générée depuis `docs/README.md`). Le site est **privé** :
-`docs.fabertools.app`, middleware `tailscale-only@file`.
+Rendu **Astro + Starlight** du dépôt (ADR 0034, qui remplace la décision docsify de `#200`) :
+l'app vit dans `site/` (dépendances npm isolées : `package.json`, `package-lock.json`,
+`astro.config.mjs`), et `scripts/docs-site.mjs` stage les sources publiées — filtrées par
+`.gitignore`, contexte racine du dépôt — dans `site/src/content/docs/` au build, sans jamais
+modifier le dépôt (`README` → `index`, liens hors périmètre réécrits vers GitHub, ancres
+normalisées `github-slugger`, `archive: true` injecté sur les archives datées). Le site est
+**privé** : `docs.fabertools.app`, middleware `tailscale-only@file`.
 
 Déploiement actuel : **app Dokploy `Docs`** (projet `Agent Kit`, env `production`), build Dockerfile
 depuis `Aubi0ne/agent-kit` (`main`), service Swarm `app-reboot-solid-state-card-2mwlko`, labels Swarm
@@ -11,38 +15,46 @@ Traefik. Le fallback Compose a été retiré.
 ## Construire
 
 ```sh
-just docs-build        # dist/
-just docs-check        # archive filtrée + sidebar, sans écrire
+just docs-build        # staging sous site/ + site/urls.txt régénéré (hors réseau, sans npm)
+just docs-check        # staging temporaire + liens/ancres/urls, sans écrire
+docker build -t agent-kit-docs .   # build complet : staging, npm ci, astro build, nginx
 ```
 
-Le `Dockerfile` construit `dist/` puis sert avec nginx. Il a besoin de `.git` dans le contexte
-(index temporaire et objets git, jamais `.git/index` n'est écrit) ; `.git` n'est jamais dans l'image
-finale. Ne pas ajouter `.git` à un `.dockerignore`.
+Le `Dockerfile` racine est multi-stage (`node:24-alpine` → `nginx:alpine`, Node `>= 22.23.4`
+requis par `astro@7.5.1`) : il stage les sources, installe les dépendances épinglées de `site/`
+(`npm ci`), build le site (`astro build`, validation `starlight-links-validator` incluse) et
+sert le `dist/` avec nginx. Le contexte reste la racine du dépôt pour Dokploy ; l'étape de build
+initialise un dépôt git éphémère dans la copie du contexte (inventaire filtré par `.gitignore`,
+fonctionne aussi depuis un worktree lié dont le pointeur `.git` serait invalide en conteneur),
+jamais dans l'image finale. Ne pas ajouter `.git` à un `.dockerignore`.
 
-docsify v5.1.0 est chargé depuis jsDelivr (MIT) : le site a besoin d'internet en plus de Tailscale.
-Les fichiers Markdown restent servis localement ; seul le moteur de rendu est externe.
-
-Le site contient l'arbre de travail du Kit, filtré par `.gitignore` : `.scratch`, `node_modules`,
-`dist` et `.git` sont exclus. `just docs-check` voit donc les pages non trackées ou modifiées, comme
-la CI.
+Le site est **auto-hébergé** : plus de CDN au rendu (contrairement à docsify). Seul le build
+Docker a besoin du réseau (`npm ci`), hors Cage. Le contenu stagé, `site/node_modules/`,
+`site/dist/` et les fichiers générés (`sidebar.generated.json`, copie de `nav.json`,
+redirections nginx) sont gitignorés.
 
 ## Navigation
 
 `docs/README.md` est **généré** depuis `docs/nav.json` par `just docs-index`. Le manifeste déclare
 les cinq sections (Démarrer, Comprendre, Guides, Référence, Décisions), les sous-groupes, les liens
 GitHub pour `AGENTS.md` et les skills, et les archives datées en pied ; une section sans entrée reste
-dans le manifeste mais n'est pas rendue. La sidebar docsify est dérivée de cet index. `just check-docs`
-échoue si l'index a été modifié à la main ou a dérivé du manifeste, si une page publiée n'appartient
-à aucune des trois classes (barre latérale, sous-index, archives) et si une entrée pointe un fichier
-absent.
+dans le manifeste mais n'est pas rendue. La barre latérale Starlight est **générée** depuis ce même
+manifeste (`site/sidebar.generated.json`, jamais copiée à la main) : les archives
+(`specs/`, `spikes/`, `research/`) restent hors barre latérale, joignables par URL, déclassées en
+recherche et exclues de `llms.txt`/`llms-full.txt`. `just check-docs` échoue si l'index a été
+modifié à la main ou a dérivé du manifeste, si une page publiée n'appartient à aucune des trois
+classes (barre latérale, sous-index, archives) et si une entrée pointe un fichier absent.
 
 ## URL publiées et redirections
 
-`just docs-build` régénère `site/urls.txt` (une ligne par page et par ancre de `README.md`,
-`AGENTS.md`, `GLOSSARY.md`, `docs/` et `standards/` ; les skills et templates n'y sont pas) ; `just docs-check`
-échoue si la liste commitée dérive. Une page déplacée se déclare dans `site/redirects.json` (clé =
-ancien chemin) et le build l'injecte dans l'`alias` docsify ; une ancre disparue se documente sous la
-clé `anchors`, car docsify ne sait pas rediriger un fragment.
+`just docs-build` régénère `site/urls.txt` (une ligne par page et par ancre `github-slugger` du
+corps de `README.md`, `GLOSSARY.md`, `docs/` et `standards/` ; `AGENTS.md`, les skills et les
+templates n'y sont pas) ; `just docs-check` échoue si la liste commitée dérive. Une page déplacée
+se déclare dans `site/redirects.json` (clé = ancien chemin) : le build l'injecte dans les
+`redirects` Astro et dans les redirections nginx générées (anciennes routes `.md` et slug, en
+301) ; une ancre disparue se documente sous la clé `anchors`, consommée par le script client de
+la page d'accueil. Les anciens liens hash docsify (`/#/docs/...`, invisibles pour le serveur)
+sont redirigés côté client vers `/docs/...` par ce même script.
 
 ## Déploiement Dokploy
 
@@ -76,7 +88,8 @@ clé `anchors`, car docsify ne sait pas rediriger un fragment.
 - Avec Tailscale : `curl -I https://docs.fabertools.app` → `200`, TLS valide.
 - Sans Tailscale : la résolution `*.fabertools.app` pointe sur `100.67.135.98` (non routable
   publiquement) et `tailscale-only@file` refuse un client hors tailnet.
-- `just docs-check` vert.
+- `just docs-check` vert ; build Docker vert et page d'accueil Starlight servie par nginx
+  (les cinq sections, pas la page par défaut de nginx).
 
 ## Rollback
 

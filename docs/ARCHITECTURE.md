@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-11.
+vérification : 2026-12-12.
 
 ## 1. Objectif
 
@@ -39,7 +39,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [standards/CODING_STANDARDS.md](../standards/CODING_STANDARDS.md) | règles `STD-xxx`, sévérités, `bugClass` | brief `review` ([harness/briefs.ts](../harness/briefs.ts)), skill `code-review` |
 | [.agents/skills/](../.agents/skills/) | skills maison et vendorisés ; liste et mise à jour : [skills.md](agents/skills.md) | sessions (`just link-skills`), `just check-skills` |
 | [templates/project-base/](../templates/project-base/) | Socle d'un Projet : garde-fous, canaries, CI, release, `/verify` | [scripts/compose.sh](../scripts/compose.sh), skill `/init-project` |
-| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `python` par des modèles pydantic v2 ([ADR 0031](adr/0031-pydantic-v2-schemas-python.md)), `ts-effect` garde `effect/Schema` ; `ts-web` compile ses composants avec React Compiler (option `compiler` oxc, écart Vitest documenté dans son ADR 0006, carte [features/react-compiler.md](features/react-compiler.md)) et porte l'observabilité navigateur mince (port `report()` no-op sans endpoint, `redact()` prouvé par propriété, vitals, budget de bundle dans `just check` ; ADR 0007 du template, carte [features/observabilite-navigateur.md](features/observabilite-navigateur.md)), ainsi que la recette `shots` + `harness.json`, `docs/design/tokens.css` gardé hors-tokens et l'index `src/ui/` des composants partagés (frontière dependency-cruiser `ui-may-not-depend-on-app` ; carte [features/design-review.md](features/design-review.md)) | `compose.sh`, `just check-stacks` |
+| [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `python` par des modèles pydantic v2 ([ADR 0031](adr/0031-pydantic-v2-schemas-python.md)), `ts-effect` garde `effect/Schema` ; `ts-web` compile ses composants avec React Compiler (option `compiler` oxc, écart Vitest documenté dans son ADR 0006, carte [features/react-compiler.md](features/react-compiler.md)) et porte l'observabilité navigateur mince (port `report()` no-op sans endpoint, `redact()` prouvé par propriété, vitals, budget de bundle dans `just check` ; ADR 0007 du template, carte [features/observabilite-navigateur.md](features/observabilite-navigateur.md)) avec un adapter Sentry opt-in par recette `just observe-sentry` (actifs inertes hors `src/`, erreurs seulement, conformité partagée, plafond de bundle séparé, réversible ; ADR 0008 du template), ainsi que la recette `shots` + `harness.json`, `docs/design/tokens.css` gardé hors-tokens et l'index `src/ui/` des composants partagés (frontière dependency-cruiser `ui-may-not-depend-on-app` ; carte [features/design-review.md](features/design-review.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
 | [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) ; planner du ratchet quotidien (`ratchet.ts`, ADR 0032) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
@@ -48,7 +48,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
-| [site/](../site/) | rendu docsify (assets vendorisés, `Dockerfile`) | `just docs-build`, Dokploy tailnet-only |
+| [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
 
 ## 4. La boucle d'un ticket
@@ -126,7 +126,11 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
-`ticket-to-pr`).
+`ticket-to-pr`). `collectRetroFacts` collecte aussi les outcomes post-merge de la semaine
+(revert, fix-forward dans une fenêtre de 30 jours, issue `bug` liée à une PR agent), chacun relié
+à sa PR d'origine, son risque et son niveau de preuve enregistrés à l'ouverture, et ses
+`bugClasses` de review — comptages toujours accompagnés de leurs identifiants
+([features/outcomes.md](features/outcomes.md)).
 
 Le **mode Cage** ([harness/cage.ts](../harness/cage.ts)) porte la même boucle dans un clone jetable
 de l'Exécuteur ; `ticket-to-pr` branche les deux modes quand `sandbox.required` est vrai. État
@@ -200,7 +204,7 @@ d'environnement. **Hors Cage, conditionnel au diff** : si [scripts/ci-plan.mjs](
 lance `just check-stacks <stack>` sur l'hôte pour chacun — rien quand la liste est vide, jamais dans
 `just check` ni dans la Cage (réseau, [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)).
 
-**Livré** : site docsify (`docs.fabertools.app`, app Dokploy `Docs`) — construire et vérifier :
+**Livré** : site Starlight (`docs.fabertools.app`, app Dokploy `Docs`, ADR 0034) — construire et vérifier :
 `just docs-build`, `just docs-check` ([docs/ops/docs-site.md](ops/docs-site.md)). Rayon d'impact du
 kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protégé = `high`) ; en
 `pr.gate: auto`, seul un rayon `low` sans autre raison ouvre une PR prête (ADR 0020).
@@ -215,7 +219,9 @@ kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protég
 - **Banc A/B** : seule la fixture existe ([bench/fixture/](../bench/fixture/)). Spec en brouillon
   ([docs/specs/2026-12-02-banc-qualite-harnais-design.md](specs/2026-12-02-banc-qualite-harnais-design.md)) ;
   #71, #72, #73.
-- **Après le merge** : rien ne suit la PR (#110).
+- **Après le merge** : aucun suivi automatique au-delà du journal `after-merge` (#110) ; les
+  outcomes post-merge sont collectés chaque semaine par `weekly-retro` pour lecture humaine
+  ([features/outcomes.md](features/outcomes.md), #311).
 
 Détail d'exploitation : [docs/agents/workflows.md](agents/workflows.md),
 [docs/agents/executors.md](agents/executors.md), [docs/agents/models.md](agents/models.md),

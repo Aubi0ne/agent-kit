@@ -113,16 +113,22 @@ type TelemetryDeps = ReporterDeps &
   ContextDeps & {
     readonly registerVitals?: VitalRegistrar | undefined;
     readonly target?: Window | undefined;
+    /**
+     * Port fourni par l'appelant (adapter opt-in, ex. Sentry par la recette
+     * `just observe-sentry`) : il remplace le reporter beacon de base, échantillonnage
+     * inclus. Sans lui, le comportement de base est inchangé (endpoint ou no-op).
+     */
+    readonly reporter?: Reporter | undefined;
   };
 
 /**
  * Branche le port à la racine de l'application : contexte de visite, gestionnaires d'erreurs et
- * vitals. Sans endpoint, `report()` ne fait rien (AC-1). Retourne le débranchement des
- * gestionnaires (les vitals, une fois enregistrés, ne se désenregistrent pas).
+ * vitals. Sans endpoint ni reporter fourni, `report()` ne fait rien (AC-1). Retourne le
+ * débranchement des gestionnaires (les vitals, une fois enregistrés, ne se désenregistrent pas).
  */
 export const installTelemetry = (options: TelemetryOptions, deps: TelemetryDeps = {}): (() => void) => {
   const ctx = createTelemetryContext(options.release, deps);
-  const report = createReporter({ endpoint: options.endpoint, sampleRate: options.sampleRate }, deps);
+  const report = deps.reporter ?? createReporter({ endpoint: options.endpoint, sampleRate: options.sampleRate }, deps);
   const removeHandlers = installErrorHandlers(report, ctx, deps.target ?? window);
   installVitals(report, ctx, deps.registerVitals ?? defaultRegistrar);
   return removeHandlers;
