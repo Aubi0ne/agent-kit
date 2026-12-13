@@ -242,6 +242,36 @@ test("le staging publie les blocs de code à l'identique, liens compris, y compr
   }
 });
 
+test("le staging retire le frontmatter source et prend le H1 qui suit comme titre", async () => {
+  const { build } = await import("../scripts/docs-site.mjs");
+  const root = fixture();
+  const out = join(root, "dist");
+  try {
+    const source = [
+      "---",
+      "globs:",
+      "  - harness/runs.ts",
+      "---",
+      "",
+      "# Runs observables : `just runs`",
+      "",
+      "## Ce que ça fait",
+      "",
+      "Du texte.",
+      "",
+    ].join("\n");
+    write(root, "docs/carte.md", source);
+    commit(root);
+    build(root, out);
+    const page = readFileSync(join(out, "docs/carte.md"), "utf8");
+    assert.match(page, /^---\ntitle: "Runs observables : `just runs`"\n---\n/);
+    assert.ok(!page.includes("globs:"));
+    assert.equal((page.match(/^# /gm) ?? []).length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("--check rejette une page publiée aux clôtures incomplètes", async () => {
   const { build, checkCodeBlocks } = await import("../scripts/docs-site.mjs");
   const root = fixture();

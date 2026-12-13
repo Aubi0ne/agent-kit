@@ -247,11 +247,20 @@ export const urlFor = (repoPath) => {
   return `/${slug}/`;
 };
 
-/** Titre H1 extrait en frontmatter : le corps stagé ne le répète pas (Starlight le rend). */
+/** Titre H1 extrait en frontmatter : le corps stagé ne le répète pas (Starlight le rend).
+ *  Le frontmatter source (métadonnées du dépôt, ex. `globs` des cartes feature) est retiré du
+ *  corps stagé : le frontmatter du site est reconstruit par `build()` (title/archive). */
 const stripMdTitle = (text) => {
   const lines = text.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].trim() === "") i++;
+  if (i < lines.length && lines[i].trim() === "---") {
+    const end = lines.findIndex((line, index) => index > i && line.trim() === "---");
+    if (end !== -1) {
+      lines.splice(i, end - i + 1);
+      while (i < lines.length && lines[i].trim() === "") i++;
+    }
+  }
   if (i < lines.length && /^#\s+(.+)$/.test(lines[i])) {
     const title = /^#\s+(.+)$/.exec(lines[i])[1].trim();
     lines.splice(i, 1);

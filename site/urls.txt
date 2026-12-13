@@ -236,7 +236,6 @@ docs/features/models-catalogue.md#preuves
 docs/features/models-catalogue.md#hors-périmètre
 docs/features/models-catalogue.md#risques-connus
 docs/features/observabilite-navigateur.md
-docs/features/observabilite-navigateur.md#observabilité-navigateur-du-profil-ts-web
 docs/features/observabilite-navigateur.md#ce-que-ça-fait
 docs/features/observabilite-navigateur.md#preuves
 docs/features/observabilite-navigateur.md#hors-périmètre
@@ -273,7 +272,6 @@ docs/features/retired-tools.md#preuves
 docs/features/retired-tools.md#hors-périmètre
 docs/features/retired-tools.md#risques-connus
 docs/features/runs.md
-docs/features/runs.md#runs-observables--just-runs-et-just-run-id
 docs/features/runs.md#ce-que-ça-fait
 docs/features/runs.md#preuves
 docs/features/runs.md#hors-périmètre

@@ -16,8 +16,14 @@ const isHome = Astro.url.pathname === "/";
       if (hash.startsWith("#/")) {
         const raw = hash.slice(1);
         const hashIndex = raw.indexOf("#");
-        const pathPart = hashIndex === -1 ? raw : raw.slice(0, hashIndex);
-        const fragmentPart = hashIndex === -1 ? "" : raw.slice(hashIndex + 1);
+        let pathPart = hashIndex === -1 ? raw : raw.slice(0, hashIndex);
+        let fragmentPart = hashIndex === -1 ? "" : raw.slice(hashIndex + 1);
+        // Forme native docsify de l'ancre : `#/docs/agents/runs?id=gate-pr`.
+        const queryIndex = pathPart.indexOf("?");
+        if (queryIndex !== -1) {
+          if (!fragmentPart) fragmentPart = new URLSearchParams(pathPart.slice(queryIndex + 1)).get("id") ?? "";
+          pathPart = pathPart.slice(0, queryIndex);
+        }
         const toUrl = (repoPath) => {
           const clean = repoPath.replace(/\.mdx?$/, "");
           if (clean === "README") return "/";
@@ -28,13 +34,17 @@ const isHome = Astro.url.pathname === "/";
         };
         const cleanFragment = (fragment) => fragment.replace(/^_(\d)/, "$1");
         const repoKey = pathPart.replace(/^\//, "");
+        const repoKeyMd = repoKey.endsWith(".md") ? repoKey : `${repoKey.replace(/\/$/, "")}.md`;
         const anchorKey = fragmentPart ? `${repoKey}#${fragmentPart}` : repoKey;
+        const anchorKeyMd = fragmentPart ? `${repoKeyMd}#${fragmentPart}` : repoKeyMd;
+        const anchorTarget = anchors[anchorKey] ?? anchors[anchorKeyMd];
+        const pageTarget = pages[repoKey] ?? pages[repoKeyMd];
         let target;
-        if (anchors[anchorKey]) {
-          const [targetPath, targetFragment] = anchors[anchorKey].split("#");
+        if (anchorTarget) {
+          const [targetPath, targetFragment] = anchorTarget.split("#");
           target = toUrl(targetPath) + (targetFragment ? `#${cleanFragment(targetFragment)}` : "");
-        } else if (pages[repoKey]) {
-          target = toUrl(pages[repoKey].split("#")[0]) + (fragmentPart ? `#${cleanFragment(fragmentPart)}` : "");
+        } else if (pageTarget) {
+          target = toUrl(pageTarget.split("#")[0]) + (fragmentPart ? `#${cleanFragment(fragmentPart)}` : "");
         } else if (repoKey !== "") {
           const repoPath = repoKey.endsWith(".md") ? repoKey : `${repoKey.replace(/\/$/, "")}.md`;
           target = toUrl(repoPath) + (fragmentPart ? `#${cleanFragment(fragmentPart)}` : "");

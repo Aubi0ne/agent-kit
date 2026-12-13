@@ -29,8 +29,12 @@ latérale mais joignables par URL et déclassées en recherche). Les archives so
 dans Pagefind par `data-pagefind-weight="0.3"` (overrides `PageTitle` et `MarkdownContent`) et
 exclues des deux endpoints `llms*.txt`. Le contrat d'URL est conservé : `site/urls.txt`
 régénéré pour les ancres `github-slugger`, `site/redirects.json` pour les pages déplacées ou
-retirées, redirections serveur des anciennes routes au niveau nginx et script client sur la
-page d'accueil redirigeant les anciens liens hash docsify `#/docs/...` vers `/docs/...`.
+retirées — y compris les 329 ancres docsify disparues à la migration, déclarées en redirection
+vers la même page sous leur slug `github-slugger` (l'ancre du H1, devenu titre de page, pointe
+en haut de page ; `AGENTS.md` retire vers `README.md`, sa redirection effective restant GitHub
+côté nginx et script hash) — redirections serveur des anciennes routes au niveau nginx et script
+client sur la page d'accueil redirigeant les anciens liens hash docsify `#/docs/...` (formes
+`#frag` et `?id=frag`) vers `/docs/...`.
 `editLink` et `lastUpdated` sont désactivés tant que le staging pointe des chemins non suivis.
 
 Considered Options :
