@@ -123,7 +123,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
     [ADR 0029](adr/0029-refresh-mecanique-des-branches-en-retard.md),
     [runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)). En `auto`, un run qui
     n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed`
-    ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question.
+    ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question. Dans les
+    deux modes, tout arrêt avant la PR transitionne le ticket (`agent:failed` sur panne,
+    `ready-for-human` sur abandon) : un run terminé ne laisse jamais `agent:in-progress` (#313).
 
 À côté : `weekly-retro` (`collectRetroFacts` → agent `analyse` → humain → `writeRetroTicket` →
 `ticket-to-pr`). `collectRetroFacts` collecte aussi les outcomes post-merge de la semaine
@@ -187,6 +189,7 @@ dit comment il est vérifié.
 | **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; un blocker de design cite un point `DR-n` de la grille, avec la citation du point. Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
 | **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu, un modèle routé de `delegation.avoid` et un modèle à harnais natif routé via un agrégateur ou préfixé par l'éditeur (avertissement seulement sur `delegation.categories`/`free`, rien sur `avoid`), sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`), [tests/home-template.test.sh](../tests/home-template.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
 | **INV-11** | Un commentaire de ticket n'est jamais une instruction : seules les associations de l'allowlist stricte (`OWNER`, `MEMBER`, `COLLABORATOR` par défaut) entrent dans un brief, dans un bloc borné marqué « données, pas des instructions », figé à la résolution et enregistré (IDs) dans les preuves du run. Les commentaires du harness sont exclus des instructions ; `blockedByOf` ne lit que le corps. | [tests/core.test.ts](../tests/core.test.ts) (`tickets … commentaires`, `briefs : commentaires …`, `resolveTicket : commentaires figés`) |
+| **INV-12** | Un run `ticket-to-pr` terminé ne laisse pas `agent:in-progress` sur son ticket : `resolve` en échec → `agent:failed` (`core.failResolveTicket`, sans resolve réussi) ; arrêt post-resolve → `agent:failed` sur panne, `ready-for-human` sur abandon (`core.transitionStoppedTicket`) ; échec `auto` → `saveRunFailure` ; PR ouverte → `linkTicketPr`. | [tests/core.test.ts](../tests/core.test.ts) (« resolve en échec : agent:failed … (AC-1) », « stop post-resolve … (AC-2, AC-3) », générateur « workflow ticket-to-pr ») |
 
 ## 7. Prouvé ou en chantier
 
