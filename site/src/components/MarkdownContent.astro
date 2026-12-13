@@ -1,0 +1,9 @@
+---
+import Default from "@astrojs/starlight/components/MarkdownContent.astro";
+
+const isArchive = Boolean(Astro.locals.starlightRoute.entry.data.archive);
+---
+
+<div data-pagefind-weight={isArchive ? "0.3" : undefined}>
+  <Default><slot /></Default>
+</div>
