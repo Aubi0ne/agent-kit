@@ -71,20 +71,29 @@ if [ -f "$tokens" ] \
   ok "tokens.css : familles couleur/rayon/espacement en [TODO: CUSTOMIZE], aucune valeur littérale"
 else ko "tokens.css"; fi
 
-# Régression R1-4 : un cas camelCase isolé par famille, en TSX seul (aucun .css, aucun hex) —
-# borderRadius, marginTop/paddingLeft numérique, backgroundColor nommé.
+# Régressions R1-4/R2-1/R2-2, cumulées (STD-034) : un cas camelCase isolé par famille en TSX
+# (borderRadius, marginTop/paddingLeft numérique, backgroundColor nommé), un cas hex en TSX
+# et le cas CSS complet (hex, border-radius, margin) — chacun doit sortir sa règle.
 printf 'export function CanaryRadius() {\n  return <p style={{ borderRadius: "12px" }}>x</p>;\n}\n' \
   >"$work/web/src/app/CanaryRadius.tsx"
 printf 'export function CanarySpacing() {\n  return <p style={{ marginTop: "13px", paddingLeft: 8 }}>x</p>;\n}\n' \
   >"$work/web/src/app/CanarySpacing.tsx"
 printf 'export function CanaryColor() {\n  return <p style={{ backgroundColor: "red" }}>x</p>;\n}\n' \
   >"$work/web/src/app/CanaryColor.tsx"
+printf 'export function CanaryHex() {\n  return <p style={{ color: "#ff0000" }}>x</p>;\n}\n' \
+  >"$work/web/src/app/CanaryHex.tsx"
+printf '.canary { background-color: #00ff00; border-radius: 9px; margin: 7px; }\n' >"$work/web/src/app/canary-tokens.css"
 tokens_out=$(node "$work/web/scripts/check-tokens.mjs" "$work/web/src" 2>&1 || true)
-rm -f "$work/web/src/app/CanaryRadius.tsx" "$work/web/src/app/CanarySpacing.tsx" "$work/web/src/app/CanaryColor.tsx"
+rm -f "$work/web/src/app/CanaryRadius.tsx" "$work/web/src/app/CanarySpacing.tsx" "$work/web/src/app/CanaryColor.tsx" \
+  "$work/web/src/app/CanaryHex.tsx" "$work/web/src/app/canary-tokens.css"
 tokens_clean=$(node "$work/web/scripts/check-tokens.mjs" "$work/web/src" 2>&1 || true)
 if printf '%s' "$tokens_out" | grep -q 'CanaryRadius\.tsx.*no-hardcoded-radius' \
   && printf '%s' "$tokens_out" | grep -q 'CanarySpacing\.tsx.*no-hardcoded-spacing' \
   && printf '%s' "$tokens_out" | grep -q 'CanaryColor\.tsx.*no-hardcoded-color' \
+  && printf '%s' "$tokens_out" | grep -q 'CanaryHex\.tsx.*no-hardcoded-color' \
+  && printf '%s' "$tokens_out" | grep -q 'canary-tokens\.css.*no-hardcoded-color' \
+  && printf '%s' "$tokens_out" | grep -q 'canary-tokens\.css.*no-hardcoded-radius' \
+  && printf '%s' "$tokens_out" | grep -q 'canary-tokens\.css.*no-hardcoded-spacing' \
   && [ -z "$tokens_clean" ] \
   && grep -q 'check-tokens\.mjs' "$work/web/stack.just"; then
   ok "contrôle hors-tokens : couleur, rayon et espacement littéraux refusés dans src/, propre sinon, branché dans stack.just"
@@ -98,6 +107,8 @@ if [ -f "$work/web/src/ui/README.md" ] \
   && ls "$work/web/src/ui/"*.css >/dev/null 2>&1 \
   && grep -q 'ui-may-not-depend-on-app' "$repo/templates/stacks/ts/.dependency-cruiser.cjs" \
   && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-color/expect" ] \
+  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-hex/expect" ] \
+  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-css/expect" ] \
   && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-radius/expect" ] \
   && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-spacing/expect" ] \
   && [ -f "$repo/templates/stacks/ts-web/canaries/ui-boundary/expect" ]; then

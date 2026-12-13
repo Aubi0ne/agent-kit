@@ -3,7 +3,7 @@
 index\.html$
 e2e/
 src/ui/
-canaries/(a11y|rules-of-hooks|only-export-components|hardcoded-token-color|hardcoded-token-radius|hardcoded-token-spacing|ui-boundary)/
+canaries/(a11y|rules-of-hooks|only-export-components|hardcoded-token-color|hardcoded-token-hex|hardcoded-token-css|hardcoded-token-radius|hardcoded-token-spacing|ui-boundary)/
 docs/adr/0003-
 docs/adr/0004-
 docs/adr/0005-
