@@ -39,3 +39,4 @@ La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Sta
 | 0030 | [zod 4 (API classique) pour les profils `ts` et `ts-web`](0030-zod-4-api-classique-pour-ts.md) | accepted | 2026-12-10 |
 | 0031 | [pydantic v2 pour le profil `python`](0031-pydantic-v2-schemas-python.md) | accepted | 2026-12-11 |
 | 0032 | [Ratchet quotidien : une entrée de dette résorbée par jour, une petite PR](0032-ratchet-quotidien-une-entree-de-dette-par-jour.md) | — | 2026-12-12 |
+| 0033 | [Syntaxe TypeScript effaçable uniquement (`erasableSyntaxOnly`) dans les profils TS](0033-ts-erasable-syntax-only.md) | accepted | 2026-12-12 |
