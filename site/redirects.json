@@ -343,7 +343,22 @@
     "docs/spikes/2026-12-12-outillage-creation-ui.md#_73-300-direction-visuelle-sur-prototypes-avant-designmd-bloqué-par-296-et-302": "docs/spikes/2026-12-12-outillage-creation-ui.md#73-300--direction-visuelle-sur-prototypes-avant-designmd-bloqué-par-296-et-302",
     "docs/spikes/2026-12-12-outillage-creation-ui.md#_74-tickets-de-suite-proposés-non-créés": "docs/spikes/2026-12-12-outillage-creation-ui.md#74-tickets-de-suite-proposés-non-créés",
     "docs/spikes/2026-12-12-outillage-creation-ui.md#annexe-mesures-reproductibles-2026-12-12": "docs/spikes/2026-12-12-outillage-creation-ui.md#annexe--mesures-reproductibles-2026-12-12",
-    "standards/CODING_STANDARDS.md#coding-standards-transverses": "standards/CODING_STANDARDS.md"
+    "standards/CODING_STANDARDS.md#coding-standards-transverses": "standards/CODING_STANDARDS.md",
+    "docs/adr/0033-ts-erasable-syntax-only.md#syntaxe-typescript-effaçable-uniquement-erasablesyntaxonly-dans-les-profils-ts": "docs/adr/0033-ts-erasable-syntax-only.md",
+    "docs/features/outcomes.md#outcomes-post-merge-la-rétro-lit-ce-qui-casse-après-le-merge": "docs/features/outcomes.md",
+    "docs/research/stacks-comparaisons-2026-12-12.md#recherche-comparaisons-de-stacks-nextjs-nestjs-nodebun-go-rust-honoeffectfastify-syntaxe-effaçable": "docs/research/stacks-comparaisons-2026-12-12.md",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_1-état-local-au-moment-du-radar": "docs/research/stacks-comparaisons-2026-12-12.md#1-état-local-au-moment-du-radar",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_2-syntaxe-effaçable-enums-propriétés-paramètres-décorateurs": "docs/research/stacks-comparaisons-2026-12-12.md#2-syntaxe-effaçable--enums-propriétés-paramètres-décorateurs",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_3-node-vs-bun-ce-qui-reste-différent-après-le-rattrapage": "docs/research/stacks-comparaisons-2026-12-12.md#3-node-vs-bun--ce-qui-reste-différent-après-le-rattrapage",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_4-les-frameworks-écartés-ou-différés-et-pourquoi": "docs/research/stacks-comparaisons-2026-12-12.md#4-les-frameworks-écartés-ou-différés-et-pourquoi",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_41-nextjs-noter": "docs/research/stacks-comparaisons-2026-12-12.md#41-nextjs-noter",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_42-nestjs-ignorer-dans-le-kit": "docs/research/stacks-comparaisons-2026-12-12.md#42-nestjs-ignorer-dans-le-kit",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_43-go-noter-et-rust-ignorer-en-profil": "docs/research/stacks-comparaisons-2026-12-12.md#43-go-noter-et-rust-ignorer-en-profil",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_5-le-serveur-http-du-kit-le-duel-344": "docs/research/stacks-comparaisons-2026-12-12.md#5-le-serveur-http-du-kit--le-duel-344",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_6-maisonnee-garder-maintenant-aligner-plus-tard": "docs/research/stacks-comparaisons-2026-12-12.md#6-maisonnee--garder-maintenant-aligner-plus-tard",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_7-la-matrice-de-contextes-et-la-promotion-en-3-paliers": "docs/research/stacks-comparaisons-2026-12-12.md#7-la-matrice-de-contextes-et-la-promotion-en-3-paliers",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_8-plan-daction-ordonné-état-au-2026-12-12": "docs/research/stacks-comparaisons-2026-12-12.md#8-plan-daction-ordonné-état-au-2026-12-12",
+    "docs/research/stacks-comparaisons-2026-12-12.md#_9-non-lu-non-mesuré-honnêteté-des-preuves": "docs/research/stacks-comparaisons-2026-12-12.md#9-non-lu--non-mesuré-honnêteté-des-preuves"
   },
   "AGENTS.md": "README.md"
 }
