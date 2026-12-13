@@ -41,7 +41,7 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |
 | Projet `ts-web` composé : recette `shots` + `harness.json` (`shots`, `uiPaths`) cohérent (`check-contract` sans warning `uiPaths`), `tokens.css` en `[TODO: CUSTOMIZE]`, contrôle hors-tokens rouge/vert, index `src/ui/`, pointeur en une ligne, pose en retrofit sans fuite hors `ts-web` | `./tests/ui-rules.test.sh` | `ok` sur « recette shots… », « harness.json ts-web… », « tokens.css… », « contrôle hors-tokens… », « src/ui/… » |
-| `just shots` du projet composé produit les PNG clair et sombre, `just check` vert (canaries `hardcoded-token` et `ui-boundary` compris) | `./tests/stacks.test.sh ts-web` | `ok` sur « just shots : PNG clair et sombre… » et « stack ts-web : tous les cas passent » |
+| `just shots` du projet composé produit les PNG clair et sombre, `just check` vert (canaries `hardcoded-token-color`/`-radius`/`-spacing` et `ui-boundary` compris) | `./tests/stacks.test.sh ts-web` | `ok` sur « just shots : PNG clair et sombre… » et « stack ts-web : tous les cas passent » |
 | Version du workflow alignée | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 

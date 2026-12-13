@@ -71,15 +71,20 @@ if [ -f "$tokens" ] \
   ok "tokens.css : familles couleur/rayon/espacement en [TODO: CUSTOMIZE], aucune valeur littérale"
 else ko "tokens.css"; fi
 
-printf 'export function CanaryTokens() {\n  return <p style={{ color: "#ff0000", borderRadius: "12px", padding: "13px" }}>x</p>;\n}\n' \
-  >"$work/web/src/app/CanaryTokens.tsx"
-printf '.canary { background-color: #00ff00; border-radius: 9px; margin: 7px; }\n' >"$work/web/src/app/canary-tokens.css"
+# Régression R1-4 : un cas camelCase isolé par famille, en TSX seul (aucun .css, aucun hex) —
+# borderRadius, marginTop/paddingLeft numérique, backgroundColor nommé.
+printf 'export function CanaryRadius() {\n  return <p style={{ borderRadius: "12px" }}>x</p>;\n}\n' \
+  >"$work/web/src/app/CanaryRadius.tsx"
+printf 'export function CanarySpacing() {\n  return <p style={{ marginTop: "13px", paddingLeft: 8 }}>x</p>;\n}\n' \
+  >"$work/web/src/app/CanarySpacing.tsx"
+printf 'export function CanaryColor() {\n  return <p style={{ backgroundColor: "red" }}>x</p>;\n}\n' \
+  >"$work/web/src/app/CanaryColor.tsx"
 tokens_out=$(node "$work/web/scripts/check-tokens.mjs" "$work/web/src" 2>&1 || true)
-rm -f "$work/web/src/app/CanaryTokens.tsx" "$work/web/src/app/canary-tokens.css"
+rm -f "$work/web/src/app/CanaryRadius.tsx" "$work/web/src/app/CanarySpacing.tsx" "$work/web/src/app/CanaryColor.tsx"
 tokens_clean=$(node "$work/web/scripts/check-tokens.mjs" "$work/web/src" 2>&1 || true)
-if printf '%s' "$tokens_out" | grep -q 'no-hardcoded-color' \
-  && printf '%s' "$tokens_out" | grep -q 'no-hardcoded-radius' \
-  && printf '%s' "$tokens_out" | grep -q 'no-hardcoded-spacing' \
+if printf '%s' "$tokens_out" | grep -q 'CanaryRadius\.tsx.*no-hardcoded-radius' \
+  && printf '%s' "$tokens_out" | grep -q 'CanarySpacing\.tsx.*no-hardcoded-spacing' \
+  && printf '%s' "$tokens_out" | grep -q 'CanaryColor\.tsx.*no-hardcoded-color' \
   && [ -z "$tokens_clean" ] \
   && grep -q 'check-tokens\.mjs' "$work/web/stack.just"; then
   ok "contrôle hors-tokens : couleur, rayon et espacement littéraux refusés dans src/, propre sinon, branché dans stack.just"
@@ -92,7 +97,9 @@ if [ -f "$work/web/src/ui/README.md" ] \
   && ls "$work/web/src/ui/"*.tsx >/dev/null 2>&1 \
   && ls "$work/web/src/ui/"*.css >/dev/null 2>&1 \
   && grep -q 'ui-may-not-depend-on-app' "$repo/templates/stacks/ts/.dependency-cruiser.cjs" \
-  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token/expect" ] \
+  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-color/expect" ] \
+  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-radius/expect" ] \
+  && [ -f "$repo/templates/stacks/ts-web/canaries/hardcoded-token-spacing/expect" ] \
   && [ -f "$repo/templates/stacks/ts-web/canaries/ui-boundary/expect" ]; then
   ok "src/ui/ : composant et son CSS posés, index nom → rôle, frontière dependency-cruiser, canaries"
 else ko "src/ui/ (AC-3/AC-4)"; fi

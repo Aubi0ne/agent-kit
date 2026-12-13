@@ -17,8 +17,8 @@ const NAMED_COLORS = new Set([
 ]);
 const COLOR_FUNCTION = /\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|hwb|color|color-mix)\s*\(/g;
 const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/;
-const PROPERTY = /\b(border-(?:top-left|top-right|bottom-left|bottom-right)-radius|border-radius|margin(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|padding(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|row-gap|column-gap|gap|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|top|right|bottom|left)\s*:\s*([^;,\n}\]]+)/g;
-const COLOR_PROPERTY = /\b(?:color|background-color|border(?:-(?:top|right|bottom|left))?-color|fill|stroke|background)\s*:\s*["']?\s*([A-Za-z]+)/g;
+const PROPERTY = /\b(border-(?:top-left|top-right|bottom-left|bottom-right)-radius|border-radius|border(?:TopLeft|TopRight|BottomLeft|BottomRight)?Radius|margin(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|padding(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|margin(?:Block|Inline)?(?:Start|End)?|margin(?:Top|Right|Bottom|Left)|padding(?:Block|Inline)?(?:Start|End)?|padding(?:Top|Right|Bottom|Left)|row-gap|column-gap|gap|rowGap|columnGap|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|inset(?:Block|Inline)?(?:Start|End)?|insetBlock|insetInline|top|right|bottom|left)\s*:\s*([^;,\n}\]]+)/g;
+const COLOR_PROPERTY = /\b(?:[A-Za-z]+Color|color|background-color|border(?:-(?:top|right|bottom|left))?-color|fill|stroke|background)\s*:\s*["']?\s*([A-Za-z]+)/g;
 const LENGTH_TOKEN = /^-?\d*\.?\d+(?:[a-z%]+)?$/i;
 
 const isCode = (path) => CODE.test(path) && !TEST.test(path) && !IS_TEST.test(path);
@@ -62,7 +62,7 @@ for (const [full, rel] of walk(root)) {
     const property = match[1] ?? "";
     const raw = (match[2] ?? "").trim().replace(/^["'`]|["'`]$/g, "");
     if (raw.includes("var(")) continue;
-    const isRadius = property.includes("radius");
+    const isRadius = /radius/i.test(property);
     for (const token of raw.split(/\s+/)) {
       const cleaned = token.replace(/^["'`]|["'`,)]$/g, "");
       if (!LENGTH_TOKEN.test(cleaned)) continue;

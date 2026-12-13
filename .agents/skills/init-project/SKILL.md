@@ -84,7 +84,7 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   fichier de tokens exécutable du projet reste la source unique des valeurs (aucun YAML dans
   `DESIGN.md`). Le profil pose aussi `docs/design/tokens.css` (valeurs `[TODO: CUSTOMIZE]` à
   remplacer avec l'humain ; `just lint` refuse couleur, rayon et espacement littéraux hors
-  tokens, canari `hardcoded-token`), l'index `src/ui/README.md` des composants partagés
+  tokens, canaris `hardcoded-token-*`), l'index `src/ui/README.md` des composants partagés
   (`DR-4`) et un `harness.json` minimal déclarant `shots` (recette `shots`, `uiPaths` UI) à
   spécialiser ci-dessous, jamais à repasser à `none` sans décision. En `--retrofit`, un
   `DESIGN.md` ou une grille déjà présents restent en `CONFLIT`, à fusionner sans écraser.
