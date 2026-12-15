@@ -87,6 +87,7 @@ docs/agents/contract.md#ticketsrecipeclaim
 docs/agents/contract.md#ticketsreciperelease
 docs/agents/contract.md#ticketsrecipelinkpr
 docs/agents/contract.md#ticketsrecipefail
+docs/agents/contract.md#ticketsrecipereporthuman
 docs/agents/contract.md#shots
 docs/agents/contract.md#shotskind
 docs/agents/contract.md#shotsrun

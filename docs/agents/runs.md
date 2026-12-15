@@ -95,6 +95,21 @@ de l'auteur, review encore bloquée après le dernier tour, `just check` rouge a
 seulement). En `pr.gate: human`, les quatre échecs posent toujours leur question et ne poussent rien :
 le défaut du contrat reste la validation humaine avant tout effet externe.
 
+Tout arrêt (`stop()`) d'un run qui n'ouvre pas de PR transitionne son ticket AVANT de s'arrêter
+(#313, incident du 2026-12-10 : 15 tickets gardés en `agent:in-progress` sans run) :
+
+- **panne de préflight/config** → `agent:failed` + commentaire (étape, raison) : `resolve` en
+  échec (contrat `models.json` invalide, ~100 ms) via `core.failResolveTicket`, qui n'exige pas
+  un resolve réussi ; guard obsolète ou échec levable persistant malgré la levée bornée ; commit
+  de Cage importé différent de celui des gates ;
+- **abandon qui attend une décision humaine** → `ready-for-human` + commentaire (étape, raison)
+  via `core.transitionStoppedTicket` : gate abandonnée après corrections, levée du guard refusée,
+  `/verify` abandonné, review non convergente non poursuivie, PR refusée au gate.
+
+Un ticket ainsi transitionné n'est jamais remis en file (`ready-for-agent`) par le run : il faut
+un geste humain pour le relancer. Cancelled côté T3 et orphelins historiques restent l'affaire de
+la détection des orphelins (ticket séparé).
+
 ## Levée du guard
 
 `ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
@@ -340,9 +355,13 @@ Les cinq questions d'ADR 0025, dans son ordre :
 - `ready-for-agent` : ticket prêt à dispatcher.
 - `agent:in-progress` : run en cours (posé par le `claim` du tracker).
 - `agent:pr-open` : PR ouverte (`core.linkTicketPr`).
-- `agent:failed` : run en échec en `pr.gate: auto` (voir [Run qui n'aboutit pas](#run-qui-naboutit-pas)).
+- `agent:failed` : run en échec en `pr.gate: auto`, ou arrêté sur une panne avant la PR
+  (`resolve` en échec, guard obsolète, commit de Cage incohérent) — voir
+  [Run qui n'aboutit pas](#run-qui-naboutit-pas).
 - `ready-for-human` : une tâche de suivi escalade (3e échec d'un check, conflit avec la base, gate
-  ou `/verify` rouge après correction) ; `agent:pr-open` est retiré pour ne pas boucler.
+  ou `/verify` rouge après correction) ; `agent:pr-open` est retiré pour ne pas boucler. Un run
+  `ticket-to-pr` abandonné sur une décision humaine (gate, PR refusée, review non convergente)
+  passe aussi son ticket en `ready-for-human` avant de s'arrêter (#313).
 - `allow-guard-changes` : levée humaine complète du guard (`ALLOW_GUARD_CHANGES=1`), lue au dispatch sur l'issue et par la CI sur la PR/MR (voir [Levée du guard](#levée-du-guard)).
 - `allow-protected-changes` : levée bornée du guard (`ALLOW_GUARD_CHANGES=protected`, fichiers protégés seuls), lue par la CI sur la PR/MR ; si `allow-guard-changes` est aussi présent, la levée complète l'emporte.
 

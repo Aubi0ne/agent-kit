@@ -38,6 +38,7 @@ export const CAPABILITIES_KEYS = [
   "tickets.recipe.release",
   "tickets.recipe.linkPr",
   "tickets.recipe.fail",
+  "tickets.recipe.reportHuman",
   "shots",
   "shots.kind",
   "shots.run",
@@ -103,7 +104,8 @@ export interface TicketLabels {
 }
 
 /** Commandes de la recette ticket : chacune écrit un JSON dans `{out}` (protocole `recipe`).
- *  `fail` est optionnelle : absente, un run en échec est journalisé sans être signalé au tracker. */
+ *  `fail` et `reportHuman` sont optionnelles : absentes, l'arrêt du run est journalisé sans être
+ *  signalé au tracker. */
 export interface TicketRecipe {
   readonly list: string;
   readonly fetch: string;
@@ -112,6 +114,7 @@ export interface TicketRecipe {
   readonly release: string;
   readonly linkPr: string;
   readonly fail?: string;
+  readonly reportHuman?: string;
 }
 
 /**
@@ -287,7 +290,16 @@ const parseTicketRecipe = (value: Record<string, unknown>, errors: Array<string>
   if (value.fail !== undefined && fail === undefined) {
     errors.push('harness.json : "tickets.fail" doit être une chaîne non vide');
   }
-  return { ...recipe, ...(fail === undefined ? {} : { fail }) };
+  // `reportHuman` est optionnelle au même titre (#313) : le passage à un humain est alors journalisé.
+  const reportHuman = text(value.reportHuman);
+  if (value.reportHuman !== undefined && reportHuman === undefined) {
+    errors.push('harness.json : "tickets.reportHuman" doit être une chaîne non vide');
+  }
+  return {
+    ...recipe,
+    ...(fail === undefined ? {} : { fail }),
+    ...(reportHuman === undefined ? {} : { reportHuman }),
+  };
 };
 
 const parseTicketComments = (

@@ -11,7 +11,11 @@
  * pose `prOpen` et retire `ready` / `in-progress` (github), ou le statut prêt (files) : un run
  * lancé sans `claim` ne reste pas prêt. `fail` signale un run qui n'aboutit pas : commentaire et
  * label `failed` (github), statut `failed` (files), recette `fail` optionnelle (recipe, absente =
- * journalisée seulement) ; il ne remet jamais le ticket en file.
+ * journalisée seulement) ; il ne remet jamais le ticket en file. `reportHuman` signale un run
+ * arrêté sur une décision humaine (#313) : label/statut `ready-for-human` et commentaire portant
+ * l'étape et la raison (github), statut et note dans le fichier (files), recette `reportHuman`
+ * optionnelle (recipe, absente = journalisée seulement) ; il ne remet jamais le ticket en file non
+ * plus — un run terminé, quel que soit son motif, ne laisse pas `in-progress` derrière lui.
  *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
@@ -64,7 +68,15 @@ export interface TicketPort {
   linkPr(repo: string, ticket: Ticket, url: string): Promise<void>;
   /** Run qui n'aboutit pas : signale la raison au tracker, sans remettre le ticket en file. */
   fail(repo: string, ticket: Ticket, reason: string): Promise<void>;
+  /**
+   * Run arrêté sur une décision humaine (#313) : passe le ticket à un humain
+   * (`ready-for-human` + commentaire étape/raison), sans jamais le remettre en file.
+   */
+  reportHuman(repo: string, ticket: Ticket, comment: string): Promise<void>;
 }
+
+/** Label canonique de passage à un humain (triage) : posé par `reportHuman`, jamais par `release`. */
+export const READY_FOR_HUMAN_LABEL = "ready-for-human";
 
 export interface CommandResult {
   readonly code: number;
@@ -138,17 +150,19 @@ const blockedByOf = (body: string, marker: string): ReadonlyArray<string> => {
 // ── commentaires ──────────────────────────────────────────────────────────────
 
 /**
- * Commentaires produits par le harness lui-même : lien de PR (`linkPr`, `PR : <url>`) et note
- * d'échec de #153 (`Échec du run : …`). Ils ne portent aucune consigne et `briefs.ts` les écarte
- * du bloc de données (les notes d'échec vont, au plus, dans « tentatives précédentes »).
+ * Commentaires produits par le harness lui-même : lien de PR (`linkPr`, `PR : <url>`), note
+ * d'échec de #153 (`Échec du run : …`) et note de passage à un humain de #313
+ * (`Run arrêté — décision humaine requise : …`). Ils ne portent aucune consigne et `briefs.ts` les
+ * écarte du bloc de données (les notes d'échec vont, au plus, dans « tentatives précédentes »).
  */
 const PR_LINK_COMMENT = /^PR\s*:\s*https?:\/\//;
 const FAILURE_COMMENT = /^Échec du run\s*:/;
+const HUMAN_HANDOFF_COMMENT = /^Run arrêté — décision humaine requise\s*:/;
 
 export const isFailureNote = (body: string): boolean => FAILURE_COMMENT.test(body.trim());
 
 export const isHarnessComment = (body: string): boolean =>
-  PR_LINK_COMMENT.test(body.trim()) || isFailureNote(body);
+  PR_LINK_COMMENT.test(body.trim()) || isFailureNote(body) || HUMAN_HANDOFF_COMMENT.test(body.trim());
 
 const commentText = (value: unknown): string =>
   typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
@@ -212,10 +226,13 @@ const normalizeComments = (
   return comments;
 };
 
-const localTicket = (repo: string, ref: string): string => {
+/** Chemin du fichier ticket local d'une référence (absolue, `docs/tickets/…` ou nom nu). */
+export const localTicketPath = (repo: string, ref: string): string => {
   if (isAbsolute(ref)) return ref;
   return ref.startsWith(`${TICKETS_DIR}/`) ? join(repo, ref) : join(repo, TICKETS_DIR, ref);
 };
+
+const localTicket = localTicketPath;
 
 export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort => {
   const read = (repo: string, ref: string): Ticket => {
@@ -293,6 +310,16 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
       // Un ticket terminé garde son statut : un run en échec ne rouvre pas un travail livré.
       if (DONE_STATUSES.has(ticket.status)) return;
       setStatus(ticket, FILES_FAILED_STATUS);
+    },
+    async reportHuman(_repo, ticket, comment) {
+      // Même garde que `fail` : un ticket terminé ne repasse pas en attente d'un humain.
+      if (DONE_STATUSES.has(ticket.status)) return;
+      const withHuman = withStatus(ticket.body, READY_FOR_HUMAN_LABEL);
+      const note = comment.trim();
+      // Le fichier n'a pas de canal de commentaire : la note (étape, raison) est appendue au corps.
+      const next = note === "" || withHuman.includes(note) ? withHuman : `${withHuman.trimEnd()}\n\n${note}\n`;
+      if (next === ticket.body) return;
+      writeFileSync(fileOf(ticket), next);
     },
   };
 };
@@ -490,6 +517,34 @@ export const githubTicketPort = (
         reason,
       ]);
     },
+    async reportHuman(repo, ticket, comment) {
+      // `ready-for-human` remplace `agent:in-progress` ; `ready-for-agent` est retiré pour qu'un
+      // run arrêté sur une décision humaine ne soit pas relancé par le dispatch suivant.
+      await gh(repo, [
+        "issue",
+        "edit",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--add-label",
+        READY_FOR_HUMAN_LABEL,
+        "--remove-label",
+        capabilities.labels.inProgress,
+        "--remove-label",
+        capabilities.label,
+        "--remove-label",
+        capabilities.labels.failed,
+      ]);
+      await gh(repo, [
+        "issue",
+        "comment",
+        issueNumber(ticket.ref),
+        "--repo",
+        options.slug,
+        "--body",
+        comment,
+      ]);
+    },
   };
 };
 
@@ -671,6 +726,22 @@ export const recipeTicketPort = (
       await withTempDir(options.tmpRoot, async (dir) => {
         const reasonFile = join(dir, "reason.txt");
         writeFileSync(reasonFile, reason);
+        await execute(repo, template, { ref: ticket.ref, reasonFile });
+      });
+    },
+    async reportHuman(repo, ticket, comment) {
+      const template = recipe.reportHuman;
+      if (template === undefined) {
+        // Recette sans `reportHuman` : l'arrêt sur décision humaine reste visible dans le journal
+        // du run, sans inventer une commande que le tracker ne fournit pas (même règle que `fail`).
+        console.warn(
+          `recette ticket (reportHuman absente) : ${ticket.ref} n'est pas passé à un humain — ${comment}`,
+        );
+        return;
+      }
+      await withTempDir(options.tmpRoot, async (dir) => {
+        const reasonFile = join(dir, "reason.txt");
+        writeFileSync(reasonFile, comment);
         await execute(repo, template, { ref: ticket.ref, reasonFile });
       });
     },
