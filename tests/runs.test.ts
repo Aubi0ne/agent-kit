@@ -17,6 +17,7 @@ import {
   renderRuns,
   renderRunTimeline,
   schemaGaps,
+  ticketRefOf,
   type RawRunDetail,
 } from "../harness/runs.ts";
 
@@ -302,6 +303,48 @@ test("adapter : T3 en panne = erreur explicite et code non nul, jamais une liste
   assert.notEqual(code, 0, out);
   assert.match(out, /panne simulée|→ 3/);
   assert.equal(stdout.trim(), "");
+});
+
+test("ticketRefOf : titre en file, resolve.ticketFile (objet ou chaîne tronquée), sujet d'issue — jamais le numéro de PR (AC-1)", () => {
+  assert.equal(ticketRefOf(complete.run, complete.steps), "#42", "resolve.ticketFile prime sur le sujet PR écrasé");
+  assert.equal(
+    ticketRefOf({ runId: "q", workflow: "ticket-to-pr", title: "ticket-to-pr projet/#7~2" }, []),
+    "#7",
+    "titre en file, suffixe de rejeu retiré",
+  );
+  assert.equal(
+    ticketRefOf({ runId: "q", workflow: "ticket-to-pr", title: "projet · feat(x)" }, [
+      {
+        name: "resolve",
+        kind: "step",
+        status: "completed",
+        result: '{"outcome":"done","value":{"name":"projet","ticketFile":"docs/tickets/0007-x.md","ticket":"corps tronqué…',
+      },
+    ]),
+    "docs/tickets/0007-x.md",
+    "résultat sérialisé tronqué : le champ reste lisible",
+  );
+  assert.equal(
+    ticketRefOf(
+      { runId: "s", workflow: "ticket-to-pr", title: "projet · feat(x)", subject: { url: "https://github.com/o/r/issues/45" } },
+      [],
+    ),
+    "#45",
+    "sujet d'issue sans étape resolve montée",
+  );
+  assert.equal(
+    ticketRefOf(
+      { runId: "s", workflow: "ticket-to-pr", title: "projet · feat(x)", subject: { url: "https://github.com/o/r/pull/99" } },
+      [],
+    ),
+    undefined,
+    "un sujet PR ne devient jamais une référence de ticket",
+  );
+  assert.equal(
+    ticketRefOf({ runId: "r", workflow: "ratchet", title: "projet · ratchet", subject: { url: "https://github.com/o/r/issues/45" } }, []),
+    undefined,
+    "un autre workflow n'a pas de ticket",
+  );
 });
 
 test("adapter : le canary refuse une liste sans champ attendu (AC-7)", () => {

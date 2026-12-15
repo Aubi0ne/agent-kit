@@ -16,11 +16,15 @@
  * l'étape et la raison (github), statut et note dans le fichier (files), recette `reportHuman`
  * optionnelle (recipe, absente = journalisée seulement) ; il ne remet jamais le ticket en file non
  * plus — un run terminé, quel que soit son motif, ne laisse pas `in-progress` derrière lui.
+ * `listInProgress` (#315, optionnelle) expose les tickets en cours et leur date de pose pour la
+ * détection d'orphelins du dispatch : présente sur `files` (date d'écriture du statut) et
+ * `github` (dernière pose du label en timeline, sinon `updatedAt`), absente sur `recipe` — la
+ * détection n'y est pas alimentée plutôt que devinée.
  *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import type { TicketsCapabilities } from "./capabilities.ts";
@@ -58,9 +62,23 @@ export interface Ticket extends TicketRef {
   readonly comments?: ReadonlyArray<TicketComment>;
 }
 
+/** Ticket en cours lu pour la détection d'orphelins (#315) : jamais déduit d'un autre état. */
+export interface InProgressTicket {
+  readonly ref: string;
+  readonly title: string;
+  readonly url?: string;
+  /** Date de pose du label/statut en cours quand le tracker l'expose. */
+  readonly labeledAt?: string;
+}
+
 export interface TicketPort {
   readonly kind: TicketsCapabilities["kind"];
   listReady(repo: string): Promise<ReadonlyArray<TicketRef>>;
+  /**
+   * Tickets portant le label/statut en cours (#315) ; absent = kind sans lecture des en-cours
+   * (`recipe` sans recette dédiée), la détection d'orphelins n'est alors pas alimentée.
+   */
+  readonly listInProgress?: (repo: string) => Promise<ReadonlyArray<InProgressTicket>>;
   fetch(repo: string, ref: string): Promise<Ticket>;
   isDone(repo: string, ticket: Ticket): Promise<boolean>;
   claim(repo: string, ticket: Ticket): Promise<void>;
@@ -279,6 +297,21 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
         )
         .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
     },
+    async listInProgress(repo) {
+      const dir = join(repo, TICKETS_DIR);
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir)
+        .filter((name) => name.endsWith(".md"))
+        .sort()
+        .map((name) => read(repo, join(TICKETS_DIR, name)))
+        .filter((ticket) => ticket.status === capabilities.labels.inProgress)
+        // Pas de journal de pose côté fichier : l'écriture du statut par `claim` date la pose.
+        .map((ticket) => ({
+          ref: ticket.ref,
+          title: ticket.title,
+          labeledAt: statSync(fileOf(ticket)).mtime.toISOString(),
+        }));
+    },
     async fetch(repo, ref) {
       return read(repo, ref);
     },
@@ -417,6 +450,58 @@ export const githubTicketPort = (
       return (await Promise.all(candidates))
         .filter((issue) => issue.blockedBy.length === 0)
         .map(({ ref, title, url, blockedBy, labels }) => ({ ref, title, url, blockedBy, labels }));
+    },
+    async listInProgress(repo) {
+      const raw = JSON.parse(
+        await gh(repo, [
+          "issue",
+          "list",
+          "--repo",
+          options.slug,
+          "--label",
+          capabilities.labels.inProgress,
+          "--state",
+          "open",
+          "--json",
+          "number,title,url,updatedAt",
+        ]),
+      ) as ReadonlyArray<Record<string, unknown>>;
+      const issues = [...raw].sort((a, b) => Number(a.number) - Number(b.number));
+      const out: Array<InProgressTicket> = [];
+      for (const issue of issues) {
+        const number = issue.number;
+        // Date de pose = dernière événement `labeled` du label en timeline (100 premiers
+        // événements) ; illisible ou absente, `updatedAt` (le `claim` est une édition) fait foi.
+        let labeledAt = typeof issue.updatedAt === "string" && issue.updatedAt !== "" ? issue.updatedAt : undefined;
+        try {
+          const events = JSON.parse(
+            await gh(repo, ["api", `repos/${options.slug}/issues/${String(number)}/timeline?per_page=100`]),
+          ) as unknown;
+          if (Array.isArray(events)) {
+            for (const event of events as ReadonlyArray<Record<string, unknown>>) {
+              const label = event.label as { readonly name?: unknown } | undefined;
+              if (
+                event.event === "labeled" &&
+                label?.name === capabilities.labels.inProgress &&
+                typeof event.created_at === "string" &&
+                event.created_at !== ""
+              ) {
+                labeledAt = event.created_at;
+              }
+            }
+          }
+        } catch {
+          // Timeline illisible : `updatedAt` ci-dessus reste la date retenue.
+        }
+        const url = typeof issue.url === "string" && issue.url !== "" ? issue.url : undefined;
+        out.push({
+          ref: `#${String(number)}`,
+          title: String(issue.title ?? ""),
+          ...(url === undefined ? {} : { url }),
+          ...(labeledAt === undefined ? {} : { labeledAt }),
+        });
+      }
+      return out;
     },
     async fetch(repo, ref) {
       const issue = await view(repo, ref, "number,title,body,url,state,comments");
