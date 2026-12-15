@@ -11,6 +11,13 @@ fichiers `tokens.*` et à la grille `design-review.md`. Le profil `ts-web` pose 
 `shots` + `shots.uiPaths`, `docs/design/tokens.css` en `[TODO: CUSTOMIZE]` gardé par le contrôle
 hors-tokens de `just lint` (canari) et l'index `src/ui/README.md` des composants partagés
 (`src/ui/` est accepté par les frontières à côté de `src/modules/`) ; `/init-project` les spécialise.
+Sur un projet `ts-web` **neuf**, `/init-project` propose en outre — optionnel, après composition
+et avant de trancher `DESIGN.md` — 2 à 3 directions visuelles jetables (`prototype/UI.md`)
+construites par Claude Opus, chacune capturée par `just shots` ; l'humain choisit, la direction
+retenue remplit `DESIGN.md` et `tokens.css` (marqueurs retirés), les variantes partent sur une
+branche jetable avec pointeur dans le ticket ou la spec, et l'étape sautée ne laisse aucun effet
+de bord. En `--retrofit`, rien ne change ; `/new-project` ne porte qu'un pointeur vers cette
+étape (l'app n'existe pas encore en phase `cadre`).
 Il ne reçoit jamais
 les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
 le registre avec l'axe `design`, un blocker empêche la PR, et les corrections passent par
@@ -42,6 +49,7 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |
 | Projet `ts-web` composé : recette `shots` + `harness.json` (`shots`, `uiPaths`) cohérent (`check-contract` sans warning `uiPaths`), `tokens.css` en `[TODO: CUSTOMIZE]`, contrôle hors-tokens rouge/vert, index `src/ui/`, pointeur en une ligne, pose en retrofit sans fuite hors `ts-web` | `./tests/ui-rules.test.sh` | `ok` sur « recette shots… », « harness.json ts-web… », « tokens.css… », « contrôle hors-tokens… », « src/ui/… » |
 | `just shots` du projet composé produit les PNG clair et sombre, `just check` vert (canaries `hardcoded-token-*` — couleur nommée, hex, CSS, rayon, espacement — et `ui-boundary` compris) | `./tests/stacks.test.sh ts-web` | `ok` sur « just shots : PNG clair et sombre… » et « stack ts-web : tous les cas passent » |
+| Étape direction visuelle d'`/init-project` (`ts-web` neuf, optionnelle, prototypes capturés avant `DESIGN.md`, choix humain, branche jetable, saut sans effet de bord, retrofit inchangé) et pointeur de `/new-project` | `just check-guardrails` | `pass` sur « init-project ts-web neuf : étape optionnelle… (#300) » |
 | Version du workflow alignée | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
@@ -50,11 +58,15 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 La migration du squelette et de la grille vers les projets existants (`compose.sh` n'écrase rien ;
 tickets de suivi), le diff de pixels (ADR 0004 du template `ts-web`), la migration de
 `maisonnee/harness.json` vers `"pr-attach"` (ticket de suivi) et le run T3 réel de bout en bout
-(après merge : `just sync-workflows`, redémarrage T3).
+(après merge : `just sync-workflows`, redémarrage T3). Modifier le skill vendorisé `prototype`
+et choisir la direction à la place de l'humain sont hors périmètre (#300).
 
 ## Risques connus
 
 La recette `shots` dépend de l'image de Cage du Home (Playwright, serveur applicatif). Un échec de
 capture ne bloque pas le run : la passe est sautée et journalisée, donc une preuve visuelle absente
 reste visible seulement dans le journal. Les captures ne sont publiées que si elles portent sur le
-commit livré ; un HEAD déplacé après la review les écarte de la PR.
+commit livré ; un HEAD déplacé après la review les écarte de la PR. Le déroulé Opus des directions
+(#300) est interactif (session Claude Code sur l'hôte) : aucun test automatisé ne génère les
+variantes ni ne choisit ; la preuve mécanisée est le test de contenu du skill et la composition
+fixture neuf/retrofit (`./tests/ui-rules.test.sh`).
