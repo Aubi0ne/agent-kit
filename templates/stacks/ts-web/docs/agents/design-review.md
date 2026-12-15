@@ -6,8 +6,9 @@ touchés dans la Cage, puis un relecteur **distinct** et en lecture seule ouvre 
 registre (axe `design`) ; un blocker empêche la PR. Il ne reçoit pas les findings de la review de code.
 
 **Captures exigées** : chaque écran touché, en **clair et en sombre**, au viewport déclaré par
-`shots`, avec des données de démonstration. Une capture manquante ou illisible est une preuve
-insuffisante, pas un `DR-n` : le relecteur le dit et la passe est relancée.
+la recette `just shots` (`e2e/shots.spec.ts`, PNG dans `$SHOTS_DIR`), avec des données de
+démonstration. Une capture manquante ou illisible est une preuve insuffisante, pas un `DR-n` :
+le relecteur le dit et la passe est relancée.
 
 ## Bloquant (`DR-n`)
 

@@ -1,5 +1,6 @@
 # Profil TypeScript web (étend ts) : celui de ts + React · Vite (dev, build) · oxlint react/jsx-a11y ·
-# Vitest jsdom + Testing Library (composants) · Playwright (parcours réels, dans `integration` et `verify`).
+# Vitest jsdom + Testing Library (composants) · Playwright (parcours réels, dans `integration`, `verify` ·
+# captures `shots` pour la passe de design) · tokens CSS (docs/design/tokens.css) et contrôle hors-tokens.
 # Protégé par le guard.
 # Tout contrôle passe par le ratchet (scripts/ratchet.sh) : lint, frontières et code mort dans
 # lint-baseline.tsv, types dans typecheck-baseline.tsv, couverture dans coverage-floor.tsv.
@@ -24,9 +25,10 @@ fix *files:
     set -euo pipefail
     targets=$(printf '%s\n' {{ files }} | grep -E '\.[cm]?[jt]sx?$' | grep -v '^canaries/' | grep -v '^scripts/recipes/' | grep -v -E '^scripts/[^/]+\.mjs$' || true)
     pages=$(printf '%s\n' {{ files }} | grep -E '\.html$' | grep -v '^canaries/' || true)
-    [ -n "{{ files }}" ] || { targets="{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"; pages=$(ls *.html 2>/dev/null || true); }
+    styles=$(printf '%s\n' {{ files }} | grep -E '\.css$' | grep -v '^canaries/' | grep -v '^docs/design/' || true)
+    [ -n "{{ files }}" ] || { targets="{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts"; pages=$(ls *.html 2>/dev/null || true); styles=""; }
     [ -z "$targets" ] || {{ x }}oxlint --type-aware --fix --quiet $targets || true
-    [ -z "$targets$pages" ] || {{ x }}biome format --write --no-errors-on-unmatched $targets $pages
+    [ -z "$targets$pages$styles" ] || {{ x }}biome format --write --no-errors-on-unmatched $targets $pages $styles
 
 lint:
     #!/usr/bin/env bash
@@ -95,6 +97,18 @@ verify:
     mkdir -p "$dir"
     PLAYWRIGHT_PORT=$(just _free-port) VERIFY_ARTIFACTS_DIR="$dir" {{ x }}playwright test --output "$dir/playwright" 2>&1 | tee "$dir/scenario.log"
     [ -s "$dir/accueil.png" ]
+
+# Captures pour la passe de design (#150, #296) : écrans du gabarit en clair et en sombre
+# (e2e/shots.spec.ts, viewport déclaré là), PNG déterministes dans $SHOTS_DIR — que la Cage
+# pose à /run/evidence/shots et récolte — ou `shots/` par défaut (hors git). Jamais dans `just check`.
+shots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="${SHOTS_DIR:-shots}"
+    mkdir -p "$dir"
+    PLAYWRIGHT_PORT=$(just _free-port) SHOTS_DIR="$dir" {{ x }}playwright test {{ e2e }}/shots.spec.ts
+    test -s "$dir/accueil-light.png"
+    test -s "$dir/accueil-dark.png"
 
 # Monte le plancher de mutation des fichiers mutés au score atteint (jamais de baisse).
 mutate-raise *files:
@@ -226,7 +240,9 @@ _free-port:
 
 # Fichiers ciblés : $CHANGED_FILES s'il est défini (hors canaries/ et recettes livrées
 # scripts/recipes/) ; pour le format avec format_scope=changed, les fichiers modifiés depuis la
-# base ; le code, la config et les pages (*.html, format seulement) sinon.
+# base ; le code, la config, les pages (*.html, format seulement) et les feuilles (*.css du code,
+# format seulement ; docs/design/tokens.css en est exempt : ses valeurs [TODO: CUSTOMIZE] ne se
+# formatent pas) sinon.
 _targets scope="lint":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -236,14 +252,15 @@ _targets scope="lint":
       [ -n "$files" ] || exit 0
     fi
     ext='\.[cm]?[jt]sx?$'
-    [ "{{ scope }}" != format ] || ext='(\.[cm]?[jt]sx?|\.html)$'
+    [ "{{ scope }}" != format ] || ext='(\.[cm]?[jt]sx?|\.html|\.css)$'
     if [ -z "$files" ]; then
       echo "{{ src }} $([ ! -d {{ e2e }} ] || echo {{ e2e }}) *.ts $([ "{{ scope }}" != format ] || ls *.html 2>/dev/null || true)"
       exit 0
     fi
-    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | grep -v '^scripts/recipes/' | grep -v -E '^scripts/[^/]+\.mjs$' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
+    printf '%s\n' "$files" | grep -E "$ext" | grep -v '^canaries/' | grep -v '^scripts/recipes/' | grep -v '^docs/design/' | grep -v -E '^scripts/[^/]+\.mjs$' | while read -r f; do [ ! -f "$f" ] || printf '%s ' "$f"; done || true
 
-# Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser et knip (projet entier).
+# Rapport « clé<TAB>règle » : oxlint (fichiers ciblés), dependency-cruiser, knip (projet entier)
+# et contrôle hors-tokens (scripts/check-tokens.mjs sur le code livré).
 # Une sortie JSON illisible (outil absent ou planté) fait échouer le rapport : jamais de faux vert.
 _lint-report:
     #!/usr/bin/env bash
@@ -257,6 +274,7 @@ _lint-report:
       | node -e 'let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => { for (const v of JSON.parse(s).summary.violations) console.log(`${v.from} -> ${v.to}\tdepcruise:${v.rule.name}`); });'
     { {{ x }}knip --no-progress --reporter json || true; } \
       | node -e 'let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => { for (const i of JSON.parse(s).issues) for (const [kind, items] of Object.entries(i)) if (Array.isArray(items)) for (const it of items) console.log(`${i.file}\tknip:${kind}:${it.name ?? it}`); });'
+    node scripts/check-tokens.mjs {{ src }}
 
 _types-report:
     @{ {{ x }}tsc --noEmit --pretty false || [ $? -le 2 ]; } \

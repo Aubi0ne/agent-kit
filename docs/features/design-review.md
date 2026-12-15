@@ -6,8 +6,12 @@ Quand `harness.json` déclare `shots.kind: "recipe"` avec `shots.uiPaths` et que
 touche un de ces globs, `ticket-to-pr` lance la recette `shots` **dans la Cage** (ADR 0019), récolte
 les PNG puis un relecteur frais et en lecture seule les compare au `DESIGN.md` du projet, aux
 fichiers `tokens.*` et à la grille `design-review.md`. Le profil `ts-web` pose un squelette
-`DESIGN.md` à `[TODO: CUSTOMIZE]` et la grille `DR-n` (`docs/agents/design-review.md`) ;
-`/init-project` les spécialise. Il ne reçoit jamais
+`DESIGN.md` à `[TODO: CUSTOMIZE]`, la grille `DR-n` (`docs/agents/design-review.md`), la recette
+`just shots` déterministe (PNG clair/sombre dans `$SHOTS_DIR`), un `harness.json` minimal déclarant
+`shots` + `shots.uiPaths`, `docs/design/tokens.css` en `[TODO: CUSTOMIZE]` gardé par le contrôle
+hors-tokens de `just lint` (canari) et l'index `src/ui/README.md` des composants partagés
+(`src/ui/` est accepté par les frontières à côté de `src/modules/`) ; `/init-project` les spécialise.
+Il ne reçoit jamais
 les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
 le registre avec l'axe `design`, un blocker empêche la PR, et les corrections passent par
 `review-fix` puis une nouvelle capture. Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille
@@ -19,7 +23,8 @@ le lire (tokens et index des composants s'ils existent), de n'utiliser que des t
 un composant existant avant d'en créer un (`DR-4`) et de couvrir chargement, vide, erreur et succès
 (`UI-09`) ; sans `DESIGN.md`, le brief est inchangé, et l'implémenteur (texte seul) ne lance jamais
 la recette `shots` ni ne juge de captures. Le template `project-base` pointe en une ligne vers
-`DESIGN.md` et la grille, seulement pour les profils qui posent `DESIGN.md` (ex. `ts-web`).
+`DESIGN.md`, `tokens.css`, l'index `src/ui/` et la grille, seulement pour les profils qui posent
+`DESIGN.md` (ex. `ts-web`).
 
 ## Preuves
 
@@ -35,6 +40,8 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |
+| Projet `ts-web` composé : recette `shots` + `harness.json` (`shots`, `uiPaths`) cohérent (`check-contract` sans warning `uiPaths`), `tokens.css` en `[TODO: CUSTOMIZE]`, contrôle hors-tokens rouge/vert, index `src/ui/`, pointeur en une ligne, pose en retrofit sans fuite hors `ts-web` | `./tests/ui-rules.test.sh` | `ok` sur « recette shots… », « harness.json ts-web… », « tokens.css… », « contrôle hors-tokens… », « src/ui/… » |
+| `just shots` du projet composé produit les PNG clair et sombre, `just check` vert (canaries `hardcoded-token-*` — couleur nommée, hex, CSS, rayon, espacement — et `ui-boundary` compris) | `./tests/stacks.test.sh ts-web` | `ok` sur « just shots : PNG clair et sombre… » et « stack ts-web : tous les cas passent » |
 | Version du workflow alignée | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 

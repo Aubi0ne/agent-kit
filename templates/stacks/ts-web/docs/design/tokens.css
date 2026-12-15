@@ -1,0 +1,27 @@
+/* Tokens exécutables du projet : source unique des valeurs visuelles.
+   [TODO: CUSTOMIZE] Remplacer chaque marqueur par la valeur du projet, en clair
+   puis en sombre ; le contrôle hors-tokens de `just lint` refuse toute couleur,
+   tout rayon et tout espacement littéral dans le code : il passe par ces noms. */
+:root {
+  --color-surface: [TODO: CUSTOMIZE];
+  --color-text: [TODO: CUSTOMIZE];
+  --color-accent: [TODO: CUSTOMIZE];
+  --color-border: [TODO: CUSTOMIZE];
+  --radius-sm: [TODO: CUSTOMIZE];
+  --radius-md: [TODO: CUSTOMIZE];
+  --spacing-1: [TODO: CUSTOMIZE];
+  --spacing-2: [TODO: CUSTOMIZE];
+  --spacing-3: [TODO: CUSTOMIZE];
+  --font-family: [TODO: CUSTOMIZE];
+  --font-size-base: [TODO: CUSTOMIZE];
+  --line-height-base: [TODO: CUSTOMIZE];
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: [TODO: CUSTOMIZE];
+    --color-text: [TODO: CUSTOMIZE];
+    --color-accent: [TODO: CUSTOMIZE];
+    --color-border: [TODO: CUSTOMIZE];
+  }
+}

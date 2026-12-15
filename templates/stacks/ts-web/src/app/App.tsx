@@ -1,14 +1,12 @@
 import { useState } from "react";
 import { Greeting } from "../modules/greeting/Greeting.tsx";
+import { TextField } from "../ui/TextField.tsx";
 
 export function App() {
   const [name, setName] = useState("");
   return (
-    <main>
-      <label>
-        Votre nom
-        <input value={name} onChange={(event) => setName(event.target.value)} />
-      </label>
+    <main className="app">
+      <TextField id="nom" label="Votre nom" value={name} onChange={(value) => setName(value)} />
       <Greeting name={name} />
     </main>
   );

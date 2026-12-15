@@ -61,6 +61,12 @@
           }
         ]
       }
+    },
+    {
+      "files": ["src/**"],
+      "rules": {
+        "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }]
+      }
     }
   ],
   "ignorePatterns": [
