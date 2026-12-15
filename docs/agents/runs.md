@@ -107,8 +107,10 @@ Tout arrêt (`stop()`) d'un run qui n'ouvre pas de PR transitionne son ticket AV
   `/verify` abandonné, review non convergente non poursuivie, PR refusée au gate.
 
 Un ticket ainsi transitionné n'est jamais remis en file (`ready-for-agent`) par le run : il faut
-un geste humain pour le relancer. Cancelled côté T3 et orphelins historiques restent l'affaire de
-la détection des orphelins (ticket séparé).
+un geste humain pour le relancer. Les runs annulés côté T3 et les orphelins historiques
+(`agent:in-progress` sans run) sont détectés et alertés au tick suivant (#315, voir
+[Détection des orphelins](#détection-des-orphelins)) — alertés seulement, jamais relancés ni
+libérés par le dispatch.
 
 ## Levée du guard
 
@@ -202,7 +204,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@12`).
+`dispatch@13`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -213,6 +215,11 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
   défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
   pause, et aucun run ne démarre.
+- Ticket en cours sans run depuis ≥10 min (`projet, référence, date de pose`) : ticket, projet
+  et date de pose, priorité haute. Une date de pose illisible est signalée tout de suite (clé
+  `sans-date`, fermé par défaut) ; un run non terminé pour la référence (file, pause ou attente
+  d'une question) couvre le ticket. Alertes seulement : le dispatch ne relance ni ne libère rien
+  (voir [Détection des orphelins](#détection-des-orphelins)).
 - Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
   `t3 workflow resume <run>` ou `t3 workflow cancel <run>`. Répétée au plus toutes les 24 h
   (même clé) tant que le run reste `paused` — un run en pause occupe une place du WIP/pool
@@ -229,7 +236,7 @@ second (journal local des clés envoyées, hors dépôt, à côté de l'état du
 `~/.local/state/home-repo/dispatch/notify.json` ; le rappel PR 24 h y compare les dates).
 
 Priorités ntfy (canaux Android distincts possibles côté téléphone) : `4` pour ce qui bloque un
-humain (pause du dispatch, run en pause, question ou étape figée), `5` pour un run sur une
+humain (pause du dispatch, ticket orphelin, run en pause, question ou étape figée), `5` pour un run sur une
 version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2` pour l'info
 d'après-merge. Aucun bouton de mutation depuis la notification : seul le lien (`Click`) mène à
 la PR ou au run, où l'humain décide avec le contexte.
@@ -254,6 +261,31 @@ NTFY_ACCESS_TOKEN=tk_…
 Variable absente : chaque notification apparaît une
 fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
 suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
+
+### Détection des orphelins
+
+Un ticket `agent:in-progress` sans run est invisible : `listReady` l'écarte et le WIP ne compte
+que les runs actifs — l'incident du 2026-12-10 a laissé 15 tickets ainsi (#315). Le tick lit
+maintenant les deux faces de l'état :
+
+- **références réellement prises en charge** : `state.running` du plan de dispatch reçoit les
+  références des runs `ticket-to-pr` non terminés du Projet (`running`, `paused`, `waiting` —
+  file et attente humaine comprises), lues par l'adapter (`t3cli.activeTicketRefs` : titre en
+  file, sujet d'issue, étape `resolve.ticketFile`) au lieu d'un tableau vide en dur. Le plan ne
+  relance jamais un ticket déjà en cours. Une référence illisible est omise, jamais inventée.
+- **tickets en cours sur la forge** : `ticketPort.listInProgress` (`files` : statut en cours daté
+  par l'écriture qui le pose ; `github` : dernière pose du label en timeline, sinon `updatedAt`).
+  `recipe` n'expose pas cette lecture : la détection n'y est pas alimentée plutôt que devinée.
+
+La décision reste pure (`harness/notify.ts`) : sans run non terminé pour la référence depuis
+≥10 min (date de pose inconnue = tout de suite), une alerte ntfy part une fois par
+`(projet, référence, date de pose)`. Le dispatch ne relance ni ne libère jamais un orphelin de
+lui-même : l'humain vérifie les runs, puis relance ou libère le ticket à la main.
+
+Preuves : `tests/core.test.ts` (`notify : ticket en cours sans run…`,
+`dispatch : les refs des runs ticket-to-pr non terminés…`,
+`tickets : listInProgress expose les tickets en cours…`) et
+[carte](../features/orphans.md).
 
 ## Tâches de suivi : `rework`, `refresh` et `after-merge`
 

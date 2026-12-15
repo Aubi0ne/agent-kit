@@ -174,10 +174,12 @@ const resolveValue = (steps: ReadonlyArray<RawRunStep>): Record<string, unknown>
   if (typeof resolved?.result !== "string") return undefined;
   const raw = resolved.result;
   const name = truncatedField(raw, "name");
+  const ticketFile = truncatedField(raw, "ticketFile");
   const ticketUrl = truncatedField(raw, "ticketUrl");
   const sandboxRequired = /"sandbox"\s*:\s*\{[^}]*"required"\s*:\s*(true|false)/.exec(raw)?.[1];
   return {
     ...(name !== undefined ? { name } : {}),
+    ...(ticketFile !== undefined ? { ticketFile } : {}),
     ...(ticketUrl !== undefined ? { ticketUrl } : {}),
     ...(sandboxRequired !== undefined ? { sandbox: { required: sandboxRequired === "true" } } : {}),
   };
@@ -220,6 +222,32 @@ const projectOf = (run: RawRun, steps: ReadonlyArray<RawRunStep>): string | unde
   if (tag !== undefined) return tag;
   const queued = /^ticket-to-pr\s+([^/\s]+)\//.exec(run.title ?? "")?.[1];
   return queued;
+};
+
+/** Projet d'un run lu par l'adapter (même lecture que la projection) ; `undefined` = jamais inventé. */
+export const projectOfRun = projectOf;
+
+/**
+ * Référence du ticket d'un run `ticket-to-pr` (#315) : titre en file (`ticket-to-pr <projet>/<ref>`,
+ * suffixe de rejeu `~n` retiré), puis `resolve.ticketFile` (la référence stable du port ticket),
+ * puis le numéro d'issue du `ticketUrl`/`subject` — jamais le numéro d'une PR, qui écrase le sujet
+ * en fin de run. `undefined` quand rien ne la prouve : le dispatch ne lance pas à l'aveugle, mais
+ * il n'invente pas de référence non plus.
+ */
+export const ticketRefOf = (run: RawRun, steps: ReadonlyArray<RawRunStep>): string | undefined => {
+  const queued = /^ticket-to-pr\s+[^/\s]+\/(.+)$/.exec((run.title ?? "").trim())?.[1]?.trim().replace(/~\d+$/, "");
+  if (queued !== undefined && queued !== "") return queued;
+  if (run.workflow !== undefined && run.workflow !== "ticket-to-pr") return undefined;
+  const resolved = resolveValue(steps);
+  const ticketFile = text(resolved?.["ticketFile"]);
+  if (ticketFile !== undefined) return ticketFile;
+  const subject = run.subject?.url ?? run.subject?.key ?? run.subject?.address?.url;
+  const candidates = [text(resolved?.["ticketUrl"]), subject !== undefined && !isPrUrl(subject) ? subject : undefined];
+  for (const url of candidates) {
+    const number = /\/(?:issues)\/(\d+)\b/.exec(url ?? "")?.[1];
+    if (number !== undefined) return `#${number}`;
+  }
+  return undefined;
 };
 
 const sessionIdOf = (step: RawRunStep): string | undefined => {
