@@ -108,7 +108,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 12, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 13, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -132,6 +132,50 @@ export default workflow(
           // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place sont
           // déduits une fois par tick, puis consommés projet après projet. Le pool compte les gates,
           // le plafond machine non : un run qui attend un humain ne consomme pas de RAM.
+          // Reaper (avant tout comptage) : un run de suivi `refresh`/`rework` resté en pause sur un
+          // échec alors que sa PR est close tient une place du pool et du WIP indéfiniment
+          // (incident 2026-12-12 : refresh figé 64 h sur une branche supprimée après merge). La
+          // décision pure vit dans followups.planReapFollowups : PR confirmée close + pause hors
+          // grâce seulement ; tout échec du reaper est journalisé et n'arrête jamais le tick.
+          const reaped: Array<followups.ReapCandidate> = [];
+          const reapFailed: Array<string> = [];
+          try {
+            const paused = await t3cli.pausedFollowupRuns();
+            if (paused.length > 0) {
+              const prStates: Record<string, followups.ReapPrState> = {};
+              for (const candidate of paused) {
+                if (candidate.pr === undefined || candidate.project === undefined) continue;
+                if (!candidate.lastStepFailed) continue;
+                const updatedMs = candidate.updatedAt === undefined ? Number.NaN : Date.parse(candidate.updatedAt);
+                if (
+                  Number.isFinite(updatedMs) &&
+                  Date.parse(tick.scheduledAt) - updatedMs < followups.REAP_GRACE_MS
+                ) {
+                  continue;
+                }
+                const key = `${candidate.project}:${candidate.pr}`;
+                if (prStates[key] !== undefined) continue;
+                try {
+                  const project = core.resolveProject(candidate.project, home);
+                  prStates[key] = await followups.prLifecycleState(project.path, project.remote, candidate.pr);
+                } catch {
+                  prStates[key] = "unknown";
+                }
+              }
+              for (const candidate of followups.planReapFollowups(paused, prStates, tick.scheduledAt)) {
+                try {
+                  await t3cli.cancelRun(candidate.runId, candidate.reason);
+                  reaped.push(candidate);
+                } catch (error) {
+                  reapFailed.push(
+                    `${candidate.runId}: ${error instanceof Error ? error.message : String(error)}`,
+                  );
+                }
+              }
+            }
+          } catch (error) {
+            reapFailed.push(`reaper: ${error instanceof Error ? error.message : String(error)}`);
+          }
           const slots = await t3cli.runsHoldingSlots();
           let poolFree = Math.max(0, POOL_CONCURRENCY - slots.pool);
           let machineFree =
@@ -143,6 +187,17 @@ export default workflow(
             failed: Array<string>;
             reason?: string;
           }> = [];
+          if (reaped.length > 0 || reapFailed.length > 0) {
+            out.push({
+              project: "reaper",
+              started: reaped.map(
+                (candidate) => `cancel ${candidate.workflow} ${candidate.runId} (${candidate.reason})`,
+              ),
+              skipped: [],
+              failed: reapFailed,
+              reason: "suivis paused en échec sur PR close annulés avant comptage",
+            });
+          }
 
           for (const name of core.readDispatchProjects(home)) {
             try {
