@@ -402,6 +402,17 @@ docs/research/doc-humaine-sota.md#outillage
 docs/research/doc-humaine-sota.md#vérification
 docs/research/doc-humaine-sota.md#recommandations-ordre-de-rentabilité
 docs/research/doc-humaine-sota.md#sources
+docs/research/lisibilite-agents-normes.md
+docs/research/lisibilite-agents-normes.md#1-eli5-au-réel--pas-une-norme-un-règlement-de-modération
+docs/research/lisibilite-agents-normes.md#2-normes-adjacentes-formalisées-sources-primaires-lues
+docs/research/lisibilite-agents-normes.md#21-langage-clair--la-seule-norme-formelle-est-payante-et-non-lue
+docs/research/lisibilite-agents-normes.md#22-falc--easy-to-read--standard-associatif-public-différent
+docs/research/lisibilite-agents-normes.md#23-réponse-dabord--bluf-pyramide-pyramide-inversée
+docs/research/lisibilite-agents-normes.md#24-divulgation-progressive-nng-nielsen-2006--lu-par-les-deux-drafts
+docs/research/lisibilite-agents-normes.md#25-formules-de-lisibilité-flesch-kincaid--non-lues-rejetées-comme-gate
+docs/research/lisibilite-agents-normes.md#3-pertinence-pour-un-lecteur-expert-sur-mobile
+docs/research/lisibilite-agents-normes.md#4-nommage-et-règle-proposée-pour-home-perso20-proposition-non-appliquée
+docs/research/lisibilite-agents-normes.md#5-angles-morts-non-lus-et-limites
 docs/research/observabilite-sota.md
 docs/research/observabilite-sota.md#résumé
 docs/research/observabilite-sota.md#1-runs-dagents
