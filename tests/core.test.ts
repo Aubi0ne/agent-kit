@@ -5313,6 +5313,254 @@ test("tickets github : fail commente la raison et remplace agent:in-progress par
   );
 });
 
+// #313 : un tracker GitHub simulé (état des labels porté par le faux `gh`), pour prouver
+// l'invariant « aucun run terminé ne laisse agent:in-progress » sans réseau (AC-3).
+const fakeGithubTracker = (initial: Record<string, ReadonlyArray<string>>) => {
+  const labels = new Map(Object.entries(initial).map(([num, values]) => [num, new Set(values)]));
+  const comments: Array<{ issue: string; body: string }> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    const sub = args[1];
+    const num = String(args[2] ?? "");
+    if (sub === "list") {
+      const wanted = String(args[args.indexOf("--label") + 1] ?? "");
+      const issues = [...labels]
+        .filter(([, values]) => values.has(wanted))
+        .map(([number, values]) => ({
+          number: Number(number),
+          title: "titre",
+          url: "https://github.com/o/r/issues/1",
+          body: "**Blocked by:** None",
+          labels: [...values].map((name) => ({ name })),
+        }));
+      return { code: 0, stderr: "", stdout: JSON.stringify(issues) };
+    }
+    if (sub === "view") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          number: Number(num),
+          title: "titre",
+          body: "**Blocked by:** None",
+          url: "https://github.com/o/r/issues/1",
+          state: "OPEN",
+          comments: [],
+        }),
+      };
+    }
+    if (sub === "edit") {
+      const values = labels.get(num) ?? new Set<string>();
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--add-label") values.add(String(args[i + 1]));
+        if (args[i] === "--remove-label") values.delete(String(args[i + 1]));
+      }
+      labels.set(num, values);
+      return { code: 0, stderr: "", stdout: "" };
+    }
+    if (sub === "comment") {
+      comments.push({ issue: num, body: String(args[args.indexOf("--body") + 1] ?? "") });
+      return { code: 0, stderr: "", stdout: "" };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  return { run, labels, comments };
+};
+
+test("resolve en échec : agent:failed posé sans resolveTicket, même contrat illisible (AC-1)", async () => {
+  const { home, repo } = fixture("resolve-fail-signal");
+  writeFileSync(
+    join(home, "AGENTS.md"),
+    "# Home\n\n<!-- home-schema: 1 -->\n\n## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n| app | `../app` | https://github.com/o/app.git | main | actif |\n",
+  );
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  // L'incident du 2026-12-10 : le contrat models.json du Home est invalide, `resolve` meurt en ~100 ms
+  // alors que le dispatch a déjà posé agent:in-progress et retiré ready-for-agent.
+  writeFileSync(join(home, "models.json"), "{ invalide");
+  await assert.rejects(core.resolveTicket("app", "#313", undefined, home), "resolve refuse le run");
+
+  const tracker = fakeGithubTracker({ "313": ["agent:in-progress"] });
+  const signaled = await core.failResolveTicket("app", "#313", "models.json invalide : JSON illisible", home, {
+    run: tracker.run,
+  });
+  assert.equal(signaled, true, "le signalement ne dépend pas d'un resolve réussi");
+  assert.deepEqual([...(tracker.labels.get("313") ?? [])].sort(), ["agent:failed"], "agent:failed remplace agent:in-progress");
+  assert.match(tracker.comments[0]?.body ?? "", /Étape : resolve/);
+  assert.match(tracker.comments[0]?.body ?? "", /models\.json invalide/, "la raison part en commentaire");
+
+  // Contrat du Projet illisible à son tour : le repli (défauts GitHub, remote du Home) signale quand même.
+  tracker.labels.set("313", new Set(["agent:in-progress"]));
+  tracker.comments.length = 0;
+  writeFileSync(join(repo, "harness.json"), "{ cassé");
+  assert.equal(
+    await core.failResolveTicket("app", "#313", "raison deux", home, { run: tracker.run }),
+    true,
+    "harness.json illisible : le défaut GitHub du remote prend le relais",
+  );
+  assert.deepEqual([...(tracker.labels.get("313") ?? [])].sort(), ["agent:failed"]);
+  assert.match(tracker.comments[0]?.body ?? "", /raison deux/);
+});
+
+test("stop post-resolve : panne → agent:failed, décision humaine → ready-for-human, jamais agent:in-progress (AC-2, AC-3)", async () => {
+  const { repo } = fixture("stop-transition");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "github" } }));
+  const r: core.Resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticketFile: "#313",
+    ticketTitle: "Arrêts de run",
+    ticket: "# Arrêts de run",
+  };
+  const tracker = fakeGithubTracker({ "313": ["agent:in-progress"] });
+  const port = tickets.githubTicketPort(
+    { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const },
+    { slug: "o/app", run: tracker.run },
+  );
+  const cases: ReadonlyArray<{ transition: core.StopTransition; expected: string }> = [
+    { transition: { outcome: "failed", step: "gate/implement", reason: "le guard du projet ne comprend pas la levée bornée" }, expected: "agent:failed" },
+    { transition: { outcome: "failed", step: "harvest", reason: "Cage : le commit importé n'est pas celui des gates" }, expected: "agent:failed" },
+    { transition: { outcome: "human", step: "open-pr", reason: "PR refusée au gate" }, expected: "ready-for-human" },
+    { transition: { outcome: "human", step: "review-blocked", reason: "review non convergente" }, expected: "ready-for-human" },
+    { transition: { outcome: "human", step: "gate-blocked/implement/3", reason: "gate implement abandonné" }, expected: "ready-for-human" },
+    { transition: { outcome: "human", step: "verify-blocked/implement/1", reason: "/verify implement abandonné" }, expected: "ready-for-human" },
+  ];
+  for (const { transition, expected } of cases) {
+    tracker.labels.set("313", new Set(["agent:in-progress"]));
+    tracker.comments.length = 0;
+    await core.transitionStoppedTicket(r, transition, { run: tracker.run });
+    const labels = tracker.labels.get("313") ?? new Set<string>();
+    assert.equal(labels.has("agent:in-progress"), false, `AC-3 : ${transition.step} ne laisse pas agent:in-progress`);
+    assert.equal(labels.has("ready-for-agent"), false, `AC-3 : ${transition.step} ne remet pas le ticket en file`);
+    assert.equal(labels.has(expected), true, `AC-2 : ${transition.step} pose ${expected}`);
+    const body = tracker.comments.map((comment) => comment.body).join("\n");
+    assert.match(body, new RegExp(`Étape : ${transition.step.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "le commentaire nomme l'étape");
+    assert.match(body, new RegExp(transition.reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "le commentaire porte la raison");
+    assert.deepEqual(await port.listReady(repo), [], `AC-3 : ${transition.step} sort le ticket de la file`);
+  }
+});
+
+test("tickets github : reportHuman pose ready-for-human, retire in-progress et commente (AC-2)", async () => {
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+  const ticket: tickets.Ticket = { ref: "#313", title: "arrêté", body: "", status: "OPEN", blockedBy: [] };
+  const comment = "Run arrêté — décision humaine requise :\n\nÉtape : open-pr\n\nRaison : PR refusée au gate";
+
+  await port.reportHuman("/repo", ticket, comment);
+
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, [...args]]),
+    [
+      [
+        "gh",
+        [
+          "issue",
+          "edit",
+          "313",
+          "--repo",
+          "o/r",
+          "--add-label",
+          "ready-for-human",
+          "--remove-label",
+          "agent:in-progress",
+          "--remove-label",
+          "ready-for-agent",
+          "--remove-label",
+          "agent:failed",
+        ],
+      ],
+      ["gh", ["issue", "comment", "313", "--repo", "o/r", "--body", comment]],
+    ],
+    "ready-for-human remplace in-progress, l'étape et la raison partent en commentaire",
+  );
+  assert.equal(tickets.isHarnessComment(comment), true, "la note d'arrêt humain n'entre pas dans les briefs comme une instruction");
+});
+
+test("tickets files : reportHuman passe le statut ready-for-human avec la note (AC-2)", async () => {
+  const repo = join(root, "tickets-files-human");
+  mkdirSync(join(repo, "docs/tickets"), { recursive: true });
+  writeFileSync(
+    join(repo, "docs/tickets/0001-a.md"),
+    "# feat(a): a\n\n**Status:** agent:in-progress\n**Blocked by:** None\n",
+  );
+  const port = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  const comment = "Run arrêté — décision humaine requise :\n\nÉtape : review-blocked\n\nRaison : review non convergente";
+
+  await port.reportHuman(repo, await port.fetch(repo, "docs/tickets/0001-a.md"), comment);
+
+  const body = readFileSync(join(repo, "docs/tickets/0001-a.md"), "utf8");
+  assert.match(body, /\*\*Status:\*\* ready-for-human/, "le statut en cours est remplacé");
+  assert.match(body, /Étape : review-blocked/, "la note porte l'étape");
+  assert.match(body, /Raison : review non convergente/, "la note porte la raison");
+  assert.doesNotMatch(body, /agent:in-progress/, "plus aucune trace du statut en cours");
+  assert.deepEqual(await port.listReady(repo), [], "un ticket en attente d'un humain n'est jamais relancé");
+});
+
+test("tickets recipe : reportHuman écrit la raison, ou journalise son absence (AC-2)", async () => {
+  const repo = join(root, "tickets-recipe-human");
+  const tmpRoot = join(repo, "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const script = join(repo, "recipe.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+set -eu
+printf 'reportHuman %s %s\\n' "$2" "$(cat "$3")" >> "$LOG"
+`,
+  );
+  chmodSync(script, 0o755);
+  const log = join(repo, "calls.log");
+  const base = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "recipe" as const };
+  const withoutHuman = {
+    list: "list {out}",
+    fetch: "fetch {ref} {out}",
+    isDone: "isDone {ref} {out}",
+    claim: "claim {ref}",
+    release: "release {ref} {reasonFile}",
+    linkPr: "linkPr {ref} {url}",
+  };
+  const ticket: tickets.Ticket = { ref: "PROJ-1", title: "un", body: "", status: "ready", blockedBy: [] };
+  const humanRecipe = `LOG=${log} sh ${script} reportHuman {ref} {reasonFile}`;
+  const comment = "Run arrêté — décision humaine requise :\n\nÉtape : open-pr\n\nRaison : PR refusée au gate";
+
+  assert.equal(
+    capabilities.parseCapabilities({ version: 1, tickets: { kind: "recipe", ...withoutHuman } }).ok,
+    true,
+    "une recette antérieure sans reportHuman reste valide",
+  );
+  assert.equal(
+    capabilities.parseCapabilities({ version: 1, tickets: { kind: "recipe", ...withoutHuman, reportHuman: humanRecipe } }).ok,
+    true,
+    "la recette reportHuman optionnelle est acceptée",
+  );
+  assert.match(
+    capabilities.parseCapabilities({ version: 1, tickets: { kind: "recipe", ...withoutHuman, reportHuman: 3 } }).errors.join(" "),
+    /tickets\.reportHuman.*chaîne/,
+    "une recette reportHuman mal typée est refusée",
+  );
+
+  const withHuman = tickets.recipeTicketPort({ ...base, recipe: { ...withoutHuman, reportHuman: humanRecipe } }, { tmpRoot });
+  await withHuman.reportHuman(repo, ticket, comment);
+  assert.equal(readFileSync(log, "utf8"), `reportHuman PROJ-1 ${comment}\n`, "la recette reçoit la référence et la raison");
+
+  const warnings: Array<string> = [];
+  const saved = console.warn;
+  console.warn = (message?: unknown) => warnings.push(String(message));
+  try {
+    const noHuman = tickets.recipeTicketPort({ ...base, recipe: withoutHuman }, { tmpRoot });
+    await noHuman.reportHuman(repo, ticket, comment);
+  } finally {
+    console.warn = saved;
+  }
+  assert.equal(readFileSync(log, "utf8"), `reportHuman PROJ-1 ${comment}\n`, "sans recette reportHuman, aucune commande n'est inventée");
+  assert.match(warnings.join("\n"), /reportHuman absente.*PROJ-1/, "l'absence est journalisée avec la raison");
+});
+
 test("tickets recipe : fail écrit la raison, ou journalise son absence (AC-6)", async () => {
   const repo = join(root, "tickets-recipe-fail");
   const tmpRoot = join(repo, "tmp");
@@ -9995,11 +10243,24 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
 
   const runMode = async (
     mode: "cage" | "local",
-    opts: { gateFix?: boolean; design?: { ui: boolean; blockerRound1?: boolean; missingDocs?: boolean }; label?: string } = {},
+    opts: {
+      gateFix?: boolean;
+      design?: { ui: boolean; blockerRound1?: boolean; missingDocs?: boolean };
+      label?: string;
+      resolveFails?: boolean;
+      gateRed?: boolean;
+      askChoice?: (name: string) => string | undefined;
+      claimedFilesTicket?: boolean;
+    } = {},
   ) => {
     const label = opts.label ?? "";
     const { home, repo } = fixture(`workflow-${mode}${label}`);
     writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, default: { provider: "opencode", model: "test" } }));
+    if (opts.claimedFilesTicket === true) {
+      // Ticket déjà claimé par le dispatch, contrat files : les sorties du run doivent le libérer (#313).
+      writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
+      writeFileSync(join(repo, "docs/tickets/0001-hello.md"), "# feat(hello): saluer\n\n**Status:** agent:in-progress\n\n- [ ] AC-1 : affiche Bonjour\n");
+    }
     if (opts.design !== undefined) {
       mkdirSync(join(repo, "docs/design"), { recursive: true });
       mkdirSync(join(repo, "docs/agents"), { recursive: true });
@@ -10060,7 +10321,10 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const runtime: { step: Function; agent: Function; ask: Function; worktree?: any; dir?: string } = {
       step: async (name: string, _options: unknown, effect: unknown) => {
         steps.push(name);
+        if (name === "resolve" && opts.resolveFails === true) throw new Error("models.json invalide (stub)");
         if (name === "resolve") return resolved;
+        // Les transitions de sortie (#313) exécutent le vrai cœur : le fichier ticket le prouve.
+        if (name === "resolve-failure" || name.startsWith("stop-ticket/")) return runEffect(effect, runtime);
         if (name === "record-findings") return runEffect(effect, runtime);
         if (name === "worktree") {
           runtime.worktree = await runEffect(effect, runtime);
@@ -10072,6 +10336,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         }
         if (name === "implement" && mode === "cage") return { summary: "fait", prTitle: "feat: test", head, sessionId: "sess-1" };
         if (name.startsWith("gate/") || name.startsWith("mutate/")) {
+          if (opts.gateRed === true) return { ok: false, stderr: "check rouge", head };
           if (opts.gateFix === true && name === "gate/implement/0") return { ok: false, stderr: "check rouge", head };
           return { ok: true, stderr: "", head };
         }
@@ -10120,7 +10385,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       },
       ask: async (name: string, options: { choices: ReadonlyArray<{ value: string }> }) => {
         asks.push(name);
-        return { value: { choice: options.choices[0]?.value } };
+        return { value: { choice: opts.askChoice?.(name) ?? options.choices[0]?.value } };
       },
     };
 
@@ -10248,6 +10513,34 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const noDocs = await runMode("cage", { design: { ui: true, missingDocs: true }, label: "-nodocs" });
     assert.equal(noDocs.steps.some((name) => name.startsWith("shots/")), false, "DESIGN.md absent : passe sautée");
     assert.ok(noDocs.steps.some((name) => name.startsWith("design-skip/")), "le saut est journalisé");
+
+    // #313 AC-1 : `resolve` en échec signale le ticket (agent:failed) AVANT le stop, sans Resolved.
+    const resolveFailRepo = join(root, "workflow-local-resolvefail", "app");
+    await assert.rejects(
+      runMode("local", { resolveFails: true, claimedFilesTicket: true, label: "-resolvefail" }),
+      /contrat du projet non rempli/,
+      "le run s'arrête sur la raison de resolve",
+    );
+    const resolveFailBody = readFileSync(join(resolveFailRepo, "docs/tickets/0001-hello.md"), "utf8");
+    assert.match(resolveFailBody, /\*\*Status:\*\* failed/, "AC-1 : le ticket claimé passe en échec, jamais laissé en cours");
+    assert.doesNotMatch(resolveFailBody, /agent:in-progress/);
+
+    // #313 AC-2 : l'abandon humain en gate transitionne vers ready-for-human AVANT le stop.
+    const gateAbandonRepo = join(root, "workflow-local-gateabandon", "app");
+    await assert.rejects(
+      runMode("local", {
+        gateRed: true,
+        claimedFilesTicket: true,
+        label: "-gateabandon",
+        askChoice: (name) => (name.startsWith("gate-blocked/") ? "Abandonner" : undefined),
+      }),
+      /gate implement abandonné/,
+      "le run s'arrête sur l'abandon humain",
+    );
+    const gateAbandonBody = readFileSync(join(gateAbandonRepo, "docs/tickets/0001-hello.md"), "utf8");
+    assert.match(gateAbandonBody, /\*\*Status:\*\* ready-for-human/, "AC-2 : l'abandon passe le ticket à un humain");
+    assert.match(gateAbandonBody, /Étape : gate-blocked\/implement\/3/, "AC-2 : la note nomme l'étape de l'abandon");
+    assert.doesNotMatch(gateAbandonBody, /agent:in-progress/, "AC-3 : plus d'agent:in-progress après le stop");
 
     // Canary : le piège mord bien un `.value` sur un résultat d'étape, sans casser un `.value`
     // porté par `step.try` (propriété propre).

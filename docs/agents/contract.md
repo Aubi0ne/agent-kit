@@ -106,6 +106,12 @@ Chaîne non vide, obligatoire en `recipe`. Commande qui rattache la PR au ticket
 Chaîne non vide, optionnelle. Commande de signalement d'un run en échec ; absente, l'échec est
 seulement journalisé (voir [Run qui n'aboutit pas](runs.md#run-qui-naboutit-pas)).
 
+### tickets.recipe.reportHuman
+
+Chaîne non vide, optionnelle. Commande de passage à un humain quand un run s'arrête sur une
+décision attendue (`ready-for-human`, étape et raison dans `{reasonFile}`) ; absente, le passage
+est seulement journalisé, comme `fail` (voir [Labels du cycle de vie](runs.md#labels-du-cycle-de-vie)).
+
 ### shots
 
 Objet. Absent, le défaut est `{ kind: "none" }`. Déclare la recette de captures ; `just check-contract`

@@ -35,12 +35,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, DEFAULT_CAPABILITIES, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { checkModelsAgainstCatalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
-import { ticketPort, type CommandRunner, type TicketComment } from "./tickets.ts";
+import { localTicketPath, ticketPort, type CommandRunner, type Ticket, type TicketComment } from "./tickets.ts";
 
 export { VERIFY_ENV_EXIT_CODE };
 
@@ -901,6 +901,116 @@ export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
 export const ticketRelative = (r: Resolved): string => {
   const ref = r.ticketFile ?? r.ticketUrl ?? r.ticketTitle;
   return isAbsolute(ref) ? relative(r.repo, ref) : ref;
+};
+
+// ── Sorties de run : aucun run terminé ne laisse agent:in-progress (#313) ─────
+
+/**
+ * Incident du 2026-12-10 : 15 tickets ont gardé `agent:in-progress` sans run en cours, parce que
+ * le `claim` du dispatch précède `resolve` et qu'aucune sortie des arrêts ne libérait le label.
+ * Toute sortie d'un run `ticket-to-pr` transitionne donc le ticket AVANT de s'arrêter :
+ * `failed` pour une panne de préflight/config, `human` pour un abandon qui attend une décision.
+ */
+export interface StopTransition {
+  readonly outcome: "failed" | "human";
+  /** Étape du workflow où le run s'arrête (question ou step), portée par le commentaire. */
+  readonly step: string;
+  /** Raison de l'arrêt, portée par le commentaire et par le message du `stop()`. */
+  readonly reason: string;
+}
+
+const stopNote = (head: string, stop: StopTransition): string =>
+  redactSecrets(
+    [head, `Étape : ${stop.step}`, `Raison : ${tail(stop.reason.trim(), 6_000)}`]
+      .filter((line) => line !== "")
+      .join("\n\n"),
+  );
+
+/** Note d'échec d'un arrêt post-resolve ; le préfixe est reconnu par `isHarnessComment`. */
+export const stoppedFailureNote = (stop: StopTransition): string => stopNote("Échec du run : arrêt avant la PR", stop);
+
+/** Note de passage à un humain d'un arrêt post-resolve ; reconnue par `isHarnessComment`. */
+export const stoppedHumanNote = (stop: StopTransition): string =>
+  stopNote("Run arrêté — décision humaine requise :", stop);
+
+export interface StopTicketOptions {
+  /** Runner `gh` injecté (tests) ; par défaut le CLI de la forge. */
+  readonly run?: CommandRunner;
+}
+
+/**
+ * Transitionne le ticket d'un run qui s'arrête après `resolve`, sans PR ouverte : panne →
+ * `port.fail` (`agent:failed`), abandon sur décision humaine → `port.reportHuman`
+ * (`ready-for-human`). Sans `harness.json` ou sans `ticketFile`, rien à faire — le ticket n'est
+ * pas porté par un tracker.
+ */
+export const transitionStoppedTicket = async (
+  r: Resolved,
+  stop: StopTransition,
+  options: StopTicketOptions = {},
+): Promise<void> => {
+  if (!existsSync(join(r.repo, "harness.json")) || r.ticketFile === undefined) return;
+  const contract = readCapabilities(r.repo);
+  if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
+  const port = contractPort(r.remote, contract.capabilities.tickets, options.run);
+  const ticket = await port.fetch(r.repo, r.ticketFile);
+  if (stop.outcome === "failed") {
+    await port.fail(r.repo, ticket, stoppedFailureNote(stop));
+  } else {
+    await port.reportHuman(r.repo, ticket, stoppedHumanNote(stop));
+  }
+};
+
+/** Contrat de repli d'un signalement sans résolution : défauts déduits du remote ou du fichier. */
+const resolveFailureCaps = (remote: string, repo: string, ticketPath: string): TicketsCapabilities | undefined => {
+  if (forgeOf(remote)?.kind === "github") return { ...DEFAULT_CAPABILITIES.tickets, kind: "github" };
+  return existsSync(localTicketPath(repo, ticketPath)) ? DEFAULT_CAPABILITIES.tickets : undefined;
+};
+
+/** Ticket minimal construit depuis la seule référence, quand le `fetch` échoue. */
+const refTicket = (ticketsCaps: TicketsCapabilities, repo: string, ref: string): Ticket => ({
+  ref,
+  title: "",
+  body: "",
+  status: "",
+  blockedBy: [],
+  ...(ticketsCaps.kind === "files" ? { file: localTicketPath(repo, ref) } : {}),
+});
+
+/**
+ * Signale un ticket dont le run est mort à `resolve` (#313, AC-1) : pose `agent:failed` et
+ * commente la raison SANS exiger un `resolveTicket` réussi — le contrat du run (`models.json`
+ * du Home, `harness.json` du Projet) est justement illisible. Le port vient du contrat du Projet
+ * quand il se lit, sinon des défauts déduits du remote (GitHub) ou du fichier ticket. Best-effort :
+ * rend `true` quand le ticket est signalé, `false` quand rien ne peut l'être — jamais un throw
+ * qui masquerait la raison de l'échec de `resolve`.
+ */
+export const failResolveTicket = async (
+  repoPath: string,
+  ticketPath: string,
+  reason: string,
+  home?: string,
+  options: StopTicketOptions = {},
+): Promise<boolean> => {
+  try {
+    const proj = resolveProject(repoPath, home);
+    const remote = proj.remote || (await exec("git", ["remote", "get-url", "origin"], { cwd: proj.path })).stdout.trim();
+    const contract = readCapabilities(proj.path);
+    const ticketsCaps = contract.capabilities?.tickets ?? resolveFailureCaps(remote, proj.path, ticketPath);
+    if (ticketsCaps === undefined) {
+      console.warn(`failResolveTicket : aucun tracker déductible pour ${ticketPath} — raison non signalée : ${reason}`);
+      return false;
+    }
+    const port = contractPort(remote, ticketsCaps, options.run);
+    const ticket = await port.fetch(proj.path, ticketPath).catch(() => refTicket(ticketsCaps, proj.path, ticketPath));
+    await port.fail(proj.path, ticket, stoppedFailureNote({ outcome: "failed", step: "resolve", reason }));
+    return true;
+  } catch (error) {
+    console.warn(
+      `failResolveTicket : signalement impossible pour ${ticketPath} (${error instanceof Error ? error.message : String(error)})`,
+    );
+    return false;
+  }
 };
 
 export interface Worktree {

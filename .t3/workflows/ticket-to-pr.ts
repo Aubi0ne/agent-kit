@@ -246,7 +246,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 23, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 24, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -255,7 +255,12 @@ export default workflow(
     // 0. Contrat du projet + espace de travail. `sandbox.required` : clone jetable de l'Exécuteur,
     //    aucun worktree de l'hôte ; sinon comportement historique.
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxAvailable)));
-    if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
+    if (resolved.outcome === "failed") {
+      // #313 AC-1 : le dispatch a déjà claimé le ticket ; un resolve mort ne doit pas le laisser
+      // en agent:in-progress. Le signalement n'exige pas un resolve réussi (contrat illisible).
+      yield* step.try("resolve-failure", { returns: Schema.Boolean }, io(() => core.failResolveTicket(input.repoPath, input.ticketPath, resolved.reason)));
+      return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
+    }
     const r = resolved.value;
     const sandboxed = r.sandbox?.required === true;
     yield* title(`${r.name} · ${r.ticketTitle}`);
@@ -314,6 +319,14 @@ export default workflow(
           { returns: FailureResult },
           io(() => core.saveRunFailure(r, wt, { reason, step: failingStep, detail }, run.id)),
         );
+      });
+    // #313 AC-2 : tout stop() post-resolve sans PR transitionne le ticket AVANT de s'arrêter —
+    // panne de préflight/config → agent:failed, abandon sur décision humaine → ready-for-human.
+    // Un échec de la transition est capturé par step.try : il ne retient pas l'arrêt du run.
+    const stopWithTicket = (transition: core.StopTransition) =>
+      Effect.gen(function* () {
+        yield* step.try(`stop-ticket/${transition.step}`, { returns: Schema.Void }, io(() => core.transitionStoppedTicket(r, transition)));
+        return yield* stop(transition.reason);
       });
     const describeProof = (v: Checked): string =>
       [
@@ -412,7 +425,7 @@ export default workflow(
                   ],
                 });
                 if (Option.isNone(answer) || answer.value.choice !== "Lever le guard") {
-                  return yield* stop(`gate ${label} : levée du guard refusée pour ${files}`);
+                  return yield* stopWithTicket({ outcome: "human", step: `gate-lift/${label}/guard`, reason: `gate ${label} : levée du guard refusée pour ${files}` });
                 }
               }
             }
@@ -439,7 +452,7 @@ export default workflow(
               ],
             });
             if (Option.isNone(answer) || answer.value.choice !== "Lever le guard") {
-              return yield* stop(`gate ${label} : levée du guard refusée (${files})`);
+              return yield* stopWithTicket({ outcome: "human", step: `gate-blocked/${label}/guard`, reason: `gate ${label} : levée du guard refusée (${files})` });
             }
             allow = true;
             guardFiles = gate.soft.files;
@@ -447,8 +460,8 @@ export default workflow(
             continue;
           }
           if (gate.soft !== undefined) {
-            if (gate.outdatedGuard === true) return yield* stop(`gate ${label} : ${core.OUTDATED_GUARD_MESSAGE}`);
-            return yield* stop(`gate ${label} : échec levable persistant malgré la levée bornée (${gate.soft.files.join(", ")})`);
+            if (gate.outdatedGuard === true) return yield* stopWithTicket({ outcome: "failed", step: `gate/${label}`, reason: `gate ${label} : ${core.OUTDATED_GUARD_MESSAGE}` });
+            return yield* stopWithTicket({ outcome: "failed", step: `gate/${label}`, reason: `gate ${label} : échec levable persistant malgré la levée bornée (${gate.soft.files.join(", ")})` });
           }
           if (attempt < MAX_GATE_FIXES) {
             const fixed = yield* fixAuthor(`gate-fix/${label}/${attempt + 1}`, brief.gateFix(gate.stderr));
@@ -462,7 +475,7 @@ export default workflow(
             data: { worktree: humanWorkspace, branch: wt.branch, stderr: gate.stderr },
             choices: [{ value: "Re-tester", description: humanFix }, { value: "Abandonner", requireReason: true }],
           });
-          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`gate ${label} abandonné`);
+          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stopWithTicket({ outcome: "human", step: `gate-blocked/${label}/${attempt}`, reason: `gate ${label} abandonné` });
         }
       });
     const implemented = yield* green("implement");
@@ -491,7 +504,7 @@ export default workflow(
             data: { worktree: humanWorkspace, branch: wt.branch, stderr: m.stderr },
             choices: [{ value: "Re-tester", description: humanFix }, { value: "Abandonner", requireReason: true }],
           });
-          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stop(`mutate ${label} abandonné`);
+          if (Option.isNone(answer) || answer.value.choice !== "Re-tester") return yield* stopWithTicket({ outcome: "human", step: `mutate-blocked/${label}/${attempt}`, reason: `mutate ${label} abandonné` });
           const retested = yield* green(`mutate-human/${label}/${attempt}`);
           if (isFailure(retested)) return retested;
         }
@@ -592,9 +605,9 @@ export default workflow(
                 { value: "Abandonner", requireReason: true },
               ],
             });
-            if (Option.isNone(answer)) return yield* stop(`/verify ${label} abandonné`);
+            if (Option.isNone(answer)) return yield* stopWithTicket({ outcome: "human", step: `verify-blocked/${label}/${blocked}`, reason: `/verify ${label} abandonné` });
             if (answer.value.choice === "Renvoyer à l'auteur") {
-              if (core.verifyRoute(v, tried, "send") !== "fix") return yield* stop(`/verify ${label} : renvoi à l'auteur refusé (borne ${core.MAX_VERIFY_SENDS} atteinte)`);
+              if (core.verifyRoute(v, tried, "send") !== "fix") return yield* stopWithTicket({ outcome: "human", step: `verify-blocked/${label}/${blocked}`, reason: `/verify ${label} : renvoi à l'auteur refusé (borne ${core.MAX_VERIFY_SENDS} atteinte)` });
               const reason = (answer.value.reason ?? "").trim();
               verifyRetried = true;
               tried = { ...tried, sent: (tried.sent ?? 0) + 1, fixed: true, reverified: false };
@@ -605,7 +618,7 @@ export default workflow(
               head = sentHead;
               break;
             }
-            if (answer.value.choice !== "Re-vérifier") return yield* stop(`/verify ${label} abandonné`);
+            if (answer.value.choice !== "Re-vérifier") return yield* stopWithTicket({ outcome: "human", step: `verify-blocked/${label}/${blocked}`, reason: `/verify ${label} abandonné` });
             // HEAD est relu après la réponse : l'humain a pu commiter pendant qu'il répondait.
             // En Cage, la récolte importe ce commit et rend le HEAD du clone.
             const current = yield* step(
@@ -773,7 +786,7 @@ export default workflow(
         data: { worktree: humanWorkspace, blockers: stillOpen },
         choices: [{ value: "Abandonner", requireReason: true }, { value: "Continuer vers le gate PR", description: "Je prends en charge les blockers ouverts" }],
       });
-      if (Option.isNone(answer) || answer.value.choice !== "Continuer vers le gate PR") return yield* stop("review non convergente");
+      if (Option.isNone(answer) || answer.value.choice !== "Continuer vers le gate PR") return yield* stopWithTicket({ outcome: "human", step: "review-blocked", reason: "review non convergente" });
     }
     if (mutatedSha !== head) {
       const finalMutated = yield* mutated("final");
@@ -790,7 +803,7 @@ export default workflow(
     if (sandboxed) {
       const harvested = yield* step("harvest", { returns: CageHarvest }, io(() => cage.cageHarvest(execute!, cwt!, "harvest")));
       if (harvested.head !== head) {
-        return yield* stop(`Cage : le commit importé (${harvested.head.slice(0, 8)}) n'est pas celui qui a passé les gates (${head.slice(0, 8)})`);
+        return yield* stopWithTicket({ outcome: "failed", step: "harvest", reason: `Cage : le commit importé (${harvested.head.slice(0, 8)}) n'est pas celui qui a passé les gates (${head.slice(0, 8)})` });
       }
     }
 
@@ -870,7 +883,7 @@ export default workflow(
         },
         choices: [{ value: "Créer la PR", description: `push ${wt.branch} puis PR vers ${r.base}` }, { value: "Abandonner", requireReason: true }],
       });
-      if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stop("PR refusée au gate");
+      if (Option.isNone(decision) || decision.value.choice !== "Créer la PR") return yield* stopWithTicket({ outcome: "human", step: "open-pr", reason: "PR refusée au gate" });
     }
 
     const publishedCaptures =
