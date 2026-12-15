@@ -82,8 +82,12 @@ Remplacer chaque `[TODO: CUSTOMIZE]`, chaque commande vérifiée en la lançant 
   `[TODO: CUSTOMIZE]`) et `docs/agents/design-review.md` (grille `DR-n`) sont posés en neuf et en
   `--retrofit`. Trancher chaque question du `DESIGN.md` avec l'humain et retirer les marqueurs ; le
   fichier de tokens exécutable du projet reste la source unique des valeurs (aucun YAML dans
-  `DESIGN.md`). En `--retrofit`, un `DESIGN.md` ou une grille déjà présents restent en `CONFLIT`, à
-  fusionner sans écraser.
+  `DESIGN.md`). Le profil pose aussi `docs/design/tokens.css` (valeurs `[TODO: CUSTOMIZE]` à
+  remplacer avec l'humain ; `just lint` refuse couleur, rayon et espacement littéraux hors
+  tokens, canaris `hardcoded-token-*`), l'index `src/ui/README.md` des composants partagés
+  (`DR-4`) et un `harness.json` minimal déclarant `shots` (recette `shots`, `uiPaths` UI) à
+  spécialiser ci-dessous, jamais à repasser à `none` sans décision. En `--retrofit`, un
+  `DESIGN.md` ou une grille déjà présents restent en `CONFLIT`, à fusionner sans écraser.
 - Adapter T3 Code : si le dépôt cible a `.t3/workflows/` **et** oxlint, ajouter une règle custom
   `t3-workflow-options` (options littérales de `workflow(...)`) générée depuis
   `$KIT_ROOT/.t3/workflows/lib/t3-workflow-options.json`, avec un canary. Sans oxlint, garder le

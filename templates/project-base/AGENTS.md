@@ -54,7 +54,7 @@ Un agent ne déclenche jamais la livraison externe (pipelines de déploiement, p
 - Règles UI/UX (`UI-nn`, projets `ts-web`) : `docs/agents/ui-rules.md` — autorité, preuve, pièges ; seule une preuve norme ou mesure peut bloquer.
 <!-- <<< ui-rules -->
 <!-- >>> design -->
-- Contrat de design : `docs/design/DESIGN.md` ; grille de revue de design : `docs/agents/design-review.md`.
+- Contrat de design : `docs/design/DESIGN.md` ; tokens exécutables : `docs/design/tokens.css` ; index des composants partagés : `src/ui/README.md` ; grille de revue de design : `docs/agents/design-review.md`.
 <!-- <<< design -->
 
 ## Règles locales

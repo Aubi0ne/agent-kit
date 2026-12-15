@@ -75,6 +75,17 @@ module.exports = {
       from: {},
       to: { circular: true },
     },
+    {
+      // Composants partagés (ts-web, #296) : `src/ui/` vit à côté de `src/modules/` ; l'app et
+      // les modules y importent ses entrées racine librement, mais il ne dépend pas de la
+      // composition applicative — données et callbacks passent en props depuis `src/app/`.
+      name: "ui-may-not-depend-on-app",
+      comment:
+        "Les composants partagés de src/ui/ ne dépendent pas de src/app/ : passer les données et callbacks en props depuis l'app ou un module, garder src/ui/ autonome et réutilisable (DR-4).",
+      severity: "error",
+      from: { path: "^src/ui/" },
+      to: { path: "^src/app/" },
+    },
 
     // --- Layering (optional, off by default) ----------------------------------
     // Interface-hiding controls HOW you import (through the entry points).

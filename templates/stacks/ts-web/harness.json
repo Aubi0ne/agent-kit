@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "shots": {
+    "kind": "recipe",
+    "run": "shots",
+    "publish": "pr-attach",
+    "uiPaths": ["src/**", "e2e/**", "index.html", "docs/design/tokens.css"]
+  }
+}
