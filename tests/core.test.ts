@@ -29,6 +29,9 @@ import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
+// #316 : le snapshot déployé de l'hôte (`~/.t3/workflows`) ne doit pas influencer les CLI de ce
+// fichier ; les scénarios snapshot pointent explicitement T3CODE_WORKFLOWS sur leur fixture.
+process.env.T3CODE_WORKFLOWS = join(root, "no-deployed-workflows");
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -8374,6 +8377,69 @@ test("validateHome refuse un modèle hors catalogue T3 et un modèle évité (AC
   const avoided = core.validateHome(home);
   assert.equal(avoided.ok, false);
   assert.match(avoided.errors.join("\n"), /"default".*delegation\.avoid.*piège à quota documenté/);
+});
+
+// #316 AC-1/AC-3 : `check-home` (CLI publique) valide `models.json` contre le `harness/models.ts`
+// du snapshot réellement déployé quand `T3CODE_WORKFLOWS` y pointe, et refuse explicitement tout
+// écart avec le checkout — dans les deux sens (incident du 2026-12-10 : faux vert sur design-review).
+test("check-home : écart checkout/snapshot déployé refusé dans les deux sens (#316)", async () => {
+  const { home } = fixture("models-snapshot-home");
+  const spec = { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" };
+  const writeModels = (roles: Record<string, unknown>) =>
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, roles }));
+  const realModels = readFileSync(join(core.KIT_ROOT, "harness/models.ts"), "utf8");
+  const fakeSnapshot = (name: string, mutate: (source: string) => string, mustDiffer = true): string => {
+    const snap = join(root, name);
+    mkdirSync(join(snap, ".t3/workflows"), { recursive: true });
+    mkdirSync(join(snap, "harness"), { recursive: true });
+    const mutated = mutate(realModels);
+    if (mustDiffer) assert.notEqual(mutated, realModels, `${name} : la mutation du snapshot doit changer models.ts`);
+    writeFileSync(join(snap, "harness/models.ts"), mutated);
+    writeFileSync(join(snap, ".t3/workflows/ticket-to-pr.ts"), "export {};\n");
+    const served = join(root, `${name}-workflows`);
+    mkdirSync(served, { recursive: true });
+    symlinkSync(join(snap, ".t3/workflows/ticket-to-pr.ts"), join(served, "ticket-to-pr.ts"));
+    return served;
+  };
+  const cli = (workflows: string) =>
+    core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), home], {
+      cwd: core.KIT_ROOT,
+      env: { T3CODE_WORKFLOWS: workflows },
+    });
+
+  // Sens 1 : rôle présent dans le checkout, absent du snapshot déployé (incident 2026-12-10).
+  writeModels({ "design-review": spec });
+  const withoutRole = fakeSnapshot("snap-sans-design-review", (s) => s.replace('"design-review", ', ""));
+  const refused = await cli(withoutRole);
+  assert.equal(refused.code, 1, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /snapshot déployé/);
+  assert.match(refused.stderr, /écart/);
+  assert.match(refused.stderr, /design-review/);
+  // Même refus quand `T3CODE_WORKFLOWS` pointe les fichiers réels du snapshot, ou sa racine.
+  for (const direct of [join(root, "snap-sans-design-review", ".t3/workflows"), join(root, "snap-sans-design-review")]) {
+    const directRefused = await cli(direct);
+    assert.equal(directRefused.code, 1, `${direct} : ${directRefused.stdout + directRefused.stderr}`);
+    assert.match(directRefused.stderr, /design-review/);
+  }
+
+  // Sens 2 : rôle présent dans le snapshot déployé, absent du checkout.
+  writeModels({ "nouveau-role": spec });
+  const withRole = fakeSnapshot("snap-avec-nouveau-role", (s) => s.replace('"analyse"]', '"analyse", "nouveau-role"]'));
+  const refusedReverse = await cli(withRole);
+  assert.equal(refusedReverse.code, 1, refusedReverse.stdout + refusedReverse.stderr);
+  assert.match(refusedReverse.stderr, /snapshot déployé/);
+  assert.match(refusedReverse.stderr, /écart/);
+  assert.match(refusedReverse.stderr, /nouveau-role/);
+
+  // Nominal : snapshot identique au checkout sur les rôles utilisés, aucun écart → vert.
+  writeModels({ "design-review": spec });
+  const same = fakeSnapshot("snap-identique", (s) => s, false);
+  const accepted = await cli(same);
+  assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr);
+
+  // Sans snapshot déployé détectable : seul le checkout valide (comportement historique).
+  const checkoutOnly = await cli(join(root, "no-deployed-workflows"));
+  assert.equal(checkoutOnly.code, 0, checkoutOnly.stdout + checkoutOnly.stderr);
 });
 
 test("catalogue T3 : un modèle à harness natif routé via un agrégateur est refusé, via son harness il passe (AC-1, AC-4)", () => {

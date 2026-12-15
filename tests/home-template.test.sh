@@ -47,6 +47,7 @@ EOF
 chmod +x "$work/bin/t3"
 export PATH="$work/bin:$PATH"
 
+unset AGENT_HOME
 export AGENT_KIT_DIR="$work/agent-kit"
 export T3CODE_WORKFLOWS="$work/t3/workflows"
 export T3CODE_SERVICE_ENV="$work/t3/service.env"
@@ -135,6 +136,25 @@ printf '{"version":2,"default":{"provider":"opencode","model":"opencode-go/model
 check "models.json avec modèle inconnu du catalogue T3 refusé" '! just check >"$work/models3.out" 2>&1 && grep -q "absent du catalogue T3" "$work/models3.out"'
 printf '{"version":2,"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"},"delegation":{"categories":[{"id":"arch","label":"Architecture","primary":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}]}],"avoid":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash","reason":"piège à quota"}]}}\n' > "$home/models.json"
 check "models.json avec modèle de delegation.avoid routé refusé" '! just check >"$work/models4.out" 2>&1 && grep -q "delegation.avoid" "$work/models4.out"'
+
+# 6c. #316 : `just check` relit models.json contre le snapshot déployé (T3CODE_WORKFLOWS) quand il
+#     diffère du checkout ; écart refusé dans les deux sens, snapshot aligné accepté.
+snap_old="$work/snap-old"
+mkdir -p "$snap_old/.t3/workflows" "$snap_old/harness" "$work/wf-old"
+sed 's/"design-review", //' "$repo/harness/models.ts" > "$snap_old/harness/models.ts"
+printf 'export {};\n' > "$snap_old/.t3/workflows/ticket-to-pr.ts"
+ln -s "$snap_old/.t3/workflows/ticket-to-pr.ts" "$work/wf-old/ticket-to-pr.ts"
+printf '{"version":2,"roles":{"design-review":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$home/models.json"
+check "#316 AC-1/AC-3 : rôle présent checkout absent snapshot déployé refusé" '! T3CODE_WORKFLOWS="$work/wf-old" just check >"$work/snap1.out" 2>&1 && grep -q "snapshot déployé" "$work/snap1.out" && grep -q "écart" "$work/snap1.out" && grep -q "design-review" "$work/snap1.out"'
+check "#316 AC-1 : snapshot déployé aligné (setup) accepté" 'just check >"$work/snap2.out" 2>&1'
+
+snap_new="$work/snap-new"
+mkdir -p "$snap_new/.t3/workflows" "$snap_new/harness" "$work/wf-new"
+sed 's/"analyse"]/"analyse", "nouveau-role"]/' "$repo/harness/models.ts" > "$snap_new/harness/models.ts"
+printf 'export {};\n' > "$snap_new/.t3/workflows/ticket-to-pr.ts"
+ln -s "$snap_new/.t3/workflows/ticket-to-pr.ts" "$work/wf-new/ticket-to-pr.ts"
+printf '{"version":2,"roles":{"nouveau-role":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$home/models.json"
+check "#316 AC-3 : rôle présent snapshot déployé absent checkout refusé" '! T3CODE_WORKFLOWS="$work/wf-new" just check >"$work/snap3.out" 2>&1 && grep -q "snapshot déployé" "$work/snap3.out" && grep -q "écart" "$work/snap3.out" && grep -q "nouveau-role" "$work/snap3.out"'
 rm -f "$home/models.json"
 
 # 7. Garde-fou : refuse si agent-kit a des modifications non commitées.
