@@ -451,9 +451,16 @@ export const pausedFollowupRuns = async (): Promise<ReadonlyArray<PausedFollowup
   return out;
 };
 
-/** Annule un run T3 (`workflow cancel`) ; utilisé par le reaper pour libérer une place tenue. */
-export const cancelRun = async (runId: string): Promise<void> => {
-  await sh("t3", ["workflow", "cancel", runId], { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS });
+/**
+ * Annule un run T3 (`workflow cancel --reason <...>` : la raison reste dans le détail du run) ;
+ * utilisé par le reaper pour libérer une place tenue.
+ */
+export const cancelRun = async (runId: string, reason?: string): Promise<void> => {
+  await sh(
+    "t3",
+    ["workflow", "cancel", runId, ...(reason === undefined ? [] : ["--reason", reason])],
+    { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS },
+  );
 };
 
 /** Places du pool tenues, tous projets confondus (`POOL_CONCURRENCY` est comparé à ce compte). */

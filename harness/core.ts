@@ -1174,7 +1174,9 @@ export const remoteBranchState = async (
 ): Promise<"present" | "absent"> => {
   const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
   if (!hasOrigin) return "present";
-  const res = await exec("git", ["ls-remote", "--exit-code", "--heads", "origin", branch], {
+  // Référence complète obligatoire : un motif nu fait un suffix-match (`tail_match`) et rendrait
+  // `present` pour une branche absente dont une autre partage le suffixe (revue Neon, B-1).
+  const res = await exec("git", ["ls-remote", "--exit-code", "--heads", "--", "origin", `refs/heads/${branch}`], {
     cwd: r.repo,
     timeoutMs: 120_000,
   });

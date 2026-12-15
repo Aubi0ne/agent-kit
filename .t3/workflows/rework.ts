@@ -28,6 +28,8 @@ const Payload = Schema.Struct({
 });
 
 const Fix = Schema.Struct({ text: Schema.String });
+const HeadCheck = Schema.Struct({ moved: Schema.Boolean, current: Schema.String });
+const PushResult = Schema.Struct({ pushed: Schema.Boolean, sha: Schema.String });
 
 export default workflow(
   "rework",
@@ -76,7 +78,10 @@ export default workflow(
     // indéfinie qui tiendrait une place du pool (même incident que refresh, 2026-12-12).
     const branchState = yield* step(
       "branch",
-      { returns: Schema.Literals(["present", "absent"]) },
+      {
+        returns: Schema.Literals(["present", "absent"]),
+        retry: { times: 1, schedule: Schedule.exponential("10 seconds") },
+      },
       io(() => core.remoteBranchState(r, input.branch)),
     );
     if (branchState === "absent") {
@@ -89,15 +94,17 @@ export default workflow(
       { returns: Worktree, retry: { times: 1, schedule: Schedule.exponential("10 seconds") } },
       io(() => core.createBranchWorktree(r, input.branch, run.id)),
     );
-    yield* step("head", { returns: Schema.String }, io(async () => {
+    // Une tête qui a bougé n'est pas un échec : arrêt propre (stop), jamais d'étape en throw — un
+    // run en pause bloquerait le rework de cette PR en tenant une place (même incident que refresh).
+    const head = yield* step("head", { returns: HeadCheck }, io(async () => {
       const current = await core.headOf(wt);
-      if (current !== input.head) {
-        throw new Error(
-          `la PR a bougé (${current.slice(0, 8)} ≠ ${input.head.slice(0, 8)}) : le tick suivant reprend la nouvelle tête`,
-        );
-      }
-      return current;
+      return { moved: current !== input.head, current };
     }));
+    if (head.moved) {
+      return yield* stop(
+        `la PR a bougé (${head.current.slice(0, 8)} ≠ ${input.head.slice(0, 8)}) : le tick suivant reprend la nouvelle tête`,
+      );
+    }
     const mergeable = yield* step(
       "mergeable",
       { returns: Schema.Literals(["mergeable", "conflicting", "unknown"]) },
@@ -150,10 +157,20 @@ export default workflow(
         `rework : le check « ${input.check} » a été corrigé mais \`just verify\` est ${machine.outcome} ; passage à un humain.\n\n${machine.tail}`,
       );
     }
-    const sha = yield* step("push", { returns: Schema.String }, io(async () => {
-      await core.pushNormal(wt, input.branch);
-      return core.headOf(wt);
+    const push = yield* step("push", { returns: PushResult }, io(async () => {
+      try {
+        await core.pushNormal(wt, input.branch);
+        return { pushed: true, sha: await core.headOf(wt) };
+      } catch {
+        return { pushed: false, sha: "" };
+      }
     }));
+    if (!push.pushed) {
+      return yield* stop(
+        `push refusé : la branche ${input.branch} a avancé entre-temps ; le tick suivant reprend la nouvelle tête`,
+      );
+    }
+    const sha = push.sha;
     yield* step.try("comment", { returns: Schema.Void }, io(() =>
       followups.commentIssue(
         r.repo,

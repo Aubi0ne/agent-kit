@@ -6266,10 +6266,13 @@ printf '%s\\n' "$*" >> ${log}
 case "$1 $2 $3" in
   "workflow list --json")
     case "$5" in
-      paused) echo '[{"runId":"p1","workflow":"refresh","tags":["refresh","app"],"title":"refresh app · PR #374","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p2","workflow":"ticket-to-pr","tags":["app"],"title":"ticket-to-pr app/#1","updatedAt":"2026-12-13T00:38:36.000Z"}]' ;;
+      paused) echo '[{"runId":"p1","workflow":"refresh","tags":["refresh","app"],"title":"refresh app · PR #374","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p2","workflow":"ticket-to-pr","tags":["app"],"title":"ticket-to-pr app/#1","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p3","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #375 · check","updatedAt":"2026-12-13T01:00:00.000Z"},{"runId":"p4","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #376","updatedAt":"2026-12-13T02:00:00.000Z"},{"runId":"p5","workflow":"refresh","title":"refresh sans tags"}]' ;;
       *) echo '[]' ;;
     esac ;;
   "workflow show p1") echo '{"steps":[{"name":"@pool:refresh","kind":"queue","status":"completed"},{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow show p3") echo '{"steps":[{"name":"worktree","kind":"step","status":"completed"}]}' ;;
+  "workflow show p4") exit 1 ;;
+  "workflow show p5") echo '{"steps":[{"name":"worktree","kind":"step","status":"failed"}]}' ;;
   "workflow cancel p1") echo 'cancelled' ;;
   *) exit 1 ;;
 esac
@@ -6290,11 +6293,24 @@ esac
           lastStepFailed: true,
           updatedAt: "2026-12-13T00:38:36.000Z",
         },
+        {
+          runId: "p3",
+          workflow: "rework",
+          project: "app",
+          pr: "375",
+          lastStepFailed: false,
+          updatedAt: "2026-12-13T01:00:00.000Z",
+        },
+        { runId: "p5", workflow: "refresh", lastStepFailed: true },
       ],
-      "seul le refresh en pause sur échec est candidat ; le ticket-to-pr en pause (quota-wait) est hors périmètre",
+      "refresh/rework seuls ; ticket-to-pr exclu, showRun en échec (p4) exclu sans crash, tags/PR/updatedAt absents seulement omis",
     );
-    await t3cli.cancelRun("p1");
-    assert.match(readFileSync(log, "utf8"), /workflow cancel p1/, "cancelRun lance t3 workflow cancel");
+    await t3cli.cancelRun("p1", "PR #374 merged : run refresh paused en échec");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow cancel p1 --reason PR #374 merged/,
+      "cancelRun lance t3 workflow cancel avec la raison journalisée dans le détail du run",
+    );
   } finally {
     process.env.PATH = oldPath;
   }
@@ -6841,6 +6857,27 @@ test("followups : planReapFollowups annule les suivis paused en échec sur PR cl
     ["r0", "r1", "r2"],
     "plafond de 3 annulations par tick, dans l'ordre d'entrée",
   );
+  assert.equal(
+    followups.planReapFollowups([run({ project: undefined })], { ":374": "merged" }, now).length,
+    0,
+    "sans projet, jamais de reap même si la clé vide dirait merged (revue Neon, W-2)",
+  );
+  assert.equal(followups.planReapFollowups([run({ pr: undefined })], merged, now).length, 0, "sans PR : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "pas-une-date" })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T13:00:00.000Z" })], merged, now).length,
+    0,
+    "updatedAt dans le futur : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:45:00.000Z" })], merged, now).length,
+    1,
+    "borne exacte de la grâce (15 min) : reapé",
+  );
 });
 
 test("followups : prLifecycleState lit merged/closed/open, toute lecture impossible rend unknown", async () => {
@@ -7219,6 +7256,17 @@ test("refresh/rework : remoteBranchState distingue branche présente, supprimée
     await core.remoteBranchState(resolved, "agent/issue-1-fix"),
     "absent",
     "branche supprimée après merge : absente, le workflow de suivi doit s'arrêter proprement",
+  );
+  // Non-régression revue Neon (B-1) : `ls-remote` sans préfixe complet fait un suffix-match et
+  // rendrait `present` tant qu'une autre branche partage le suffixe.
+  git(repo, "checkout", "-qb", "archive/agent/issue-1-fix");
+  commit(repo, "archive.txt", "archive");
+  git(repo, "push", "-q", "-u", "origin", "archive/agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "une branche archive/<même suffixe> ne rend pas la branche supprimée présente",
   );
 
   const unreachable = join(root, "remote-branch-state-unreachable");

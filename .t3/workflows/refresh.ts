@@ -84,7 +84,10 @@ export default workflow(
     // indéfinie qui tiendrait une place du pool (incident du 2026-12-12, refresh figé 64 h).
     const branchState = yield* step(
       "branch",
-      { returns: Schema.Literals(["present", "absent"]) },
+      {
+        returns: Schema.Literals(["present", "absent"]),
+        retry: { times: 1, schedule: Schedule.exponential("10 seconds") },
+      },
       io(() => core.remoteBranchState(r, input.branch)),
     );
     if (branchState === "absent") {

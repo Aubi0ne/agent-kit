@@ -145,6 +145,14 @@ export default workflow(
               const prStates: Record<string, followups.ReapPrState> = {};
               for (const candidate of paused) {
                 if (candidate.pr === undefined || candidate.project === undefined) continue;
+                if (!candidate.lastStepFailed) continue;
+                const updatedMs = candidate.updatedAt === undefined ? Number.NaN : Date.parse(candidate.updatedAt);
+                if (
+                  Number.isFinite(updatedMs) &&
+                  Date.parse(tick.scheduledAt) - updatedMs < followups.REAP_GRACE_MS
+                ) {
+                  continue;
+                }
                 const key = `${candidate.project}:${candidate.pr}`;
                 if (prStates[key] !== undefined) continue;
                 try {
@@ -156,7 +164,7 @@ export default workflow(
               }
               for (const candidate of followups.planReapFollowups(paused, prStates, tick.scheduledAt)) {
                 try {
-                  await t3cli.cancelRun(candidate.runId);
+                  await t3cli.cancelRun(candidate.runId, candidate.reason);
                   reaped.push(candidate);
                 } catch (error) {
                   reapFailed.push(

@@ -518,7 +518,8 @@ export const prLifecycleState = async (
   );
   if (result.code !== 0) return "unknown";
   try {
-    const parsed = JSON.parse(result.stdout) as { state?: unknown; mergedAt?: unknown };
+    const parsed: unknown = JSON.parse(result.stdout);
+    if (!isRecord(parsed)) return "unknown";
     return prLifecycle(parsed.state, parsed.mergedAt);
   } catch {
     return "unknown";
@@ -549,7 +550,7 @@ export const planReapFollowups = (
   for (const run of runs) {
     if (out.length >= max) break;
     if (run.workflow !== "refresh" && run.workflow !== "rework") continue;
-    if (!run.lastStepFailed || run.pr === undefined) continue;
+    if (!run.lastStepFailed || run.project === undefined || run.pr === undefined) continue;
     const state = prStates[`${run.project ?? ""}:${run.pr}`];
     if (state !== "merged" && state !== "closed") continue;
     const updatedMs = run.updatedAt === undefined ? Number.NaN : Date.parse(run.updatedAt);
