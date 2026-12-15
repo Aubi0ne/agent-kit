@@ -467,6 +467,103 @@ export const prMergeability = async (
   }
 };
 
+/** État d'une PR pour le reaper de suivis : toute lecture impossible rend `unknown` (aucun reap). */
+export type ReapPrState = "merged" | "closed" | "open" | "unknown";
+
+/** Un run de suivi (`refresh`/`rework`) lu en statut `paused`, résumé pour le reaper. */
+export interface PausedFollowupRun {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly project?: string;
+  readonly pr?: string;
+  /** Dernière étape du run en échec : le run est figé sur cet échec, pas en attente d'un humain. */
+  readonly lastStepFailed: boolean;
+  readonly updatedAt?: string;
+}
+
+/** Un run que le tick doit annuler avant de compter les places (voir `planReapFollowups`). */
+export interface ReapCandidate {
+  readonly runId: string;
+  readonly workflow: string;
+  readonly pr: string;
+  readonly reason: string;
+}
+
+const prLifecycle = (state: unknown, mergedAt: unknown): ReapPrState => {
+  if (typeof mergedAt === "string" && mergedAt.trim() !== "") return "merged";
+  const value = String(state ?? "").toUpperCase();
+  if (value === "MERGED") return "merged";
+  if (value === "CLOSED") return "closed";
+  if (value === "OPEN") return "open";
+  return "unknown";
+};
+
+/**
+ * État d'une PR relue pour le reaper ; illisible ou hors GitHub = `unknown`, jamais un reap.
+ * (GitHub seulement pour l'instant, comme `readFollowups`.)
+ */
+export const prLifecycleState = async (
+  repo: string,
+  remote: string,
+  number: string,
+  options: { readonly run?: CommandRunner } = {},
+): Promise<ReapPrState> => {
+  const forge = forgeOf(remote);
+  if (forge?.kind !== "github") return "unknown";
+  const run = options.run ?? commandRunner;
+  const result = await run(
+    "gh",
+    ["pr", "view", number, "--repo", forge.slug, "--json", "state,mergedAt"],
+    repo,
+  );
+  if (result.code !== 0) return "unknown";
+  try {
+    const parsed = JSON.parse(result.stdout) as { state?: unknown; mergedAt?: unknown };
+    return prLifecycle(parsed.state, parsed.mergedAt);
+  } catch {
+    return "unknown";
+  }
+};
+
+export const REAP_GRACE_MS = 15 * 60_000;
+export const REAP_MAX_PER_TICK = 3;
+
+/**
+ * Décide les annulations de runs de suivi figés en pause sur un échec alors que leur PR est close
+ * (mergée ou fermée) : sans cela, un `refresh` dont la branche a disparu après merge reste en
+ * `paused` indéfiniment et tient une place du pool et du WIP (incident du 2026-12-12, ~64 h).
+ * Décision pure et fermée par défaut : seuls `refresh`/`rework` en pause, dernière étape en échec,
+ * pause plus ancienne que la grâce, PR confirmée `merged`/`closed` — un état inconnu ou illisible
+ * garde le run. Plafond par tick, ordre d'entrée conservé.
+ */
+export const planReapFollowups = (
+  runs: ReadonlyArray<PausedFollowupRun>,
+  prStates: Readonly<Record<string, ReapPrState>>,
+  now: string,
+  options: { readonly graceMs?: number; readonly max?: number } = {},
+): ReadonlyArray<ReapCandidate> => {
+  const graceMs = options.graceMs ?? REAP_GRACE_MS;
+  const max = options.max ?? REAP_MAX_PER_TICK;
+  const nowMs = Date.parse(now);
+  const out: Array<ReapCandidate> = [];
+  for (const run of runs) {
+    if (out.length >= max) break;
+    if (run.workflow !== "refresh" && run.workflow !== "rework") continue;
+    if (!run.lastStepFailed || run.pr === undefined) continue;
+    const state = prStates[`${run.project ?? ""}:${run.pr}`];
+    if (state !== "merged" && state !== "closed") continue;
+    const updatedMs = run.updatedAt === undefined ? Number.NaN : Date.parse(run.updatedAt);
+    if (!Number.isFinite(updatedMs) || !Number.isFinite(nowMs) || nowMs - updatedMs < graceMs) continue;
+    out.push({
+      runId: run.runId,
+      workflow: run.workflow,
+      pr: run.pr,
+      reason: `PR #${run.pr} ${state} : run ${run.workflow} paused en échec depuis ${run.updatedAt}`,
+    });
+  }
+  return out;
+};
+
 // ── Mémoire locale et effets ──────────────────────────────────────────────────
 
 const stateFile = (project: string): string =>

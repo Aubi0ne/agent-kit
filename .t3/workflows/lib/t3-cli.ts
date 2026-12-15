@@ -37,6 +37,7 @@ import {
   type RawRunDetail,
 } from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
+import type { PausedFollowupRun } from "../../../harness/followups.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
 
@@ -418,6 +419,41 @@ export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
     }
   }
   return { pool, machine };
+};
+
+/**
+ * Runs de suivi (`refresh`/`rework`) en `paused`, résumés pour le reaper du tick (`dispatch`) :
+ * workflow, projet (tag), numéro de PR (titre), dernière étape en échec ou non, `updatedAt`.
+ * Un détail illisible garde le run hors liste plutôt que de le deviner.
+ */
+export const pausedFollowupRuns = async (): Promise<ReadonlyArray<PausedFollowupRun>> => {
+  const out: Array<PausedFollowupRun> = [];
+  for (const run of await listRuns("paused")) {
+    if (run.workflow !== "refresh" && run.workflow !== "rework") continue;
+    let lastStepFailed = false;
+    try {
+      const steps = (await showRun(run.runId)).steps ?? [];
+      lastStepFailed = steps.at(-1)?.status === "failed";
+    } catch {
+      continue;
+    }
+    const pr = /PR #(\d+)/.exec(run.title ?? "")?.[1];
+    const project = run.tags?.find((tag) => tag !== run.workflow);
+    out.push({
+      runId: String(run.runId),
+      workflow: run.workflow,
+      ...(project === undefined ? {} : { project }),
+      ...(pr === undefined ? {} : { pr }),
+      lastStepFailed,
+      ...(run.updatedAt === undefined ? {} : { updatedAt: run.updatedAt }),
+    });
+  }
+  return out;
+};
+
+/** Annule un run T3 (`workflow cancel`) ; utilisé par le reaper pour libérer une place tenue. */
+export const cancelRun = async (runId: string): Promise<void> => {
+  await sh("t3", ["workflow", "cancel", runId], { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS });
 };
 
 /** Places du pool tenues, tous projets confondus (`POOL_CONCURRENCY` est comparé à ce compte). */

@@ -37,7 +37,7 @@ const PushResult = Schema.Struct({ pushed: Schema.Boolean, sha: Schema.String })
 
 export default workflow(
   "refresh",
-  { version: 1, payload: Payload, concurrency: 1 },
+  { version: 2, payload: Payload, concurrency: 1 },
   Effect.fn(function* (input, run) {
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
@@ -78,6 +78,18 @@ export default workflow(
       return yield* markHuman(
         "sandbox",
         `refresh : le Projet exige l'isolation (sandbox.required: true) et cette tâche courte n'a pas de Cage ; la PR reste à un humain.`,
+      );
+    }
+    // Branche disparue sur origin (PR mergée, branche supprimée) : arrêt propre, jamais une pause
+    // indéfinie qui tiendrait une place du pool (incident du 2026-12-12, refresh figé 64 h).
+    const branchState = yield* step(
+      "branch",
+      { returns: Schema.Literals(["present", "absent"]) },
+      io(() => core.remoteBranchState(r, input.branch)),
+    );
+    if (branchState === "absent") {
+      return yield* stop(
+        `branche ${input.branch} supprimée sur origin (PR mergée ou fermée) : rien à faire`,
       );
     }
     const wt = yield* step(
