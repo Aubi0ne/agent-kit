@@ -306,6 +306,55 @@ test("fixture specs UI : spec « Écrans et états » et carte à référence vi
   assert.match(out, /PASS/);
 });
 
+// ── Direction visuelle sur prototypes avant DESIGN.md (#300) ───────────────────────────────────
+
+test("init-project ts-web neuf : étape optionnelle de prototypes avant DESIGN.md, retrofit inchangé (#300)", () => {
+  const read = (rel) => readFileSync(resolve(import.meta.dirname, "..", rel), "utf8");
+  const init = read(".agents/skills/init-project/SKILL.md");
+  // Le segment de l'étape : du titre « direction visuelle » au puce suivante (Adapter T3 Code).
+  const start = init.search(/Profil `ts-web` \*\*neuf\*\*, direction visuelle/);
+  assert.ok(start >= 0, "init-project : étape « direction visuelle » absente");
+  const end = init.indexOf("\n- Adapter T3 Code", start);
+  assert.ok(end > start, "init-project : fin du segment direction visuelle introuvable");
+  const step = init.slice(start, end);
+  // AC-1 : ts-web neuf seulement, optionnelle, 2 à 3 directions jetables capturées avant DESIGN.md.
+  assert.match(step, /ts-web/, "AC-1 : profil ts-web");
+  assert.match(step, /neuf/, "AC-1 : mode neuf");
+  assert.match(step, /optionnelle/, "AC-1 : étape optionnelle");
+  assert.match(step, /2 à 3/, "AC-1 : 2 à 3 directions");
+  assert.match(step, /prototype\/UI\.md/, "AC-1 : branche UI du skill prototype");
+  assert.match(step, /Claude Opus/, "AC-1 : prototypes faits par Claude Opus");
+  assert.match(step, /captur/, "AC-1 : chaque direction capturée");
+  assert.match(step, /shots/, "AC-1 : capture par la recette shots");
+  assert.match(step, /avant.*DESIGN\.md|DESIGN\.md.*avant/i, "AC-1 : avant de trancher DESIGN.md");
+  // AC-2 : la direction choisie remplit DESIGN.md et tokens.css ; prototypes hors branche principale.
+  assert.match(step, /DESIGN\.md/, "AC-2 : DESIGN.md rempli");
+  assert.match(step, /tokens\.css/, "AC-2 : tokens.css rempli");
+  assert.match(step, /\[TODO: CUSTOMIZE\]/, "AC-2 : marqueurs [TODO: CUSTOMIZE] retirés");
+  assert.match(step, /branche jetable/, "AC-2 : branche jetable");
+  assert.match(step, /pointeur/, "AC-2 : pointeur vers la branche jetable");
+  assert.match(step, /ticket ou la spec|ticket ou.*spec/i, "AC-2 : pointeur dans le ticket ou la spec");
+  // AC-3 + hors périmètre : saut sans effet de bord, choix humain, retrofit inchangé, prototype intact.
+  assert.match(step, /sautée/, "AC-3 : étape sautable");
+  assert.match(step, /sans effet de bord/, "AC-3 : saut sans effet de bord");
+  assert.match(step, /choix humain|humain choisit/, "choix de la direction par l'humain");
+  assert.match(step, /jamais choisir à sa place|ne jamais choisir/, "jamais choisir à la place de l'humain");
+  assert.match(step, /--retrofit/, "AC-3 : retrofit explicite");
+  assert.match(step, /rien ne change/, "AC-3 : en retrofit, rien ne change");
+  assert.match(step, /prototype.*vendorisé.*pas modifié|vendorisé.*intact/, "hors périmètre : skill prototype vendorisé intact");
+  // Pointeur dans /new-project : un renvoi, pas le déroulé (l'app n'existe pas encore en phase cadre).
+  const np = read(".agents/skills/new-project/SKILL.md");
+  const npStart = np.search(/direction visuelle/i);
+  assert.ok(npStart >= 0, "new-project : pointeur direction visuelle absent");
+  const npEnd = np.indexOf("**`backlog`**", npStart);
+  assert.ok(npEnd > npStart, "new-project : fin du segment socle introuvable");
+  const pointer = np.slice(Math.max(0, npStart - 200), npEnd > npStart ? npEnd : undefined);
+  assert.match(pointer, /\/init-project/, "new-project : pointeur vers /init-project");
+  assert.match(pointer, /ts-web/, "new-project : pointeur borné à ts-web");
+  assert.match(pointer, /neuf/, "new-project : pointeur borné au neuf");
+  assert.doesNotMatch(pointer, /Claude Opus/, "new-project : pointeur seul, pas le déroulé Opus");
+});
+
 test("le blast radius classe docs, serveur et migration", () => {
   assert.equal(classify(["docs/a.md"]).risk, "low");
   assert.equal(classify(["src/server/app.ts"]).risk, "medium");

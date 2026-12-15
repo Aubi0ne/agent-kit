@@ -33,6 +33,8 @@ le même point de reprise, gratuit, même après plusieurs jours.
 - **`socle` / `contrat` / `enregistre`** — `/init-project` **en une passe stricte** : socle + profil, zéro
   `TODO: CUSTOMIZE`, `harness.json` généré et validé (`just check-contract`), enregistrement `## Projets`
   (`actif`). Ne pas repartir morceau par morceau : `/init-project` termine au vert en une passe.
+  Pour un `ts-web` neuf, direction visuelle optionnelle sur prototypes : pointeur dans
+  `/init-project` (§3), pas en phase `cadre` (l'app n'existe pas encore).
 - **`backlog`** — `/to-tickets` : tranches verticales prêtes sur le tracker déclaré (≥ 1 ticket prêt),
   puis vérifier l'enregistrement T3 Code : `t3_project_list` ; absent → `t3 project add <chemin>`.
   Les workflows héritent automatiquement de `$AGENT_HOME/models.json` (aucun réglage de modèle par projet requis).
