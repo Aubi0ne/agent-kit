@@ -5,7 +5,7 @@
 # n'émet aucun `t3 workflow cancel`. Faux T3 et faux systemctl : aucun service réel n'est touché.
 set -euo pipefail
 # Les variables du guard et de l'hôte ne doivent pas influencer ce dépôt jetable.
-unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS DRAIN_WORKFLOWS_ATTEMPTS DRAIN_WORKFLOWS_INTERVAL FAKE_T3_STATE FAKE_T3_CALLS FAKE_T3_REGISTERED FAKE_SYSTEMCTL_CALLS FAKE_PAUSE_FILE FAKE_PAUSE_SEEN FAKE_REQUIRE_PAUSE || true
+unset AGENT_GUARD_BASE AGENT_HOME ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS DRAIN_WORKFLOWS_ATTEMPTS DRAIN_WORKFLOWS_INTERVAL FAKE_T3_STATE FAKE_T3_CALLS FAKE_T3_REGISTERED FAKE_SYSTEMCTL_CALLS FAKE_PAUSE_FILE FAKE_PAUSE_SEEN FAKE_REQUIRE_PAUSE || true
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -93,6 +93,8 @@ git init -q --bare -b main "$remote"
 main="$work/checkout"
 git init -q -b main "$main"
 cp "$root/justfile" "$main/justfile"
+mkdir -p "$main/scripts"
+cp "$root/scripts/check-models-snapshot.mjs" "$main/scripts/check-models-snapshot.mjs"
 mkdir -p "$main/.t3/workflows"
 cp -a "$root/.t3/workflows/lib" "$main/.t3/workflows/lib"
 cp -a "$root/harness" "$main/harness"
