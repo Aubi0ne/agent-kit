@@ -6282,6 +6282,41 @@ test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket
   assert.deepEqual(result.failed, [{ ref: "b", step: "claim", error: "claim cassé" }]);
 });
 
+test("dispatch : models.json invalide en tête de tick → rapport en échec, aucun claim (AC-1)", async () => {
+  const { home } = fixture("dispatch-models-invalide");
+  writeFileSync(join(home, "models.json"), "{ invalide");
+  const check = models.readModelsConfig(home);
+  assert.equal(check.ok, false, "contrat models.json illisible refusé");
+
+  const report = dispatch.modelsInvalidReport(check, ["app"]);
+  assert.equal(report?.length, 1);
+  assert.equal(report?.[0]?.project, "app");
+  assert.equal(report?.[0]?.reason, "models.json invalide", "la raison de l'échec est portée par le rapport");
+  assert.match(report?.[0]?.failed.join("\n") ?? "", /models\.json illisible/, "l'erreur de validation est portée par le rapport");
+  assert.deepEqual(report?.[0]?.started, []);
+
+  // Le tick rend ce rapport sans exécuter le plan : aucun claim, aucun start.
+  const calls: Array<string> = [];
+  if (report === undefined) {
+    await dispatch.executeDispatch(
+      dispatch.planDispatch(
+        { every: "1 minute", wip: 1 },
+        [{ ref: "#1", title: "t", blockedBy: [] }],
+        { activeRuns: 0, openAgentPrs: 0, running: [] },
+      ),
+      {
+        claim: async () => {
+          calls.push("claim");
+        },
+        start: async () => {
+          calls.push("start");
+        },
+      },
+    );
+  }
+  assert.deepEqual(calls, [], "contrat invalide → aucun claim");
+});
+
 test("dispatch : cadence humaine et échéance", () => {
   assert.equal(dispatch.durationMs("1 hour"), 3_600_000);
   assert.equal(dispatch.durationMs("2 minutes"), 120_000);
@@ -6397,6 +6432,97 @@ test("dispatch : la pause locale sort en skip sans step dispatch, mais le step n
     core.dispatchResume();
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
+test("dispatch : le step dispatch relit models.json en tête et ne claim rien si invalide (AC-1)", async () => {
+  const { home } = fixture("dispatch-step-models");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  const bin = join(root, "dispatch-step-models", "bin");
+  const log = join(root, "dispatch-step-models", "t3.log");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow start") echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = join(root, "dispatch-step-models-state");
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+  /** Joue le workflow `dispatch` avec les globals T3 simulés et capture l'effet `io` du step dispatch. */
+  const captureDispatchStep = async (): Promise<{ try: () => Promise<Array<Record<string, unknown>>> }> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "dispatch") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?models-step-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt: "2026-12-10T08:00:00Z" }).next();
+      assert.ok(captured !== undefined, "le step dispatch est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    writeFileSync(join(home, "models.json"), "{ invalide");
+    const invalidStep = await captureDispatchStep();
+    const invalidReport = await invalidStep.try();
+    assert.equal(invalidReport[0]?.project, "app");
+    assert.equal(invalidReport[0]?.reason, "models.json invalide", "rapport en échec avec la raison");
+    assert.match(String((invalidReport[0]?.failed as Array<string>).join("\n")), /models\.json illisible/);
+    assert.deepEqual(invalidReport[0]?.started, []);
+    assert.equal(existsSync(log), false, "court-circuit en tête de step : aucun appel T3 (ni claim, ni start)");
+
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+    const validStep = await captureDispatchStep();
+    const validReport = await validStep.try();
+    assert.equal(validReport[0]?.reason, "dispatch manuel", "contrat valide : le tick suit son cours inchangé");
+    assert.match(readFileSync(log, "utf8"), /workflow list/, "le tick valide atteint la lecture des runs");
+    assert.doesNotMatch(readFileSync(log, "utf8"), /workflow start/, "aucun run démarré par un projet sans dispatch");
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
   }
 });
 
@@ -11240,6 +11366,94 @@ test("notify : pendant une pause du dispatch, les autres notifications continuen
     "la PR reste signalée",
   );
   assert.ok(messages.some((message) => message.key === "paused:runP:implement/try"), "le run en pause reste signalé");
+});
+
+test("notify : tick dispatch en erreur → une alerte dédoublonnée par (projet, raison) (AC-2)", () => {
+  const failure: notify.NotifyDispatchFailure = {
+    project: "app",
+    reason: "models.json invalide",
+    failures: ["models.json illisible : Unexpected token"],
+  };
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:00:00.000Z"),
+    dispatchFailures: [failure],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "tick dispatch en erreur → une alerte");
+  assert.equal(messages[0]?.key, "dispatch-error:app:models.json invalide", "clé (projet, raison)");
+  assert.match(messages[0]?.title ?? "", /app/, "le projet est nommé");
+  assert.match(messages[0]?.body ?? "", /models\.json invalide/, "la raison est portée");
+  assert.match(messages[0]?.body ?? "", /models\.json illisible/, "le détail de l'échec est porté");
+  assert.equal(messages[0]?.priority, notify.PRIORITY_HIGH, "un tick bloqué attend un humain → priorité haute");
+
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-10T08:00:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "tick suivant, même (projet, raison) → rien");
+  assert.equal(
+    notify.computeNotifications({ ...observed, dispatchFailures: [failure, failure] }, {}).length,
+    1,
+    "doublon dans le même tick → une seule alerte",
+  );
+  assert.deepEqual(
+    notify.computeNotifications({ ...observed, dispatchFailures: [] }, {}),
+    [],
+    "aucun échec de tick → rien",
+  );
+
+  const otherReason: notify.NotifyObserved = {
+    ...observed,
+    dispatchFailures: [{ project: "app", reason: "contrat invalide", failures: ["harness.json illisible"] }],
+  };
+  assert.equal(notify.computeNotifications(otherReason, sent).length, 1, "autre raison, même projet → nouvelle alerte");
+  const otherProject: notify.NotifyObserved = {
+    ...observed,
+    dispatchFailures: [{ ...failure, project: "self" }],
+  };
+  assert.equal(notify.computeNotifications(otherProject, sent).length, 1, "même raison, autre projet → nouvelle alerte");
+});
+
+test("dispatch : contrat models.json invalide → 0 claim, 1 notification, rien au tick suivant ; valide → claim inchangé (AC-3)", async () => {
+  const { home } = fixture("dispatch-models-ac3");
+  const tick = async (check: models.ModelsCheck) => {
+    const invalidReport = dispatch.modelsInvalidReport(check, ["app"]);
+    const calls: Array<string> = [];
+    if (invalidReport === undefined) {
+      await dispatch.executeDispatch(
+        dispatch.planDispatch(
+          { every: "1 minute", wip: 1 },
+          [{ ref: "#1", title: "t", blockedBy: [] }],
+          { activeRuns: 0, openAgentPrs: 0, running: [] },
+        ),
+        {
+          claim: async (ticket) => {
+            calls.push(`claim:${ticket.ref}`);
+          },
+          start: async (ticket) => {
+            calls.push(`start:${ticket.ref}`);
+          },
+        },
+      );
+      return { calls, failures: [] as ReadonlyArray<notify.NotifyDispatchFailure> };
+    }
+    return { calls, failures: dispatch.dispatchFailures(invalidReport) };
+  };
+
+  writeFileSync(join(home, "models.json"), "{ invalide");
+  const invalide = await tick(models.readModelsConfig(home));
+  assert.deepEqual(invalide.calls, [], "contrat invalide → 0 claim");
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:00:00.000Z"),
+    dispatchFailures: invalide.failures,
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "contrat invalide → 1 notification");
+  assert.equal(messages[0]?.key, "dispatch-error:app:models.json invalide");
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-10T08:00:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "tick suivant → pas de doublon");
+
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+  const valide = await tick(models.readModelsConfig(home));
+  assert.deepEqual(valide.calls, ["claim:#1", "start:#1"], "contrat valide → claim puis start inchangés");
+  assert.deepEqual(valide.failures, [], "contrat valide → aucun échec de tick à notifier");
 });
 
 test("notify : journal local des clés envoyées, hors dépôt", () => {

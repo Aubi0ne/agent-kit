@@ -61,6 +61,16 @@ export interface NotifyQuestion {
   readonly subjectUrl?: string;
 }
 
+/** Échec d'un tick `dispatch` pour un projet (`report[*].failed`), tel que projeté par l'adapter. */
+export interface NotifyDispatchFailure {
+  /** Nom du projet (table `## Projets`). */
+  readonly project: string;
+  /** Raison courte du tick en erreur (ex. `models.json invalide`, `contrat invalide`, `erreur`). */
+  readonly reason: string;
+  /** Messages d'échec détaillés du tick (`report[*].failed` du projet). */
+  readonly failures: ReadonlyArray<string>;
+}
+
 /** Pause du dispatch telle que lue par l'adapter (`core.readDispatchPause`). */
 export interface NotifyPause {
   /** Raison de la pause (jamais vide). */
@@ -76,6 +86,8 @@ export interface NotifyObserved {
   readonly questions: ReadonlyArray<NotifyQuestion>;
   /** Pause du dispatch en cours ; absente quand le dispatch tourne. */
   readonly pause?: NotifyPause;
+  /** Échecs du tick `dispatch` qui vient de tourner (`report[*].failed` par projet) ; absent = aucun. */
+  readonly dispatchFailures?: ReadonlyArray<NotifyDispatchFailure>;
   /** Entrées `workflow@version` attendues (d'après `versions.json`). */
   readonly known: ReadonlyArray<string>;
   /** Horloge du tick (ISO). */
@@ -174,7 +186,8 @@ const wipFullWithRetained = (
 };
 
 /**
- * Notifications à envoyer, dans un ordre stable (PR, pauses, questions, étapes figées, sortants).
+ * Notifications à envoyer, dans un ordre stable (PR, pauses, erreurs de tick dispatch, questions,
+ * étapes figées, sortants).
  * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour les rappels 24 h : PR (WIP
  * plein et tickets retenus) et runs en pause (inconditionnel, tant que le run reste en pause) ;
  * tous les autres rappels sont uniques.
@@ -249,6 +262,30 @@ export const computeNotifications = (
         });
       }
     }
+  }
+
+  // Échec du tick dispatch (#314, AC-2) : le rapport du tick est en erreur pour ce projet (contrat
+  // `models.json` ou `harness.json` invalide, erreur de lecture…) — sans cette alerte, des ticks
+  // rouges en boucle passaient inaperçus (incident du 2026-12-10). Dédoublonnage par (projet,
+  // raison) : une clé par couple, jamais deux alertes pour le même couple au même tick ni aux
+  // suivants tant que la clé est au journal.
+  const seenDispatchFailures = new Set<string>();
+  for (const failure of observed.dispatchFailures ?? []) {
+    const reason = failure.reason.trim() === "" ? "erreur de dispatch" : failure.reason;
+    const key = `dispatch-error:${failure.project}:${reason}`;
+    if (seenDispatchFailures.has(key) || sent[key] !== undefined) continue;
+    seenDispatchFailures.add(key);
+    out.push({
+      key,
+      title: `Dispatch en erreur — ${failure.project} : ${reason}`,
+      body: [
+        `Tick dispatch en erreur pour le projet ${failure.project} (${reason}).`,
+        ...failure.failures.map((detail) => `- ${detail}`),
+        "Action : corriger la cause ci-dessus, puis vérifier le prochain tick (aucun ticket ne démarre tant que le tick est en erreur pour ce projet).",
+      ].join("\n"),
+      tags: ["rotating_light"],
+      priority: PRIORITY_HIGH,
+    });
   }
 
   // Un run en pause occupe une place du WIP/pool tant qu'il n'est ni repris ni annulé : la

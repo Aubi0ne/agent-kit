@@ -10,6 +10,8 @@
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
 import type { DispatchCapabilities } from "./capabilities.ts";
+import type { ModelsCheck } from "./models.ts";
+import type { NotifyDispatchFailure } from "./notify.ts";
 import { planFollowups, type FollowupPlan, type FollowupPr, type FollowupState } from "./followups.ts";
 import { emptyRatchetState, planRatchet, type RatchetPlan, type RatchetTickInput } from "./ratchet.ts";
 import type { TicketRef } from "./tickets.ts";
@@ -289,6 +291,46 @@ export interface DispatchProjectReport {
   readonly failed: ReadonlyArray<string>;
   readonly reason?: string;
 }
+
+/** Raison portée par le rapport quand le contrat `models.json` du Home est invalide (#314). */
+export const MODELS_INVALID_REASON = "models.json invalide";
+
+/**
+ * Garde préflight du tick `dispatch` (#314, AC-1) : le contrat `models.json` du Home est lu en tête
+ * de tick ; invalide, le tick rend un rapport en échec par projet dispatché (raison et erreurs) et
+ * l'adapter ne claim rien — fini les tickets claimés puis morts à `resolve` en ~100 ms (incident du
+ * 2026-12-10). Contrat valide (ou absent) : `undefined`, le tick suit son cours inchangé.
+ */
+export const modelsInvalidReport = (
+  check: Pick<ModelsCheck, "ok" | "errors">,
+  projects: ReadonlyArray<string>,
+): ReadonlyArray<DispatchProjectReport> | undefined => {
+  if (check.ok) return undefined;
+  const failures = check.errors.length > 0 ? [...check.errors] : [MODELS_INVALID_REASON];
+  return projects.map((project) => ({
+    project,
+    started: [],
+    skipped: [],
+    failed: [...failures],
+    reason: MODELS_INVALID_REASON,
+  }));
+};
+
+/**
+ * Projection des échecs d'un rapport de tick pour `notify.computeNotifications` (#314, AC-2) :
+ * une entrée par projet en erreur (`failed` non vide), raison du tick ou repli générique. Le
+ * dédoublonnage par (projet, raison) est la décision de `notify.ts`, pas de cette projection.
+ */
+export const dispatchFailures = (
+  report: ReadonlyArray<DispatchProjectReport>,
+): ReadonlyArray<NotifyDispatchFailure> =>
+  report
+    .filter((entry) => entry.failed.length > 0)
+    .map((entry) => ({
+      project: entry.project,
+      reason: entry.reason ?? "erreur de dispatch",
+      failures: [...entry.failed],
+    }));
 
 /**
  * Raison de terminer le tick en `skipped` (masqué par défaut dans les listes de runs), ou

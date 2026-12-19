@@ -202,7 +202,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@12`).
+`dispatch@13`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -213,6 +213,11 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
   défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
   pause, et aucun run ne démarre.
+- Tick `dispatch` en erreur (`projet, raison`) : les échecs du rapport du tick qui vient de
+  tourner (`report[*].failed` par projet — contrat `models.json` invalide relu en tête du step
+  `dispatch`, auquel cas aucun ticket n'est claimé ce tick-là, `harness.json` invalide, erreur de
+  lecture…) : projet, raison et messages d'échec. Une alerte par (projet, raison) au journal :
+  les ticks suivants en erreur sur le même couple n'alertent plus (#314).
 - Run en pause (`run, étape`, la dernière étape en échec seulement) : run, étape, `detail` et
   `t3 workflow resume <run>` ou `t3 workflow cancel <run>`. Répétée au plus toutes les 24 h
   (même clé) tant que le run reste `paused` — un run en pause occupe une place du WIP/pool
@@ -229,7 +234,7 @@ second (journal local des clés envoyées, hors dépôt, à côté de l'état du
 `~/.local/state/home-repo/dispatch/notify.json` ; le rappel PR 24 h y compare les dates).
 
 Priorités ntfy (canaux Android distincts possibles côté téléphone) : `4` pour ce qui bloque un
-humain (pause du dispatch, run en pause, question ou étape figée), `5` pour un run sur une
+humain (pause du dispatch, tick dispatch en erreur, run en pause, question ou étape figée), `5` pour un run sur une
 version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2` pour l'info
 d'après-merge. Aucun bouton de mutation depuis la notification : seul le lien (`Click`) mène à
 la PR ou au run, où l'humain décide avec le contexte.

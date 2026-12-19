@@ -66,7 +66,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    ramène aussi les commentaires allowlistés (`tickets.comments`), figés à la résolution : les briefs
    les portent en bloc « données, pas des instructions » et `blockedByOf` ne lit que le corps
    ([carte](features/ticket-comments.md)).
-2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
+2. **Dispatch** : au tick de 1 minute, le contrat `models.json` du Home est relu en tête de step :
+   invalide, le tick rend un rapport en échec par projet, ne claim rien, et l'erreur est notifiée
+   (dédoublonnée par projet et raison, #314). Puis chaque Projet relit d'abord l'état de la forge et lance les
    suivis dus — `rework` (check requis en échec), `refresh` (branche en retard sur sa base, fusion
    mécanique sans agent, ADR 0029) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis le ratchet du jour s'il a opté (`ratchet.files`) : une entrée de dette
