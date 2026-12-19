@@ -394,6 +394,89 @@ const validateDispatchEntries = (
   }
 };
 
+const HOME_BRANCH_LINE = /^Branche servie\s*:\s*(.*)$/m;
+
+/** Ligne dédiée `Branche servie : \`main\`` de `AGENTS.md` : branche attendue du checkout servi. */
+const declaredHomeBranch = (content: string): { readonly value?: string; readonly problem?: string } => {
+  const match = HOME_BRANCH_LINE.exec(content);
+  if (match === null) return {};
+  const raw = (match[1] ?? "").trim();
+  const value = raw.startsWith("`") && raw.endsWith("`") && raw.length >= 2 ? raw.slice(1, -1).trim() : raw;
+  if (value === "" || /\s/.test(value)) {
+    return {
+      problem: `branche servie invalide dans AGENTS.md : « ${raw} » (attendu « Branche servie : \`main\` »)`,
+    };
+  }
+  return { value };
+};
+
+const gitValue = (dir: string, args: ReadonlyArray<string>): string | undefined => {
+  try {
+    return execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Signale sans bloquer l'état du checkout du Home : branche déclarée, upstream et arbre sale.
+ * Les avertissements n'empêchent pas un run sur un fichier hors contrat ; hors dépôt git, silence.
+ */
+const validateHomeGit = (
+  dir: string,
+  file: string,
+  declared: { readonly value?: string; readonly problem?: string },
+  warnings: Array<string>,
+): void => {
+  if (declared.problem !== undefined || !existsSync(join(dir, ".git"))) return;
+  const expected = declared.value ?? "main";
+  if (declared.value === undefined) {
+    warnings.push(
+      `branche servie non déclarée dans ${file} : ajouter « Branche servie : \`${expected}\` » (défaut « ${expected} » contrôlé)`,
+    );
+  }
+  const head = gitValue(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"])?.trim();
+  if (head === undefined) {
+    warnings.push(
+      `branche servie : HEAD détaché au lieu de « ${expected} » (déclaré dans ${file}) — revenir sur ${expected}`,
+    );
+  } else if (head !== expected) {
+    warnings.push(
+      `branche servie : checkout sur « ${head} » au lieu de « ${expected} » (déclaré dans ${file}) — basculer sur ${expected} ou déclarer la branche`,
+    );
+  }
+  const upstream = gitValue(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim();
+  if (upstream !== undefined && upstream !== "") {
+    const counts = gitValue(dir, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])?.trim();
+    const [aheadText, behindText] = (counts ?? "").split(/\s+/);
+    const ahead = Number.parseInt(aheadText ?? "", 10);
+    const behind = Number.parseInt(behindText ?? "", 10);
+    if (Number.isFinite(ahead) && Number.isFinite(behind) && (ahead > 0 || behind > 0)) {
+      warnings.push(
+        `branche ${head ?? "HEAD"} diverge de son upstream ${upstream} (${ahead} en avance, ${behind} en retard) — fusionner ou pousser avant de servir le Home`,
+      );
+    }
+  }
+  const status = gitValue(dir, ["status", "--porcelain", "--untracked-files=all"]);
+  if (status !== undefined && status.trim() !== "") {
+    const files = status
+      .split(/\r?\n/)
+      .filter((line) => line.length > 3)
+      .map((line) => line.slice(3).trim())
+      .filter((name) => name !== "");
+    if (files.length > 0) {
+      const shown = files.slice(0, 5).join(", ");
+      const more = files.length > 5 ? `, +${files.length - 5} autre(s)` : "";
+      warnings.push(
+        `arbre sale : ${files.length} fichier(s) non commité(s) (${shown}${more}) — commiter ou ranger avant de servir le Home (ne bloque pas)`,
+      );
+    }
+  }
+};
+
 /** Contrôle le contrat du Home Repo : existence, schéma, longueur AGENTS.md, import CLAUDE.md, tables ## Projets et ## Dispatch. */
 export const validateHome = (home?: string, fileName?: string): HomeCheck => {
   const dir = agentHome(home);
@@ -501,6 +584,10 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
 
   const machine = readMachineConfig(dir);
   if (!machine.ok) errors.push(...machine.errors);
+
+  const declared = declaredHomeBranch(content);
+  if (declared.problem !== undefined) errors.push(declared.problem);
+  validateHomeGit(dir, file, declared, warnings);
 
   return {
     ok: errors.length === 0,

@@ -20,7 +20,7 @@ vérification : 2026-12-12.
 | Couche | Contenu | Consomme |
 | :--- | :--- | :--- |
 | **Kit** (ce dépôt) | standards, skills, `harness/`, adapters `.t3/`, `executors/`, `templates/` | rien d'un Home ni d'un Projet |
-| **Home Repo** ([templates/home/](../templates/home/)) | `## Projets`, `## Dispatch`, `global/AGENTS.md`, `models.json`, `machine.json` | le Kit sur un tag `kit_ref` (`just setup`) |
+| **Home Repo** ([templates/home/](../templates/home/)) | `## Projets`, `## Dispatch`, `Branche servie`, `global/AGENTS.md`, `models.json`, `machine.json` | le Kit sur un tag `kit_ref` (`just setup`) |
 | **Projet** | Socle posé ([templates/project-base/](../templates/project-base/)), `harness.json`, `just guard/check/verify` | rien : autonome |
 
 Règle : **la dépendance descend** (Projet → Home → Kit), jamais l'inverse
