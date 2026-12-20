@@ -2,7 +2,7 @@
  * CLI `t3` de l'adapter : le seul module du kit qui la lance (ADR 0001). Le cœur (`harness/`)
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
- * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool`, `startTicketRun`,
+ * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `activeTicketRefs`, `runsHoldingPool`, `startTicketRun`,
  * `startFollowupRun` et `activeReworkPrs` lisent ou démarrent les runs ; `unfinishedRuns` /
  * `outgoingRuns` / `drainStatus` gardent la bascule de
  * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
@@ -34,6 +34,7 @@ import {
   renderRuns,
   renderRunTimeline,
   schemaGaps,
+  ticketRefOf,
   type RawRunDetail,
 } from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
@@ -389,6 +390,34 @@ export const activeDispatchRuns = async (project: string): Promise<number> => {
     }
   }
   return active;
+};
+
+/**
+ * Références des tickets dont un run `ticket-to-pr` non terminé existe pour le projet (#315) :
+ * `running`, `paused` et `waiting` — y compris arrêté sur une question (`ask`) ou en file —, car
+ * le plan de dispatch ne doit jamais relancer un ticket déjà pris en charge, et la détection
+ * d'orphelins couvre tout run non terminé. Ce n'est pas le compte WIP (`activeDispatchRuns`), qui
+ * libère la place d'un run arrêté sur un humain. Une référence illisible (ni titre en file, ni
+ * sujet d'issue, ni étape `resolve` montrable) est omise, jamais inventée ; les doublons (même
+ * ticket repris) sont dédoublonnés dans l'ordre lu.
+ */
+export const activeTicketRefs = async (project: string): Promise<ReadonlyArray<string>> => {
+  const refs: Array<string> = [];
+  for (const status of STATUSES) {
+    for (const run of await listRuns(status)) {
+      if (!runOfProject(run, project)) continue;
+      let ref = ticketRefOf(run, []);
+      if (ref === undefined) {
+        try {
+          ref = ticketRefOf(run, (await showRun(String(run.runId))).steps ?? []);
+        } catch {
+          ref = undefined;
+        }
+      }
+      if (ref !== undefined && !refs.includes(ref)) refs.push(ref);
+    }
+  }
+  return refs;
 };
 
 export interface HoldingSlots {

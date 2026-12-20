@@ -6,9 +6,10 @@
  *
  * À chaque tick, qu'un projet soit dû ou non, et même quand le dispatch est en pause (la pause
  * elle-même est signalée au-delà de 30 min), il signale sur ntfy ce qui attend un humain (PR
- * `agent` à merger, run en pause, question ouverte, étape figée, version sortante, tick dispatch
- * en erreur dédoublonné par (projet, raison), #314). La décision
- * est pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
+ * `agent` à merger, ticket en cours sans run depuis ≥10 min, tick dispatch en erreur dédoublonné
+ * par (projet, raison), run en pause, question ouverte, étape figée, version sortante) — alerte
+ * seulement : il ne merge, ne ferme, ne relance ni ne libère rien (#315, #314). La décision est
+ * pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
  * enregistre les clés envoyées. Variable absente : les notifications vont seulement dans le
  * rapport du tick, sans erreur. Un échec d'envoi n'échoue jamais le dispatch.
  *
@@ -35,6 +36,7 @@ import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
 import * as models from "../../harness/models.ts";
 import * as notify from "../../harness/notify.ts";
+import { projectOfRun, ticketRefOf } from "../../harness/runs.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
@@ -113,7 +115,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 14, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 15, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -283,7 +285,9 @@ export default workflow(
                 state: {
                   activeRuns: await t3cli.activeDispatchRuns(name),
                   openAgentPrs: openPrs.length,
-                  running: [],
+                  // #315 AC-1 : les refs réellement prises en charge par un run non terminé,
+                  // jamais relancées — au lieu d'un tableau vide en dur.
+                  running: await t3cli.activeTicketRefs(name),
                   pool: { free: poolFree, size: POOL_CONCURRENCY },
                   ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
                 },
@@ -476,6 +480,7 @@ export default workflow(
           const names = core.readDispatchProjects(home);
           const prs: Array<notify.NotifyPr> = [];
           const projects: Array<notify.NotifyProjectState> = [];
+          const inProgress: Array<notify.NotifyInProgress> = [];
           for (const name of names) {
             try {
               const project = core.resolveProject(name, home);
@@ -511,6 +516,28 @@ export default workflow(
                   retainedReady = 0;
                 }
               }
+              // Tickets en cours (#315) : lus par le port du kind ; illisibles ou kind sans
+              // lecture (`recipe`), la détection d'orphelins n'en invente aucun ce tick-ci.
+              if (contract.ok && contract.capabilities !== undefined) {
+                try {
+                  const forge = core.forgeOf(project.remote);
+                  const port = tickets.ticketPort(
+                    contract.capabilities.tickets,
+                    forge?.kind === "github" ? { slug: forge.slug } : {},
+                  );
+                  for (const ticket of (await port.listInProgress?.(project.path)) ?? []) {
+                    inProgress.push({
+                      project: name,
+                      ref: ticket.ref,
+                      title: ticket.title,
+                      ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                      ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
+                    });
+                  }
+                } catch {
+                  // Tracker illisible : déjà signalé pour les PR ci-dessus, rien à ajouter ici.
+                }
+              }
               projects.push({ name, wip, activeRuns, openAgentPrs: details.length, retainedReady });
             } catch {
               // Projet illisible : déjà signalé dans le rapport dispatch, ignoré ici.
@@ -531,9 +558,11 @@ export default workflow(
               const runId = String(summary.runId);
               if (runs.some((run) => run.runId === runId)) continue;
               let steps: Array<notify.NotifyStep> = [];
+              let rawSteps: ReadonlyArray<t3cli.RunStep> = [];
               try {
                 const shown = await t3cli.showRun(runId);
-                steps = (shown.steps ?? []).map((step, index) => ({
+                rawSteps = shown.steps ?? [];
+                steps = rawSteps.map((step, index) => ({
                   name: typeof step.name === "string" && step.name !== "" ? step.name : `étape-${String(index)}`,
                   kind: String(step.kind ?? ""),
                   status: String(step.status ?? ""),
@@ -547,11 +576,18 @@ export default workflow(
               const updatedAt =
                 typeof summary.updatedAt === "string" ? summary.updatedAt : tick.scheduledAt;
               const subjectUrl = core.webUrl(summary.subject?.url);
+              // Projet et référence du ticket (#315) : lus sur le run déjà chargé (titre en
+              // file, sujet d'issue, étape `resolve`), jamais devinés — ils couvrent les
+              // tickets en cours de la détection d'orphelins.
+              const ticketRef = ticketRefOf(summary, rawSteps);
+              const runProject = projectOfRun(summary, rawSteps);
               runs.push({
                 runId,
                 workflow: String(summary.workflow),
                 version: typeof summary.version === "number" ? summary.version : -1,
                 title: String(summary.title ?? runId),
+                ...(runProject === undefined ? {} : { project: runProject }),
+                ...(ticketRef === undefined ? {} : { ref: ticketRef }),
                 status: summary.status === "paused" ? "paused" : summary.status === "waiting" ? "waiting" : "running",
                 ...(summary.detail == null || String(summary.detail) === "" ? {} : { detail: String(summary.detail) }),
                 ...(subjectUrl === undefined ? {} : { subjectUrl }),
@@ -596,6 +632,7 @@ export default workflow(
               projects,
               runs,
               questions,
+              inProgress,
               known: knownWorkflows(),
               now: tick.scheduledAt,
               ...(pause === undefined ? {} : { pause }),

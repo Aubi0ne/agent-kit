@@ -70,7 +70,8 @@
             { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" },
             { "label": "Runs observables", "path": "docs/features/runs.md" },
             { "label": "Scan de secrets", "path": "docs/features/secret-scan.md" },
-            { "label": "Outcomes post-merge", "path": "docs/features/outcomes.md" }
+            { "label": "Outcomes post-merge", "path": "docs/features/outcomes.md" },
+            { "label": "Tickets orphelins", "path": "docs/features/orphans.md" }
           ]
         },
         {
