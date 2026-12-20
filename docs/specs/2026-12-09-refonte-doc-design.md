@@ -41,7 +41,7 @@ Une navigation **explicite à source unique**, livrée d'abord sur docsify, puis
 - **Archives.** Publiées et joignables par URL, hors barre latérale, trouvables par la recherche mais classées sous la doc vivante et exclues de `llms.txt`.
 - **ADR.** Une seule entrée dans la barre latérale : l'index généré.
 - **Blume** remplace docsify (ADR dédié, porte à sens unique : dépendances npm, build Docker, Node ≥ 22.19). Le dépôt garde son arborescence : le build copie les sources dans un dossier de staging et adapte (`README` → `index`, liens réécrits, frontmatter des archives).
-- **Visuel.** Islands Blume alimentés par une table d'étapes typée et vérifiée pour les processus (la boucle d'un ticket), D2 pour la structure (les couches). Mermaid reste réservé aux corps de PR ; LikeC4 est reporté.
+- **Visuel.** Islands Blume alimentés par une table d'étapes typée et vérifiée pour les processus (la boucle d'un ticket), schémas archify pour la structure (les couches) et la boucle. Mermaid reste réservé aux corps de PR ; LikeC4 est reporté.
 
 ## User Stories
 
@@ -137,7 +137,7 @@ Tickets atomiques, sans issue chapeau (`docs/agents/specs.md`) :
 - Réécrire les specs, spikes et research (archives datées).
 - Supprimer `docs/tickets/` : c'est #198 (AC-5).
 - Les guides au-delà des trois retenus (mise à jour d'un skill vendorisé, ajout d'une carte feature) : tickets ultérieurs si le besoin se répète.
-- LikeC4 et tout schéma d'architecture « as code » au-delà de D2.
+- LikeC4 et tout schéma d'architecture « as code » au-delà d'archify.
 - Mermaid dans le site.
 - MCP et mode serveur de Blume : le site reste statique.
 

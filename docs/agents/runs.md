@@ -4,6 +4,22 @@ Reference du comportement d'un run, pour un opérateur qui connaît déjà le ki
 carte des composants vivent dans [ARCHITECTURE.md §4](../ARCHITECTURE.md#4-la-boucle-dun-ticket) ;
 le fallback de quota dans [models.md §Fallback à l'exécution](models.md#fallback-à-lexécution).
 
+## Home servi : branche, upstream et arbre
+
+Le Home Repo servi par T3 déclare la branche attendue dans son `AGENTS.md` :
+
+```text
+Branche servie : `main`
+```
+
+`just check-home` (et `just check` du Home) avertit **sans bloquer** (code 0, lignes
+`WARN home :`) quand le checkout n'est pas sur cette branche, qu'il diverge de son upstream
+(configuré, sans `fetch`) ou que l'arbre est sale — y compris pour un fichier hors contrat. Une
+déclaration absente est signalée avec le défaut `main` contrôlé ; une déclaration mal formée est
+une erreur de contrat ; hors dépôt git, rien n'est vérifié. La décision reste celle du Home :
+déclarer la branche réellement servie ou revenir sur `main`. Carte :
+[docs/features/check-home.md](../features/check-home.md).
+
 ## Étapes et questions
 
 Un run traverse `resolve`, `worktree`, `implement`, les gates, la preuve, la review, la passe de

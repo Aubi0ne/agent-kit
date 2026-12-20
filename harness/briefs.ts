@@ -300,7 +300,7 @@ Réponds en une phrase : ce que tu as corrigé.`;
 
 export const review = (r: Resolved, round: number, range: string, ledger: ReadonlyArray<Tracked>, authorNote: string, cards: ReadonlyArray<string> = []): string =>
   `Tu es reviewer, en contexte vierge, d'un changement que tu n'as pas écrit. Lecture seule : n'écris, ne modifie et ne commite rien.
-Périmètre : \`git diff ${range}\`${round > 1 ? " — uniquement le NOUVEAU diff (corrections depuis la review précédente)" : ""}.
+Périmètre : \`git diff --no-ext-diff --no-renames ${range}\`${round > 1 ? " — uniquement le NOUVEAU diff (corrections depuis la review précédente)" : ""}.
 ${cardList(cards)}Deux axes, deux listes, et un critère dédié aux tests :
 - standardsIssues : violation d'une règle citée dans \`rule\` — STD-xxx de ${STANDARDS}, règle de l'AGENTS.md local (AGENTS.md#…), \`UI-nn\` de \`docs/agents/ui-rules.md\` (projets \`ts-web\`), ou invariant INV-xx de docs/ARCHITECTURE.md. Aucune règle citable ⇒ aucun finding. Une règle \`UI-nn\` à preuve \`jugement\` ou d'autorité consensus ne peut produire qu'un \`warning\` ou un \`nit\` ; seules les preuves norme ou mesure peuvent être \`blocker\`.
 - specIssues : écart au ticket ci-dessous (critère AC-n non satisfait, hors périmètre). Cite l'AC dans \`rule\`.
@@ -309,7 +309,7 @@ ${cardList(cards)}Deux axes, deux listes, et un critère dédié aux tests :
 Chaque finding : id, severity (blocker | warning | nit), bugClass, file, line (dans le nouveau code), rule, summary (problème + correction attendue, 2 phrases), et proof pour un blocker — définitions dans ${STANDARDS}.
 Preuve obligatoire pour un blocker (\`proof\`) :
 - \`run\` : \`{ "kind": "run", "command": "...", "observed": "...", "expected": "..." }\` — la commande exacte que tu as lancée (test qui échoue, script de repro, sortie de commande), la sortie obtenue et la sortie que le ticket exige. Un blocker sans sortie observée n'est pas un blocker.
-- \`citation\` : \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` — l'extrait exact du diff ; autorisé seulement pour une règle de la liste fermée STD-034, STD-040, STD-041, STD-042, STD-044, ou un invariant \`INV-*\`. Un blocker hors de cette liste sans preuve \`run\` sera rétrogradé en warning « non prouvé ».
+- \`citation\` : \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` — \`file\` = chemin dans le diff, \`excerpt\` = ligne littérale du diff, préfixe compris (\`+\`, \`-\` ou espace), \`line\` = ligne du nouveau fichier pour \`+\`/contexte, de l'ancien pour \`-\` ; la citation est vérifiée contre le diff. Autorisé seulement pour une règle de la liste fermée STD-034, STD-040, STD-041, STD-042, STD-044, ou un invariant \`INV-*\`. Un blocker hors de cette liste, ou dont la citation ne correspond pas au diff, sera rétrogradé en warning « non prouvé ».
 Un problème de concurrence sans reproduction sous charge observable reste un \`warning\`, jamais un blocker. Le style et les « risques futurs » ne sont jamais des blockers (au plus un nit ou un warning).
 Un défaut déjà présent sur la base, hors des lignes modifiées par le diff, n'est pas un finding : ne le signale pas.
 Regroupe N occurrences d'un même motif de défaut en un seul finding qui liste tous les emplacements concernés (un \`file:line\` par occurrence dans \`summary\`), plutôt que d'émettre un finding par occurrence.
@@ -349,7 +349,7 @@ Documents de référence (lis-les avant de juger) :
 Méthode :
 - Compare chaque capture à \`${DESIGN_FILE}\`, aux tokens et à la grille \`${DESIGN_REVIEW_FILE}\`.
 - Un finding n'existe que s'il cite un point \`DR-n\` de la grille dans \`rule\`. Seuls les points objectifs, observables sur la capture, de la section BLOQUANT de la grille peuvent être \`blocker\` (rendu cassé, chevauchement, safe-area, thème sombre manquant, état vide/chargement/erreur absent, composant du design system réinventé, violation explicite de \`${DESIGN_FILE}\`). Les angles de jugement (hiérarchie, rythme, goût) sont \`warning\` ou \`nit\`, jamais \`blocker\`.
-- Preuve obligatoire pour un \`blocker\` : \`{ "kind": "citation", "file": "${DESIGN_REVIEW_FILE}", "line": <ligne du point DR-n>, "excerpt": "<texte exact du point>" }\`. Sans preuve, il sera rétrogradé en warning.
+- Preuve obligatoire pour un \`blocker\` : \`{ "kind": "citation", "file": "${DESIGN_REVIEW_FILE}", "line": <ligne du point DR-n>, "excerpt": "<texte exact du point>" }\` — l'extrait doit correspondre exactement à cette ligne de la grille (espaces de bord ignorés). Sans preuve ou hors grille, il sera rétrogradé en warning.
 - N'invente aucun écart : 3 findings vrais valent mieux que 10 plausibles. Aucun écart ⇒ \`designIssues: []\`.
 Forme de sortie : \`standardsIssues\` et \`specIssues\` restent vides ; \`designIssues\` porte les findings (\`id\`, \`severity\`, \`bugClass: "design"\`, \`file\`, \`line\`, \`rule: "DR-n"\`, \`summary\` = problème + correction attendue, \`proof\` pour un blocker).
 ${
@@ -367,7 +367,7 @@ ${ticketForBrief(r)}`;
 export const testAudit = (r: Resolved, diff: string): string => `Tu audites, en contexte vierge et en lecture seule, les preuves EXISTANTES (tests, cartes de feature docs/features/) qu'un changement que tu n'as pas écrit a retouchées. Tu ne juges que ce diff au regard du ticket ; n'écris, ne modifie et ne commite rien.
 Cherche chaque affaiblissement (STD-034 ⛔ de ${STANDARDS}) : assertion supprimée ou prédicat élargi (toEqual(x) → toBeDefined()/toBeTruthy()), erreur attendue sans son type ou son message, cas retiré d'un it.each/parametrize, tolérance numérique élargie, timeout allongé pour masquer, snapshot régénéré, preuve d'une carte de feature retirée ou rendue moins exigeante.
 Un changement que le ticket demande (un critère AC-n qui modifie ce comportement) n'est PAS un affaiblissement : ne le signale pas.
-Forme : standardsIssues = un finding par affaiblissement non justifié (id, severity blocker, bugClass test-gap, rule STD-034, file et line dans la NOUVELLE version, proof = citation exacte \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` de la ligne retirée ou affaiblie, summary = ce qui a été affaibli et l'assertion à rétablir) ; specIssues : [] ; resolvedIds : []. Aucun affaiblissement ⇒ listes vides.
+Forme : standardsIssues = un finding par affaiblissement non justifié (id, severity blocker, bugClass test-gap, rule STD-034, file et line dans la NOUVELLE version, proof = citation exacte \`{ "kind": "citation", "file": "...", "line": 12, "excerpt": "..." }\` d'une ligne du diff : \`excerpt\` littéral préfixe compris, \`line\` côté nouveau pour \`+\`/contexte et côté ancien pour \`-\`, summary = ce qui a été affaibli et l'assertion à rétablir) ; specIssues : [] ; resolvedIds : []. Un affaiblissement dont la citation ne correspond pas au diff n'est pas recevable.
 
 --- DIFF DES PREUVES EXISTANTES ---
 ${diff}

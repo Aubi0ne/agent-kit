@@ -865,9 +865,36 @@ test("audit STD-034 : seul le diff des preuves existantes retouchées est audit�
     resolvedIds: [],
   };
   const review: core.Review = { standardsIssues: [{ id: "b", severity: "warning", bugClass: "logic", file: "src/total.ts", line: 1, rule: "STD-002", summary: "s" }], specIssues: [], resolvedIds: ["R1-1"] };
-  const ledger = core.mergeReview([], core.combineReviews(review, audit), 1);
+  const ledger = core.mergeReview([], core.combineReviews(review, audit), 1, { diff });
   assert.deepEqual(ledger.map((t) => [t.id, t.rule]), [["R1-1", "STD-002"], ["R1-2", "STD-034"]], "un seul merge par tour : ids uniques");
   assert.equal(ledger[1]?.severity, "blocker", "une citation STD-034 valide garde le blocker de l'audit");
+});
+
+test("reviewCitationEvidence : diff et grille design lus au SHA relu, grille absente et troncature signalées", async () => {
+  const repo = join(root, "review-evidence");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "docs/agents/design-review.md", "**Bloquant**\n1. DR-1 : texte tronqué\n");
+  commit(repo, "src/app.ts", "const x = 1;\n");
+  const from = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: from, artifacts: join(root, "review-evidence-artifacts") };
+  commit(repo, "src/app.ts", "const x = 2;\n");
+  const to = git(repo, "rev-parse", "HEAD");
+  const evidence = await core.reviewCitationEvidence(wt, from, to);
+  assert.match(evidence.diff ?? "", /-const x = 1;\n\+const x = 2;/);
+  assert.equal(evidence.diffTruncated, undefined);
+  assert.equal(evidence.designGrid, "**Bloquant**\n1. DR-1 : texte tronqué\n");
+
+  git(repo, "rm", "-q", "docs/agents/design-review.md");
+  git(repo, "commit", "-qm", "chore: retire la grille");
+  const withoutGrid = git(repo, "rev-parse", "HEAD");
+  assert.equal((await core.reviewCitationEvidence(wt, to, withoutGrid)).designGrid, undefined, "grille absente = non vérifiable en aval");
+
+  commit(repo, "src/big.ts", `${"x".repeat(core.MAX_REVIEW_DIFF + 100)}\n`);
+  const big = await core.reviewCitationEvidence(wt, withoutGrid, git(repo, "rev-parse", "HEAD"));
+  assert.equal(big.diffTruncated, true, "diff trop long : drapeau explicite pour le fail-closed");
+  assert.equal(big.diff?.length, core.MAX_REVIEW_DIFF);
+  await assert.rejects(core.reviewCitationEvidence(wt, from, "f".repeat(40)), /git diff/, "plage git invalide : erreur fermée");
 });
 
 test("review : un blocker n'existe que prouvé, sinon il devient un warning « non prouvé »", () => {
@@ -882,27 +909,53 @@ test("review : un blocker n'existe que prouvé, sinon il devient un warning « n
     ...over,
   });
   const run: core.FindingProof = { kind: "run", command: "just test -- a", observed: "1 failing", expected: "0 failing" };
-  const citation = (rule: string, file = "a.ts", line = 1): Partial<core.Finding> => ({
+  const evidence: core.CitationEvidence = {
+    diff: [
+      "diff --git a/a.ts b/a.ts",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1,2 +1,2 @@",
+      "-  expect(total([1, 2])).toEqual(3);",
+      "+  expect(total([1, 2])).toEqual(4);",
+      " it('somme', () => {",
+    ].join("\n"),
+  };
+  const citation = (rule: string, file = "a.ts", line = 1, excerpt = "-  expect(total([1, 2])).toEqual(3);"): Partial<core.Finding> => ({
     rule,
-    proof: { kind: "citation", file, line, excerpt: "-  expect(total([1, 2])).toEqual(3);" },
+    proof: { kind: "citation", file, line, excerpt },
   });
   const cases: ReadonlyArray<[string, core.Finding, "blocker" | "warning"]> = [
     ["preuve run complète", f({ proof: run }), "blocker"],
-    ["citation STD-034", f(citation("STD-034")), "blocker"],
-    ["citation STD-040", f(citation("STD-040")), "blocker"],
-    ["citation INV-08", f(citation("INV-08")), "blocker"],
+    ["citation STD-034 ligne retirée", f(citation("STD-034")), "blocker"],
+    ["citation STD-040 ligne ajoutée", f(citation("STD-040", "a.ts", 1, "+  expect(total([1, 2])).toEqual(4);")), "blocker"],
+    ["citation INV-08 ligne de contexte", f(citation("INV-08", "a.ts", 2, " it('somme', () => {")), "blocker"],
     ["preuve manquante", f({}), "warning"],
     ["citation sur STD-010", f(citation("STD-010")), "warning"],
+    ["citation DR-1 hors axe design", f(citation("DR-1")), "warning"],
+    ["citation excerpt inexact", f(citation("STD-040", "a.ts", 1, "-  expect(total([1, 2])).toBeDefined();")), "warning"],
+    ["citation mauvais fichier", f(citation("STD-040", "b.ts")), "warning"],
+    ["citation mauvaise ligne", f(citation("STD-040", "a.ts", 2)), "warning"],
+    ["citation sans préfixe de diff", f(citation("STD-040", "a.ts", 1, "  expect(total([1, 2])).toEqual(3);")), "warning"],
     ["preuve run incomplète", f({ proof: { kind: "run", command: "", observed: "x", expected: "y" } }), "warning"],
     ["preuve run sans champ", f({ proof: { kind: "run" } as core.FindingProof }), "warning"],
     ["citation sans extrait", f({ rule: "STD-040", proof: { kind: "citation", file: "a.ts", line: 1 } as core.FindingProof }), "warning"],
   ];
   for (const [label, finding, severity] of cases) {
-    const ledger = core.mergeReview([], { standardsIssues: [finding], specIssues: [], resolvedIds: [] }, 1);
+    const ledger = core.mergeReview([], { standardsIssues: [finding], specIssues: [], resolvedIds: [] }, 1, evidence);
     const tracked = ledger[0];
     assert.equal(tracked?.severity, severity, label);
     if (severity === "warning") assert.match(tracked?.summary ?? "", /non prouvé/, `${label} : mention exigée`);
   }
+  const missingDiff = core.mergeReview([], { standardsIssues: [f(citation("STD-040"))], specIssues: [], resolvedIds: [] }, 1);
+  assert.equal(missingDiff[0]?.severity, "warning", "diff indisponible : fail-closed");
+  assert.match(missingDiff[0]?.summary ?? "", /non prouvé : diff de la review indisponible/);
+  const truncated = core.mergeReview([], { standardsIssues: [f(citation("STD-040"))], specIssues: [], resolvedIds: [] }, 1, { ...evidence, diffTruncated: true });
+  assert.equal(truncated[0]?.severity, "warning", "diff tronqué : fail-closed");
+  assert.match(truncated[0]?.summary ?? "", /non prouvé : diff de la review tronqué/);
+  const spec = core.mergeReview([], { standardsIssues: [], specIssues: [f(citation("INV-08"))], resolvedIds: [] }, 1, evidence);
+  assert.equal(spec[0]?.severity, "blocker", "une citation de l'axe spec est vérifiée contre le même diff");
+  const specMissing = core.mergeReview([], { standardsIssues: [], specIssues: [f(citation("INV-08"))], resolvedIds: [] }, 1);
+  assert.equal(specMissing[0]?.severity, "warning", "axe spec : diff indisponible = fail-closed");
   const missing = core.mergeReview([], { standardsIssues: [f({})], specIssues: [], resolvedIds: [] }, 1);
   assert.equal(core.openBlockers(missing).length, 0, "un blocker rétrogradé ne déclenche aucun tour de review-fix");
   const next = core.mergeReview(missing, { standardsIssues: [], specIssues: [], resolvedIds: [missing[0]?.id ?? ""] }, 2);
@@ -910,6 +963,16 @@ test("review : un blocker n'existe que prouvé, sinon il devient un warning « n
 });
 
 test("prBody : la preuve de chaque blocker résolu est affichée", () => {
+  const evidence: core.CitationEvidence = {
+    diff: [
+      "diff --git a/src/auth.ts b/src/auth.ts",
+      "--- a/src/auth.ts",
+      "+++ b/src/auth.ts",
+      "@@ -41,1 +41,2 @@",
+      " const before = 1;",
+      '+const token = "secret";',
+    ].join("\n"),
+  };
   const merged = core.mergeReview(
     [],
     {
@@ -939,6 +1002,7 @@ test("prBody : la preuve de chaque blocker résolu est affichée", () => {
       resolvedIds: [],
     },
     1,
+    evidence,
   );
   const resolved = merged.map((f) => ({ ...f, status: "resolved" as const }));
   const body = core.prBody({
@@ -977,6 +1041,12 @@ test("registre de review : résolution, anti-répétition, ids stables", () => {
 });
 
 test("review design : axe design, DR-n citable, blocker qui bloque puis se résout (AC-4, AC-5)", () => {
+  const proof = {
+    kind: "citation" as const,
+    file: "docs/agents/design-review.md",
+    line: 8,
+    excerpt: "1. Texte tronqué, chevauchement, débordement horizontal",
+  };
   const finding: core.Finding = {
     id: "D1",
     severity: "blocker",
@@ -985,12 +1055,7 @@ test("review design : axe design, DR-n citable, blocker qui bloque puis se réso
     line: 12,
     rule: "DR-1",
     summary: "texte tronqué sur la capture mobile",
-    proof: {
-      kind: "citation",
-      file: "docs/agents/design-review.md",
-      line: 8,
-      excerpt: "1. Texte tronqué, chevauchement, débordement horizontal",
-    },
+    proof,
   };
   assert.equal((core.BUG_CLASSES as ReadonlyArray<string>).includes("design"), true, "design est une bugClass fermée");
   assert.equal(core.citableProofRule("DR-1"), true, "un point de grille DR-n est citable");
@@ -1001,9 +1066,23 @@ test("review design : axe design, DR-n citable, blocker qui bloque puis se réso
   const designReview: core.Review = { standardsIssues: [], specIssues: [], designIssues: [finding], resolvedIds: [] };
   const combined = core.combineReviews(codeReview, designReview);
   assert.equal(combined.designIssues?.length, 1);
-  let ledger = core.mergeReview([], combined, 1);
+  const designGrid = `${"\n".repeat(7)}1. Texte tronqué, chevauchement, débordement horizontal\n`;
+  let ledger = core.mergeReview([], combined, 1, { designGrid });
   assert.equal(ledger[0]?.axis, "design");
   assert.equal(core.openBlockers(ledger).length, 1, "un blocker de design empêche la PR");
+
+  const invalid: ReadonlyArray<[string, core.Finding, core.CitationEvidence]> = [
+    ["grille absente", finding, {}],
+    ["autre fichier", { ...finding, proof: { ...proof, file: "docs/agents/other.md" } }, { designGrid }],
+    ["extrait inexact", { ...finding, proof: { ...proof, excerpt: "1. Autre point de grille" } }, { designGrid }],
+    ["ligne hors grille", { ...finding, proof: { ...proof, line: 12 } }, { designGrid }],
+    ["règle non DR-n", { ...finding, rule: "STD-040" }, { designGrid }],
+  ];
+  for (const [label, bad, evidence] of invalid) {
+    const tracked = core.mergeReview([], { standardsIssues: [], specIssues: [], designIssues: [bad], resolvedIds: [] }, 1, evidence)[0];
+    assert.equal(tracked?.severity, "warning", label);
+    assert.match(tracked?.summary ?? "", /non prouvé/, `${label} : mention exigée`);
+  }
 
   ledger = core.mergeReview(ledger, { standardsIssues: [], specIssues: [], resolvedIds: [ledger[0]?.id ?? ""] }, 2);
   assert.equal(ledger[0]?.status, "resolved", "la review suivante peut le résoudre après review-fix");
@@ -3136,6 +3215,53 @@ test("cage : diff des preuves existantes calculé dans la Cage, filtre STD-034 e
   assert.doesNotMatch(calls[1] ?? "", /src\/x\.ts/, "un fichier non-preuve n'est pas audité");
 });
 
+test("cage : cageCitationEvidence lit diff et grille dans la Cage, tronque et échoue fermé", async () => {
+  const { home } = fixture("cage-citation-evidence");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage_evidence", cageConfig("cage-citation-evidence"));
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const calls: Array<cage.CageRequest> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    if (request.command?.startsWith("git diff")) {
+      return { ok: true, head: to, exitCode: 0, stdout: "diff de la review\n", stderr: "" };
+    }
+    if (request.command?.startsWith("git show")) {
+      return { ok: true, head: to, exitCode: 0, stdout: "**Bloquant**\n1. DR-1 : texte tronqué\n", stderr: "" };
+    }
+    throw new Error(`commande inattendue : ${request.command ?? ""}`);
+  };
+  const evidence = await cage.cageCitationEvidence(fake, wt, from, to, "citation-evidence-1");
+  assert.equal(evidence.diff, "diff de la review\n");
+  assert.equal(evidence.diffTruncated, undefined);
+  assert.equal(evidence.designGrid, "**Bloquant**\n1. DR-1 : texte tronqué\n");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.op, "exec");
+  assert.match(calls[0]?.command ?? "", /git diff --no-ext-diff --no-renames/);
+  assert.match(calls[0]?.command ?? "", new RegExp(`${from}\\.\\.${to}`));
+  assert.match(calls[1]?.command ?? "", /git show/);
+  assert.match(calls[1]?.command ?? "", /docs\/agents\/design-review\.md/);
+
+  const big: cage.CageExecutor = async (request) =>
+    request.command?.startsWith("git diff")
+      ? { ok: true, head: to, exitCode: 0, stdout: "x".repeat(core.MAX_REVIEW_DIFF + 10), stderr: "" }
+      : { ok: true, head: to, exitCode: 1, stdout: "", stderr: "absent" };
+  const truncated = await cage.cageCitationEvidence(big, wt, from, to, "citation-evidence-big");
+  assert.equal(truncated.diffTruncated, true, "diff plus long que le plafond : drapeau explicite");
+  assert.equal(truncated.diff?.length, core.MAX_REVIEW_DIFF);
+  assert.equal(truncated.designGrid, undefined, "grille absente = non vérifiable en aval");
+
+  const forbidden: cage.CageExecutor = async () => {
+    throw new Error("l'Exécuteur ne doit pas être appelé pour un SHA invalide");
+  };
+  await assert.rejects(cage.cageCitationEvidence(forbidden, wt, "main", to, "citation-evidence-bad"), /SHA attendu invalide/);
+  await assert.rejects(cage.cageCitationEvidence(forbidden, wt, from, "HEAD", "citation-evidence-bad"), /SHA attendu invalide/);
+
+  const red: cage.CageExecutor = async () => ({ ok: true, head: to, exitCode: 2, stdout: "", stderr: "fatal: bad revision" });
+  await assert.rejects(cage.cageCitationEvidence(red, wt, from, to, "citation-evidence-red"), /git diff.*code 2[\s\S]*fatal: bad revision/);
+});
+
 test("cage : cageProofDiff échoue fermé sur un SHA invalide et sur un git diff rouge (STD-010)", async () => {
   const { home } = fixture("cage-proof-diff-red");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
@@ -3204,6 +3330,7 @@ test("cage : les helpers locaux refusent un worktree de Cage — aucune commande
   await assert.rejects(core.runVerify(wt, core.proofDir(wt, "refus")), refused);
   await assert.rejects(core.restoreIfTouched(wt, wt.baseSha), refused);
   await assert.rejects(core.modifiedProofDiff(wt, wt.baseSha, wt.baseSha), refused);
+  await assert.rejects(core.reviewCitationEvidence(wt, wt.baseSha, wt.baseSha), refused);
   await assert.rejects(core.blastRadius(wt, wt.baseSha), refused);
   await assert.rejects(core.headOf(wt), refused);
   await assert.rejects(
@@ -3603,6 +3730,71 @@ test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harn
   assert.equal(validRes.ok, true);
   assert.deepEqual(validRes.errors, []);
   assert.deepEqual(validRes.warnings, []);
+});
+
+test("home servi : branche déclarée, checkout dérivé, upstream divergent et arbre sale signalés sans bloquer (AC-1, AC-2)", async () => {
+  const base = join(root, "home-git-state");
+  const makeHome = (slug: string, declared?: string): string => {
+    const dir = join(base, slug);
+    mkdirSync(dir, { recursive: true });
+    const branchLine = declared === undefined ? "" : `Branche servie : \`${declared}\`\n\n`;
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      `# Home\n\n<!-- home-schema: 1 -->\n\n${branchLine}## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n`,
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    git(dir, "init", "-q", "-b", declared ?? "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "chore: init home");
+    return dir;
+  };
+
+  const clean = makeHome("clean", "main");
+  const cleanRes = core.validateHome(clean);
+  assert.equal(cleanRes.ok, true, cleanRes.errors.join("\n"));
+  assert.deepEqual(cleanRes.warnings, [], "branche déclarée, propre et à jour : aucun signal");
+
+  const custom = makeHome("custom", "trunk");
+  assert.deepEqual(core.validateHome(custom).warnings, [], "la branche déclarée peut ne pas être main");
+
+  const undeclared = makeHome("undeclared");
+  const undeclaredRes = core.validateHome(undeclared);
+  assert.equal(undeclaredRes.ok, true, "une déclaration absente avertit sans bloquer");
+  assert.match(undeclaredRes.warnings.join("\n"), /branche servie non déclarée.*Branche servie/);
+
+  const derived = makeHome("derived", "main");
+  git(derived, "checkout", "-q", "-b", "feat/derivee");
+  commit(derived, "README.md", "dérive\n");
+  const branchOnly = core.validateHome(derived);
+  assert.equal(branchOnly.ok, true, "une branche dérivée avertit sans bloquer");
+  assert.match(branchOnly.warnings.join("\n"), /branche servie.*checkout sur « feat\/derivee » au lieu de « main »/);
+
+  mkdirSync(join(derived, "radar"), { recursive: true });
+  writeFileSync(join(derived, "radar/note.md"), "note non commitée\n");
+  writeFileSync(join(derived, "README.md"), "dérive modifiée\n");
+  const dirty = core.validateHome(derived);
+  assert.equal(dirty.ok, true, "un fichier hors contrat sale avertit sans bloquer");
+  assert.match(dirty.warnings.join("\n"), /arbre sale.*README\.md.*radar\/note\.md/);
+  const cli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), derived], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(cli.code, 0, cli.stderr);
+  assert.match(cli.stderr, /WARN home :.*branche servie.*feat\/derivee/);
+  assert.match(cli.stderr, /WARN home :.*arbre sale.*radar\/note\.md/);
+
+  const origin = join(base, "origin.git");
+  const upstream = makeHome("upstream", "main");
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(upstream, "remote", "add", "origin", origin);
+  git(upstream, "push", "-q", "-u", "origin", "main");
+  assert.deepEqual(core.validateHome(upstream).warnings, [], "à jour de l'upstream : aucun signal");
+  commit(upstream, "local.txt", "avance locale\n");
+  const diverged = core.validateHome(upstream);
+  assert.equal(diverged.ok, true, "une divergence d'upstream avertit sans bloquer");
+  assert.match(
+    diverged.warnings.join("\n"),
+    /diverge de son upstream origin\/main \(1 en avance, 0 en retard\)/,
+  );
 });
 
 test("machine : plafond du Home validé par check-home, absent = aucun plafond, refusé sinon", async () => {
@@ -10471,6 +10663,11 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
         if (name.startsWith("review/") && mode === "cage") return { standardsIssues: [], specIssues: [], resolvedIds: [], head };
         if (name.startsWith("review-fix/") && mode === "cage") return { text: "corrigé", head, sessionId: "sess-1" };
+        if (name.startsWith("citation-evidence/")) {
+          return opts.design !== undefined && opts.design.missingDocs !== true
+            ? { diff: "", designGrid: "**Bloquant**\n1. DR-1 : texte tronqué ou débordement\n" }
+            : { diff: "" };
+        }
         if (name.startsWith("proof-diff/")) return "";
         if (name.startsWith("review-untouched/")) return [];
         if (name === "harvest") return { head };
@@ -10626,6 +10823,11 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       "shots relancé dans la boucle après review-fix",
     );
     assert.deepEqual(design.steps.filter((name) => name.startsWith("design-review/")), ["design-review/1", "design-review/2"]);
+    assert.deepEqual(
+      design.steps.filter((name) => name.startsWith("citation-evidence/")),
+      ["citation-evidence/1", "citation-evidence/2"],
+      "la preuve de citation est récoltée à chaque tour, avant fusion",
+    );
     assert.equal(design.agents.length, 0, "le relecteur de design tourne dans la Cage, pas sur l'hôte");
     const designRecord = design.records.find((entry) => entry.key.startsWith("review-findings/app/"));
     const designFindings = designRecord?.value.findings ?? [];
