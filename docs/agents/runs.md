@@ -218,7 +218,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@13`).
+`dispatch@14`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -238,6 +238,14 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   `t3 workflow resume <run>` ou `t3 workflow cancel <run>`. Répétée au plus toutes les 24 h
   (même clé) tant que le run reste `paused` — un run en pause occupe une place du WIP/pool
   jusqu'à sa reprise ou son annulation.
+- Exception automatique (`dispatch@14`, avant tout comptage du tick) : un run de suivi
+  `refresh`/`rework` resté `paused` sur une étape en échec pendant que sa PR est confirmée
+  `MERGED`/`CLOSED` par la forge est **annulé par le reaper** (grâce de 15 min, au plus 3 par tick,
+  décision pure `followups.planReapFollowups`) — sans cela il tiendrait une place du pool/WIP
+  indéfiniment (incident du 2026-12-12 : refresh figé 64 h sur une branche supprimée après merge).
+  Le rapport du tick le journalise sous l'entrée `reaper` (`started` = annulations, `failed` =
+  échecs du reaper, qui n'arrêtent jamais le tick). Les runs `ticket-to-pr` en pause (ex.
+  `quota-wait`) ne sont jamais reapés ; un état de PR illisible garde le run.
 - Question ouverte depuis plus de 2 h (`run, question`, date de création de la question ou
   `updatedAt` du run) : titre et `t3 workflow signal --run … --wait …` ou `cancel`.
 - Étape `running` sans activité depuis plus de 2 h (`run, étape`, `ask` et `queue` exclus) :

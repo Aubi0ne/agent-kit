@@ -1247,6 +1247,31 @@ export const createBranchWorktree = async (
   return { path, branch, baseSha: await sh("git", ["merge-base", base, "HEAD"], { cwd: path }), artifacts };
 };
 
+/**
+ * État d'une branche sur `origin`, interrogé chez le distant (`git ls-remote`) : `absent` seulement
+ * si la référence n'existe plus (code 2 — branche supprimée après merge, cas du refresh/rework dont
+ * le `git fetch` échouait en boucle avant de laisser le run en pause). Sans origin, on garde la
+ * logique actuelle de `createBranchWorktree` (partir de la branche locale) : `present`. Toute autre
+ * erreur (réseau, origin injoignable) lève une exception — le run se met en pause comme aujourd'hui,
+ * jamais un absent silencieux.
+ */
+export const remoteBranchState = async (
+  r: Resolved,
+  branch: string,
+): Promise<"present" | "absent"> => {
+  const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: r.repo })).code === 0;
+  if (!hasOrigin) return "present";
+  // Référence complète obligatoire : un motif nu fait un suffix-match (`tail_match`) et rendrait
+  // `present` pour une branche absente dont une autre partage le suffixe (revue Neon, B-1).
+  const res = await exec("git", ["ls-remote", "--exit-code", "--heads", "--", "origin", `refs/heads/${branch}`], {
+    cwd: r.repo,
+    timeoutMs: 120_000,
+  });
+  if (res.code === 0) return "present";
+  if (res.code === 2) return "absent";
+  throw new Error(`git ls-remote origin ${branch} → ${res.code}\n${res.stderr}`);
+};
+
 /** Pousse un commit normal sur la branche d'une PR : jamais `--force`, le non-fast-forward échoue. */
 export const pushNormal = async (wt: Worktree, branch: string): Promise<void> => {
   assertLocalWorktree(wt);

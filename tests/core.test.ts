@@ -6450,6 +6450,67 @@ esac
   }
 });
 
+test("reaper : pausedFollowupRuns ne retient que refresh/rework en pause sur échec, cancelRun appelle workflow cancel", async () => {
+  const bin = join(root, "reap-cli", "bin");
+  const log = join(root, "reap-cli", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json")
+    case "$5" in
+      paused) echo '[{"runId":"p1","workflow":"refresh","tags":["refresh","app"],"title":"refresh app · PR #374","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p2","workflow":"ticket-to-pr","tags":["app"],"title":"ticket-to-pr app/#1","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p3","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #375 · check","updatedAt":"2026-12-13T01:00:00.000Z"},{"runId":"p4","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #376","updatedAt":"2026-12-13T02:00:00.000Z"},{"runId":"p5","workflow":"refresh","title":"refresh sans tags"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  "workflow show p1") echo '{"steps":[{"name":"@pool:refresh","kind":"queue","status":"completed"},{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow show p3") echo '{"steps":[{"name":"worktree","kind":"step","status":"completed"}]}' ;;
+  "workflow show p4") exit 1 ;;
+  "workflow show p5") echo '{"steps":[{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow cancel p1") echo 'cancelled' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.pausedFollowupRuns(),
+      [
+        {
+          runId: "p1",
+          workflow: "refresh",
+          project: "app",
+          pr: "374",
+          lastStepFailed: true,
+          updatedAt: "2026-12-13T00:38:36.000Z",
+        },
+        {
+          runId: "p3",
+          workflow: "rework",
+          project: "app",
+          pr: "375",
+          lastStepFailed: false,
+          updatedAt: "2026-12-13T01:00:00.000Z",
+        },
+        { runId: "p5", workflow: "refresh", lastStepFailed: true },
+      ],
+      "refresh/rework seuls ; ticket-to-pr exclu, showRun en échec (p4) exclu sans crash, tags/PR/updatedAt absents seulement omis",
+    );
+    await t3cli.cancelRun("p1", "PR #374 merged : run refresh paused en échec");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow cancel p1 --reason PR #374 merged/,
+      "cancelRun lance t3 workflow cancel avec la raison journalisée dans le détail du run",
+    );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket", async () => {
   const calls: Array<string> = [];
   const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
@@ -7058,6 +7119,123 @@ test("followups : refresh bloqué par un run actif sur la PR ou sans place au po
   assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
 });
 
+test("followups : planReapFollowups annule les suivis paused en échec sur PR close, hors grâce, plafonnés", () => {
+  const now = "2026-12-15T12:00:00.000Z";
+  const run = (over: Partial<followups.PausedFollowupRun> = {}): followups.PausedFollowupRun => ({
+    runId: "r1",
+    workflow: "refresh",
+    project: "app",
+    pr: "374",
+    lastStepFailed: true,
+    updatedAt: "2026-12-13T00:38:36.000Z",
+    ...over,
+  });
+  const merged = { "app:374": "merged" as const };
+
+  const hit = followups.planReapFollowups([run()], merged, now);
+  assert.equal(hit.length, 1, "refresh paused en échec sur PR mergée depuis plus de la grâce : annulé");
+  assert.match(hit[0]?.reason ?? "", /PR #374 merged/, "la raison nomme la PR et son état");
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "closed" }, now).length,
+    1,
+    "PR fermée non mergée : annulé aussi",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:50:00.000Z" })], merged, now).length,
+    0,
+    "pause récente sous la grâce de 15 min : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ lastStepFailed: false })], merged, now).length,
+    0,
+    "pause sans étape en échec : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "ticket-to-pr" })], merged, now).length,
+    0,
+    "un ticket-to-pr en pause (quota-wait) n'est jamais reapé, quel que soit son âge",
+  );
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "open" }, now).length,
+    0,
+    "PR encore ouverte : conservé",
+  );
+  assert.equal(followups.planReapFollowups([run()], {}, now).length, 0, "état de PR inconnu : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: undefined })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé (fermé par défaut)",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "rework" })], merged, now).length,
+    1,
+    "un rework suit la même règle qu'un refresh",
+  );
+  const many = Array.from({ length: 5 }, (_, i) => run({ runId: `r${i}`, pr: `37${i}` }));
+  const manyStates = Object.fromEntries(many.map((candidate) => [`app:${candidate.pr}`, "merged" as const]));
+  assert.deepEqual(
+    followups.planReapFollowups(many, manyStates, now).map((candidate) => candidate.runId),
+    ["r0", "r1", "r2"],
+    "plafond de 3 annulations par tick, dans l'ordre d'entrée",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ project: undefined })], { ":374": "merged" }, now).length,
+    0,
+    "sans projet, jamais de reap même si la clé vide dirait merged (revue Neon, W-2)",
+  );
+  assert.equal(followups.planReapFollowups([run({ pr: undefined })], merged, now).length, 0, "sans PR : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "pas-une-date" })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T13:00:00.000Z" })], merged, now).length,
+    0,
+    "updatedAt dans le futur : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:45:00.000Z" })], merged, now).length,
+    1,
+    "borne exacte de la grâce (15 min) : reapé",
+  );
+});
+
+test("followups : prLifecycleState lit merged/closed/open, toute lecture impossible rend unknown", async () => {
+  const remote = "https://github.com/o/r.git";
+  const runner =
+    (code: number, payload: unknown): tickets.CommandRunner =>
+    async () => ({ code, stdout: typeof payload === "string" ? payload : JSON.stringify(payload), stderr: "" });
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", {
+      run: runner(0, { state: "MERGED", mergedAt: "2026-12-12T00:00:00Z" }),
+    }),
+    "merged",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "CLOSED", mergedAt: null }) }),
+    "closed",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "OPEN", mergedAt: null }) }),
+    "open",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(1, "") }),
+    "unknown",
+    "un échec CLI ne tranche jamais à la place de la forge",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, "pas du json") }),
+    "unknown",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", "https://gitlab.example.com/o/r.git", "374", { run: runner(0, { state: "MERGED" }) }),
+    "unknown",
+    "hors GitHub, aucun reap ne partira sur une lecture absente",
+  );
+});
+
 test("followups : lecture de la forge, retard lu par compare base...tête, en best-effort", async () => {
   const runner = (compareCode: number): tickets.CommandRunner =>
     async (_command, args) => {
@@ -7372,6 +7550,63 @@ test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)",
   git(repo, "push", "-q", "origin", "agent/issue-1-fix");
   commit(wt.path, "encore.txt", "divergence");
   await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
+});
+
+test("refresh/rework : remoteBranchState distingue branche présente, supprimée, origin injoignable et sans origin", async () => {
+  const { repo } = fixture("remote-branch-state");
+  const bare = join(root, "remote-branch-state", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  assert.equal(await core.remoteBranchState(resolved, "agent/issue-1-fix"), "present", "branche poussée : présente");
+  git(repo, "push", "-q", "origin", "--delete", "agent/issue-1-fix");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "branche supprimée après merge : absente, le workflow de suivi doit s'arrêter proprement",
+  );
+  // Non-régression revue Neon (B-1) : `ls-remote` sans préfixe complet fait un suffix-match et
+  // rendrait `present` tant qu'une autre branche partage le suffixe.
+  git(repo, "checkout", "-qb", "archive/agent/issue-1-fix");
+  commit(repo, "archive.txt", "archive");
+  git(repo, "push", "-q", "-u", "origin", "archive/agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "une branche archive/<même suffixe> ne rend pas la branche supprimée présente",
+  );
+
+  const unreachable = join(root, "remote-branch-state-unreachable");
+  mkdirSync(unreachable, { recursive: true });
+  git(unreachable, "init", "-q", "-b", "main");
+  commit(unreachable, "fichier.txt", "base");
+  git(unreachable, "remote", "add", "origin", join(root, "remote-branch-state", "absent.git"));
+  await assert.rejects(
+    () => core.remoteBranchState({ ...resolved, repo: unreachable }, "agent/issue-1-fix"),
+    /ls-remote|origin/,
+    "un origin injoignable lève une erreur (pause comme aujourd'hui), jamais un absent silencieux",
+  );
+
+  const noOrigin = fixture("remote-branch-state-noorigin").repo;
+  assert.equal(
+    await core.remoteBranchState({ ...resolved, repo: noOrigin }, "agent/issue-1-fix"),
+    "present",
+    "sans origin, on garde la logique actuelle : createBranchWorktree partira de la branche locale",
+  );
 });
 
 test("refresh : mergeBase fusionne la base à jour, puis déclare la branche à jour au second passage", async () => {
