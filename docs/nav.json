@@ -36,6 +36,7 @@
           "entries": [
             { "label": "Workflows", "path": "docs/agents/workflows.md" },
             { "label": "Runs", "path": "docs/agents/runs.md" },
+            { "label": "Dispatch", "path": "docs/agents/dispatch.md" },
             { "label": "Exécuteurs", "path": "docs/agents/executors.md" },
             { "label": "Modèles", "path": "docs/agents/models.md" },
             { "label": "Contrat harness.json", "path": "docs/agents/contract.md" },
