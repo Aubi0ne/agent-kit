@@ -51,6 +51,7 @@ import {
   CageShots,
   CageTurn,
   Checked,
+  CitationEvidence,
   DesignPlan,
   FailureResult,
   Gate,
@@ -246,7 +247,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 24, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 25, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -772,8 +773,17 @@ export default workflow(
       } else {
         yield* step(`design-skip/${round}`, { returns: Schema.String }, io(() => plan.reason));
       }
+      const citationEvidence = yield* step(
+        `citation-evidence/${round}`,
+        { returns: CitationEvidence },
+        io(() =>
+          sandboxed
+            ? cage.cageCitationEvidence(execute!, cwt!, lastReviewedSha, head, `citation-evidence-${round}`)
+            : core.reviewCitationEvidence(wt, lastReviewedSha, head),
+        ),
+      );
       const reviewed = auditValue === undefined ? reviewValue : core.combineReviews(reviewValue, auditValue);
-      ledger = core.mergeReview(ledger, designReviewValue === undefined ? reviewed : core.combineReviews(reviewed, designReviewValue), round);
+      ledger = core.mergeReview(ledger, designReviewValue === undefined ? reviewed : core.combineReviews(reviewed, designReviewValue), round, citationEvidence);
       lastReviewedSha = head;
       rounds = round;
     }
