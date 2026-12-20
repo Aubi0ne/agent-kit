@@ -23,6 +23,10 @@
  * PR mergée) sous une clé idempotente (ADR 0025, 0029). Après les suivis, le ratchet quotidien
  * (opt-in `ratchet.files`, #233) peut lancer un run qui résorbe une entrée de dette du Projet : au
  * plus un par jour, jamais sur une entrée déjà en PR.
+ *
+ * Disjoncteur (#320) : deux runs consécutifs d'un même Projet terminés `stopped`/`failed` en moins
+ * de 60 s posent la pause du dispatch (notification immédiate) avant tout nouveau claim ; elle
+ * n'est levée que par `just dispatch-resume`.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -113,11 +117,12 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 13, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 14, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
-    // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
-    // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
-    const pause = core.readDispatchPause();
+    // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
+    // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
+    // attente humaine.
+    let pause = core.readDispatchPause();
 
     let report: Array<ProjectReportState> = [];
     if (pause === undefined) {
@@ -153,8 +158,40 @@ export default workflow(
             failed: Array<string>;
             reason?: string;
           }> = [];
+          // Disjoncteur (#320) : deux runs consécutifs du même projet morts en moins de 60 s posent
+          // la pause globale avant tout nouveau claim ; seule la reprise humaine la lève.
+          const recent = await t3cli.recentRuns();
+          let breakerReason: string | undefined;
 
           for (const name of projectNames) {
+            if (breakerReason !== undefined) {
+              out.push({
+                project: name,
+                started: [],
+                skipped: [],
+                failed: [],
+                reason: "dispatch en pause (circuit-breaker)",
+              });
+              continue;
+            }
+            const resumedAt = core.lastDispatchResume();
+            const trip = dispatch.dispatchCircuitBreaker(
+              name,
+              recent,
+              resumedAt === undefined ? {} : { since: resumedAt },
+            );
+            if (trip !== undefined) {
+              core.dispatchPause(trip.reason, { immediate: true });
+              breakerReason = trip.reason;
+              out.push({
+                project: name,
+                started: [],
+                skipped: [],
+                failed: [],
+                reason: `dispatch en pause : ${trip.reason}`,
+              });
+              continue;
+            }
             try {
               const project = core.resolveProject(name, home);
               const contract = capabilities.readCapabilities(project.path);
@@ -398,6 +435,10 @@ export default workflow(
         }),
       );
     }
+
+    // Le disjoncteur a pu poser la pause pendant le step dispatch : le step notify la voit et la
+    // signale tout de suite (priorité haute), puis le tick sort en skip comme toute pause.
+    if (pause === undefined) pause = core.readDispatchPause();
 
     // Notifications humaines à chaque tick, que les projets soient dus ou non, et même quand le
     // dispatch est en pause : une pause prolongée est une attente humaine (#247). Un échec de

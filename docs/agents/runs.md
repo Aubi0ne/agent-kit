@@ -126,6 +126,19 @@ Un ticket ainsi transitionné n'est jamais remis en file (`ready-for-agent`) par
 un geste humain pour le relancer. Cancelled côté T3 et orphelins historiques restent l'affaire de
 la détection des orphelins (ticket séparé).
 
+## Disjoncteur du dispatch
+
+Avant chaque départ, le tick relit les runs récents du store T3 et le disjoncteur pur
+(`dispatch.dispatchCircuitBreaker`) compte les runs terminés de chaque Projet. Deux runs consécutifs
+du même Projet terminés `stopped` ou `failed` en moins de 60 s (`endedAt - startedAt`) coupent le
+dispatch : la sentinelle locale est posée avec la raison (projet, runs, durées) et sa date, aucun
+ticket n'est claimé ni démarré, et `notify` signale la pause tout de suite (raison, date,
+`just dispatch-resume`, priorité haute). Une annulation humaine (`cancelled`), un run long ou un run
+terminé normalement casse la séquence et ne déclenche rien. La pause n'est jamais levée
+automatiquement : `just dispatch-resume` la lève et date la reprise, si bien que les morts
+antérieures à la reprise ne recomptent pas. Preuves : `just check-core` (« dispatch :
+circuit-breaker … »).
+
 ## Levée du guard
 
 `ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
@@ -218,7 +231,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@13`).
+`dispatch@14`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -226,9 +239,10 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   `## À regarder` et tickets prêts retenus par le WIP. Tant que le WIP est plein et retient au
   moins un ticket prêt, rappel au plus toutes les 24 h par PR.
 - Pause du dispatch posée depuis plus de 30 min (`raison, date de pose`) : raison, date et
-  `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
-  défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
-  pause, et aucun run ne démarre.
+  `just dispatch-resume`. La pause posée par le disjoncteur est signalée **tout de suite** sans
+  attendre ces 30 min. Une pause sans date lisible est signalée tout de suite (fermé par défaut) ;
+  une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la pause, et
+  aucun run ne démarre.
 - Tick `dispatch` en erreur (`projet, raison`) : les échecs du rapport du tick qui vient de
   tourner (`report[*].failed` par projet — contrat `models.json` invalide relu en tête du step
   `dispatch`, auquel cas aucun ticket n'est claimé ce tick-là, `harness.json` invalide, erreur de
