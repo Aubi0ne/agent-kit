@@ -3732,6 +3732,71 @@ test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harn
   assert.deepEqual(validRes.warnings, []);
 });
 
+test("home servi : branche déclarée, checkout dérivé, upstream divergent et arbre sale signalés sans bloquer (AC-1, AC-2)", async () => {
+  const base = join(root, "home-git-state");
+  const makeHome = (slug: string, declared?: string): string => {
+    const dir = join(base, slug);
+    mkdirSync(dir, { recursive: true });
+    const branchLine = declared === undefined ? "" : `Branche servie : \`${declared}\`\n\n`;
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      `# Home\n\n<!-- home-schema: 1 -->\n\n${branchLine}## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n`,
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    git(dir, "init", "-q", "-b", declared ?? "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "chore: init home");
+    return dir;
+  };
+
+  const clean = makeHome("clean", "main");
+  const cleanRes = core.validateHome(clean);
+  assert.equal(cleanRes.ok, true, cleanRes.errors.join("\n"));
+  assert.deepEqual(cleanRes.warnings, [], "branche déclarée, propre et à jour : aucun signal");
+
+  const custom = makeHome("custom", "trunk");
+  assert.deepEqual(core.validateHome(custom).warnings, [], "la branche déclarée peut ne pas être main");
+
+  const undeclared = makeHome("undeclared");
+  const undeclaredRes = core.validateHome(undeclared);
+  assert.equal(undeclaredRes.ok, true, "une déclaration absente avertit sans bloquer");
+  assert.match(undeclaredRes.warnings.join("\n"), /branche servie non déclarée.*Branche servie/);
+
+  const derived = makeHome("derived", "main");
+  git(derived, "checkout", "-q", "-b", "feat/derivee");
+  commit(derived, "README.md", "dérive\n");
+  const branchOnly = core.validateHome(derived);
+  assert.equal(branchOnly.ok, true, "une branche dérivée avertit sans bloquer");
+  assert.match(branchOnly.warnings.join("\n"), /branche servie.*checkout sur « feat\/derivee » au lieu de « main »/);
+
+  mkdirSync(join(derived, "radar"), { recursive: true });
+  writeFileSync(join(derived, "radar/note.md"), "note non commitée\n");
+  writeFileSync(join(derived, "README.md"), "dérive modifiée\n");
+  const dirty = core.validateHome(derived);
+  assert.equal(dirty.ok, true, "un fichier hors contrat sale avertit sans bloquer");
+  assert.match(dirty.warnings.join("\n"), /arbre sale.*README\.md.*radar\/note\.md/);
+  const cli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), derived], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(cli.code, 0, cli.stderr);
+  assert.match(cli.stderr, /WARN home :.*branche servie.*feat\/derivee/);
+  assert.match(cli.stderr, /WARN home :.*arbre sale.*radar\/note\.md/);
+
+  const origin = join(base, "origin.git");
+  const upstream = makeHome("upstream", "main");
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(upstream, "remote", "add", "origin", origin);
+  git(upstream, "push", "-q", "-u", "origin", "main");
+  assert.deepEqual(core.validateHome(upstream).warnings, [], "à jour de l'upstream : aucun signal");
+  commit(upstream, "local.txt", "avance locale\n");
+  const diverged = core.validateHome(upstream);
+  assert.equal(diverged.ok, true, "une divergence d'upstream avertit sans bloquer");
+  assert.match(
+    diverged.warnings.join("\n"),
+    /diverge de son upstream origin\/main \(1 en avance, 0 en retard\)/,
+  );
+});
+
 test("machine : plafond du Home validé par check-home, absent = aucun plafond, refusé sinon", async () => {
   const base = join(root, "machine-home");
   const makeHome = (slug: string): string => {

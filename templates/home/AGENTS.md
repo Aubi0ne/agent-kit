@@ -4,6 +4,13 @@
 
 Point d'entrée des sessions agentiques et table des dépôts de ce contexte.
 
+## Branche du Home
+Branche servie : `main`
+
+Le serveur T3 sert ce checkout. `just check-home` (et `just check` du home) signale par des
+avertissements non bloquants un checkout sur une autre branche, un écart avec son upstream ou un
+arbre sale (y compris un fichier hors contrat).
+
 ## Session projet
 1. Résoudre le projet dans `## Projets` (cloner si absent), lire son `AGENTS.md`,
    `docs/architecture-contract.md` et `docs/ARCHITECTURE.md`.

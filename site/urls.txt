@@ -178,6 +178,7 @@ docs/agents/models.md#exemple-de-home
 docs/agents/retired-tools.md
 docs/agents/retired-tools.md#liste
 docs/agents/runs.md
+docs/agents/runs.md#home-servi--branche-upstream-et-arbre
 docs/agents/runs.md#étapes-et-questions
 docs/agents/runs.md#vérification-bloquée
 docs/agents/runs.md#gate-pr
@@ -209,6 +210,11 @@ docs/agents/workflows.md#procédure
 docs/agents/workflows.md#déploiement
 docs/agents/workflows.md#redémarrage-seul
 docs/agents/workflows.md#portée
+docs/features/check-home.md
+docs/features/check-home.md#ce-que-ça-fait
+docs/features/check-home.md#preuves
+docs/features/check-home.md#hors-périmètre
+docs/features/check-home.md#risques-connus
 docs/features/ci-impact.md
 docs/features/ci-impact.md#ce-que-ça-fait
 docs/features/ci-impact.md#preuves
