@@ -47,6 +47,7 @@ EOF
 chmod +x "$work/bin/t3"
 export PATH="$work/bin:$PATH"
 
+unset AGENT_HOME
 export AGENT_KIT_DIR="$work/agent-kit"
 export T3CODE_WORKFLOWS="$work/t3/workflows"
 export T3CODE_SERVICE_ENV="$work/t3/service.env"
@@ -80,6 +81,7 @@ check "AGENT_HOME idempotent dans service.env" '[ "$(grep -c "^AGENT_HOME=" "$T3
 printf '| fantome |\n' >> "$home/AGENTS.md"
 check "## Dispatch : projet absent de ## Projets refusé" '! just check >"$work/dispatch1.out" 2>&1 && grep -q "fantome" "$work/dispatch1.out"'
 sed -i 's/^| fantome |$/| app |/' "$home/AGENTS.md"
+git -C "$home" commit -qam "chore: dispatch app"
 check "## Dispatch : dossier local absent avertit sans bloquer" 'just check >"$work/dispatch2.out" 2>&1 && grep -q "WARN home :.*app" "$work/dispatch2.out"'
 mkdir -p "$work/app"
 check "## Dispatch : dossier local sans harness.json ni dispatch refusé" '! just check >"$work/dispatch3.out" 2>&1 && grep -q "app" "$work/dispatch3.out" && grep -q "dispatch" "$work/dispatch3.out"'
@@ -96,6 +98,18 @@ check "machine.json maxRuns 0 : refusé avec message actionnable" '! just check 
 printf '{"version":1,"maxRuns":1.5}\n' > "$home/machine.json"
 check "machine.json maxRuns non entier : refusé" '! just check >"$work/machine4.out" 2>&1 && grep -q "maxRuns doit être un entier ≥ 1" "$work/machine4.out"'
 rm -f "$home/machine.json"
+
+# 5c. Branche et arbre du Home servi : checkout dérivé et sale signalés sans bloquer (AC-1, AC-3).
+git -C "$home" checkout -q -b feat/derivee
+printf '\n# dérive\n' >> "$home/README.md"
+git -C "$home" commit -qam "chore: dérive"
+mkdir -p "$home/radar"
+printf 'note non commitée\n' > "$home/radar/note.md"
+if just --justfile "$work/agent-kit/justfile" --working-directory "$work/agent-kit" check-home "$home" >"$work/home-state.out" 2>&1; then home_state_code=0; else home_state_code=$?; fi
+check "home-template : branche dérivée et arbre sale signalés sans bloquer par check-home" '[ "$home_state_code" = 0 ] && grep -q "WARN home :.*branche servie.*feat/derivee" "$work/home-state.out" && grep -q "WARN home :.*arbre sale.*radar/note.md" "$work/home-state.out"'
+git -C "$home" checkout -q main
+git -C "$home" branch -q -D feat/derivee
+rm -rf "$home/radar"
 
 # 6. just project-status depuis le Home Repo instancié : progression jusqu'au vert sans réseau.
 sed -i '/^| :--- | :--- | :--- | :--- | :--- |$/a\| onboard | `../onboard` | — | main | actif |' "$home/AGENTS.md"
@@ -135,6 +149,25 @@ printf '{"version":2,"default":{"provider":"opencode","model":"opencode-go/model
 check "models.json avec modèle inconnu du catalogue T3 refusé" '! just check >"$work/models3.out" 2>&1 && grep -q "absent du catalogue T3" "$work/models3.out"'
 printf '{"version":2,"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"},"delegation":{"categories":[{"id":"arch","label":"Architecture","primary":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}]}],"avoid":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash","reason":"piège à quota"}]}}\n' > "$home/models.json"
 check "models.json avec modèle de delegation.avoid routé refusé" '! just check >"$work/models4.out" 2>&1 && grep -q "delegation.avoid" "$work/models4.out"'
+
+# 6c. #316 : `just check` relit models.json contre le snapshot déployé (T3CODE_WORKFLOWS) quand il
+#     diffère du checkout ; écart refusé dans les deux sens, snapshot aligné accepté.
+snap_old="$work/snap-old"
+mkdir -p "$snap_old/.t3/workflows" "$snap_old/harness" "$work/wf-old"
+sed 's/"design-review", //' "$repo/harness/models.ts" > "$snap_old/harness/models.ts"
+printf 'export {};\n' > "$snap_old/.t3/workflows/ticket-to-pr.ts"
+ln -s "$snap_old/.t3/workflows/ticket-to-pr.ts" "$work/wf-old/ticket-to-pr.ts"
+printf '{"version":2,"roles":{"design-review":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$home/models.json"
+check "#316 AC-1/AC-3 : rôle présent checkout absent snapshot déployé refusé" '! T3CODE_WORKFLOWS="$work/wf-old" just check >"$work/snap1.out" 2>&1 && grep -q "snapshot déployé" "$work/snap1.out" && grep -q "écart" "$work/snap1.out" && grep -q "design-review" "$work/snap1.out"'
+check "#316 AC-1 : snapshot déployé aligné (setup) accepté" 'just check >"$work/snap2.out" 2>&1'
+
+snap_new="$work/snap-new"
+mkdir -p "$snap_new/.t3/workflows" "$snap_new/harness" "$work/wf-new"
+sed 's/"analyse"]/"analyse", "nouveau-role"]/' "$repo/harness/models.ts" > "$snap_new/harness/models.ts"
+printf 'export {};\n' > "$snap_new/.t3/workflows/ticket-to-pr.ts"
+ln -s "$snap_new/.t3/workflows/ticket-to-pr.ts" "$work/wf-new/ticket-to-pr.ts"
+printf '{"version":2,"roles":{"nouveau-role":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$home/models.json"
+check "#316 AC-3 : rôle présent snapshot déployé absent checkout refusé" '! T3CODE_WORKFLOWS="$work/wf-new" just check >"$work/snap3.out" 2>&1 && grep -q "snapshot déployé" "$work/snap3.out" && grep -q "écart" "$work/snap3.out" && grep -q "nouveau-role" "$work/snap3.out"'
 rm -f "$home/models.json"
 
 # 7. Garde-fou : refuse si agent-kit a des modifications non commitées.

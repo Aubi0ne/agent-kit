@@ -29,6 +29,9 @@ import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
 process.env.XDG_STATE_HOME = join(root, "state");
+// #316 : le snapshot déployé de l'hôte (`~/.t3/workflows`) ne doit pas influencer les CLI de ce
+// fichier ; les scénarios snapshot pointent explicitement T3CODE_WORKFLOWS sur leur fixture.
+process.env.T3CODE_WORKFLOWS = join(root, "no-deployed-workflows");
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -865,9 +868,36 @@ test("audit STD-034 : seul le diff des preuves existantes retouchées est audit�
     resolvedIds: [],
   };
   const review: core.Review = { standardsIssues: [{ id: "b", severity: "warning", bugClass: "logic", file: "src/total.ts", line: 1, rule: "STD-002", summary: "s" }], specIssues: [], resolvedIds: ["R1-1"] };
-  const ledger = core.mergeReview([], core.combineReviews(review, audit), 1);
+  const ledger = core.mergeReview([], core.combineReviews(review, audit), 1, { diff });
   assert.deepEqual(ledger.map((t) => [t.id, t.rule]), [["R1-1", "STD-002"], ["R1-2", "STD-034"]], "un seul merge par tour : ids uniques");
   assert.equal(ledger[1]?.severity, "blocker", "une citation STD-034 valide garde le blocker de l'audit");
+});
+
+test("reviewCitationEvidence : diff et grille design lus au SHA relu, grille absente et troncature signalées", async () => {
+  const repo = join(root, "review-evidence");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  commit(repo, "docs/agents/design-review.md", "**Bloquant**\n1. DR-1 : texte tronqué\n");
+  commit(repo, "src/app.ts", "const x = 1;\n");
+  const from = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = { path: repo, branch: "main", baseSha: from, artifacts: join(root, "review-evidence-artifacts") };
+  commit(repo, "src/app.ts", "const x = 2;\n");
+  const to = git(repo, "rev-parse", "HEAD");
+  const evidence = await core.reviewCitationEvidence(wt, from, to);
+  assert.match(evidence.diff ?? "", /-const x = 1;\n\+const x = 2;/);
+  assert.equal(evidence.diffTruncated, undefined);
+  assert.equal(evidence.designGrid, "**Bloquant**\n1. DR-1 : texte tronqué\n");
+
+  git(repo, "rm", "-q", "docs/agents/design-review.md");
+  git(repo, "commit", "-qm", "chore: retire la grille");
+  const withoutGrid = git(repo, "rev-parse", "HEAD");
+  assert.equal((await core.reviewCitationEvidence(wt, to, withoutGrid)).designGrid, undefined, "grille absente = non vérifiable en aval");
+
+  commit(repo, "src/big.ts", `${"x".repeat(core.MAX_REVIEW_DIFF + 100)}\n`);
+  const big = await core.reviewCitationEvidence(wt, withoutGrid, git(repo, "rev-parse", "HEAD"));
+  assert.equal(big.diffTruncated, true, "diff trop long : drapeau explicite pour le fail-closed");
+  assert.equal(big.diff?.length, core.MAX_REVIEW_DIFF);
+  await assert.rejects(core.reviewCitationEvidence(wt, from, "f".repeat(40)), /git diff/, "plage git invalide : erreur fermée");
 });
 
 test("review : un blocker n'existe que prouvé, sinon il devient un warning « non prouvé »", () => {
@@ -882,27 +912,53 @@ test("review : un blocker n'existe que prouvé, sinon il devient un warning « n
     ...over,
   });
   const run: core.FindingProof = { kind: "run", command: "just test -- a", observed: "1 failing", expected: "0 failing" };
-  const citation = (rule: string, file = "a.ts", line = 1): Partial<core.Finding> => ({
+  const evidence: core.CitationEvidence = {
+    diff: [
+      "diff --git a/a.ts b/a.ts",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1,2 +1,2 @@",
+      "-  expect(total([1, 2])).toEqual(3);",
+      "+  expect(total([1, 2])).toEqual(4);",
+      " it('somme', () => {",
+    ].join("\n"),
+  };
+  const citation = (rule: string, file = "a.ts", line = 1, excerpt = "-  expect(total([1, 2])).toEqual(3);"): Partial<core.Finding> => ({
     rule,
-    proof: { kind: "citation", file, line, excerpt: "-  expect(total([1, 2])).toEqual(3);" },
+    proof: { kind: "citation", file, line, excerpt },
   });
   const cases: ReadonlyArray<[string, core.Finding, "blocker" | "warning"]> = [
     ["preuve run complète", f({ proof: run }), "blocker"],
-    ["citation STD-034", f(citation("STD-034")), "blocker"],
-    ["citation STD-040", f(citation("STD-040")), "blocker"],
-    ["citation INV-08", f(citation("INV-08")), "blocker"],
+    ["citation STD-034 ligne retirée", f(citation("STD-034")), "blocker"],
+    ["citation STD-040 ligne ajoutée", f(citation("STD-040", "a.ts", 1, "+  expect(total([1, 2])).toEqual(4);")), "blocker"],
+    ["citation INV-08 ligne de contexte", f(citation("INV-08", "a.ts", 2, " it('somme', () => {")), "blocker"],
     ["preuve manquante", f({}), "warning"],
     ["citation sur STD-010", f(citation("STD-010")), "warning"],
+    ["citation DR-1 hors axe design", f(citation("DR-1")), "warning"],
+    ["citation excerpt inexact", f(citation("STD-040", "a.ts", 1, "-  expect(total([1, 2])).toBeDefined();")), "warning"],
+    ["citation mauvais fichier", f(citation("STD-040", "b.ts")), "warning"],
+    ["citation mauvaise ligne", f(citation("STD-040", "a.ts", 2)), "warning"],
+    ["citation sans préfixe de diff", f(citation("STD-040", "a.ts", 1, "  expect(total([1, 2])).toEqual(3);")), "warning"],
     ["preuve run incomplète", f({ proof: { kind: "run", command: "", observed: "x", expected: "y" } }), "warning"],
     ["preuve run sans champ", f({ proof: { kind: "run" } as core.FindingProof }), "warning"],
     ["citation sans extrait", f({ rule: "STD-040", proof: { kind: "citation", file: "a.ts", line: 1 } as core.FindingProof }), "warning"],
   ];
   for (const [label, finding, severity] of cases) {
-    const ledger = core.mergeReview([], { standardsIssues: [finding], specIssues: [], resolvedIds: [] }, 1);
+    const ledger = core.mergeReview([], { standardsIssues: [finding], specIssues: [], resolvedIds: [] }, 1, evidence);
     const tracked = ledger[0];
     assert.equal(tracked?.severity, severity, label);
     if (severity === "warning") assert.match(tracked?.summary ?? "", /non prouvé/, `${label} : mention exigée`);
   }
+  const missingDiff = core.mergeReview([], { standardsIssues: [f(citation("STD-040"))], specIssues: [], resolvedIds: [] }, 1);
+  assert.equal(missingDiff[0]?.severity, "warning", "diff indisponible : fail-closed");
+  assert.match(missingDiff[0]?.summary ?? "", /non prouvé : diff de la review indisponible/);
+  const truncated = core.mergeReview([], { standardsIssues: [f(citation("STD-040"))], specIssues: [], resolvedIds: [] }, 1, { ...evidence, diffTruncated: true });
+  assert.equal(truncated[0]?.severity, "warning", "diff tronqué : fail-closed");
+  assert.match(truncated[0]?.summary ?? "", /non prouvé : diff de la review tronqué/);
+  const spec = core.mergeReview([], { standardsIssues: [], specIssues: [f(citation("INV-08"))], resolvedIds: [] }, 1, evidence);
+  assert.equal(spec[0]?.severity, "blocker", "une citation de l'axe spec est vérifiée contre le même diff");
+  const specMissing = core.mergeReview([], { standardsIssues: [], specIssues: [f(citation("INV-08"))], resolvedIds: [] }, 1);
+  assert.equal(specMissing[0]?.severity, "warning", "axe spec : diff indisponible = fail-closed");
   const missing = core.mergeReview([], { standardsIssues: [f({})], specIssues: [], resolvedIds: [] }, 1);
   assert.equal(core.openBlockers(missing).length, 0, "un blocker rétrogradé ne déclenche aucun tour de review-fix");
   const next = core.mergeReview(missing, { standardsIssues: [], specIssues: [], resolvedIds: [missing[0]?.id ?? ""] }, 2);
@@ -910,6 +966,16 @@ test("review : un blocker n'existe que prouvé, sinon il devient un warning « n
 });
 
 test("prBody : la preuve de chaque blocker résolu est affichée", () => {
+  const evidence: core.CitationEvidence = {
+    diff: [
+      "diff --git a/src/auth.ts b/src/auth.ts",
+      "--- a/src/auth.ts",
+      "+++ b/src/auth.ts",
+      "@@ -41,1 +41,2 @@",
+      " const before = 1;",
+      '+const token = "secret";',
+    ].join("\n"),
+  };
   const merged = core.mergeReview(
     [],
     {
@@ -939,6 +1005,7 @@ test("prBody : la preuve de chaque blocker résolu est affichée", () => {
       resolvedIds: [],
     },
     1,
+    evidence,
   );
   const resolved = merged.map((f) => ({ ...f, status: "resolved" as const }));
   const body = core.prBody({
@@ -977,6 +1044,12 @@ test("registre de review : résolution, anti-répétition, ids stables", () => {
 });
 
 test("review design : axe design, DR-n citable, blocker qui bloque puis se résout (AC-4, AC-5)", () => {
+  const proof = {
+    kind: "citation" as const,
+    file: "docs/agents/design-review.md",
+    line: 8,
+    excerpt: "1. Texte tronqué, chevauchement, débordement horizontal",
+  };
   const finding: core.Finding = {
     id: "D1",
     severity: "blocker",
@@ -985,12 +1058,7 @@ test("review design : axe design, DR-n citable, blocker qui bloque puis se réso
     line: 12,
     rule: "DR-1",
     summary: "texte tronqué sur la capture mobile",
-    proof: {
-      kind: "citation",
-      file: "docs/agents/design-review.md",
-      line: 8,
-      excerpt: "1. Texte tronqué, chevauchement, débordement horizontal",
-    },
+    proof,
   };
   assert.equal((core.BUG_CLASSES as ReadonlyArray<string>).includes("design"), true, "design est une bugClass fermée");
   assert.equal(core.citableProofRule("DR-1"), true, "un point de grille DR-n est citable");
@@ -1001,9 +1069,23 @@ test("review design : axe design, DR-n citable, blocker qui bloque puis se réso
   const designReview: core.Review = { standardsIssues: [], specIssues: [], designIssues: [finding], resolvedIds: [] };
   const combined = core.combineReviews(codeReview, designReview);
   assert.equal(combined.designIssues?.length, 1);
-  let ledger = core.mergeReview([], combined, 1);
+  const designGrid = `${"\n".repeat(7)}1. Texte tronqué, chevauchement, débordement horizontal\n`;
+  let ledger = core.mergeReview([], combined, 1, { designGrid });
   assert.equal(ledger[0]?.axis, "design");
   assert.equal(core.openBlockers(ledger).length, 1, "un blocker de design empêche la PR");
+
+  const invalid: ReadonlyArray<[string, core.Finding, core.CitationEvidence]> = [
+    ["grille absente", finding, {}],
+    ["autre fichier", { ...finding, proof: { ...proof, file: "docs/agents/other.md" } }, { designGrid }],
+    ["extrait inexact", { ...finding, proof: { ...proof, excerpt: "1. Autre point de grille" } }, { designGrid }],
+    ["ligne hors grille", { ...finding, proof: { ...proof, line: 12 } }, { designGrid }],
+    ["règle non DR-n", { ...finding, rule: "STD-040" }, { designGrid }],
+  ];
+  for (const [label, bad, evidence] of invalid) {
+    const tracked = core.mergeReview([], { standardsIssues: [], specIssues: [], designIssues: [bad], resolvedIds: [] }, 1, evidence)[0];
+    assert.equal(tracked?.severity, "warning", label);
+    assert.match(tracked?.summary ?? "", /non prouvé/, `${label} : mention exigée`);
+  }
 
   ledger = core.mergeReview(ledger, { standardsIssues: [], specIssues: [], resolvedIds: [ledger[0]?.id ?? ""] }, 2);
   assert.equal(ledger[0]?.status, "resolved", "la review suivante peut le résoudre après review-fix");
@@ -3136,6 +3218,53 @@ test("cage : diff des preuves existantes calculé dans la Cage, filtre STD-034 e
   assert.doesNotMatch(calls[1] ?? "", /src\/x\.ts/, "un fichier non-preuve n'est pas audité");
 });
 
+test("cage : cageCitationEvidence lit diff et grille dans la Cage, tronque et échoue fermé", async () => {
+  const { home } = fixture("cage-citation-evidence");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await cage.createCageRun(r, "run_cage_evidence", cageConfig("cage-citation-evidence"));
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const calls: Array<cage.CageRequest> = [];
+  const fake: cage.CageExecutor = async (request) => {
+    calls.push(request);
+    if (request.command?.startsWith("git diff")) {
+      return { ok: true, head: to, exitCode: 0, stdout: "diff de la review\n", stderr: "" };
+    }
+    if (request.command?.startsWith("git show")) {
+      return { ok: true, head: to, exitCode: 0, stdout: "**Bloquant**\n1. DR-1 : texte tronqué\n", stderr: "" };
+    }
+    throw new Error(`commande inattendue : ${request.command ?? ""}`);
+  };
+  const evidence = await cage.cageCitationEvidence(fake, wt, from, to, "citation-evidence-1");
+  assert.equal(evidence.diff, "diff de la review\n");
+  assert.equal(evidence.diffTruncated, undefined);
+  assert.equal(evidence.designGrid, "**Bloquant**\n1. DR-1 : texte tronqué\n");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.op, "exec");
+  assert.match(calls[0]?.command ?? "", /git diff --no-ext-diff --no-renames/);
+  assert.match(calls[0]?.command ?? "", new RegExp(`${from}\\.\\.${to}`));
+  assert.match(calls[1]?.command ?? "", /git show/);
+  assert.match(calls[1]?.command ?? "", /docs\/agents\/design-review\.md/);
+
+  const big: cage.CageExecutor = async (request) =>
+    request.command?.startsWith("git diff")
+      ? { ok: true, head: to, exitCode: 0, stdout: "x".repeat(core.MAX_REVIEW_DIFF + 10), stderr: "" }
+      : { ok: true, head: to, exitCode: 1, stdout: "", stderr: "absent" };
+  const truncated = await cage.cageCitationEvidence(big, wt, from, to, "citation-evidence-big");
+  assert.equal(truncated.diffTruncated, true, "diff plus long que le plafond : drapeau explicite");
+  assert.equal(truncated.diff?.length, core.MAX_REVIEW_DIFF);
+  assert.equal(truncated.designGrid, undefined, "grille absente = non vérifiable en aval");
+
+  const forbidden: cage.CageExecutor = async () => {
+    throw new Error("l'Exécuteur ne doit pas être appelé pour un SHA invalide");
+  };
+  await assert.rejects(cage.cageCitationEvidence(forbidden, wt, "main", to, "citation-evidence-bad"), /SHA attendu invalide/);
+  await assert.rejects(cage.cageCitationEvidence(forbidden, wt, from, "HEAD", "citation-evidence-bad"), /SHA attendu invalide/);
+
+  const red: cage.CageExecutor = async () => ({ ok: true, head: to, exitCode: 2, stdout: "", stderr: "fatal: bad revision" });
+  await assert.rejects(cage.cageCitationEvidence(red, wt, from, to, "citation-evidence-red"), /git diff.*code 2[\s\S]*fatal: bad revision/);
+});
+
 test("cage : cageProofDiff échoue fermé sur un SHA invalide et sur un git diff rouge (STD-010)", async () => {
   const { home } = fixture("cage-proof-diff-red");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
@@ -3204,6 +3333,7 @@ test("cage : les helpers locaux refusent un worktree de Cage — aucune commande
   await assert.rejects(core.runVerify(wt, core.proofDir(wt, "refus")), refused);
   await assert.rejects(core.restoreIfTouched(wt, wt.baseSha), refused);
   await assert.rejects(core.modifiedProofDiff(wt, wt.baseSha, wt.baseSha), refused);
+  await assert.rejects(core.reviewCitationEvidence(wt, wt.baseSha, wt.baseSha), refused);
   await assert.rejects(core.blastRadius(wt, wt.baseSha), refused);
   await assert.rejects(core.headOf(wt), refused);
   await assert.rejects(
@@ -3603,6 +3733,71 @@ test("validateHome : ## Dispatch exige un projet actif, non dupliqué, avec harn
   assert.equal(validRes.ok, true);
   assert.deepEqual(validRes.errors, []);
   assert.deepEqual(validRes.warnings, []);
+});
+
+test("home servi : branche déclarée, checkout dérivé, upstream divergent et arbre sale signalés sans bloquer (AC-1, AC-2)", async () => {
+  const base = join(root, "home-git-state");
+  const makeHome = (slug: string, declared?: string): string => {
+    const dir = join(base, slug);
+    mkdirSync(dir, { recursive: true });
+    const branchLine = declared === undefined ? "" : `Branche servie : \`${declared}\`\n\n`;
+    writeFileSync(
+      join(dir, "AGENTS.md"),
+      `# Home\n\n<!-- home-schema: 1 -->\n\n${branchLine}## Projets\n| Nom | Chemin | Remote | Base | Statut |\n| :- | :- | :- | :- | :- |\n`,
+    );
+    writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    git(dir, "init", "-q", "-b", declared ?? "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "chore: init home");
+    return dir;
+  };
+
+  const clean = makeHome("clean", "main");
+  const cleanRes = core.validateHome(clean);
+  assert.equal(cleanRes.ok, true, cleanRes.errors.join("\n"));
+  assert.deepEqual(cleanRes.warnings, [], "branche déclarée, propre et à jour : aucun signal");
+
+  const custom = makeHome("custom", "trunk");
+  assert.deepEqual(core.validateHome(custom).warnings, [], "la branche déclarée peut ne pas être main");
+
+  const undeclared = makeHome("undeclared");
+  const undeclaredRes = core.validateHome(undeclared);
+  assert.equal(undeclaredRes.ok, true, "une déclaration absente avertit sans bloquer");
+  assert.match(undeclaredRes.warnings.join("\n"), /branche servie non déclarée.*Branche servie/);
+
+  const derived = makeHome("derived", "main");
+  git(derived, "checkout", "-q", "-b", "feat/derivee");
+  commit(derived, "README.md", "dérive\n");
+  const branchOnly = core.validateHome(derived);
+  assert.equal(branchOnly.ok, true, "une branche dérivée avertit sans bloquer");
+  assert.match(branchOnly.warnings.join("\n"), /branche servie.*checkout sur « feat\/derivee » au lieu de « main »/);
+
+  mkdirSync(join(derived, "radar"), { recursive: true });
+  writeFileSync(join(derived, "radar/note.md"), "note non commitée\n");
+  writeFileSync(join(derived, "README.md"), "dérive modifiée\n");
+  const dirty = core.validateHome(derived);
+  assert.equal(dirty.ok, true, "un fichier hors contrat sale avertit sans bloquer");
+  assert.match(dirty.warnings.join("\n"), /arbre sale.*README\.md.*radar\/note\.md/);
+  const cli = await core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), derived], {
+    cwd: core.KIT_ROOT,
+  });
+  assert.equal(cli.code, 0, cli.stderr);
+  assert.match(cli.stderr, /WARN home :.*branche servie.*feat\/derivee/);
+  assert.match(cli.stderr, /WARN home :.*arbre sale.*radar\/note\.md/);
+
+  const origin = join(base, "origin.git");
+  const upstream = makeHome("upstream", "main");
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(upstream, "remote", "add", "origin", origin);
+  git(upstream, "push", "-q", "-u", "origin", "main");
+  assert.deepEqual(core.validateHome(upstream).warnings, [], "à jour de l'upstream : aucun signal");
+  commit(upstream, "local.txt", "avance locale\n");
+  const diverged = core.validateHome(upstream);
+  assert.equal(diverged.ok, true, "une divergence d'upstream avertit sans bloquer");
+  assert.match(
+    diverged.warnings.join("\n"),
+    /diverge de son upstream origin\/main \(1 en avance, 0 en retard\)/,
+  );
 });
 
 test("machine : plafond du Home validé par check-home, absent = aucun plafond, refusé sinon", async () => {
@@ -6309,6 +6504,67 @@ esac
   }
 });
 
+test("reaper : pausedFollowupRuns ne retient que refresh/rework en pause sur échec, cancelRun appelle workflow cancel", async () => {
+  const bin = join(root, "reap-cli", "bin");
+  const log = join(root, "reap-cli", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json")
+    case "$5" in
+      paused) echo '[{"runId":"p1","workflow":"refresh","tags":["refresh","app"],"title":"refresh app · PR #374","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p2","workflow":"ticket-to-pr","tags":["app"],"title":"ticket-to-pr app/#1","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p3","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #375 · check","updatedAt":"2026-12-13T01:00:00.000Z"},{"runId":"p4","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #376","updatedAt":"2026-12-13T02:00:00.000Z"},{"runId":"p5","workflow":"refresh","title":"refresh sans tags"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  "workflow show p1") echo '{"steps":[{"name":"@pool:refresh","kind":"queue","status":"completed"},{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow show p3") echo '{"steps":[{"name":"worktree","kind":"step","status":"completed"}]}' ;;
+  "workflow show p4") exit 1 ;;
+  "workflow show p5") echo '{"steps":[{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow cancel p1") echo 'cancelled' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.pausedFollowupRuns(),
+      [
+        {
+          runId: "p1",
+          workflow: "refresh",
+          project: "app",
+          pr: "374",
+          lastStepFailed: true,
+          updatedAt: "2026-12-13T00:38:36.000Z",
+        },
+        {
+          runId: "p3",
+          workflow: "rework",
+          project: "app",
+          pr: "375",
+          lastStepFailed: false,
+          updatedAt: "2026-12-13T01:00:00.000Z",
+        },
+        { runId: "p5", workflow: "refresh", lastStepFailed: true },
+      ],
+      "refresh/rework seuls ; ticket-to-pr exclu, showRun en échec (p4) exclu sans crash, tags/PR/updatedAt absents seulement omis",
+    );
+    await t3cli.cancelRun("p1", "PR #374 merged : run refresh paused en échec");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow cancel p1 --reason PR #374 merged/,
+      "cancelRun lance t3 workflow cancel avec la raison journalisée dans le détail du run",
+    );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket", async () => {
   const calls: Array<string> = [];
   const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
@@ -6331,6 +6587,41 @@ test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket
   assert.deepEqual(calls, ["claim:a", "start:a", "claim:b"]);
   assert.deepEqual(result.started, ["a"]);
   assert.deepEqual(result.failed, [{ ref: "b", step: "claim", error: "claim cassé" }]);
+});
+
+test("dispatch : models.json invalide en tête de tick → rapport en échec, aucun claim (AC-1)", async () => {
+  const { home } = fixture("dispatch-models-invalide");
+  writeFileSync(join(home, "models.json"), "{ invalide");
+  const check = models.readModelsConfig(home);
+  assert.equal(check.ok, false, "contrat models.json illisible refusé");
+
+  const report = dispatch.modelsInvalidReport(check, ["app"]);
+  assert.equal(report?.length, 1);
+  assert.equal(report?.[0]?.project, "app");
+  assert.equal(report?.[0]?.reason, "models.json invalide", "la raison de l'échec est portée par le rapport");
+  assert.match(report?.[0]?.failed.join("\n") ?? "", /models\.json illisible/, "l'erreur de validation est portée par le rapport");
+  assert.deepEqual(report?.[0]?.started, []);
+
+  // Le tick rend ce rapport sans exécuter le plan : aucun claim, aucun start.
+  const calls: Array<string> = [];
+  if (report === undefined) {
+    await dispatch.executeDispatch(
+      dispatch.planDispatch(
+        { every: "1 minute", wip: 1 },
+        [{ ref: "#1", title: "t", blockedBy: [] }],
+        { activeRuns: 0, openAgentPrs: 0, running: [] },
+      ),
+      {
+        claim: async () => {
+          calls.push("claim");
+        },
+        start: async () => {
+          calls.push("start");
+        },
+      },
+    );
+  }
+  assert.deepEqual(calls, [], "contrat invalide → aucun claim");
 });
 
 test("dispatch : cadence humaine et échéance", () => {
@@ -6448,6 +6739,97 @@ test("dispatch : la pause locale sort en skip sans step dispatch, mais le step n
     core.dispatchResume();
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
+test("dispatch : le step dispatch relit models.json en tête et ne claim rien si invalide (AC-1)", async () => {
+  const { home } = fixture("dispatch-step-models");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  const bin = join(root, "dispatch-step-models", "bin");
+  const log = join(root, "dispatch-step-models", "t3.log");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow start") echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = join(root, "dispatch-step-models-state");
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+  /** Joue le workflow `dispatch` avec les globals T3 simulés et capture l'effet `io` du step dispatch. */
+  const captureDispatchStep = async (): Promise<{ try: () => Promise<Array<Record<string, unknown>>> }> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "dispatch") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?models-step-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt: "2026-12-10T08:00:00Z" }).next();
+      assert.ok(captured !== undefined, "le step dispatch est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    writeFileSync(join(home, "models.json"), "{ invalide");
+    const invalidStep = await captureDispatchStep();
+    const invalidReport = await invalidStep.try();
+    assert.equal(invalidReport[0]?.project, "app");
+    assert.equal(invalidReport[0]?.reason, "models.json invalide", "rapport en échec avec la raison");
+    assert.match(String((invalidReport[0]?.failed as Array<string>).join("\n")), /models\.json illisible/);
+    assert.deepEqual(invalidReport[0]?.started, []);
+    assert.equal(existsSync(log), false, "court-circuit en tête de step : aucun appel T3 (ni claim, ni start)");
+
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+    const validStep = await captureDispatchStep();
+    const validReport = await validStep.try();
+    assert.equal(validReport[0]?.reason, "dispatch manuel", "contrat valide : le tick suit son cours inchangé");
+    assert.match(readFileSync(log, "utf8"), /workflow list/, "le tick valide atteint la lecture des runs");
+    assert.doesNotMatch(readFileSync(log, "utf8"), /workflow start/, "aucun run démarré par un projet sans dispatch");
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
   }
 });
 
@@ -6827,6 +7209,123 @@ test("followups : refresh bloqué par un run actif sur la PR ou sans place au po
   assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
 });
 
+test("followups : planReapFollowups annule les suivis paused en échec sur PR close, hors grâce, plafonnés", () => {
+  const now = "2026-12-15T12:00:00.000Z";
+  const run = (over: Partial<followups.PausedFollowupRun> = {}): followups.PausedFollowupRun => ({
+    runId: "r1",
+    workflow: "refresh",
+    project: "app",
+    pr: "374",
+    lastStepFailed: true,
+    updatedAt: "2026-12-13T00:38:36.000Z",
+    ...over,
+  });
+  const merged = { "app:374": "merged" as const };
+
+  const hit = followups.planReapFollowups([run()], merged, now);
+  assert.equal(hit.length, 1, "refresh paused en échec sur PR mergée depuis plus de la grâce : annulé");
+  assert.match(hit[0]?.reason ?? "", /PR #374 merged/, "la raison nomme la PR et son état");
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "closed" }, now).length,
+    1,
+    "PR fermée non mergée : annulé aussi",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:50:00.000Z" })], merged, now).length,
+    0,
+    "pause récente sous la grâce de 15 min : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ lastStepFailed: false })], merged, now).length,
+    0,
+    "pause sans étape en échec : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "ticket-to-pr" })], merged, now).length,
+    0,
+    "un ticket-to-pr en pause (quota-wait) n'est jamais reapé, quel que soit son âge",
+  );
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "open" }, now).length,
+    0,
+    "PR encore ouverte : conservé",
+  );
+  assert.equal(followups.planReapFollowups([run()], {}, now).length, 0, "état de PR inconnu : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: undefined })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé (fermé par défaut)",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "rework" })], merged, now).length,
+    1,
+    "un rework suit la même règle qu'un refresh",
+  );
+  const many = Array.from({ length: 5 }, (_, i) => run({ runId: `r${i}`, pr: `37${i}` }));
+  const manyStates = Object.fromEntries(many.map((candidate) => [`app:${candidate.pr}`, "merged" as const]));
+  assert.deepEqual(
+    followups.planReapFollowups(many, manyStates, now).map((candidate) => candidate.runId),
+    ["r0", "r1", "r2"],
+    "plafond de 3 annulations par tick, dans l'ordre d'entrée",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ project: undefined })], { ":374": "merged" }, now).length,
+    0,
+    "sans projet, jamais de reap même si la clé vide dirait merged (revue Neon, W-2)",
+  );
+  assert.equal(followups.planReapFollowups([run({ pr: undefined })], merged, now).length, 0, "sans PR : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "pas-une-date" })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T13:00:00.000Z" })], merged, now).length,
+    0,
+    "updatedAt dans le futur : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:45:00.000Z" })], merged, now).length,
+    1,
+    "borne exacte de la grâce (15 min) : reapé",
+  );
+});
+
+test("followups : prLifecycleState lit merged/closed/open, toute lecture impossible rend unknown", async () => {
+  const remote = "https://github.com/o/r.git";
+  const runner =
+    (code: number, payload: unknown): tickets.CommandRunner =>
+    async () => ({ code, stdout: typeof payload === "string" ? payload : JSON.stringify(payload), stderr: "" });
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", {
+      run: runner(0, { state: "MERGED", mergedAt: "2026-12-12T00:00:00Z" }),
+    }),
+    "merged",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "CLOSED", mergedAt: null }) }),
+    "closed",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "OPEN", mergedAt: null }) }),
+    "open",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(1, "") }),
+    "unknown",
+    "un échec CLI ne tranche jamais à la place de la forge",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, "pas du json") }),
+    "unknown",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", "https://gitlab.example.com/o/r.git", "374", { run: runner(0, { state: "MERGED" }) }),
+    "unknown",
+    "hors GitHub, aucun reap ne partira sur une lecture absente",
+  );
+});
+
 test("followups : lecture de la forge, retard lu par compare base...tête, en best-effort", async () => {
   const runner = (compareCode: number): tickets.CommandRunner =>
     async (_command, args) => {
@@ -7141,6 +7640,63 @@ test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)",
   git(repo, "push", "-q", "origin", "agent/issue-1-fix");
   commit(wt.path, "encore.txt", "divergence");
   await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
+});
+
+test("refresh/rework : remoteBranchState distingue branche présente, supprimée, origin injoignable et sans origin", async () => {
+  const { repo } = fixture("remote-branch-state");
+  const bare = join(root, "remote-branch-state", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  assert.equal(await core.remoteBranchState(resolved, "agent/issue-1-fix"), "present", "branche poussée : présente");
+  git(repo, "push", "-q", "origin", "--delete", "agent/issue-1-fix");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "branche supprimée après merge : absente, le workflow de suivi doit s'arrêter proprement",
+  );
+  // Non-régression revue Neon (B-1) : `ls-remote` sans préfixe complet fait un suffix-match et
+  // rendrait `present` tant qu'une autre branche partage le suffixe.
+  git(repo, "checkout", "-qb", "archive/agent/issue-1-fix");
+  commit(repo, "archive.txt", "archive");
+  git(repo, "push", "-q", "-u", "origin", "archive/agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "une branche archive/<même suffixe> ne rend pas la branche supprimée présente",
+  );
+
+  const unreachable = join(root, "remote-branch-state-unreachable");
+  mkdirSync(unreachable, { recursive: true });
+  git(unreachable, "init", "-q", "-b", "main");
+  commit(unreachable, "fichier.txt", "base");
+  git(unreachable, "remote", "add", "origin", join(root, "remote-branch-state", "absent.git"));
+  await assert.rejects(
+    () => core.remoteBranchState({ ...resolved, repo: unreachable }, "agent/issue-1-fix"),
+    /ls-remote|origin/,
+    "un origin injoignable lève une erreur (pause comme aujourd'hui), jamais un absent silencieux",
+  );
+
+  const noOrigin = fixture("remote-branch-state-noorigin").repo;
+  assert.equal(
+    await core.remoteBranchState({ ...resolved, repo: noOrigin }, "agent/issue-1-fix"),
+    "present",
+    "sans origin, on garde la logique actuelle : createBranchWorktree partira de la branche locale",
+  );
 });
 
 test("refresh : mergeBase fusionne la base à jour, puis déclare la branche à jour au second passage", async () => {
@@ -8464,6 +9020,69 @@ test("validateHome refuse un modèle hors catalogue T3 et un modèle évité (AC
   const avoided = core.validateHome(home);
   assert.equal(avoided.ok, false);
   assert.match(avoided.errors.join("\n"), /"default".*delegation\.avoid.*piège à quota documenté/);
+});
+
+// #316 AC-1/AC-3 : `check-home` (CLI publique) valide `models.json` contre le `harness/models.ts`
+// du snapshot réellement déployé quand `T3CODE_WORKFLOWS` y pointe, et refuse explicitement tout
+// écart avec le checkout — dans les deux sens (incident du 2026-12-10 : faux vert sur design-review).
+test("check-home : écart checkout/snapshot déployé refusé dans les deux sens (#316)", async () => {
+  const { home } = fixture("models-snapshot-home");
+  const spec = { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" };
+  const writeModels = (roles: Record<string, unknown>) =>
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, roles }));
+  const realModels = readFileSync(join(core.KIT_ROOT, "harness/models.ts"), "utf8");
+  const fakeSnapshot = (name: string, mutate: (source: string) => string, mustDiffer = true): string => {
+    const snap = join(root, name);
+    mkdirSync(join(snap, ".t3/workflows"), { recursive: true });
+    mkdirSync(join(snap, "harness"), { recursive: true });
+    const mutated = mutate(realModels);
+    if (mustDiffer) assert.notEqual(mutated, realModels, `${name} : la mutation du snapshot doit changer models.ts`);
+    writeFileSync(join(snap, "harness/models.ts"), mutated);
+    writeFileSync(join(snap, ".t3/workflows/ticket-to-pr.ts"), "export {};\n");
+    const served = join(root, `${name}-workflows`);
+    mkdirSync(served, { recursive: true });
+    symlinkSync(join(snap, ".t3/workflows/ticket-to-pr.ts"), join(served, "ticket-to-pr.ts"));
+    return served;
+  };
+  const cli = (workflows: string) =>
+    core.exec("node", [join(core.KIT_ROOT, "scripts/check-home.mjs"), home], {
+      cwd: core.KIT_ROOT,
+      env: { T3CODE_WORKFLOWS: workflows },
+    });
+
+  // Sens 1 : rôle présent dans le checkout, absent du snapshot déployé (incident 2026-12-10).
+  writeModels({ "design-review": spec });
+  const withoutRole = fakeSnapshot("snap-sans-design-review", (s) => s.replace('"design-review", ', ""));
+  const refused = await cli(withoutRole);
+  assert.equal(refused.code, 1, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /snapshot déployé/);
+  assert.match(refused.stderr, /écart/);
+  assert.match(refused.stderr, /design-review/);
+  // Même refus quand `T3CODE_WORKFLOWS` pointe les fichiers réels du snapshot, ou sa racine.
+  for (const direct of [join(root, "snap-sans-design-review", ".t3/workflows"), join(root, "snap-sans-design-review")]) {
+    const directRefused = await cli(direct);
+    assert.equal(directRefused.code, 1, `${direct} : ${directRefused.stdout + directRefused.stderr}`);
+    assert.match(directRefused.stderr, /design-review/);
+  }
+
+  // Sens 2 : rôle présent dans le snapshot déployé, absent du checkout.
+  writeModels({ "nouveau-role": spec });
+  const withRole = fakeSnapshot("snap-avec-nouveau-role", (s) => s.replace('"analyse"]', '"analyse", "nouveau-role"]'));
+  const refusedReverse = await cli(withRole);
+  assert.equal(refusedReverse.code, 1, refusedReverse.stdout + refusedReverse.stderr);
+  assert.match(refusedReverse.stderr, /snapshot déployé/);
+  assert.match(refusedReverse.stderr, /écart/);
+  assert.match(refusedReverse.stderr, /nouveau-role/);
+
+  // Nominal : snapshot identique au checkout sur les rôles utilisés, aucun écart → vert.
+  writeModels({ "design-review": spec });
+  const same = fakeSnapshot("snap-identique", (s) => s, false);
+  const accepted = await cli(same);
+  assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr);
+
+  // Sans snapshot déployé détectable : seul le checkout valide (comportement historique).
+  const checkoutOnly = await cli(join(root, "no-deployed-workflows"));
+  assert.equal(checkoutOnly.code, 0, checkoutOnly.stdout + checkoutOnly.stderr);
 });
 
 test("catalogue T3 : un modèle à harness natif routé via un agrégateur est refusé, via son harness il passe (AC-1, AC-4)", () => {
@@ -10435,6 +11054,11 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
         if (name.startsWith("review/") && mode === "cage") return { standardsIssues: [], specIssues: [], resolvedIds: [], head };
         if (name.startsWith("review-fix/") && mode === "cage") return { text: "corrigé", head, sessionId: "sess-1" };
+        if (name.startsWith("citation-evidence/")) {
+          return opts.design !== undefined && opts.design.missingDocs !== true
+            ? { diff: "", designGrid: "**Bloquant**\n1. DR-1 : texte tronqué ou débordement\n" }
+            : { diff: "" };
+        }
         if (name.startsWith("proof-diff/")) return "";
         if (name.startsWith("review-untouched/")) return [];
         if (name === "harvest") return { head };
@@ -10590,6 +11214,11 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       "shots relancé dans la boucle après review-fix",
     );
     assert.deepEqual(design.steps.filter((name) => name.startsWith("design-review/")), ["design-review/1", "design-review/2"]);
+    assert.deepEqual(
+      design.steps.filter((name) => name.startsWith("citation-evidence/")),
+      ["citation-evidence/1", "citation-evidence/2"],
+      "la preuve de citation est récoltée à chaque tour, avant fusion",
+    );
     assert.equal(design.agents.length, 0, "le relecteur de design tourne dans la Cage, pas sur l'hôte");
     const designRecord = design.records.find((entry) => entry.key.startsWith("review-findings/app/"));
     const designFindings = designRecord?.value.findings ?? [];
@@ -11332,6 +11961,94 @@ test("notify : pendant une pause du dispatch, les autres notifications continuen
     "la PR reste signalée",
   );
   assert.ok(messages.some((message) => message.key === "paused:runP:implement/try"), "le run en pause reste signalé");
+});
+
+test("notify : tick dispatch en erreur → une alerte dédoublonnée par (projet, raison) (AC-2)", () => {
+  const failure: notify.NotifyDispatchFailure = {
+    project: "app",
+    reason: "models.json invalide",
+    failures: ["models.json illisible : Unexpected token"],
+  };
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:00:00.000Z"),
+    dispatchFailures: [failure],
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "tick dispatch en erreur → une alerte");
+  assert.equal(messages[0]?.key, "dispatch-error:app:models.json invalide", "clé (projet, raison)");
+  assert.match(messages[0]?.title ?? "", /app/, "le projet est nommé");
+  assert.match(messages[0]?.body ?? "", /models\.json invalide/, "la raison est portée");
+  assert.match(messages[0]?.body ?? "", /models\.json illisible/, "le détail de l'échec est porté");
+  assert.equal(messages[0]?.priority, notify.PRIORITY_HIGH, "un tick bloqué attend un humain → priorité haute");
+
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-10T08:00:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "tick suivant, même (projet, raison) → rien");
+  assert.equal(
+    notify.computeNotifications({ ...observed, dispatchFailures: [failure, failure] }, {}).length,
+    1,
+    "doublon dans le même tick → une seule alerte",
+  );
+  assert.deepEqual(
+    notify.computeNotifications({ ...observed, dispatchFailures: [] }, {}),
+    [],
+    "aucun échec de tick → rien",
+  );
+
+  const otherReason: notify.NotifyObserved = {
+    ...observed,
+    dispatchFailures: [{ project: "app", reason: "contrat invalide", failures: ["harness.json illisible"] }],
+  };
+  assert.equal(notify.computeNotifications(otherReason, sent).length, 1, "autre raison, même projet → nouvelle alerte");
+  const otherProject: notify.NotifyObserved = {
+    ...observed,
+    dispatchFailures: [{ ...failure, project: "self" }],
+  };
+  assert.equal(notify.computeNotifications(otherProject, sent).length, 1, "même raison, autre projet → nouvelle alerte");
+});
+
+test("dispatch : contrat models.json invalide → 0 claim, 1 notification, rien au tick suivant ; valide → claim inchangé (AC-3)", async () => {
+  const { home } = fixture("dispatch-models-ac3");
+  const tick = async (check: models.ModelsCheck) => {
+    const invalidReport = dispatch.modelsInvalidReport(check, ["app"]);
+    const calls: Array<string> = [];
+    if (invalidReport === undefined) {
+      await dispatch.executeDispatch(
+        dispatch.planDispatch(
+          { every: "1 minute", wip: 1 },
+          [{ ref: "#1", title: "t", blockedBy: [] }],
+          { activeRuns: 0, openAgentPrs: 0, running: [] },
+        ),
+        {
+          claim: async (ticket) => {
+            calls.push(`claim:${ticket.ref}`);
+          },
+          start: async (ticket) => {
+            calls.push(`start:${ticket.ref}`);
+          },
+        },
+      );
+      return { calls, failures: [] as ReadonlyArray<notify.NotifyDispatchFailure> };
+    }
+    return { calls, failures: dispatch.dispatchFailures(invalidReport) };
+  };
+
+  writeFileSync(join(home, "models.json"), "{ invalide");
+  const invalide = await tick(models.readModelsConfig(home));
+  assert.deepEqual(invalide.calls, [], "contrat invalide → 0 claim");
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:00:00.000Z"),
+    dispatchFailures: invalide.failures,
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "contrat invalide → 1 notification");
+  assert.equal(messages[0]?.key, "dispatch-error:app:models.json invalide");
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-10T08:00:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "tick suivant → pas de doublon");
+
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+  const valide = await tick(models.readModelsConfig(home));
+  assert.deepEqual(valide.calls, ["claim:#1", "start:#1"], "contrat valide → claim puis start inchangés");
+  assert.deepEqual(valide.failures, [], "contrat valide → aucun échec de tick à notifier");
 });
 
 test("notify : journal local des clés envoyées, hors dépôt", () => {

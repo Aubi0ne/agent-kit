@@ -55,6 +55,7 @@
             { "label": "Revue de design", "path": "docs/features/design-review.md" },
             { "label": "Outils retirés", "path": "docs/features/retired-tools.md" },
             { "label": "Catalogue de modèles", "path": "docs/features/models-catalogue.md" },
+            { "label": "Branche et état du Home", "path": "docs/features/check-home.md" },
             { "label": "Règles UI", "path": "docs/features/ui-rules.md" },
             { "label": "Specs UI : écrans et états", "path": "docs/features/specs-ui.md" },
             { "label": "Diagnostics Effect", "path": "docs/features/effect-diagnostics.md" },

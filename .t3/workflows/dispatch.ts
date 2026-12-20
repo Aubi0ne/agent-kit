@@ -6,14 +6,18 @@
  *
  * À chaque tick, qu'un projet soit dû ou non, et même quand le dispatch est en pause (la pause
  * elle-même est signalée au-delà de 30 min), il signale sur ntfy ce qui attend un humain (PR
- * `agent` à merger, ticket en cours sans run depuis ≥10 min, run en pause, question ouverte,
- * étape figée, version sortante) — alerte seulement : il ne merge, ne ferme, ne relance ni ne
- * libère rien (#315). La décision est pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
+ * `agent` à merger, ticket en cours sans run depuis ≥10 min, tick dispatch en erreur dédoublonné
+ * par (projet, raison), run en pause, question ouverte, étape figée, version sortante) — alerte
+ * seulement : il ne merge, ne ferme, ne relance ni ne libère rien (#315, #314). La décision est
+ * pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
  * enregistre les clés envoyées. Variable absente : les notifications vont seulement dans le
  * rapport du tick, sans erreur. Un échec d'envoi n'échoue jamais le dispatch.
  *
  * `every("1 minute")` est le minimum T3 ; la cadence réelle de chaque dépôt (`dispatch.every`) est
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
+ * En tête du step `dispatch`, le contrat `models.json` du Home est relu (`readModelsConfig`) :
+ * invalide, le tick rend un rapport en échec par projet et ne claim rien (#314, AC-1) — plus de
+ * tickets claimés puis morts à `resolve` en ~100 ms.
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
  * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
@@ -30,6 +34,7 @@ import * as dispatch from "../../harness/dispatch.ts";
 import * as followups from "../../harness/followups.ts";
 import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
+import * as models from "../../harness/models.ts";
 import * as notify from "../../harness/notify.ts";
 import { projectOfRun, ticketRefOf } from "../../harness/runs.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -110,7 +115,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 13, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 15, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -128,12 +133,61 @@ export default workflow(
         },
         io(async () => {
           const home = core.agentHome();
+          // Préflight (#314, AC-1) : un contrat models.json invalide rend le tick en échec
+          // AVANT tout claim — resolveTicket le refuserait de toute façon, ~100 ms et un label en plus.
+          const projectNames = core.readDispatchProjects(home);
+          const modelsReport = dispatch.modelsInvalidReport(models.readModelsConfig(home), projectNames);
+          if (modelsReport !== undefined) return [...modelsReport];
           const machineCheck = machine.readMachineConfig(home);
           if (!machineCheck.ok) throw new Error(machineCheck.errors.join("\n"));
           const maxRuns = machineCheck.config?.maxRuns;
           // Une seule capacité pour tous les projets : les runs qui tiennent déjà une place sont
           // déduits une fois par tick, puis consommés projet après projet. Le pool compte les gates,
           // le plafond machine non : un run qui attend un humain ne consomme pas de RAM.
+          // Reaper (avant tout comptage) : un run de suivi `refresh`/`rework` resté en pause sur un
+          // échec alors que sa PR est close tient une place du pool et du WIP indéfiniment
+          // (incident 2026-12-12 : refresh figé 64 h sur une branche supprimée après merge). La
+          // décision pure vit dans followups.planReapFollowups : PR confirmée close + pause hors
+          // grâce seulement ; tout échec du reaper est journalisé et n'arrête jamais le tick.
+          const reaped: Array<followups.ReapCandidate> = [];
+          const reapFailed: Array<string> = [];
+          try {
+            const paused = await t3cli.pausedFollowupRuns();
+            if (paused.length > 0) {
+              const prStates: Record<string, followups.ReapPrState> = {};
+              for (const candidate of paused) {
+                if (candidate.pr === undefined || candidate.project === undefined) continue;
+                if (!candidate.lastStepFailed) continue;
+                const updatedMs = candidate.updatedAt === undefined ? Number.NaN : Date.parse(candidate.updatedAt);
+                if (
+                  Number.isFinite(updatedMs) &&
+                  Date.parse(tick.scheduledAt) - updatedMs < followups.REAP_GRACE_MS
+                ) {
+                  continue;
+                }
+                const key = `${candidate.project}:${candidate.pr}`;
+                if (prStates[key] !== undefined) continue;
+                try {
+                  const project = core.resolveProject(candidate.project, home);
+                  prStates[key] = await followups.prLifecycleState(project.path, project.remote, candidate.pr);
+                } catch {
+                  prStates[key] = "unknown";
+                }
+              }
+              for (const candidate of followups.planReapFollowups(paused, prStates, tick.scheduledAt)) {
+                try {
+                  await t3cli.cancelRun(candidate.runId, candidate.reason);
+                  reaped.push(candidate);
+                } catch (error) {
+                  reapFailed.push(
+                    `${candidate.runId}: ${error instanceof Error ? error.message : String(error)}`,
+                  );
+                }
+              }
+            }
+          } catch (error) {
+            reapFailed.push(`reaper: ${error instanceof Error ? error.message : String(error)}`);
+          }
           const slots = await t3cli.runsHoldingSlots();
           let poolFree = Math.max(0, POOL_CONCURRENCY - slots.pool);
           let machineFree =
@@ -145,8 +199,19 @@ export default workflow(
             failed: Array<string>;
             reason?: string;
           }> = [];
+          if (reaped.length > 0 || reapFailed.length > 0) {
+            out.push({
+              project: "reaper",
+              started: reaped.map(
+                (candidate) => `cancel ${candidate.workflow} ${candidate.runId} (${candidate.reason})`,
+              ),
+              skipped: [],
+              failed: reapFailed,
+              reason: "suivis paused en échec sur PR close annulés avant comptage",
+            });
+          }
 
-          for (const name of core.readDispatchProjects(home)) {
+          for (const name of projectNames) {
             try {
               const project = core.resolveProject(name, home);
               const contract = capabilities.readCapabilities(project.path);
@@ -557,6 +622,9 @@ export default workflow(
             questions = [];
           }
 
+          // Échecs du tick qui vient de tourner (#314, AC-2) : sans cette projection, un tick en
+          // erreur (contrat models.json invalide…) tournait en boucle sans aucune alerte.
+          const dispatchFailures = dispatch.dispatchFailures(report);
           const sent = core.readNotifyJournal();
           const messages = notify.computeNotifications(
             {
@@ -568,6 +636,7 @@ export default workflow(
               known: knownWorkflows(),
               now: tick.scheduledAt,
               ...(pause === undefined ? {} : { pause }),
+              ...(dispatchFailures.length > 0 ? { dispatchFailures } : {}),
             },
             sent,
           );
