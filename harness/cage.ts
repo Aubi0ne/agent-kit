@@ -16,7 +16,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import {
+  DESIGN_REVIEW_FILE,
   MAX_AUDIT_DIFF,
+  MAX_REVIEW_DIFF,
   VERIFY_ENV_EXIT_CODE,
   VERIFY_LOG,
   VERIFY_TIMEOUT_MS,
@@ -31,6 +33,7 @@ import {
   type BlastRisk,
   type BlastVerdict,
   type CageRef,
+  type CitationEvidence,
   type Gate,
   type MachineOutcome,
   type MachineVerify,
@@ -596,6 +599,43 @@ export const cageProofDiff = async (execute: CageExecutor, wt: CageWorktree, fro
   if (files.length === 0) return "";
   const text = await gitDiff(`${step}/diff`, `git diff --no-renames ${range} -- ${files.map((f) => shq(f)).join(" ")}`);
   return text.length > MAX_AUDIT_DIFF ? `${text.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : text;
+};
+
+/**
+ * Diff de la review `from..to` et grille de design au SHA `to`, lus DANS la Cage par `git`
+ * (aucune commande du Projet sur l'hôte). Le plafond est signalé pour le fail-closed de `mergeReview`.
+ */
+export const cageCitationEvidence = async (
+  execute: CageExecutor,
+  wt: CageWorktree,
+  from: string,
+  to: string,
+  step: string,
+): Promise<CitationEvidence> => {
+  if (!SHA.test(from) || !SHA.test(to)) {
+    throw new Error(`preuve de review refusée : SHA attendu invalide (${JSON.stringify(from)}, ${JSON.stringify(to)})`);
+  }
+  const git = async (label: string, command: string, description: string): Promise<CageResponse> => {
+    const response = await call(execute, { ...baseRequest(wt, "exec", label), command });
+    if (response.exitCode !== 0) {
+      const code = typeof response.exitCode === "number" ? response.exitCode : "absent";
+      throw new Error(`Exécuteur (${label}) : ${description} → code ${code}\n${tail(`${response.stderr ?? ""}${response.stdout ?? ""}`, 1_000)}`);
+    }
+    return response;
+  };
+  const diff = (await git(`${step}/diff`, `git diff --no-ext-diff --no-renames ${shq(`${from}..${to}`)}`, "git diff")).stdout ?? "";
+  const diffTruncated = diff.length > MAX_REVIEW_DIFF;
+  let designGrid: string | undefined;
+  try {
+    designGrid = (await git(`${step}/design-grid`, `git show ${shq(`${to}:${DESIGN_REVIEW_FILE}`)}`, "git show")).stdout ?? "";
+  } catch {
+    designGrid = undefined; // grille absente : la citation design sera « non prouvée » en aval
+  }
+  return {
+    diff: diffTruncated ? diff.slice(0, MAX_REVIEW_DIFF) : diff,
+    ...(diffTruncated ? { diffTruncated: true } : {}),
+    ...(designGrid === undefined ? {} : { designGrid }),
+  };
 };
 
 /** Fichiers du diff `base..head`, lus DANS la Cage (jamais git dans l'arbre de l'agent sur l'hôte). */
