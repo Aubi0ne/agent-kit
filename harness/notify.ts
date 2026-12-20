@@ -80,6 +80,23 @@ export interface NotifyInProgress {
   readonly labeledAt?: string;
 }
 
+/**
+ * PR ouverte qui ferme une issue sans label `agent:*` (#335) : invisible au suivi automatique
+ * (`agent:pr-open` n'est jamais inféré). Le tick alerte seulement, jamais ne rattache.
+ */
+export interface NotifyUnlinkedPr {
+  /** Nom du projet (table `## Projets`). */
+  readonly project: string;
+  readonly number: number | string;
+  readonly title?: string;
+  readonly url: string;
+  readonly headSha: string;
+  /** Date de dernière activité lue sur la PR (ISO) ; absente = clé `sans-date`. */
+  readonly updatedAt?: string;
+  /** Issues fermées par la PR sans aucun label `agent:*`. */
+  readonly issues?: ReadonlyArray<string>;
+}
+
 /** Échec d'un tick `dispatch` pour un projet (`report[*].failed`), tel que projeté par l'adapter. */
 export interface NotifyDispatchFailure {
   /** Nom du projet (table `## Projets`). */
@@ -107,6 +124,8 @@ export interface NotifyObserved {
   readonly pause?: NotifyPause;
   /** Tickets en cours lus sur les forges ; absent = détection d'orphelins non alimentée ce tick. */
   readonly inProgress?: ReadonlyArray<NotifyInProgress>;
+  /** PR ouvertes fermant une issue sans `agent:*` ; absent = détection non alimentée ce tick. */
+  readonly unlinkedPrs?: ReadonlyArray<NotifyUnlinkedPr>;
   /** Échecs du tick `dispatch` qui vient de tourner (`report[*].failed` par projet) ; absent = aucun. */
   readonly dispatchFailures?: ReadonlyArray<NotifyDispatchFailure>;
   /** Entrées `workflow@version` attendues (d'après `versions.json`). */
@@ -210,8 +229,8 @@ const wipFullWithRetained = (
 };
 
 /**
- * Notifications à envoyer, dans un ordre stable (PR, pauses, orphelins, erreurs de tick dispatch,
- * questions, étapes figées, sortants).
+ * Notifications à envoyer, dans un ordre stable (PR, PR non rattachées, pauses, orphelins, erreurs
+ * de tick dispatch, questions, étapes figées, sortants).
  * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour les rappels 24 h : PR (WIP
  * plein et tickets retenus) et runs en pause (inconditionnel, tant que le run reste en pause) ;
  * tous les autres rappels sont uniques.
@@ -261,6 +280,27 @@ export const computeNotifications = (
       body: lines.join("\n"),
       url: pr.url,
       tags: ["hourglass"],
+    });
+  }
+
+  // PR ouverte qui ferme une issue sans label `agent:*` (#335) : invisible aux suivis, elle
+  // attend un geste humain explicite (`just pr-link <pr>`). Alerte seulement : le tick ne
+  // rattache et ne modifie jamais rien (comme l'orphelin de #315).
+  for (const pr of observed.unlinkedPrs ?? []) {
+    const number = String(pr.number);
+    const key = `unlinked-pr:${pr.project}:${number}:${pr.headSha}:${pr.updatedAt ?? "sans-date"}`;
+    if (sent[key] !== undefined) continue;
+    const issues = (pr.issues ?? []).map((issue) => String(issue).trim()).filter((issue) => issue !== "");
+    out.push({
+      key,
+      title: `PR #${number} sans label agent:* — ${pr.project}`,
+      body: [
+        `PR #${number}${pr.title === undefined || pr.title.trim() === "" ? "" : ` « ${pr.title.trim()} »`} (${pr.project})${issues.length === 0 ? "" : ` ferme ${issues.join(", ")}`} sans label agent:* : elle reste invisible aux suivis automatiques (rework, refresh, after-merge).`,
+        `Action : si la boucle doit suivre cette PR, lancer \`just pr-link ${number}\` (geste explicite). Le tick ne rattache ni ne modifie jamais une PR de lui-même.`,
+      ].join("\n"),
+      url: pr.url,
+      tags: ["warning"],
+      priority: PRIORITY_HIGH,
     });
   }
 

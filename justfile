@@ -283,7 +283,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
@@ -454,6 +454,12 @@ check-t3-restart:
 check-kit:
     bash tests/home-template.test.sh
     bash tests/check-runner.test.sh
+
+# Rattache une PR GitHub ouverte à son issue hors run (`agent:pr-open`), idempotent (#335).
+[no-cd]
+[positional-arguments]
+pr-link *args:
+    node "{{ justfile_directory() }}/scripts/pr-link.mjs" "$@"
 
 # Runs observables en lecture seule sur le store T3 (#287) : liste filtrée, du plus récent au plus ancien.
 [no-cd]

@@ -54,7 +54,7 @@ t3 workflow cancel <runId>
 | `quota-wait/<round>` | le principal et tous les fallbacks du rôle sont refroidis ; le run se met en pause avec « quotas épuisés : … ». | aucune : `resume` après la libération d'un compartiment, ou [models.md](models.md#fallback-à-lexécution) |
 | `blast-radius`, `blast-radius-agent` | rayon d'impact du commit livré ; `high` déclenche une analyse fraîche en lecture seule, `low`/`medium`/`unknown` non. | aucune |
 | `open-pr` | en `pr.gate: human`, la PR attend une validation : « Ouvrir la PR « … » sur … ? ». | « Créer la PR » ou « Abandonner » |
-| `push-and-pr`, `link-ticket`, `finish-cage` | push et ouverture, label `agent:pr-open`, puis suppression du clone de Cage. | aucune |
+| `push-and-pr`, `link-ticket`, `finish-cage` | push et ouverture, label `agent:pr-open` (échec après retry court : `ticketLinked: false`, alerte ntfy + journal, le run aboutit), puis suppression du clone de Cage. | aucune |
 
 ## Vérification bloquée
 
@@ -220,13 +220,17 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@15`).
+`dispatch@16`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
 - PR `agent/` ouverte (`PR, SHA de tête`) : numéro, titre, brouillon ou prête, raisons de
   `## À regarder` et tickets prêts retenus par le WIP. Tant que le WIP est plein et retient au
   moins un ticket prêt, rappel au plus toutes les 24 h par PR.
+- PR ouverte qui ferme une issue sans label `agent:*` (`projet, PR, tête, date` = `updatedAt`) :
+  elle reste invisible aux suivis automatiques (`rework`, `refresh`, `after-merge`). Alerte seule,
+  jamais de mutation : le corps nomme l'issue et `just pr-link <pr>` ; une PR déjà rattachée
+  (`linked:<PR>`) ou dont toutes les issues portent un label `agent:*` n'alerte pas.
 - Pause du dispatch posée depuis plus de 30 min (`raison, date de pose`) : raison, date et
   `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
   défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
@@ -359,9 +363,38 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
   dans `~/.t3/service.env`, ou l'environnement du serveur) ; sinon elle ne part que dans le journal
   local (`~/.local/state/home-repo/followups/merges.jsonl`).
 
+### Frontière PR interactive et `just pr-link`
+
+La boucle automatique ne suit que les issues qui portent `agent:pr-open`. Une PR ouverte dans un
+thread interactif (`gh pr create`, branche `feat/*` ou `docs/*`) n'entre pas dans le chemin de
+scan : `agent:pr-open` est un **consentement explicite** (il arme `rework` en `full-access`), jamais
+inféré d'un `Closes #N`. Le geste explicite est `just pr-link <pr>` :
+
+- vérifie PR `OPEN`, même dépôt, `!isCrossRepository`, auteur `OWNER`/`MEMBER`/`COLLABORATOR` ;
+- résout l'issue depuis le corps et `closingIssuesReferences` (jamais les commentaires) et exige
+  **une** issue ouverte du même dépôt (`--issue #N` pour forcer) ;
+- appelle `ticketPort.linkPr` (`+agent:pr-open`, `-agent:in-progress`, `-ready-for-agent`) ;
+  **idempotent** : label déjà présent ou clé locale `linked:<PR>` → aucune écriture, aucun second
+  commentaire ;
+- code non nul et message explicite sur fork, PR fermée ou mergée, 0 ou plusieurs issues, issue
+  fermée ou auteur hors allowlist.
+
+La clé `linked:<PR>` est ajoutée dans `handled` de `followups/<projet>.json` au premier
+rattachement (run ou `pr-link`) : elle empêche de re-poser le label après un retrait humain ou une
+escalade `ready-for-human`, sans combattre le geste humain. **Détachement** : retirer
+`agent:pr-open` de l'issue ; pour réarmer, reposer le label à la main ou retirer `linked:<PR>` de
+l'état local puis relancer `just pr-link <pr>`.
+
+Le tick signale sans jamais modifier toute PR ouverte qui ferme une issue sans label `agent:*`
+(dédoublonné par `(PR, tête, date)`, cf. [Notifications](#notifications-ntfy)) : l'alerte nomme
+`just pr-link <pr>`, aucun rattachement n'est automatique. Un échec de `link-ticket` dans
+`ticket-to-pr` (après un retry court) n'échoue pas le run (`ticketLinked: false`) : alerte
+best-effort sur ntfy et journal local `~/.local/state/home-repo/followups/links.jsonl` (même schéma
+que `merges.jsonl`), avec l'URL de la PR et `just pr-link <pr>`.
+
 Après un redémarrage de T3, rien n'est à reprendre : le tick suivant relit l'état et les clés déjà
 traitées. Deux ticks sur le même état ne lancent qu'un run. Preuves : `tests/core.test.ts`
-(`followups : …`, `rework : worktree …`, `refresh : mergeBase …`) et
+(`followups : …`, `pr-link : …`, `rework : worktree …`, `refresh : mergeBase …`) et
 [docs/features/followups.md](../features/followups.md).
 
 ## Tâche ratchet quotidienne
@@ -416,7 +449,7 @@ Les cinq questions d'ADR 0025, dans son ordre :
 
 - `ready-for-agent` : ticket prêt à dispatcher.
 - `agent:in-progress` : run en cours (posé par le `claim` du tracker).
-- `agent:pr-open` : PR ouverte (`core.linkTicketPr`).
+- `agent:pr-open` : PR ouverte (`core.linkTicketPr` ou geste explicite `just pr-link <pr>`). Son retrait détache la PR de la boucle automatique ; la clé locale `linked:<PR>` évite que `pr-link` le repose après un retrait humain ou une escalade.
 - `agent:failed` : run en échec en `pr.gate: auto`, ou arrêté sur une panne avant la PR
   (`resolve` en échec, guard obsolète, commit de Cage incohérent) — voir
   [Run qui n'aboutit pas](#run-qui-naboutit-pas).

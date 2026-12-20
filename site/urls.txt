@@ -190,6 +190,7 @@ docs/agents/runs.md#quota-épuisé
 docs/agents/runs.md#notifications-ntfy
 docs/agents/runs.md#détection-des-orphelins
 docs/agents/runs.md#tâches-de-suivi--rework-refresh-et-after-merge
+docs/agents/runs.md#frontière-pr-interactive-et-just-pr-link
 docs/agents/runs.md#tâche-ratchet-quotidienne
 docs/agents/runs.md#labels-du-cycle-de-vie
 docs/agents/skills.md
@@ -234,6 +235,7 @@ docs/features/effect-diagnostics.md#hors-périmètre
 docs/features/effect-diagnostics.md#risques-connus
 docs/features/followups.md
 docs/features/followups.md#ce-que-ça-fait
+docs/features/followups.md#frontière-pr-interactive--boucle-automatique
 docs/features/followups.md#preuves
 docs/features/followups.md#hors-périmètre
 docs/features/followups.md#risques-connus

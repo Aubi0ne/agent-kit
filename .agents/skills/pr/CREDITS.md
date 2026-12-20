@@ -4,8 +4,9 @@ The **Summary** section's menu of visuals (pseudocode, call trees, component tre
 
 ## Surcouche locale
 
-`SKILL.md` ajoute une règle absente de la source (`mattpocock/skills`) : ouvrir la description sur le
-problème, avant la solution. C'est une surcouche locale assumée : `just update-skills` réinstalle le
-skill depuis la source et l'écrase, donc relire `git diff .agents/skills/pr` après chaque montée et
-rétablir la ligne. La règle opposable est mécanisée dans `harness/core.ts` (`prBody`) ; ce skill la
-rappelle à l'agent qui écrit une PR à la main.
+`SKILL.md` ajoute deux règles absentes de la source (`mattpocock/skills`) : ouvrir la description
+sur le problème, avant la solution ; et prescrire `just pr-link <pr>` après tout `gh pr create`
+interactif pour rattacher la PR à son ticket (`agent:pr-open`). C'est une surcouche locale assumée :
+`just update-skills` réinstalle le skill depuis la source et l'écrase, donc relire
+`git diff .agents/skills/pr` après chaque montée et rétablir ces ajouts. La règle de description est
+mécanisée dans `harness/core.ts` (`prBody`) ; `just pr-link` est mécanisé dans `harness/pr-link.ts`.
