@@ -1,7 +1,7 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -4895,6 +4895,60 @@ test("tickets github : `#N (raison)` résolu, `NOT_PLANNED` bloquant (AC-1..AC-4
   );
 });
 
+test("tickets : listInProgress expose les tickets en cours et leur date de pose, pour les orphelins (AC-2)", async () => {
+  const { repo } = fixture("in-progress-files");
+  writeFileSync(
+    join(repo, "docs/tickets/0002-orphelin.md"),
+    "# feat(o): orphelin\n\n**Status:** agent:in-progress\n**Blocked by:** None\n",
+  );
+  const posed = new Date("2026-12-10T08:00:00.000Z");
+  utimesSync(join(repo, "docs/tickets/0002-orphelin.md"), posed, posed);
+  const filesPort = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  assert.deepEqual(
+    await filesPort.listInProgress?.(repo),
+    [{ ref: "docs/tickets/0002-orphelin.md", title: "feat(o): orphelin", labeledAt: "2026-12-10T08:00:00.000Z" }],
+    "files : seul le statut en cours, daté par l'écriture qui le pose",
+  );
+
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 316, title: "sans événement", url: "https://github.com/o/r/issues/316", updatedAt: "2026-12-10T07:30:00.000Z" },
+          { number: 315, title: "orphelin", url: "https://github.com/o/r/issues/315", updatedAt: "2026-12-10T09:00:00.000Z" },
+        ]),
+      };
+    }
+    if (args[0] === "api") {
+      const events =
+        args[1]?.includes("/315") === true
+          ? [
+              { event: "labeled", label: { name: "ready-for-agent" }, created_at: "2026-12-10T07:00:00.000Z" },
+              { event: "labeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:00:00.000Z" },
+              { event: "unlabeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:05:00.000Z" },
+              { event: "labeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:20:00.000Z" },
+            ]
+          : [{ event: "commented", created_at: "2026-12-10T07:00:00.000Z" }];
+      return { code: 0, stderr: "", stdout: JSON.stringify(events) };
+    }
+    return { code: 1, stderr: "inattendu", stdout: "" };
+  };
+  const githubPort = tickets.githubTicketPort(
+    { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const },
+    { slug: "o/r", run },
+  );
+  assert.deepEqual(
+    await githubPort.listInProgress?.("/repo"),
+    [
+      { ref: "#315", title: "orphelin", url: "https://github.com/o/r/issues/315", labeledAt: "2026-12-10T08:20:00.000Z" },
+      { ref: "#316", title: "sans événement", url: "https://github.com/o/r/issues/316", labeledAt: "2026-12-10T07:30:00.000Z" },
+    ],
+    "github : dernière pose du label en timeline, sinon updatedAt ; tri par numéro",
+  );
+});
+
 test("tickets github : une issue prête dont la PR est ouverte n'est ni listée ni dispatchée (AC-1)", async () => {
   const run: tickets.CommandRunner = async (_command, args) => {
     if (args[0] === "issue" && args[1] === "list") {
@@ -6840,6 +6894,42 @@ esac
       readFileSync(log, "utf8"),
       /workflow start ticket-to-pr --key app\/#7 --json --input \{"repoPath":"app","ticketPath":"#7","allowGuardChanges":true\}/,
     );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("dispatch : les refs des runs ticket-to-pr non terminés du projet sont lues, jamais inventées (AC-1)", async () => {
+  const bin = join(root, "dispatch-refs", "bin");
+  const log = join(root, "dispatch-refs", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json")
+    case "$5" in
+      running) echo '[{"runId":"sujet","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"running","subject":{"url":"https://github.com/o/app/issues/7"}},{"runId":"resolve","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"running","subject":{"url":"https://github.com/o/app/pull/99"}},{"runId":"autre","workflow":"ticket-to-pr","tags":["ticket-to-pr","other"],"status":"running","subject":{"url":"https://github.com/o/app/issues/99"}},{"runId":"ratchet","workflow":"ratchet","tags":["ratchet","app"],"status":"running"}]' ;;
+      paused) echo '[{"runId":"file","workflow":"ticket-to-pr","title":"ticket-to-pr app/docs/tickets/0009-file.md","status":"paused"}]' ;;
+      waiting) echo '[{"runId":"gate","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"title":"app · feat(gate)","status":"waiting","subject":{"url":"https://github.com/o/app/issues/10"}},{"runId":"doublon","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"waiting","subject":{"url":"https://github.com/o/app/issues/7"}}]' ;;
+      *) exit 1 ;;
+    esac ;;
+  "workflow show resolve") echo '{"steps":[{"name":"resolve","kind":"step","status":"completed","result":{"outcome":"done","value":{"name":"app","ticketFile":"#8","ticketUrl":"https://github.com/o/app/issues/8"}}}]}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.activeTicketRefs("app"),
+      ["#7", "#8", "docs/tickets/0009-file.md", "#10"],
+      "sujet d'issue, `resolve.ticketFile` (le sujet PR est écrasé), titre en file et attente humaine comptent ; autre projet, ratchet et doublon non",
+    );
+    assert.match(readFileSync(log, "utf8"), /workflow show resolve --json/, "la ref absente du listage vient de l'étape resolve");
   } finally {
     process.env.PATH = oldPath;
   }
@@ -11728,6 +11818,74 @@ test("notify : version sortante signalée une fois, avec l'action de drainage", 
 
 test("notify : rien à signaler → aucune notification", () => {
   assert.deepEqual(notify.computeNotifications(notifyBase("2026-12-09T08:00:00.000Z"), {}), []);
+});
+
+test("notify : ticket en cours sans run depuis ≥10 min → une alerte orphelin dédoublonnée, alerte seulement (AC-2, AC-3, AC-4)", () => {
+  const ticket: notify.NotifyInProgress = {
+    project: "agent-kit",
+    ref: "#315",
+    title: "feat(dispatch): détecter les tickets orphelins",
+    url: "https://example.invalid/issues/315",
+    labeledAt: "2026-12-10T08:00:00.000Z",
+  };
+  const orphanAt = (now: string, runs: ReadonlyArray<notify.NotifyRun> = []): notify.NotifyObserved => ({
+    ...notifyBase(now),
+    inProgress: [ticket],
+    runs,
+  });
+
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T08:09:59.000Z"), {}).length,
+    0,
+    "label posé depuis moins de 10 min → rien",
+  );
+
+  const due = notify.computeNotifications(orphanAt("2026-12-10T08:10:00.000Z"), {});
+  assert.equal(due.length, 1, "label posé depuis exactement 10 min, sans run → une alerte");
+  assert.equal(due[0]?.key, "orphan:agent-kit:#315:2026-12-10T08:00:00.000Z", "clé (projet, ref, date de pose)");
+  assert.match(due[0]?.title ?? "", /orphelin/);
+  assert.match(due[0]?.title ?? "", /#315/);
+  assert.match(due[0]?.body ?? "", /2026-12-10T08:00:00\.000Z/, "la date de pose est portée");
+  assert.match(due[0]?.body ?? "", /ne relance ni ne libère/, "le dispatch alerte seulement : ni relance ni libération (AC-3)");
+  assert.equal(due[0]?.priority, 4, "un ticket bloqué invisible bloque un humain → priorité haute");
+  assert.equal(due[0]?.url, "https://example.invalid/issues/315");
+
+  const sent: Record<string, string> = { [String(due[0]?.key)]: "2026-12-10T08:10:00.000Z" };
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T08:11:00.000Z"), sent).length,
+    0,
+    "deux ticks sur le même état → une seule alerte",
+  );
+
+  const activeRun: notify.NotifyRun = {
+    runId: "run315",
+    workflow: "ticket-to-pr",
+    version: 15,
+    title: "agent-kit · feat(dispatch): détecter les tickets orphelins",
+    status: "running",
+    project: "agent-kit",
+    ref: "#315",
+    updatedAt: "2026-12-10T08:00:00.000Z",
+    steps: [],
+  };
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T09:00:00.000Z", [activeRun]), {}).length,
+    0,
+    "run actif pour ce ticket → rien, même après 10 min",
+  );
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T09:00:00.000Z", [{ ...activeRun, ref: "#316" }]), {}).length,
+    1,
+    "un run pour un autre ticket ne couvre pas celui-ci",
+  );
+
+  const undated: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:01:00.000Z"),
+    inProgress: [{ project: "agent-kit", ref: "#315", title: ticket.title }],
+  };
+  const undatedMessages = notify.computeNotifications(undated, {});
+  assert.equal(undatedMessages.length, 1, "date de pose inconnue → signalé tout de suite (fermé par défaut, comme la pause)");
+  assert.equal(undatedMessages[0]?.key, "orphan:agent-kit:#315:sans-date");
 });
 
 test("notify : pause du dispatch de plus de 30 min → une fois, raison, date et dispatch-resume (AC-1)", () => {
