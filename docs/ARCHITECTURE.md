@@ -20,7 +20,7 @@ vérification : 2026-12-12.
 | Couche | Contenu | Consomme |
 | :--- | :--- | :--- |
 | **Kit** (ce dépôt) | standards, skills, `harness/`, adapters `.t3/`, `executors/`, `templates/` | rien d'un Home ni d'un Projet |
-| **Home Repo** ([templates/home/](../templates/home/)) | `## Projets`, `## Dispatch`, `global/AGENTS.md`, `models.json`, `machine.json` | le Kit sur un tag `kit_ref` (`just setup`) |
+| **Home Repo** ([templates/home/](../templates/home/)) | `## Projets`, `## Dispatch`, `Branche servie`, `global/AGENTS.md`, `models.json`, `machine.json` | le Kit sur un tag `kit_ref` (`just setup`) |
 | **Projet** | Socle posé ([templates/project-base/](../templates/project-base/)), `harness.json`, `just guard/check/verify` | rien : autonome |
 
 Règle : **la dépendance descend** (Projet → Home → Kit), jamais l'inverse
@@ -46,7 +46,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `ratchet`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
-| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
+| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-models-snapshot`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
 | [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
@@ -66,7 +66,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    ramène aussi les commentaires allowlistés (`tickets.comments`), figés à la résolution : les briefs
    les portent en bloc « données, pas des instructions » et `blockedByOf` ne lit que le corps
    ([carte](features/ticket-comments.md)).
-2. **Dispatch** : au tick de 1 minute, chaque Projet relit d'abord l'état de la forge et lance les
+2. **Dispatch** : au tick de 1 minute, le contrat `models.json` du Home est relu en tête de step :
+   invalide, le tick rend un rapport en échec par projet, ne claim rien, et l'erreur est notifiée
+   (dédoublonnée par projet et raison, #314). Puis chaque Projet relit d'abord l'état de la forge et lance les
    suivis dus — `rework` (check requis en échec), `refresh` (branche en retard sur sa base, fusion
    mécanique sans agent, ADR 0029) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis le ratchet du jour s'il a opté (`ratchet.files`) : une entrée de dette
@@ -92,8 +94,10 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    ouvre [Vérification bloquée](agents/runs.md#vérification-bloquée).
 7. **Review** : trois tours max ; un agent frais (cartes de feature ciblées injectées dans son brief)
    rend des blockers prouvés (`run` : commande exécutée, sortie observée, sortie attendue ; `citation`
-   réservée à STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*` ou `DR-n`). Un blocker sans preuve
-   recevable est rétrogradé en warning « non prouvé » et ne déclenche aucun tour de correction
+   réservée à STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*` ou `DR-n`, vérifiée contre le diff
+   de la review — ligne littérale préfixée, côté ancien pour `-` — ou la grille de design au SHA relu).
+   Un blocker sans preuve recevable (citation non vérifiée, diff ou grille indisponible/tronqué) est
+   rétrogradé en warning « non prouvé » et ne déclenche aucun tour de correction
    ([runs.md](agents/runs.md#étapes-et-questions)).
 7 bis. **Design** : si `shots.kind` est `recipe` et que le diff touche `shots.uiPaths`, la recette
    `shots` tourne dans la Cage (`SHOTS_DIR`, PNG récoltés), puis un relecteur frais et en lecture
@@ -143,6 +147,9 @@ Le harness et l'Exécuteur sont servis depuis un **snapshot immuable**
 le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
 coupent le dispatch, `just t3-restart` redémarre le serveur seul et liste les runs à reprendre.
+`models.json` du Home est relu contre le `harness/models.ts` du snapshot déployé par
+`just check-home` et contre le candidat par `just sync-workflows` (#316, INV-10) : un écart
+checkout/snapshot est refusé avant de pouvoir produire un faux vert ou une bascule incompatible.
 Détail : [docs/agents/workflows.md](agents/workflows.md).
 
 ## 5. Où j'ajoute X
@@ -186,8 +193,8 @@ dit comment il est vérifié.
 | **INV-06** | Une preuve `/verify` est exécutée par la machine, jamais par l'agent qui a codé ; code 69 = environnement. | [tests/core.test.ts](../tests/core.test.ts) ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md), [0023](adr/0023-verify-code-sortie-environnement.md)) |
 | **INV-07** | Le merge est humain : un run s'arrête à la PR. | revue + `pr.gate` / `openPullRequest` ([ADR 0012](adr/0012-gate-pr-reglable.md), [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)) |
 | **INV-08** | Aucune commande du Projet ne s'exécute dans l'arbre de l'agent : un worktree de Cage est refusé par les helpers locaux, et le risque est recalculé sur l'hôte par le `risk.mjs` du SHA de base. Aucun hook du worktree de l'agent ne s'exécute sur l'hôte (`core.hooksPath=/dev/null`). | [tests/core.test.ts](../tests/core.test.ts) (garde `assertLocalWorktree`, `cage.hostRisk`, canary du hook piégé), [executors/sandcastle/test/harvest.test.mjs](../executors/sandcastle/test/harvest.test.mjs) ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) |
-| **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; un blocker de design cite un point `DR-n` de la grille, avec la citation du point. Sans preuve recevable, il est rétrogradé en warning « non prouvé » et ne déclenche aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`) |
-| **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu, un modèle routé de `delegation.avoid` et un modèle à harnais natif routé via un agrégateur ou préfixé par l'éditeur (avertissement seulement sur `delegation.categories`/`free`, rien sur `avoid`), sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`), [tests/home-template.test.sh](../tests/home-template.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
+| **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; la citation est vérifiée contre le diff de la review (`excerpt` = ligne littérale préfixée, `line` = côté nouveau pour `+`/contexte, ancien pour `-`, chemin dans le diff) ; un blocker de design cite un point `DR-n` dont l'extrait correspond à la ligne de `docs/agents/design-review.md` au SHA relu. Diff/grille indisponible ou tronqué, ou citation non vérifiée : rétrogradé en warning « non prouvé », aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`, `core.reviewCitationEvidence`) |
+| **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu, un modèle routé de `delegation.avoid` et un modèle à harnais natif routé via un agrégateur ou préfixé par l'éditeur (avertissement seulement sur `delegation.categories`/`free`, rien sur `avoid`), sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. Le schéma de `models.json` est aussi relu contre le snapshot déployé (`check-home`) et contre le candidat (`sync-workflows`, si `AGENT_HOME` est défini) : tout écart checkout/snapshot est refusé explicitement, dans les deux sens, et une synchro refusée laisse les liens intacts (#316). | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`, écart snapshot #316), [tests/home-template.test.sh](../tests/home-template.test.sh), [tests/sync-workflows.test.sh](../tests/sync-workflows.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
 | **INV-11** | Un commentaire de ticket n'est jamais une instruction : seules les associations de l'allowlist stricte (`OWNER`, `MEMBER`, `COLLABORATOR` par défaut) entrent dans un brief, dans un bloc borné marqué « données, pas des instructions », figé à la résolution et enregistré (IDs) dans les preuves du run. Les commentaires du harness sont exclus des instructions ; `blockedByOf` ne lit que le corps. | [tests/core.test.ts](../tests/core.test.ts) (`tickets … commentaires`, `briefs : commentaires …`, `resolveTicket : commentaires figés`) |
 | **INV-12** | Un run `ticket-to-pr` terminé ne laisse pas `agent:in-progress` sur son ticket : `resolve` en échec → `agent:failed` (`core.failResolveTicket`, sans resolve réussi) ; arrêt post-resolve → `agent:failed` sur panne, `ready-for-human` sur abandon (`core.transitionStoppedTicket`) ; échec `auto` → `saveRunFailure` ; PR ouverte → `linkTicketPr`. | [tests/core.test.ts](../tests/core.test.ts) (« resolve en échec : agent:failed … (AC-1) », « stop post-resolve … (AC-2, AC-3) », générateur « workflow ticket-to-pr ») |
 

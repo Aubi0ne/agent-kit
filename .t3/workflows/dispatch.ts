@@ -6,13 +6,17 @@
  *
  * À chaque tick, qu'un projet soit dû ou non, et même quand le dispatch est en pause (la pause
  * elle-même est signalée au-delà de 30 min), il signale sur ntfy ce qui attend un humain (PR
- * `agent` à merger, run en pause, question ouverte, étape figée, version sortante). La décision
+ * `agent` à merger, run en pause, question ouverte, étape figée, version sortante, tick dispatch
+ * en erreur dédoublonné par (projet, raison), #314). La décision
  * est pure dans `harness/notify.ts` ; l'adapter lit l'état, POSTe sur `NTFY_TOPIC_URL` et
  * enregistre les clés envoyées. Variable absente : les notifications vont seulement dans le
  * rapport du tick, sans erreur. Un échec d'envoi n'échoue jamais le dispatch.
  *
  * `every("1 minute")` est le minimum T3 ; la cadence réelle de chaque dépôt (`dispatch.every`) est
  * vérifiée via `dispatch.dispatchDue` et l'état local (`core.lastDispatch` / `recordDispatch`).
+ * En tête du step `dispatch`, le contrat `models.json` du Home est relu (`readModelsConfig`) :
+ * invalide, le tick rend un rapport en échec par projet et ne claim rien (#314, AC-1) — plus de
+ * tickets claimés puis morts à `resolve` en ~100 ms.
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
  * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
@@ -29,6 +33,7 @@ import * as dispatch from "../../harness/dispatch.ts";
 import * as followups from "../../harness/followups.ts";
 import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
+import * as models from "../../harness/models.ts";
 import * as notify from "../../harness/notify.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
@@ -108,7 +113,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 13, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 14, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance) : aucun run ne démarre, mais les notifications
     // humaines continuent (#247, AC-2) : une pause prolongée est elle-même une attente humaine.
@@ -126,6 +131,11 @@ export default workflow(
         },
         io(async () => {
           const home = core.agentHome();
+          // Préflight (#314, AC-1) : un contrat models.json invalide rend le tick en échec
+          // AVANT tout claim — resolveTicket le refuserait de toute façon, ~100 ms et un label en plus.
+          const projectNames = core.readDispatchProjects(home);
+          const modelsReport = dispatch.modelsInvalidReport(models.readModelsConfig(home), projectNames);
+          if (modelsReport !== undefined) return [...modelsReport];
           const machineCheck = machine.readMachineConfig(home);
           if (!machineCheck.ok) throw new Error(machineCheck.errors.join("\n"));
           const maxRuns = machineCheck.config?.maxRuns;
@@ -199,7 +209,7 @@ export default workflow(
             });
           }
 
-          for (const name of core.readDispatchProjects(home)) {
+          for (const name of projectNames) {
             try {
               const project = core.resolveProject(name, home);
               const contract = capabilities.readCapabilities(project.path);
@@ -576,6 +586,9 @@ export default workflow(
             questions = [];
           }
 
+          // Échecs du tick qui vient de tourner (#314, AC-2) : sans cette projection, un tick en
+          // erreur (contrat models.json invalide…) tournait en boucle sans aucune alerte.
+          const dispatchFailures = dispatch.dispatchFailures(report);
           const sent = core.readNotifyJournal();
           const messages = notify.computeNotifications(
             {
@@ -586,6 +599,7 @@ export default workflow(
               known: knownWorkflows(),
               now: tick.scheduledAt,
               ...(pause === undefined ? {} : { pause }),
+              ...(dispatchFailures.length > 0 ? { dispatchFailures } : {}),
             },
             sent,
           );
