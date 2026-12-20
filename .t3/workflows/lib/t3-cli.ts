@@ -2,7 +2,7 @@
  * CLI `t3` de l'adapter : le seul module du kit qui la lance (ADR 0001). Le cœur (`harness/`)
  * reçoit des ports injectés et ne connaît ni binaire, ni argv, ni état du workflow.
  *
- * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `runsHoldingPool`, `startTicketRun`,
+ * `waitsOnHuman`, `queuedRun`, `activeDispatchRuns`, `activeTicketRefs`, `runsHoldingPool`, `startTicketRun`,
  * `startFollowupRun` et `activeReworkPrs` lisent ou démarrent les runs ; `unfinishedRuns` /
  * `outgoingRuns` / `drainStatus` gardent la bascule de
  * snapshot de `just sync-workflows` et `just drain-workflows` ; `lastRegistration` vérifie ce que T3
@@ -34,9 +34,11 @@ import {
   renderRuns,
   renderRunTimeline,
   schemaGaps,
+  ticketRefOf,
   type RawRunDetail,
 } from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
+import type { PausedFollowupRun } from "../../../harness/followups.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
 
@@ -402,6 +404,34 @@ export const activeDispatchRuns = async (project: string): Promise<number> => {
   return active;
 };
 
+/**
+ * Références des tickets dont un run `ticket-to-pr` non terminé existe pour le projet (#315) :
+ * `running`, `paused` et `waiting` — y compris arrêté sur une question (`ask`) ou en file —, car
+ * le plan de dispatch ne doit jamais relancer un ticket déjà pris en charge, et la détection
+ * d'orphelins couvre tout run non terminé. Ce n'est pas le compte WIP (`activeDispatchRuns`), qui
+ * libère la place d'un run arrêté sur un humain. Une référence illisible (ni titre en file, ni
+ * sujet d'issue, ni étape `resolve` montrable) est omise, jamais inventée ; les doublons (même
+ * ticket repris) sont dédoublonnés dans l'ordre lu.
+ */
+export const activeTicketRefs = async (project: string): Promise<ReadonlyArray<string>> => {
+  const refs: Array<string> = [];
+  for (const status of STATUSES) {
+    for (const run of await listRuns(status)) {
+      if (!runOfProject(run, project)) continue;
+      let ref = ticketRefOf(run, []);
+      if (ref === undefined) {
+        try {
+          ref = ticketRefOf(run, (await showRun(String(run.runId))).steps ?? []);
+        } catch {
+          ref = undefined;
+        }
+      }
+      if (ref !== undefined && !refs.includes(ref)) refs.push(ref);
+    }
+  }
+  return refs;
+};
+
 export interface HoldingSlots {
   /** Places du pool T3 tenues (`ticket-to-pr`, `waiting` en file exclu). */
   readonly pool: number;
@@ -430,6 +460,48 @@ export const runsHoldingSlots = async (): Promise<HoldingSlots> => {
     }
   }
   return { pool, machine };
+};
+
+/**
+ * Runs de suivi (`refresh`/`rework`) en `paused`, résumés pour le reaper du tick (`dispatch`) :
+ * workflow, projet (tag), numéro de PR (titre), dernière étape en échec ou non, `updatedAt`.
+ * Un détail illisible garde le run hors liste plutôt que de le deviner.
+ */
+export const pausedFollowupRuns = async (): Promise<ReadonlyArray<PausedFollowupRun>> => {
+  const out: Array<PausedFollowupRun> = [];
+  for (const run of await listRuns("paused")) {
+    if (run.workflow !== "refresh" && run.workflow !== "rework") continue;
+    let lastStepFailed = false;
+    try {
+      const steps = (await showRun(run.runId)).steps ?? [];
+      lastStepFailed = steps.at(-1)?.status === "failed";
+    } catch {
+      continue;
+    }
+    const pr = /PR #(\d+)/.exec(run.title ?? "")?.[1];
+    const project = run.tags?.find((tag) => tag !== run.workflow);
+    out.push({
+      runId: String(run.runId),
+      workflow: run.workflow,
+      ...(project === undefined ? {} : { project }),
+      ...(pr === undefined ? {} : { pr }),
+      lastStepFailed,
+      ...(run.updatedAt === undefined ? {} : { updatedAt: run.updatedAt }),
+    });
+  }
+  return out;
+};
+
+/**
+ * Annule un run T3 (`workflow cancel --reason <...>` : la raison reste dans le détail du run) ;
+ * utilisé par le reaper pour libérer une place tenue.
+ */
+export const cancelRun = async (runId: string, reason?: string): Promise<void> => {
+  await sh(
+    "t3",
+    ["workflow", "cancel", runId, ...(reason === undefined ? [] : ["--reason", reason])],
+    { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS },
+  );
 };
 
 /** Places du pool tenues, tous projets confondus (`POOL_CONCURRENCY` est comparé à ce compte). */

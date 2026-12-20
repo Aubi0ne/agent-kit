@@ -33,7 +33,7 @@ Décision pure dans [harness/dispatch.ts](../../harness/dispatch.ts), lecture T3
 | Run long en échec après avoir travaillé → pas de pause | `just check-core` | `dispatch : circuit-breaker — run long en échec → pas de pause (AC-2)` |
 | Pause immédiate, levée par `just dispatch-resume` uniquement, sans re-déclenchement sur l'historique | `just check-core` | `dispatch : circuit-breaker — la pause est immédiate et seule dispatch-resume la lève (AC-3)`, `dispatch : circuit-breaker — après dispatch-resume, les morts antérieures ne re-déclenchent pas (AC-3)` |
 | Le tick pose la pause au lieu de claim, et la notification part sans attendre 30 min | `just check-core` | `dispatch : circuit-breaker — le tick pose la pause immédiate et ne démarre aucun ticket (AC-1, AC-3)`, `notify : pause du circuit-breaker signalée tout de suite, raison et date de pose (AC-1)` |
-| Workflow `dispatch@14` et versions alignées | `just check-workflows` | `ok   .t3/workflows/dispatch.ts (dispatch)` |
+| Workflow `dispatch@16` et versions alignées | `just check-workflows` | `ok   .t3/workflows/dispatch.ts (dispatch)` |
 
 ## Hors périmètre
 

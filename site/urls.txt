@@ -189,6 +189,7 @@ docs/agents/runs.md#levée-du-guard
 docs/agents/runs.md#preuves-mécaniques-des-chemins
 docs/agents/runs.md#quota-épuisé
 docs/agents/runs.md#notifications-ntfy
+docs/agents/runs.md#détection-des-orphelins
 docs/agents/runs.md#tâches-de-suivi--rework-refresh-et-after-merge
 docs/agents/runs.md#tâche-ratchet-quotidienne
 docs/agents/runs.md#labels-du-cycle-de-vie
@@ -252,6 +253,12 @@ docs/features/observabilite-navigateur.md#ce-que-ça-fait
 docs/features/observabilite-navigateur.md#preuves
 docs/features/observabilite-navigateur.md#hors-périmètre
 docs/features/observabilite-navigateur.md#risques-connus
+docs/features/orphans.md
+docs/features/orphans.md#ce-que-ça-fait
+docs/features/orphans.md#pilotage-et-pièges
+docs/features/orphans.md#preuves
+docs/features/orphans.md#hors-périmètre
+docs/features/orphans.md#risques-connus
 docs/features/outcomes.md
 docs/features/outcomes.md#ce-que-ça-fait
 docs/features/outcomes.md#preuves

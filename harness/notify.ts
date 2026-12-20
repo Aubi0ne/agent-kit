@@ -2,7 +2,8 @@
  * Notifications « ce qui attend un humain » : décision pure, sans dépendance ni import d'adapter.
  *
  * À partir d'un état observé (PR `agent` ouvertes, runs non terminés, questions ouvertes, étapes,
- * versions enregistrées, tickets prêts retenus par le WIP, horloge) et du journal des notifications
+ * versions enregistrées, tickets prêts retenus par le WIP, tickets `inProgress` sans run, horloge)
+ * et du journal des notifications
  * déjà envoyées, rend la liste des notifications à envoyer (titre, message, lien cliquable, clé de
  * dédoublonnage). L'adapter T3 lit l'état, appelle `computeNotifications`, POSTe sur ntfy et
  * enregistre les clés envoyées.
@@ -45,6 +46,10 @@ export interface NotifyRun {
   readonly workflow: string;
   readonly version: number;
   readonly title: string;
+  /** Projet du run quand l'adapter peut le lire (tag, titre en file, étape `resolve`). */
+  readonly project?: string;
+  /** Référence du ticket du run quand l'adapter peut la lire ; un run couvert la porte pour l'orphelin. */
+  readonly ref?: string;
   readonly status: "running" | "paused" | "waiting";
   readonly detail?: string;
   readonly subjectUrl?: string;
@@ -59,6 +64,20 @@ export interface NotifyQuestion {
   /** Date de création quand la CLI l'expose ; sinon l'adapter recopie `updatedAt` du run. */
   readonly createdAt?: string;
   readonly subjectUrl?: string;
+}
+
+/**
+ * Ticket portant le label/statut en cours (`tickets.labels.inProgress`) lu par l'adapter sur la
+ * forge : sans run non terminée pour sa référence, il devient orphelin au-delà de `ORPHAN_MS`.
+ */
+export interface NotifyInProgress {
+  /** Nom du projet (table `## Projets`). */
+  readonly project: string;
+  readonly ref: string;
+  readonly title?: string;
+  readonly url?: string;
+  /** Date de pose du label/statut (ISO) ; absente ou illisible = âge inconnu, signalé tout de suite. */
+  readonly labeledAt?: string;
 }
 
 /** Échec d'un tick `dispatch` pour un projet (`report[*].failed`), tel que projeté par l'adapter. */
@@ -88,6 +107,8 @@ export interface NotifyObserved {
   readonly questions: ReadonlyArray<NotifyQuestion>;
   /** Pause du dispatch en cours ; absente quand le dispatch tourne. */
   readonly pause?: NotifyPause;
+  /** Tickets en cours lus sur les forges ; absent = détection d'orphelins non alimentée ce tick. */
+  readonly inProgress?: ReadonlyArray<NotifyInProgress>;
   /** Échecs du tick `dispatch` qui vient de tourner (`report[*].failed` par projet) ; absent = aucun. */
   readonly dispatchFailures?: ReadonlyArray<NotifyDispatchFailure>;
   /** Entrées `workflow@version` attendues (d'après `versions.json`). */
@@ -122,6 +143,9 @@ export const PAUSED_REMIND_MS = 24 * 3_600_000;
 
 /** Pause du dispatch posée depuis plus de 30 min : elle attend un humain, on le signale. */
 export const PAUSE_MS = 30 * 60_000;
+
+/** Ticket en cours sans run depuis ≥10 min : orphelin (#315), alerté une fois par date de pose. */
+export const ORPHAN_MS = 10 * 60_000;
 
 /** Priorité ntfy « bloque un humain » : pause du dispatch, run en pause, question ou étape figée. */
 export const PRIORITY_HIGH = 4;
@@ -188,8 +212,8 @@ const wipFullWithRetained = (
 };
 
 /**
- * Notifications à envoyer, dans un ordre stable (PR, pauses, erreurs de tick dispatch, questions,
- * étapes figées, sortants).
+ * Notifications à envoyer, dans un ordre stable (PR, pauses, orphelins, erreurs de tick dispatch,
+ * questions, étapes figées, sortants).
  * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour les rappels 24 h : PR (WIP
  * plein et tickets retenus) et runs en pause (inconditionnel, tant que le run reste en pause) ;
  * tous les autres rappels sont uniques.
@@ -264,6 +288,39 @@ export const computeNotifications = (
         });
       }
     }
+  }
+
+  // Ticket en cours sans run non terminé pour sa référence depuis ≥10 min (#315, incident du
+  // 2026-12-10) : il est invisible (`listReady` l'écarte, le WIP ne compte que les runs actifs).
+  // Alerte seulement : le dispatch ne relance ni ne libère jamais un ticket de lui-même (AC-3).
+  // Un run en file, en pause ou arrêté sur une question couvre le ticket — il a sa notification.
+  for (const ticket of observed.inProgress ?? []) {
+    const key = `orphan:${ticket.project}:${ticket.ref}:${ticket.labeledAt ?? "sans-date"}`;
+    if (sent[key] !== undefined) continue;
+    const covered = observed.runs.some(
+      (run) =>
+        run.ref !== undefined &&
+        run.ref === ticket.ref &&
+        (run.project === undefined || run.project === ticket.project),
+    );
+    if (covered) continue;
+    const labeledMs = ms(ticket.labeledAt);
+    // Sans date lisible, impossible de prouver les 10 min : fermé par défaut, comme la pause —
+    // la clé `sans-date` borne l'alerte à une fois tant que la date reste inconnue.
+    if (labeledMs !== undefined && nowMs - labeledMs < ORPHAN_MS) continue;
+    out.push({
+      key,
+      title: `Ticket orphelin — ${ticket.project} ${ticket.ref} sans run depuis ≥10 min`,
+      body: [
+        labeledMs === undefined
+          ? `Ticket ${ticket.ref}${ticket.title === undefined ? "" : ` « ${ticket.title} »`} (${ticket.project}) en cours (date de pose inconnue), sans run non terminé.`
+          : `Ticket ${ticket.ref}${ticket.title === undefined ? "" : ` « ${ticket.title} »`} (${ticket.project}) en cours depuis le ${ticket.labeledAt}, sans run non terminé.`,
+        "Action : vérifier les runs (t3 workflow list --json), puis relancer ou libérer le ticket à la main — le dispatch ne merge, ne ferme, ne relance ni ne libère rien de lui-même.",
+      ].join("\n"),
+      ...(ticket.url === undefined ? {} : { url: ticket.url }),
+      tags: ["warning"],
+      priority: PRIORITY_HIGH,
+    });
   }
 
   // Échec du tick dispatch (#314, AC-2) : le rapport du tick est en erreur pour ce projet (contrat

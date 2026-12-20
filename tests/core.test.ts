@@ -1,7 +1,7 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -4895,6 +4895,60 @@ test("tickets github : `#N (raison)` résolu, `NOT_PLANNED` bloquant (AC-1..AC-4
   );
 });
 
+test("tickets : listInProgress expose les tickets en cours et leur date de pose, pour les orphelins (AC-2)", async () => {
+  const { repo } = fixture("in-progress-files");
+  writeFileSync(
+    join(repo, "docs/tickets/0002-orphelin.md"),
+    "# feat(o): orphelin\n\n**Status:** agent:in-progress\n**Blocked by:** None\n",
+  );
+  const posed = new Date("2026-12-10T08:00:00.000Z");
+  utimesSync(join(repo, "docs/tickets/0002-orphelin.md"), posed, posed);
+  const filesPort = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  assert.deepEqual(
+    await filesPort.listInProgress?.(repo),
+    [{ ref: "docs/tickets/0002-orphelin.md", title: "feat(o): orphelin", labeledAt: "2026-12-10T08:00:00.000Z" }],
+    "files : seul le statut en cours, daté par l'écriture qui le pose",
+  );
+
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          { number: 316, title: "sans événement", url: "https://github.com/o/r/issues/316", updatedAt: "2026-12-10T07:30:00.000Z" },
+          { number: 315, title: "orphelin", url: "https://github.com/o/r/issues/315", updatedAt: "2026-12-10T09:00:00.000Z" },
+        ]),
+      };
+    }
+    if (args[0] === "api") {
+      const events =
+        args[1]?.includes("/315") === true
+          ? [
+              { event: "labeled", label: { name: "ready-for-agent" }, created_at: "2026-12-10T07:00:00.000Z" },
+              { event: "labeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:00:00.000Z" },
+              { event: "unlabeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:05:00.000Z" },
+              { event: "labeled", label: { name: "agent:in-progress" }, created_at: "2026-12-10T08:20:00.000Z" },
+            ]
+          : [{ event: "commented", created_at: "2026-12-10T07:00:00.000Z" }];
+      return { code: 0, stderr: "", stdout: JSON.stringify(events) };
+    }
+    return { code: 1, stderr: "inattendu", stdout: "" };
+  };
+  const githubPort = tickets.githubTicketPort(
+    { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const },
+    { slug: "o/r", run },
+  );
+  assert.deepEqual(
+    await githubPort.listInProgress?.("/repo"),
+    [
+      { ref: "#315", title: "orphelin", url: "https://github.com/o/r/issues/315", labeledAt: "2026-12-10T08:20:00.000Z" },
+      { ref: "#316", title: "sans événement", url: "https://github.com/o/r/issues/316", labeledAt: "2026-12-10T07:30:00.000Z" },
+    ],
+    "github : dernière pose du label en timeline, sinon updatedAt ; tri par numéro",
+  );
+});
+
 test("tickets github : une issue prête dont la PR est ouverte n'est ni listée ni dispatchée (AC-1)", async () => {
   const run: tickets.CommandRunner = async (_command, args) => {
     if (args[0] === "issue" && args[1] === "list") {
@@ -6450,6 +6504,67 @@ esac
   }
 });
 
+test("reaper : pausedFollowupRuns ne retient que refresh/rework en pause sur échec, cancelRun appelle workflow cancel", async () => {
+  const bin = join(root, "reap-cli", "bin");
+  const log = join(root, "reap-cli", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json")
+    case "$5" in
+      paused) echo '[{"runId":"p1","workflow":"refresh","tags":["refresh","app"],"title":"refresh app · PR #374","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p2","workflow":"ticket-to-pr","tags":["app"],"title":"ticket-to-pr app/#1","updatedAt":"2026-12-13T00:38:36.000Z"},{"runId":"p3","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #375 · check","updatedAt":"2026-12-13T01:00:00.000Z"},{"runId":"p4","workflow":"rework","tags":["rework","app"],"title":"rework app · PR #376","updatedAt":"2026-12-13T02:00:00.000Z"},{"runId":"p5","workflow":"refresh","title":"refresh sans tags"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  "workflow show p1") echo '{"steps":[{"name":"@pool:refresh","kind":"queue","status":"completed"},{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow show p3") echo '{"steps":[{"name":"worktree","kind":"step","status":"completed"}]}' ;;
+  "workflow show p4") exit 1 ;;
+  "workflow show p5") echo '{"steps":[{"name":"worktree","kind":"step","status":"failed"}]}' ;;
+  "workflow cancel p1") echo 'cancelled' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.pausedFollowupRuns(),
+      [
+        {
+          runId: "p1",
+          workflow: "refresh",
+          project: "app",
+          pr: "374",
+          lastStepFailed: true,
+          updatedAt: "2026-12-13T00:38:36.000Z",
+        },
+        {
+          runId: "p3",
+          workflow: "rework",
+          project: "app",
+          pr: "375",
+          lastStepFailed: false,
+          updatedAt: "2026-12-13T01:00:00.000Z",
+        },
+        { runId: "p5", workflow: "refresh", lastStepFailed: true },
+      ],
+      "refresh/rework seuls ; ticket-to-pr exclu, showRun en échec (p4) exclu sans crash, tags/PR/updatedAt absents seulement omis",
+    );
+    await t3cli.cancelRun("p1", "PR #374 merged : run refresh paused en échec");
+    assert.match(
+      readFileSync(log, "utf8"),
+      /workflow cancel p1 --reason PR #374 merged/,
+      "cancelRun lance t3 workflow cancel avec la raison journalisée dans le détail du run",
+    );
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket", async () => {
   const calls: Array<string> = [];
   const ticket = (ref: string) => ({ ref, title: ref, blockedBy: [] });
@@ -7065,6 +7180,42 @@ esac
   }
 });
 
+test("dispatch : les refs des runs ticket-to-pr non terminés du projet sont lues, jamais inventées (AC-1)", async () => {
+  const bin = join(root, "dispatch-refs", "bin");
+  const log = join(root, "dispatch-refs", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2 $3" in
+  "workflow list --json")
+    case "$5" in
+      running) echo '[{"runId":"sujet","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"running","subject":{"url":"https://github.com/o/app/issues/7"}},{"runId":"resolve","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"running","subject":{"url":"https://github.com/o/app/pull/99"}},{"runId":"autre","workflow":"ticket-to-pr","tags":["ticket-to-pr","other"],"status":"running","subject":{"url":"https://github.com/o/app/issues/99"}},{"runId":"ratchet","workflow":"ratchet","tags":["ratchet","app"],"status":"running"}]' ;;
+      paused) echo '[{"runId":"file","workflow":"ticket-to-pr","title":"ticket-to-pr app/docs/tickets/0009-file.md","status":"paused"}]' ;;
+      waiting) echo '[{"runId":"gate","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"title":"app · feat(gate)","status":"waiting","subject":{"url":"https://github.com/o/app/issues/10"}},{"runId":"doublon","workflow":"ticket-to-pr","tags":["ticket-to-pr","app"],"status":"waiting","subject":{"url":"https://github.com/o/app/issues/7"}}]' ;;
+      *) exit 1 ;;
+    esac ;;
+  "workflow show resolve") echo '{"steps":[{"name":"resolve","kind":"step","status":"completed","result":{"outcome":"done","value":{"name":"app","ticketFile":"#8","ticketUrl":"https://github.com/o/app/issues/8"}}}]}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    assert.deepEqual(
+      await t3cli.activeTicketRefs("app"),
+      ["#7", "#8", "docs/tickets/0009-file.md", "#10"],
+      "sujet d'issue, `resolve.ticketFile` (le sujet PR est écrasé), titre en file et attente humaine comptent ; autre projet, ratchet et doublon non",
+    );
+    assert.match(readFileSync(log, "utf8"), /workflow show resolve --json/, "la ref absente du listage vient de l'étape resolve");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("dispatch : listOpenAgentPrs expose numéro, titre, url, brouillon, SHA et corps (openAgentPrs compatible)", async () => {
   const { repo } = fixture("dispatch-prs");
   const bin = join(root, "dispatch-prs", "bin");
@@ -7337,6 +7488,123 @@ test("followups : refresh bloqué par un run actif sur la PR ou sans place au po
   const noSlot = followups.planFollowups([pr], followups.emptyFollowupState, { slots: 0 });
   assert.deepEqual(noSlot.actions, [], "sans place au pool, le refresh attend le tick suivant");
   assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
+});
+
+test("followups : planReapFollowups annule les suivis paused en échec sur PR close, hors grâce, plafonnés", () => {
+  const now = "2026-12-15T12:00:00.000Z";
+  const run = (over: Partial<followups.PausedFollowupRun> = {}): followups.PausedFollowupRun => ({
+    runId: "r1",
+    workflow: "refresh",
+    project: "app",
+    pr: "374",
+    lastStepFailed: true,
+    updatedAt: "2026-12-13T00:38:36.000Z",
+    ...over,
+  });
+  const merged = { "app:374": "merged" as const };
+
+  const hit = followups.planReapFollowups([run()], merged, now);
+  assert.equal(hit.length, 1, "refresh paused en échec sur PR mergée depuis plus de la grâce : annulé");
+  assert.match(hit[0]?.reason ?? "", /PR #374 merged/, "la raison nomme la PR et son état");
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "closed" }, now).length,
+    1,
+    "PR fermée non mergée : annulé aussi",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:50:00.000Z" })], merged, now).length,
+    0,
+    "pause récente sous la grâce de 15 min : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ lastStepFailed: false })], merged, now).length,
+    0,
+    "pause sans étape en échec : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "ticket-to-pr" })], merged, now).length,
+    0,
+    "un ticket-to-pr en pause (quota-wait) n'est jamais reapé, quel que soit son âge",
+  );
+  assert.equal(
+    followups.planReapFollowups([run()], { "app:374": "open" }, now).length,
+    0,
+    "PR encore ouverte : conservé",
+  );
+  assert.equal(followups.planReapFollowups([run()], {}, now).length, 0, "état de PR inconnu : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: undefined })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé (fermé par défaut)",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ workflow: "rework" })], merged, now).length,
+    1,
+    "un rework suit la même règle qu'un refresh",
+  );
+  const many = Array.from({ length: 5 }, (_, i) => run({ runId: `r${i}`, pr: `37${i}` }));
+  const manyStates = Object.fromEntries(many.map((candidate) => [`app:${candidate.pr}`, "merged" as const]));
+  assert.deepEqual(
+    followups.planReapFollowups(many, manyStates, now).map((candidate) => candidate.runId),
+    ["r0", "r1", "r2"],
+    "plafond de 3 annulations par tick, dans l'ordre d'entrée",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ project: undefined })], { ":374": "merged" }, now).length,
+    0,
+    "sans projet, jamais de reap même si la clé vide dirait merged (revue Neon, W-2)",
+  );
+  assert.equal(followups.planReapFollowups([run({ pr: undefined })], merged, now).length, 0, "sans PR : conservé");
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "pas-une-date" })], merged, now).length,
+    0,
+    "updatedAt illisible : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T13:00:00.000Z" })], merged, now).length,
+    0,
+    "updatedAt dans le futur : conservé",
+  );
+  assert.equal(
+    followups.planReapFollowups([run({ updatedAt: "2026-12-15T11:45:00.000Z" })], merged, now).length,
+    1,
+    "borne exacte de la grâce (15 min) : reapé",
+  );
+});
+
+test("followups : prLifecycleState lit merged/closed/open, toute lecture impossible rend unknown", async () => {
+  const remote = "https://github.com/o/r.git";
+  const runner =
+    (code: number, payload: unknown): tickets.CommandRunner =>
+    async () => ({ code, stdout: typeof payload === "string" ? payload : JSON.stringify(payload), stderr: "" });
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", {
+      run: runner(0, { state: "MERGED", mergedAt: "2026-12-12T00:00:00Z" }),
+    }),
+    "merged",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "CLOSED", mergedAt: null }) }),
+    "closed",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, { state: "OPEN", mergedAt: null }) }),
+    "open",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(1, "") }),
+    "unknown",
+    "un échec CLI ne tranche jamais à la place de la forge",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", remote, "374", { run: runner(0, "pas du json") }),
+    "unknown",
+  );
+  assert.equal(
+    await followups.prLifecycleState("/repo", "https://gitlab.example.com/o/r.git", "374", { run: runner(0, { state: "MERGED" }) }),
+    "unknown",
+    "hors GitHub, aucun reap ne partira sur une lecture absente",
+  );
 });
 
 test("followups : lecture de la forge, retard lu par compare base...tête, en best-effort", async () => {
@@ -7653,6 +7921,63 @@ test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)",
   git(repo, "push", "-q", "origin", "agent/issue-1-fix");
   commit(wt.path, "encore.txt", "divergence");
   await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
+});
+
+test("refresh/rework : remoteBranchState distingue branche présente, supprimée, origin injoignable et sans origin", async () => {
+  const { repo } = fixture("remote-branch-state");
+  const bare = join(root, "remote-branch-state", "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  git(repo, "push", "-q", "-u", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+  };
+  assert.equal(await core.remoteBranchState(resolved, "agent/issue-1-fix"), "present", "branche poussée : présente");
+  git(repo, "push", "-q", "origin", "--delete", "agent/issue-1-fix");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "branche supprimée après merge : absente, le workflow de suivi doit s'arrêter proprement",
+  );
+  // Non-régression revue Neon (B-1) : `ls-remote` sans préfixe complet fait un suffix-match et
+  // rendrait `present` tant qu'une autre branche partage le suffixe.
+  git(repo, "checkout", "-qb", "archive/agent/issue-1-fix");
+  commit(repo, "archive.txt", "archive");
+  git(repo, "push", "-q", "-u", "origin", "archive/agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  assert.equal(
+    await core.remoteBranchState(resolved, "agent/issue-1-fix"),
+    "absent",
+    "une branche archive/<même suffixe> ne rend pas la branche supprimée présente",
+  );
+
+  const unreachable = join(root, "remote-branch-state-unreachable");
+  mkdirSync(unreachable, { recursive: true });
+  git(unreachable, "init", "-q", "-b", "main");
+  commit(unreachable, "fichier.txt", "base");
+  git(unreachable, "remote", "add", "origin", join(root, "remote-branch-state", "absent.git"));
+  await assert.rejects(
+    () => core.remoteBranchState({ ...resolved, repo: unreachable }, "agent/issue-1-fix"),
+    /ls-remote|origin/,
+    "un origin injoignable lève une erreur (pause comme aujourd'hui), jamais un absent silencieux",
+  );
+
+  const noOrigin = fixture("remote-branch-state-noorigin").repo;
+  assert.equal(
+    await core.remoteBranchState({ ...resolved, repo: noOrigin }, "agent/issue-1-fix"),
+    "present",
+    "sans origin, on garde la logique actuelle : createBranchWorktree partira de la branche locale",
+  );
 });
 
 test("refresh : mergeBase fusionne la base à jour, puis déclare la branche à jour au second passage", async () => {
@@ -11774,6 +12099,74 @@ test("notify : version sortante signalée une fois, avec l'action de drainage", 
 
 test("notify : rien à signaler → aucune notification", () => {
   assert.deepEqual(notify.computeNotifications(notifyBase("2026-12-09T08:00:00.000Z"), {}), []);
+});
+
+test("notify : ticket en cours sans run depuis ≥10 min → une alerte orphelin dédoublonnée, alerte seulement (AC-2, AC-3, AC-4)", () => {
+  const ticket: notify.NotifyInProgress = {
+    project: "agent-kit",
+    ref: "#315",
+    title: "feat(dispatch): détecter les tickets orphelins",
+    url: "https://example.invalid/issues/315",
+    labeledAt: "2026-12-10T08:00:00.000Z",
+  };
+  const orphanAt = (now: string, runs: ReadonlyArray<notify.NotifyRun> = []): notify.NotifyObserved => ({
+    ...notifyBase(now),
+    inProgress: [ticket],
+    runs,
+  });
+
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T08:09:59.000Z"), {}).length,
+    0,
+    "label posé depuis moins de 10 min → rien",
+  );
+
+  const due = notify.computeNotifications(orphanAt("2026-12-10T08:10:00.000Z"), {});
+  assert.equal(due.length, 1, "label posé depuis exactement 10 min, sans run → une alerte");
+  assert.equal(due[0]?.key, "orphan:agent-kit:#315:2026-12-10T08:00:00.000Z", "clé (projet, ref, date de pose)");
+  assert.match(due[0]?.title ?? "", /orphelin/);
+  assert.match(due[0]?.title ?? "", /#315/);
+  assert.match(due[0]?.body ?? "", /2026-12-10T08:00:00\.000Z/, "la date de pose est portée");
+  assert.match(due[0]?.body ?? "", /ne relance ni ne libère/, "le dispatch alerte seulement : ni relance ni libération (AC-3)");
+  assert.equal(due[0]?.priority, 4, "un ticket bloqué invisible bloque un humain → priorité haute");
+  assert.equal(due[0]?.url, "https://example.invalid/issues/315");
+
+  const sent: Record<string, string> = { [String(due[0]?.key)]: "2026-12-10T08:10:00.000Z" };
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T08:11:00.000Z"), sent).length,
+    0,
+    "deux ticks sur le même état → une seule alerte",
+  );
+
+  const activeRun: notify.NotifyRun = {
+    runId: "run315",
+    workflow: "ticket-to-pr",
+    version: 15,
+    title: "agent-kit · feat(dispatch): détecter les tickets orphelins",
+    status: "running",
+    project: "agent-kit",
+    ref: "#315",
+    updatedAt: "2026-12-10T08:00:00.000Z",
+    steps: [],
+  };
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T09:00:00.000Z", [activeRun]), {}).length,
+    0,
+    "run actif pour ce ticket → rien, même après 10 min",
+  );
+  assert.equal(
+    notify.computeNotifications(orphanAt("2026-12-10T09:00:00.000Z", [{ ...activeRun, ref: "#316" }]), {}).length,
+    1,
+    "un run pour un autre ticket ne couvre pas celui-ci",
+  );
+
+  const undated: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T08:01:00.000Z"),
+    inProgress: [{ project: "agent-kit", ref: "#315", title: ticket.title }],
+  };
+  const undatedMessages = notify.computeNotifications(undated, {});
+  assert.equal(undatedMessages.length, 1, "date de pose inconnue → signalé tout de suite (fermé par défaut, comme la pause)");
+  assert.equal(undatedMessages[0]?.key, "orphan:agent-kit:#315:sans-date");
 });
 
 test("notify : pause du dispatch de plus de 30 min → une fois, raison, date et dispatch-resume (AC-1)", () => {
