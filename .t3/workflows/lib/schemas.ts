@@ -52,6 +52,13 @@ export const BlastVerdict = Schema.Struct({
   unproven: Schema.String,
 });
 
+/** Contexte de vérification des preuves `citation` d'un tour : diff `from..to` et grille design au SHA relu. */
+export const CitationEvidence = Schema.Struct({
+  diff: Schema.optional(Schema.String),
+  diffTruncated: Schema.optional(Schema.Boolean),
+  designGrid: Schema.optional(Schema.String),
+});
+
 export const Finding = Schema.Struct(findingFields);
 export const Review = Schema.Struct({
   standardsIssues: Schema.Array(Finding),
