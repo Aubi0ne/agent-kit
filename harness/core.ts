@@ -2215,6 +2215,36 @@ export const modifiedProofDiff = async (wt: Worktree, from: string, to: string):
   return diff.length > MAX_AUDIT_DIFF ? `${diff.slice(0, MAX_AUDIT_DIFF)}\n… (diff tronqué)` : diff;
 };
 
+/** Plafond du diff de review lu pour vérifier ses citations : au-delà, fail-closed. */
+export const MAX_REVIEW_DIFF = 250_000;
+
+/**
+ * Contexte de vérification des preuves `citation` d'un tour de review : diff du range relu
+ * (`from..to`) et texte de la grille de design au SHA relu. Absent ou tronqué ⇒ la citation
+ * n'est pas vérifiable et le blocker est rétrogradé « non prouvé ».
+ */
+export interface CitationEvidence {
+  readonly diff?: string;
+  readonly diffTruncated?: boolean;
+  readonly designGrid?: string;
+}
+
+/** Diff `from..to` et grille design au SHA `to`, lus dans un worktree local (aucune commande du Projet). */
+export const reviewCitationEvidence = async (wt: Worktree, from: string, to: string): Promise<CitationEvidence> => {
+  assertLocalWorktree(wt);
+  const diffResult = await exec("git", ["diff", "--no-ext-diff", "--no-renames", `${from}..${to}`], { cwd: wt.path });
+  if (diffResult.code !== 0) throw new Error(`git diff ${from}..${to} → ${diffResult.code}\n${tail(diffResult.stderr, 2_000)}`);
+  const full = diffResult.stdout;
+  const diffTruncated = full.length > MAX_REVIEW_DIFF;
+  const gridResult = await exec("git", ["show", `${to}:${DESIGN_REVIEW_FILE}`], { cwd: wt.path });
+  const designGrid = gridResult.code === 0 ? gridResult.stdout : undefined;
+  return {
+    diff: diffTruncated ? full.slice(0, MAX_REVIEW_DIFF) : full,
+    ...(diffTruncated ? { diffTruncated: true } : {}),
+    ...(designGrid === undefined ? {} : { designGrid }),
+  };
+};
+
 // ── Review (alignée sur standards/CODING_STANDARDS.md) ─────────────────────────
 
 export const SEVERITIES = ["blocker", "warning", "nit"] as const;
@@ -2265,8 +2295,104 @@ export const citableProofRule = (rule: string): boolean =>
 
 const filledProofField = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
 
-/** Ce qui manque à la preuve d'un finding : `undefined` si elle est recevable. */
-const proofProblem = (f: Finding): string | undefined => {
+const codeCitableRule = (rule: string): boolean =>
+  (CITABLE_PROOF_RULES as ReadonlyArray<string>).includes(rule) || rule.startsWith("INV-");
+
+const normalizeCitationPath = (path: string): string => path.replace(/^\.\//, "");
+
+const diffHeaderPath = (raw: string, prefix: "a/" | "b/"): string | undefined => {
+  const header = raw.split("\t")[0] ?? "";
+  if (header === "/dev/null") return undefined;
+  const unquoted = header.startsWith('"') && header.endsWith('"') ? header.slice(1, -1).replace(/\\(["\\])/g, "$1") : header;
+  return normalizeCitationPath(unquoted.startsWith(prefix) ? unquoted.slice(prefix.length) : unquoted);
+};
+
+interface DiffCitationLine {
+  readonly file: string;
+  readonly side: "old" | "new";
+  readonly line: number;
+  readonly text: string;
+}
+
+/** Lignes citables d'un diff unifié : `excerpt` littéral avec préfixe ; `line` nouveau pour `+`/contexte, ancien pour `-`. */
+const diffCitationLines = (diff: string): ReadonlyArray<DiffCitationLine> => {
+  const parsed: Array<DiffCitationLine> = [];
+  let oldPath: string | undefined;
+  let newPath: string | undefined;
+  let inHunk = false;
+  let oldLine = 0;
+  let newLine = 0;
+  for (const raw of diff.split(/\r?\n/)) {
+    if (raw.startsWith("diff --git ")) {
+      inHunk = false;
+      oldPath = undefined;
+      newPath = undefined;
+      continue;
+    }
+    if (!inHunk && raw.startsWith("--- ")) {
+      oldPath = diffHeaderPath(raw.slice(4), "a/");
+      continue;
+    }
+    if (!inHunk && raw.startsWith("+++ ")) {
+      newPath = diffHeaderPath(raw.slice(4), "b/");
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk !== null) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (raw.startsWith("\\")) continue;
+    if (raw === "") {
+      inHunk = false;
+      continue;
+    }
+    const marker = raw[0];
+    if (marker === "+" && newPath !== undefined) {
+      parsed.push({ file: newPath, side: "new", line: newLine, text: raw });
+      newLine++;
+    } else if (marker === "-" && oldPath !== undefined) {
+      parsed.push({ file: oldPath, side: "old", line: oldLine, text: raw });
+      oldLine++;
+    } else if (marker === " ") {
+      const path = newPath ?? oldPath;
+      if (path !== undefined) parsed.push({ file: path, side: "new", line: newLine, text: raw });
+      oldLine++;
+      newLine++;
+    } else {
+      inHunk = false;
+    }
+  }
+  return parsed;
+};
+
+const codeCitationProblem = (proof: Extract<FindingProof, { kind: "citation" }>, evidence: CitationEvidence): string | undefined => {
+  if (evidence.diff === undefined) return "diff de la review indisponible";
+  if (evidence.diffTruncated === true) return "diff de la review tronqué";
+  const expectedSide = proof.excerpt.startsWith("-") ? "old" : proof.excerpt.startsWith("+") || proof.excerpt.startsWith(" ") ? "new" : undefined;
+  const file = normalizeCitationPath(proof.file);
+  const verified =
+    expectedSide !== undefined &&
+    diffCitationLines(evidence.diff).some((line) => line.file === file && line.side === expectedSide && line.line === proof.line && line.text === proof.excerpt);
+  return verified ? undefined : `citation non vérifiée dans le diff (${proof.file}:${proof.line})`;
+};
+
+const designCitationProblem = (f: Finding, proof: Extract<FindingProof, { kind: "citation" }>, evidence: CitationEvidence): string | undefined => {
+  if (normalizeCitationPath(proof.file) !== DESIGN_REVIEW_FILE) return `citation design hors grille (${proof.file})`;
+  if (evidence.designGrid === undefined) return "grille design indisponible";
+  const line = evidence.designGrid.split(/\r?\n/)[proof.line - 1];
+  if (line === undefined || line.trim() === "" || line.trim() !== proof.excerpt.trim()) {
+    return `citation design non vérifiée dans la grille (${proof.file}:${proof.line})`;
+  }
+  return undefined;
+};
+
+/** Ce qui manque à la preuve d'un finding : `undefined` si elle est recevable (forme et, pour une
+ *  citation, correspondance avec le diff ou la grille de design). */
+const proofProblem = (f: Finding, axis: "standards" | "spec" | "design", evidence: CitationEvidence): string | undefined => {
   const proof = f.proof;
   if (proof === undefined) return "aucune preuve fournie";
   switch (proof.kind) {
@@ -2279,7 +2405,9 @@ const proofProblem = (f: Finding): string | undefined => {
       return missing.length === 0 ? undefined : `preuve run incomplète (${missing.join(", ")})`;
     }
     case "citation": {
-      if (!citableProofRule(f.rule)) {
+      if (axis === "design") {
+        if (!/^DR-\d+$/.test(f.rule)) return `citation design interdite sur la règle ${f.rule} (DR-n attendu)`;
+      } else if (!codeCitableRule(f.rule)) {
         return `citation interdite sur la règle ${f.rule} (réservée à ${CITABLE_PROOF_RULES.join(", ")} ou INV-*)`;
       }
       const missing = [
@@ -2287,7 +2415,8 @@ const proofProblem = (f: Finding): string | undefined => {
         ...(Number.isInteger(proof.line) && proof.line > 0 ? [] : ["line"]),
         ...(filledProofField(proof.excerpt) ? [] : ["excerpt"]),
       ];
-      return missing.length === 0 ? undefined : `preuve citation incomplète (${missing.join(", ")})`;
+      if (missing.length > 0) return `preuve citation incomplète (${missing.join(", ")})`;
+      return axis === "design" ? designCitationProblem(f, proof, evidence) : codeCitationProblem(proof, evidence);
     }
     default:
       return "preuve de type inconnu";
@@ -2296,9 +2425,9 @@ const proofProblem = (f: Finding): string | undefined => {
 
 /** « A finding survives only when a run proves it » : un blocker sans preuve recevable devient un
  *  warning marqué « non prouvé », donc ne déclenche aucun tour de `review-fix`. */
-const provenOrWarning = (f: Finding): Finding => {
+const provenOrWarning = (f: Finding, axis: "standards" | "spec" | "design", evidence: CitationEvidence): Finding => {
   if (f.severity !== "blocker") return f;
-  const problem = proofProblem(f);
+  const problem = proofProblem(f, axis, evidence);
   return problem === undefined ? f : { ...f, severity: "warning", summary: `${f.summary} (non prouvé : ${problem})` };
 };
 
@@ -2318,16 +2447,21 @@ export interface Tracked extends Finding {
 /**
  * Fusion déterministe d'une review dans le registre : seuls des blockers ouverts peuvent être résolus
  * (ids inconnus ignorés) ; un finding au même endroit (fichier, ligne, classe) qu'un finding connu est
- * écarté ; un blocker sans preuve recevable est rétrogradé en warning « non prouvé » ; les nouveaux
- * reçoivent un id stable `R<tour>-<n>`.
+ * écarté ; un blocker sans preuve recevable (citation vérifiée contre le diff ou la grille de design)
+ * est rétrogradé en warning « non prouvé » ; les nouveaux reçoivent un id stable `R<tour>-<n>`.
  */
-export const mergeReview = (ledger: ReadonlyArray<Tracked>, review: Review, round: number): ReadonlyArray<Tracked> => {
+export const mergeReview = (
+  ledger: ReadonlyArray<Tracked>,
+  review: Review,
+  round: number,
+  evidence: CitationEvidence = {},
+): ReadonlyArray<Tracked> => {
   const resolved = new Set(review.resolvedIds);
   const updated = ledger.map((f) => (f.status === "open" && f.severity === "blocker" && resolved.has(f.id) ? { ...f, status: "resolved" as const } : f));
   const fresh = [
-    ...review.standardsIssues.map((f) => ({ ...provenOrWarning(f), axis: "standards" as const })),
-    ...review.specIssues.map((f) => ({ ...provenOrWarning(f), axis: "spec" as const })),
-    ...(review.designIssues ?? []).map((f) => ({ ...provenOrWarning(f), axis: "design" as const })),
+    ...review.standardsIssues.map((f) => ({ ...provenOrWarning(f, "standards", evidence), axis: "standards" as const })),
+    ...review.specIssues.map((f) => ({ ...provenOrWarning(f, "spec", evidence), axis: "spec" as const })),
+    ...(review.designIssues ?? []).map((f) => ({ ...provenOrWarning(f, "design", evidence), axis: "design" as const })),
   ]
     .filter((f) => !ledger.some((k) => k.file === f.file && k.line === f.line && k.bugClass === f.bugClass))
     .map((f, i) => ({ ...f, id: `R${round}-${i + 1}`, round, status: "open" as const }));

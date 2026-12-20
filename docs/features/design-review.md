@@ -20,9 +20,10 @@ de bord. En `--retrofit`, rien ne change ; `/new-project` ne porte qu'un pointeu
 étape (l'app n'existe pas encore en phase `cadre`).
 Il ne reçoit jamais
 les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
-le registre avec l'axe `design`, un blocker empêche la PR, et les corrections passent par
-`review-fix` puis une nouvelle capture. Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille
-ou hors Cage, la passe est sautée avec une raison dans le journal. Avec `shots.publish: "pr-attach"`,
+le registre avec l'axe `design`, un blocker empêche la PR, sa citation est vérifiée contre la ligne
+de la grille au SHA relu, et les corrections passent par `review-fix` puis une nouvelle capture.
+Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille ou hors Cage, la passe est sautée avec
+une raison dans le journal. Avec `shots.publish: "pr-attach"`,
 les captures du commit livré sont jointes à la PR GitHub (`gh pr create --attach`) ou téléversées sur
 GitLab (`projects/:id/uploads`), avec repli texte si l'upload échoue ; aucune capture n'est commitée.
 En amont, quand `docs/design/DESIGN.md` est présent à la résolution, le brief `implement` rappelle de
