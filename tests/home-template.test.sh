@@ -81,6 +81,7 @@ check "AGENT_HOME idempotent dans service.env" '[ "$(grep -c "^AGENT_HOME=" "$T3
 printf '| fantome |\n' >> "$home/AGENTS.md"
 check "## Dispatch : projet absent de ## Projets refusé" '! just check >"$work/dispatch1.out" 2>&1 && grep -q "fantome" "$work/dispatch1.out"'
 sed -i 's/^| fantome |$/| app |/' "$home/AGENTS.md"
+git -C "$home" commit -qam "chore: dispatch app"
 check "## Dispatch : dossier local absent avertit sans bloquer" 'just check >"$work/dispatch2.out" 2>&1 && grep -q "WARN home :.*app" "$work/dispatch2.out"'
 mkdir -p "$work/app"
 check "## Dispatch : dossier local sans harness.json ni dispatch refusé" '! just check >"$work/dispatch3.out" 2>&1 && grep -q "app" "$work/dispatch3.out" && grep -q "dispatch" "$work/dispatch3.out"'
@@ -97,6 +98,18 @@ check "machine.json maxRuns 0 : refusé avec message actionnable" '! just check 
 printf '{"version":1,"maxRuns":1.5}\n' > "$home/machine.json"
 check "machine.json maxRuns non entier : refusé" '! just check >"$work/machine4.out" 2>&1 && grep -q "maxRuns doit être un entier ≥ 1" "$work/machine4.out"'
 rm -f "$home/machine.json"
+
+# 5c. Branche et arbre du Home servi : checkout dérivé et sale signalés sans bloquer (AC-1, AC-3).
+git -C "$home" checkout -q -b feat/derivee
+printf '\n# dérive\n' >> "$home/README.md"
+git -C "$home" commit -qam "chore: dérive"
+mkdir -p "$home/radar"
+printf 'note non commitée\n' > "$home/radar/note.md"
+if just --justfile "$work/agent-kit/justfile" --working-directory "$work/agent-kit" check-home "$home" >"$work/home-state.out" 2>&1; then home_state_code=0; else home_state_code=$?; fi
+check "home-template : branche dérivée et arbre sale signalés sans bloquer par check-home" '[ "$home_state_code" = 0 ] && grep -q "WARN home :.*branche servie.*feat/derivee" "$work/home-state.out" && grep -q "WARN home :.*arbre sale.*radar/note.md" "$work/home-state.out"'
+git -C "$home" checkout -q main
+git -C "$home" branch -q -D feat/derivee
+rm -rf "$home/radar"
 
 # 6. just project-status depuis le Home Repo instancié : progression jusqu'au vert sans réseau.
 sed -i '/^| :--- | :--- | :--- | :--- | :--- |$/a\| onboard | `../onboard` | — | main | actif |' "$home/AGENTS.md"

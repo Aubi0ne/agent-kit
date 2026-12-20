@@ -45,6 +45,9 @@ interactives).
 ## Vérifier
 
 ```sh
-just check          # contrat du home
+just check          # contrat du home, branche déclarée et arbre propre (avertissements non bloquants)
 just project-status <nom> --json
 ```
+
+La ligne `Branche servie : \`main\`` de `AGENTS.md` déclare la branche servie par T3 ; `just check`
+signale sans bloquer un checkout sur une autre branche, un écart avec l'upstream ou un arbre sale.
