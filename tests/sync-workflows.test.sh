@@ -8,7 +8,7 @@
 # celui du nouveau avant l'échéance, sont acceptés ; seul le dernier observé fait foi.
 set -euo pipefail
 # Les variables du guard et de l'hôte ne doivent pas influencer ce dépôt jetable.
-unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS FAKE_NPM_FAIL FAKE_NPM_CALLS FAKE_T3_PREVIOUS_REGISTERED FAKE_T3_LATE_DELAY || true
+unset AGENT_GUARD_BASE AGENT_HOME ALLOW_GUARD_CHANGES CHANGED_FILES T3CODE_HOME T3CODE_WORKFLOWS SYNC_WORKFLOWS_ALLOW_UNMERGED DEPLOY_WORKFLOWS_ATTEMPTS FAKE_NPM_FAIL FAKE_NPM_CALLS FAKE_T3_PREVIOUS_REGISTERED FAKE_T3_LATE_DELAY || true
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -127,6 +127,8 @@ git init -q --bare -b main "$remote"
 main="$work/checkout"
 git init -q -b main "$main"
 cp "$root/justfile" "$main/justfile"
+mkdir -p "$main/scripts"
+cp "$root/scripts/check-models-snapshot.mjs" "$main/scripts/check-models-snapshot.mjs"
 mkdir -p "$main/.t3/workflows"
 cp -a "$root/.t3/workflows/lib" "$main/.t3/workflows/lib"
 cp -a "$root/harness" "$main/harness"
@@ -341,6 +343,55 @@ case "$override_target" in
   "$home_override/workflow-releases/"*/".t3/workflows/ping.ts") ok "override : lien vers un snapshot, pas le checkout" ;;
   *) ko "override : lien vers un snapshot, pas le checkout (cible : ${override_target:-aucune})" ;;
 esac
+
+# ── #316 AC-2 : `models.json` du Home validé contre le snapshot candidat avant la bascule ──
+git -C "$main" pull -q --ff-only
+agent_home_316="$work/agent-home-316"
+mkdir -p "$agent_home_316"
+printf '{"version":2,"roles":{"design-review":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$agent_home_316/models.json"
+served_before_316=$(readlink -f "$home_override/workflows/ping.ts" 2>/dev/null || true)
+sed -i 's/"design-review", //' "$main/harness/models.ts"
+git -C "$main" add harness/models.ts
+git -C "$main" commit -qm "feat(harness): retire design-review (fixture #316)"
+git -C "$main" push -q origin main
+sha_no_role=$(git -C "$main" rev-parse HEAD)
+expect 1 "#316 AC-2 : candidat sans le rôle design-review du Home : sync refusé" sync_at "$main" "$home_override" AGENT_HOME="$agent_home_316"
+contains "snapshot candidat" "#316 AC-2 : le refus nomme le snapshot candidat"
+contains "design-review" "#316 AC-2 : le refus nomme le rôle refusé"
+[ "$(readlink -f "$home_override/workflows/ping.ts" 2>/dev/null || true)" = "$served_before_316" ] \
+  && ok "#316 AC-2 : les liens restent inchangés après le refus" \
+  || ko "#316 AC-2 : les liens restent inchangés après le refus"
+[ ! -e "$home_override/workflow-releases/$sha_no_role" ] \
+  && ok "#316 AC-2 : aucun snapshot candidat laissé après le refus" \
+  || ko "#316 AC-2 : aucun snapshot candidat laissé après le refus"
+
+sed -i 's/"review", "analyse"/"review", "design-review", "analyse"/' "$main/harness/models.ts"
+git -C "$main" add harness/models.ts
+git -C "$main" commit -qm "feat(harness): restaure design-review (fixture #316)"
+git -C "$main" push -q origin main
+sha_with_role=$(git -C "$main" rev-parse HEAD)
+expect 0 "#316 AC-2 : candidat aligné sur models.json du Home : sync accepté" sync_at "$main" "$home_override" AGENT_HOME="$agent_home_316"
+[ "$(readlink -f "$home_override/workflows/ping.ts" 2>/dev/null || true)" = "$home_override/workflow-releases/$sha_with_role/.t3/workflows/ping.ts" ] \
+  && ok "#316 AC-2 : les liens basculent sur le candidat aligné" \
+  || ko "#316 AC-2 : les liens basculent sur le candidat aligné"
+
+# Snapshot déjà extrait : la validation court encore avant la bascule.
+printf '{"version":2,"roles":{"nouveau-role":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$agent_home_316/models.json"
+expect 1 "#316 AC-2 : snapshot déjà extrait sans le rôle du Home : sync refusé" sync_at "$main" "$home_override" AGENT_HOME="$agent_home_316"
+contains "nouveau-role" "#316 AC-2 : le refus (snapshot déjà extrait) nomme le rôle refusé"
+[ "$(readlink -f "$home_override/workflows/ping.ts" 2>/dev/null || true)" = "$home_override/workflow-releases/$sha_with_role/.t3/workflows/ping.ts" ] \
+  && ok "#316 AC-2 : les liens restent inchangés (snapshot déjà extrait)" \
+  || ko "#316 AC-2 : les liens restent inchangés (snapshot déjà extrait)"
+
+# Checkout sans le script de validation : refus explicite, pas de bascule.
+printf '{"version":2,"roles":{"design-review":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}}\n' > "$agent_home_316/models.json"
+rm -f "$main/scripts/check-models-snapshot.mjs"
+expect 1 "#316 AC-2 : script de validation absent du checkout : sync refusé" sync_at "$main" "$home_override" AGENT_HOME="$agent_home_316"
+contains "check-models-snapshot.mjs absent du checkout" "#316 AC-2 : le refus nomme le script absent"
+[ "$(readlink -f "$home_override/workflows/ping.ts" 2>/dev/null || true)" = "$home_override/workflow-releases/$sha_with_role/.t3/workflows/ping.ts" ] \
+  && ok "#316 AC-2 : les liens restent inchangés sans script de validation" \
+  || ko "#316 AC-2 : les liens restent inchangés sans script de validation"
+git -C "$main" checkout -q -- scripts/check-models-snapshot.mjs
 
 if [ "$failures" -gt 0 ]; then
   printf 'sync-workflows : %s échec(s)\n' "$failures" >&2

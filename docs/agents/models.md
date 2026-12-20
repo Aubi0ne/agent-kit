@@ -129,6 +129,27 @@ node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --check
 
 Un modèle ajouté côté T3 demande de régénérer le manifeste, puis de monter `kit_ref` sur le Home.
 
+## Double contrôle : checkout et snapshot (#316)
+
+Le checkout du kit n'est pas le harness réellement servi par T3 : les workflows tournent depuis
+le snapshot immuable `~/.t3/workflow-releases/<sha>` (voir [workflows.md](workflows.md)), dont le
+`harness/models.ts` peut diverger de celui du checkout. Valider `models.json` contre le seul
+checkout a répondu `ok` pendant l'incident du 2026-12-10 alors que le harness déployé refusait le
+rôle `design-review` : faux vert. Deux contrôles ferment l'écart, au moment où il peut encore
+être rattrapé :
+
+| Moment | Contrôle | Refus |
+| :--- | :--- | :--- |
+| `just check-home <home>` (le `just check` du Home), via `scripts/check-home.mjs` | Si `$T3CODE_WORKFLOWS` (défaut `~/.t3/workflows`) pointe vers un snapshot distinct du checkout, `models.json` est relu par le `harness/models.ts` de ce snapshot déployé, en plus du checkout | Écart explicite, dans les deux sens : un rôle connu du checkout mais pas du snapshot, ou l'inverse, est refusé en nommant les deux racines et l'erreur du parseur qui refuse |
+| `just sync-workflows`, via `scripts/check-models-snapshot.mjs` | Si `AGENT_HOME` est défini, `$AGENT_HOME/models.json` est relu par le `harness/models.ts` du snapshot **candidat** — avant le `mv` du temporaire quand le snapshot est neuf, et avant la bascule des liens quand il existe déjà | La bascule ne se fait pas : liens actuels intacts, temporaire supprimé quand le candidat était neuf. Corriger `models.json` ou le candidat, puis relancer |
+
+Sans snapshot déployé détectable derrière `$T3CODE_WORKFLOWS`, `check-home` garde son comportement
+historique (checkout seul) ; sans `AGENT_HOME` défini, `sync-workflows` ne valide pas le Home.
+Le contrôle catalogue ci-dessus reste celui du checkout du kit : seul le schéma des rôles (versions,
+rôles connus, clés) est relu dans le snapshot. `models.json` n'est jamais figé ni copié dans le
+snapshot — il reste une donnée du Home, pour garder la bascule de quota d'urgence ; le snapshot ne
+porte que le parseur.
+
 ## Résolution
 
 Le modèle **principal** suit l'ordre habituel :

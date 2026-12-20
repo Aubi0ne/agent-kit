@@ -169,6 +169,7 @@ docs/agents/issue-tracker.md#passer-à-un-autre-tracker
 docs/agents/models.md
 docs/agents/models.md#schéma-version-2
 docs/agents/models.md#catalogue-t3-et-modèles-évités
+docs/agents/models.md#double-contrôle--checkout-et-snapshot-316
 docs/agents/models.md#résolution
 docs/agents/models.md#rôle-design-review-optionnel
 docs/agents/models.md#fallback-à-lexécution
