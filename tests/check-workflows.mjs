@@ -173,6 +173,106 @@ if (!multipleLiterals('const x = Schema.Literal("a", "b");') || multipleLiterals
   console.error("FAIL canary : Schema.Literal multi-valeurs n'est pas détecté");
 } else console.log("ok   canary : Schema.Literal multi-valeurs est détecté");
 
+// 5. Garde statique #319 : chaque stop() de ticket-to-pr.ts transitionne le ticket avant de
+// s'arrêter. Un stop() nu laisse `agent:in-progress` sur l'issue (incident du 2026-12-10, INV-12) ;
+// seul un stop() après `linkPr` est dispensé (`agent:pr-open` a déjà remplacé le label).
+// Un appel qui transitionne le label ticket : les helpers du cœur (#313) ou les primitives du port
+// (`fail` → agent:failed, `reportHuman` → ready-for-human), ou `linkPr` (agent:pr-open, dispensé).
+const STOP_TRANSITION =
+  /\b(?:failResolveTicket|transitionStoppedTicket|linkPr|linkTicketPr)\s*\(|(?<!Effect\.)\b(?:fail|reportHuman)\s*\(/;
+
+// Masque commentaires et chaînes en conservant les retours à la ligne (mêmes indices, lignes justes).
+const maskCode = (source) => {
+  const chars = source.split("");
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "/" && source[i + 1] === "/") {
+      while (i < source.length && source[i] !== "\n") chars[i++] = " ";
+    } else if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      const stopAt = end === -1 ? source.length : end + 2;
+      for (; i < stopAt; i++) if (chars[i] !== "\n") chars[i] = " ";
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== ch) {
+        if (source[j] === "\\") j++;
+        j++;
+      }
+      const stopAt = Math.min(j + 1, source.length);
+      for (; i < stopAt; i++) if (chars[i] !== "\n") chars[i] = " ";
+    } else i++;
+  }
+  return chars.join("");
+};
+
+// Une transition compte sur le chemin du stop seulement si elle précède le stop dans un de ses
+// blocs englobants, au même niveau : une transition cachée dans une branche sœur ne prouve rien.
+const transitionBeforeStop = (code, stopIndex) => {
+  const blocks = [];
+  for (let i = 0; i < stopIndex; i++) {
+    if (code[i] === "{") blocks.push(i);
+    else if (code[i] === "}") blocks.pop();
+  }
+  for (const blockStart of [...blocks.reverse(), -1]) {
+    let depth = 0;
+    let text = "";
+    for (let i = blockStart + 1; i < stopIndex; i++) {
+      const ch = code[i];
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      else if (depth === 0) text += ch;
+    }
+    if (STOP_TRANSITION.test(text)) return true;
+  }
+  return false;
+};
+
+const stopTransitionProblems = (source) => {
+  const code = maskCode(source);
+  const problems = [];
+  for (const match of code.matchAll(/\bstop\s*\(/g)) {
+    if (transitionBeforeStop(code, match.index)) continue;
+    const line = code.slice(0, match.index).split("\n").length;
+    problems.push(
+      `ligne ${line} : stop() sans transition du ticket — attendu avant stop() : fail (agent:failed) ou reportHuman (ready-for-human), ou linkPr (agent:pr-open) après la PR`,
+    );
+  }
+  return problems;
+};
+
+const stopCanary = readFileSync(join(root, "tests/fixtures/ticket-to-pr-bare-stop.ts"), "utf8");
+const stopCanaryProblems = stopTransitionProblems(stopCanary);
+if (
+  stopCanaryProblems.length === 1 &&
+  /ligne 4\b/.test(stopCanaryProblems[0]) &&
+  /\bfail\b/.test(stopCanaryProblems[0]) &&
+  /\breportHuman\b/.test(stopCanaryProblems[0])
+) {
+  console.log("ok   canary stop : un stop() nu est refusé (ligne et transition attendue nommées)");
+} else {
+  failed++;
+  console.error(
+    `FAIL canary stop : la fixture avec un stop() nu doit être refusée en nommant la ligne 4 et fail/reportHuman (obtenu : ${stopCanaryProblems.join(" ; ") || "aucun problème"})`,
+  );
+}
+for (const [label, source, expected] of [
+  ["transition avant stop", 'core.failResolveTicket("app", "#1", "x");\nstop("x");', 0],
+  ["fail du port avant stop", 'port.fail(repo, ticket, "x");\nstop("x");', 0],
+  ["reportHuman du port avant stop", 'port.reportHuman(repo, ticket, "x");\nstop("x");', 0],
+  ["stop après linkPr", 'core.linkPr(repo, ticket, url);\nstop("x");', 0],
+  ["Effect.fail ne transitionne pas", 'yield* Effect.fail(new Error("x"));\nstop("x");', 1],
+  ["transition dans une branche sœur", 'if (ok) { core.failResolveTicket("app", "#1", "x"); }\nstop("x");', 1],
+  ["commentaire seul", '// failResolveTicket()\nstop("x");', 1],
+]) {
+  const count = stopTransitionProblems(source).length;
+  if (count === expected) console.log(`ok   canary stop : ${label}`);
+  else {
+    failed++;
+    console.error(`FAIL canary stop : ${label} (attendu ${expected} problème(s), obtenu ${count})`);
+  }
+}
+
 const workflowDir = join(root, ".t3/workflows");
 const VERSIONS_FILE = join(workflowDir, "versions.json");
 let versions = {};
@@ -246,6 +346,7 @@ for (const file of readdirSync(workflowDir).filter((f) => f.endsWith(".ts"))) {
     problems.push(...poolProblems(definition, POOL_CONCURRENCY));
     problems.push(...versionProblems(definition.name, definition.options.version, contractHash(source), versions[definition.name]));
   }
+  if (file === "ticket-to-pr.ts") problems.push(...stopTransitionProblems(source));
   if (problems.length === 0) console.log(`ok   ${name} (${definitions.map((d) => d.name).join(", ")})`);
   else {
     failed++;
