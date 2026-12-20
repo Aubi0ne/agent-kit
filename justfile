@@ -84,6 +84,11 @@ sync-workflows:
     # Snapshot immuable du commit : liens et KIT_ROOT résolus vers .t3/, harness/, standards/ et
     # executors/ (l'Exécuteur suit le même commit que les workflows, INV-04).
     snapshot="$releases/$head"
+    if [ -n "${AGENT_HOME:-}" ] && [ ! -f "$dir/scripts/check-models-snapshot.mjs" ]; then
+      echo "refus : $dir/scripts/check-models-snapshot.mjs absent du checkout ; models.json du Home non validable contre le candidat, liens inchangés : $dest" >&2
+      exit 1
+    fi
+    models_validated=0
     if [ ! -d "$snapshot" ]; then
       mkdir -p "$releases"
       tmp=$(mktemp -d "$releases/.tmp.XXXXXX")
@@ -102,9 +107,26 @@ sync-workflows:
           exit 1
         fi
       fi
+      # #316 : `models.json` du Home (si `AGENT_HOME` est défini) relu par le parseur du candidat,
+      # avant le `mv` : un refus supprime le temporaire (trap) et ne bascule aucun lien.
+      if [ -n "${AGENT_HOME:-}" ]; then
+        if ! node "$dir/scripts/check-models-snapshot.mjs" "$AGENT_HOME" "$tmp"; then
+          echo "refus : models.json incompatible avec le snapshot candidat $tmp ;" >&2
+          echo "        snapshot non extrait, liens inchangés : $dest" >&2
+          exit 1
+        fi
+        models_validated=1
+      fi
       mv "$tmp" "$snapshot"
       trap - EXIT
       echo "extrait $snapshot"
+    fi
+    # Snapshot déjà extrait : même validation du candidat, toujours avant la bascule des liens.
+    if [ "$models_validated" != 1 ] && [ -n "${AGENT_HOME:-}" ]; then
+      if ! node "$dir/scripts/check-models-snapshot.mjs" "$AGENT_HOME" "$snapshot"; then
+        echo "refus : models.json incompatible avec le snapshot candidat $snapshot ; liens inchangés : $dest" >&2
+        exit 1
+      fi
     fi
     for f in "$snapshot/.t3/workflows"/*.ts; do
       [ -e "$f" ] || continue
@@ -261,7 +283,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
