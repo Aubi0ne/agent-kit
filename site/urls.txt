@@ -210,6 +210,7 @@ docs/agents/runs.md#frontière-pr-interactive-et-just-pr-link
 docs/agents/runs.md#tâche-ratchet-quotidienne
 docs/agents/runs.md#labels-du-cycle-de-vie
 docs/agents/skills.md
+docs/agents/skills.md#valider-les-skills
 docs/agents/skills.md#deux-origines
 docs/agents/skills.md#mettre-à-jour-les-skills-tiers
 docs/agents/skills.md#écrire-ou-corriger-un-skill

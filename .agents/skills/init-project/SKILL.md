@@ -1,6 +1,6 @@
 ---
 name: init-project
-description: Pose le socle agentique du kit (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets du Home Repo ($AGENT_HOME/AGENTS.md), preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli ».
+description: "Pose le socle agentique du kit (templates/project-base + un profil de stack Python ou TypeScript) dans un nouveau projet ou, en mode retrofit, dans un projet existant — copie non destructive, spécialisation des [TODO: CUSTOMIZE] (recettes, frontières de modules, canaries, ratchets, contrat d'API, glossaire, ADR, /verify), enregistrement dans la table ## Projets du Home Repo ($AGENT_HOME/AGENTS.md), preuve par just check. Utiliser quand l'utilisateur veut créer un projet, l'outiller pour les agents, ou quand un workflow signale « contrat du projet non rempli »."
 disable-model-invocation: true
 ---
 
