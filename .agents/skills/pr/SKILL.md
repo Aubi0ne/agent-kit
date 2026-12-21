@@ -170,3 +170,13 @@ Execution-based evidence is A-tier. Test results, console output. Show the exact
 Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
 
 The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
+
+## After opening a PR interactively
+
+After any interactive `gh pr create` (outside the `ticket-to-pr` workflow), link the PR to its ticket explicitly:
+
+```bash
+just pr-link <pr>
+```
+
+`agent:pr-open` is an explicit consent: it arms the automatic follow-ups (`rework`, `refresh`, `after-merge`) on the issue. Never rely on `Closes #N` alone — the dispatch tick alerts an open PR whose issue has no `agent:*` label, but it never attaches it automatically. If the PR closes several issues, pass `--issue #N` to `just pr-link`.

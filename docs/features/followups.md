@@ -1,3 +1,15 @@
+---
+globs:
+  - harness/followups.ts
+  - harness/followup-state.ts
+  - harness/pr-link.ts
+  - harness/notify.ts
+  - scripts/pr-link.mjs
+  - .t3/workflows/dispatch.ts
+  - .t3/workflows/ticket-to-pr.ts
+  - .t3/workflows/lib/t3-cli.ts
+---
+
 # Tâches de suivi d'une PR : `rework`, `refresh` et `after-merge`
 
 ## Ce que ça fait
@@ -27,6 +39,43 @@ en attente passe avant un nouveau `ticket-to-pr` dans le WIP.
 Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
 [ADR 0029](../adr/0029-refresh-mecanique-des-branches-en-retard.md).
 
+## Frontière PR interactive / boucle automatique
+
+La boucle automatique ne suit que les issues qui portent `agent:pr-open` : une PR ouverte dans un
+thread interactif (`gh pr create`) sur une branche `feat/*` ou `docs/*` reste invisible pour les
+suivis. `agent:pr-open` est un **consentement explicite** : il arme `rework`, qui tourne en
+`full-access` sans Cage et pousse des commits sur la branche. Il n'est jamais inféré d'un
+`Closes #N` ni posé par le tick.
+
+Le geste explicite est `just pr-link <pr>` (cœur pur dans `harness/pr-link.ts`, recette dans le
+`justfile`, CLI `scripts/pr-link.mjs`) :
+
+- il vérifie PR `OPEN`, même dépôt, `!isCrossRepository`, auteur `OWNER`/`MEMBER`/`COLLABORATOR` ;
+- il résout l'issue depuis le corps (`Closes`/`Fixes`/`Resolves`) et le lien officiel
+  `closingIssuesReferences`, jamais depuis les commentaires, et exige **une** issue ouverte du
+  même dépôt (`--issue #N` pour forcer) ;
+- il appelle `ticketPort.linkPr` (`+agent:pr-open`, `-agent:in-progress`, `-ready-for-agent`),
+  idempotent : label déjà présent ou clé locale `linked:<PR>` déjà là → aucune écriture, aucun
+  second commentaire ;
+- il sort en code non nul avec un message explicite sur fork, PR fermée ou mergée, 0 ou plusieurs
+  issues, issue fermée ou auteur hors allowlist.
+
+La clé `linked:<PR>` vit dans `handled` de `followups/<projet>.json` (même format que les autres
+suivis). Elle empêche de re-poser `agent:pr-open` après un retrait humain ou une escalade
+`ready-for-human` : le geste humain n'est jamais combattu. **Détachement** : retirer
+`agent:pr-open` de l'issue ; pour réarmer le suivi, reposer le label à la main ou retirer la clé
+`linked:<PR>` puis relancer `just pr-link <pr>`.
+
+Un échec de `link-ticket` dans `ticket-to-pr` (après un retry court) n'échoue pas le run
+(`ticketLinked: false`) : une alerte best-effort part sur ntfy et dans le journal local
+`~/.local/state/home-repo/followups/links.jsonl` (même schéma que `merges.jsonl`), avec l'URL de la
+PR et `just pr-link <pr>`.
+
+Le tick de `dispatch` **signale sans jamais modifier** toute PR ouverte qui ferme une issue sans
+label `agent:*` : alerte ntfy dédoublonnée par `(PR, tête, date)` (`updatedAt` de la PR), qui
+rappelle `just pr-link <pr>`. Une PR déjà rattachée (`linked:<PR>`) n'est pas signalée. Aucun
+rattachement automatique : le tick ne pose ni ne retire de label.
+
 ## Preuves
 
 | Critère | Commande | Preuve attendue |
@@ -36,15 +85,20 @@ Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
 | Retard sur la base sans check rouge → un refresh par clé (PR, tête, base), check rouge prioritaire, run actif ou place manquante → attente ; retard lu par compare, en best-effort | `just check-core` | `followups : PR en retard…`, `followups : check rouge prioritaire…`, `followups : refresh bloqué…`, `followups : lecture de la forge, retard…` |
 | Fusion mécanique : base fusionnée puis branche à jour ; conflit avorté, arbre propre, tête inchangée ; échec sans conflit distinct ; aucun `ci-setup` payé pour rien | `just check-core` | `refresh : mergeBase fusionne la base à jour…`, `refresh : mergeBase en conflit avorte…`, `refresh : mergeBase sans identité git rend une erreur distincte du conflit`, `refresh : createBranchWorktree sans setup ne lance pas ci-setup` |
 | Un rework ou un refresh en attente passe avant un nouveau ticket | `just check-core` | `followups : un rework en attente passe avant un nouveau ticket`, `followups : un refresh en attente passe avant un nouveau ticket et consomme la place` |
-| Versions `rework@1`, `refresh@1`, `after-merge@1`, `dispatch@10` alignées | `just check-workflows` | `ok` sur les quatre workflows |
+| `pr-link` : résolution PR → issue (corps + lien officiel, jamais commentaires), refus fork / PR fermée ou mergée / 0 ou N issues / issue fermée / auteur hors allowlist | `just check-core` | `pr-link : résolution pure PR → issue…`, `pr-link : refus explicites gh injecté…` |
+| `pr-link` idempotent : deux exécutions → un seul edit, un seul commentaire ; clé `linked:<PR>` respecte retrait humain et escalade `ready-for-human` | `just check-core` | `pr-link : gh injecté, lien idempotent…`, `tickets github : linkPr est idempotent quand agent:pr-open est déjà présent…` |
+| Échec `link-ticket` : run abouti `ticketLinked: false`, retry court, alerte ntfy + journal `links.jsonl` nommant URL et `just pr-link <pr>` | `just check-core` | `followups : alerte d'échec link-ticket…`, `workflow ticket-to-pr : le générateur…` (cas `linkFails`) |
+| Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
+| Versions `rework@2`, `refresh@2`, `after-merge@2`, `ticket-to-pr@26`, `dispatch@16` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre
 
 Le déclencheur « nouveau commentaire de review » (après #106 AC-1 et #195), le merge automatique,
-la merge queue native GitHub (indisponible sur un dépôt public personnel, ADR 0029) et
-le mode « spec » (branche d'intégration). Les questions `ask` de `pr.gate: human` restent
-inchangées (dette assumée de l'ADR 0025).
+la merge queue native GitHub (indisponible sur un dépôt public personnel, ADR 0029), le
+rattachement automatique d'une PR au tick (`agent:pr-open` est un consentement explicite), les PR
+de fork (`isCrossRepository`, refusées) et le mode « spec » (branche d'intégration). Les questions
+`ask` de `pr.gate: human` restent inchangées (dette assumée de l'ADR 0025).
 
 ## Risques connus
 

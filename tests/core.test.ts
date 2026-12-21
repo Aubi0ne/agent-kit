@@ -24,6 +24,7 @@ import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import * as notify from "../harness/notify.ts";
+import * as prLink from "../harness/pr-link.ts";
 import { agentFallbackModels, agentModel, agentModels, cageAgent, designReviewCageAgent, reportedModel, toCageAgent, toCageModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
@@ -4812,6 +4813,10 @@ test("tickets github : commandes construites, blockers filtrés, aucun réseau",
       ],
       [
         "gh",
+        ["issue", "view", "1", "--repo", "o/r", "--json", "labels"],
+      ],
+      [
+        "gh",
         [
           "issue",
           "edit",
@@ -5006,6 +5011,9 @@ test("tickets github : linkPr pose agent:pr-open et retire in-progress et ready,
   const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
   const run: tickets.CommandRunner = async (command, args) => {
     calls.push([command, args]);
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ labels: [] }) };
+    }
     return { code: 0, stderr: "", stdout: "" };
   };
   const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
@@ -5023,6 +5031,10 @@ test("tickets github : linkPr pose agent:pr-open et retire in-progress et ready,
   assert.deepEqual(
     calls.map(([command, args]) => [command, [...args]]),
     [
+      [
+        "gh",
+        ["issue", "view", "91", "--repo", "o/r", "--json", "labels"],
+      ],
       [
         "gh",
         [
@@ -5045,6 +5057,28 @@ test("tickets github : linkPr pose agent:pr-open et retire in-progress et ready,
       ],
     ],
     "un run lancé sans claim ne laisse ni agent:in-progress ni ready-for-agent derrière lui",
+  );
+});
+
+test("tickets github : linkPr est idempotent quand agent:pr-open est déjà présent — aucune écriture, aucun second commentaire", async () => {
+  const calls: Array<readonly [string, ReadonlyArray<string>]> = [];
+  const run: tickets.CommandRunner = async (command, args) => {
+    calls.push([command, args]);
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ labels: [{ name: "agent:pr-open" }] }) };
+    }
+    return { code: 0, stderr: "", stdout: "" };
+  };
+  const caps = { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const };
+  const port = tickets.githubTicketPort(caps, { slug: "o/r", run });
+  const ticket: tickets.Ticket = { ref: "#91", title: "déjà livré", body: "", status: "OPEN", blockedBy: [] };
+
+  await port.linkPr("/repo", ticket, "https://github.com/o/r/pull/149");
+
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, [...args]]),
+    [["gh", ["issue", "view", "91", "--repo", "o/r", "--json", "labels"]]],
+    "label déjà présent : ni issue edit ni second commentaire",
   );
 });
 
@@ -7815,6 +7849,359 @@ test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)",
     "https://ntfy.example/autre",
   );
   assert.equal(serviceEnv.ntfyTopicUrl({ file: join(root, "absent.env"), env: {} }), undefined);
+});
+
+test("pr-link : résolution pure PR → issue, sources corps + lien officiel, refus explicites (AC-1)", () => {
+  const pull = (over: Partial<prLink.PrLinkPull> = {}): prLink.PrLinkPull => ({
+    number: "332",
+    url: "https://github.com/o/app/pull/332",
+    state: "OPEN",
+    merged: false,
+    crossRepository: false,
+    body: "Closes #331",
+    authorAssociation: "OWNER",
+    closingIssues: [],
+    ...over,
+  });
+  const issue = (number: string, over: Partial<prLink.PrLinkIssue> = {}): prLink.PrLinkIssue => ({
+    number,
+    state: "OPEN",
+    url: `https://github.com/o/app/issues/${number}`,
+    labels: [],
+    ...over,
+  });
+  const issues = (entries: ReadonlyArray<prLink.PrLinkIssue>): Map<string, prLink.PrLinkIssue> =>
+    new Map(entries.map((entry) => [entry.number, entry]));
+  const select = (facts: prLink.PrLinkPull, known: ReadonlyArray<prLink.PrLinkIssue>, options: { issue?: string } = {}) =>
+    prLink.selectPrLinkIssue(facts, issues(known), { slug: "o/app", ...options });
+
+  assert.equal(
+    select(pull({ closingIssues: [{ number: "331" }] }), [issue("331")]).number,
+    "331",
+    "corps et lien officiel convergent vers la même issue, sans doublon",
+  );
+  assert.equal(
+    select(pull({ body: "", closingIssues: [{ number: "331" }] }), [issue("331")]).number,
+    "331",
+    "le lien officiel suffit sans mot-clé dans le corps",
+  );
+  assert.equal(
+    select(pull({ body: "Contexte : voir #999\nCloses #331" }), [issue("331")]).number,
+    "331",
+    "une simple mention n'est pas une fermeture ; seul le mot-clé ferme",
+  );
+  assert.equal(
+    select(pull({ closingIssues: [{ number: "331" }] }), [issue("331"), issue("7")], { issue: "#7" }).number,
+    "7",
+    "--issue #N force l'issue cible",
+  );
+  assert.throws(() => select(pull({ crossRepository: true }), [issue("331")]), /fork|isCrossRepository/i);
+  assert.throws(() => select(pull({ state: "CLOSED" }), [issue("331")]), /fermée/);
+  assert.throws(() => select(pull({ state: "MERGED", merged: true }), [issue("331")]), /mergée/);
+  assert.throws(() => select(pull({ authorAssociation: "CONTRIBUTOR" }), [issue("331")]), /OWNER, MEMBER, COLLABORATOR|non allowlisté/);
+  assert.throws(() => select(pull({ body: "rien à fermer", closingIssues: [] }), []), /aucune issue/);
+  assert.throws(
+    () => select(pull({ body: "Closes #331\nFixes #332" }), [issue("331"), issue("332")]),
+    /plusieurs issues/,
+  );
+  assert.throws(
+    () => select(pull(), [issue("331", { state: "CLOSED" })]),
+    /issue #331 fermée/,
+  );
+  assert.throws(
+    () => select(pull({ url: "https://github.com/other/repo/pull/332" }), [issue("331")]),
+    /hors du dépôt/,
+  );
+});
+
+test("pr-link : gh injecté, lien idempotent (un seul edit, un seul commentaire) et clé linked:<PR> (AC-1, AC-3)", async () => {
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(root, "pr-link-state");
+  try {
+    const labels = new Set<string>();
+    const comments: Array<string> = [];
+    const calls: Array<string> = [];
+    let edits = 0;
+    const run: tickets.CommandRunner = async (_command, args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            number: 332,
+            url: "https://github.com/o/app/pull/332",
+            state: "OPEN",
+            isCrossRepository: false,
+            body: "Closes #331",
+            closingIssuesReferences: [
+              { number: 331, repository: { name: "app", owner: { login: "o" } }, url: "https://github.com/o/app/issues/331" },
+            ],
+            mergedAt: null,
+            headRefOid: "abc123",
+            updatedAt: "2026-12-20T08:00:00Z",
+          }),
+        };
+      }
+      if (args[0] === "api" && args[1] === "repos/o/app/pulls/332") {
+        return { code: 0, stderr: "", stdout: "OWNER\n" };
+      }
+      if (args[0] === "issue" && args[1] === "view") {
+        const num = args[2] ?? "";
+        if (args.includes("number,state,url,labels")) {
+          return {
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              number: Number(num),
+              state: "OPEN",
+              url: `https://github.com/o/app/issues/${num}`,
+              labels: [...labels].map((name) => ({ name })),
+            }),
+          };
+        }
+        if (args.includes("labels")) {
+          return { code: 0, stderr: "", stdout: JSON.stringify({ labels: [...labels].map((name) => ({ name })) }) };
+        }
+        if (args.includes("number,title,body,url,state,comments")) {
+          return {
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              number: Number(num),
+              title: "ticket",
+              body: "",
+              url: `https://github.com/o/app/issues/${num}`,
+              state: "OPEN",
+              comments: [],
+            }),
+          };
+        }
+      }
+      if (args[0] === "issue" && args[1] === "edit") {
+        edits++;
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === "--add-label") labels.add(args[i + 1] ?? "");
+          if (args[i] === "--remove-label") labels.delete(args[i + 1] ?? "");
+        }
+        return { code: 0, stderr: "", stdout: "" };
+      }
+      if (args[0] === "issue" && args[1] === "comment") {
+        comments.push(args[args.length - 1] ?? "");
+        return { code: 0, stderr: "", stdout: "" };
+      }
+      throw new Error(`gh inattendu : ${args.join(" ")}`);
+    };
+    const port = tickets.githubTicketPort(
+      { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" },
+      { slug: "o/app", run },
+    );
+    const options = { repo: "/repo", project: "pr-link-test", slug: "o/app", port, pr: "332", run };
+
+    const first = await prLink.linkPullRequest(options);
+    assert.equal(first.status, "linked");
+    assert.equal(first.issue, "331");
+    assert.deepEqual([...labels].sort(), ["agent:pr-open"], "label agent:pr-open posé");
+    assert.deepEqual(comments, ["PR : https://github.com/o/app/pull/332"], "un commentaire de lien");
+    assert.equal(edits, 1, "une seule écriture de labels");
+
+    const second = await prLink.linkPullRequest(options);
+    assert.equal(second.status, "already-linked");
+    assert.equal(comments.length, 1, "deuxième exécution : aucun second commentaire");
+    assert.equal(edits, 1, "deuxième exécution : aucune seconde écriture");
+    const state = followups.readFollowupState("pr-link-test");
+    assert.deepEqual(state.handled, ["linked:332"], "clé linked:<PR> au format followups/<projet>.json");
+
+    labels.delete("agent:pr-open");
+    labels.add("ready-for-human");
+    const third = await prLink.linkPullRequest(options);
+    assert.equal(third.status, "already-linked");
+    assert.equal(labels.has("agent:pr-open"), false, "un retrait humain ou une escalade n'est jamais combattu");
+    assert.equal(comments.length, 1);
+
+    // Label déjà présent sans clé locale : l'idempotence de linkPr suffit à ne rien écrire.
+    process.env.XDG_STATE_HOME = join(root, "pr-link-state-label");
+    labels.clear();
+    labels.add("agent:pr-open");
+    const before = edits;
+    const fourth = await prLink.linkPullRequest({ ...options, project: "pr-link-label" });
+    assert.equal(fourth.status, "linked");
+    assert.equal(edits, before, "label déjà présent : aucune écriture");
+    assert.equal(comments.length, 1, "label déjà présent : aucun second commentaire");
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
+test("pr-link : refus explicites gh injecté — fork, PR fermée ou mergée, 0 ou plusieurs issues, issue fermée (AC-1)", async () => {
+  const makeRun = (pr: Record<string, unknown>, issueState = "OPEN") => {
+    const writes: Array<string> = [];
+    const run: tickets.CommandRunner = async (_command, args) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return { code: 0, stderr: "", stdout: JSON.stringify(pr) };
+      }
+      if (args[0] === "api") return { code: 0, stderr: "", stdout: "OWNER\n" };
+      if (args[0] === "issue" && args[1] === "view" && args.includes("number,state,url,labels")) {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            number: 331,
+            state: issueState,
+            url: "https://github.com/o/app/issues/331",
+            labels: [],
+          }),
+        };
+      }
+      writes.push(args.join(" "));
+      return { code: 0, stderr: "", stdout: "" };
+    };
+    return { run, writes };
+  };
+  const base = {
+    number: 332,
+    url: "https://github.com/o/app/pull/332",
+    state: "OPEN",
+    isCrossRepository: false,
+    body: "Closes #331",
+    closingIssuesReferences: [{ number: 331 }],
+    mergedAt: null,
+  };
+  const attempt = async (pr: Record<string, unknown>, issueState = "OPEN") => {
+    const { run, writes } = makeRun(pr, issueState);
+    const port = tickets.githubTicketPort(
+      { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" },
+      { slug: "o/app", run },
+    );
+    try {
+      await prLink.linkPullRequest({
+        repo: "/repo",
+        project: `pr-link-refus-${Math.random().toString(36).slice(2)}`,
+        slug: "o/app",
+        port,
+        pr: "332",
+        run,
+      });
+      return "ok";
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    } finally {
+      assert.deepEqual(writes, [], `aucune mutation en cas de refus (${JSON.stringify(pr)})`);
+    }
+  };
+
+  assert.match(await attempt({ ...base, isCrossRepository: true }), /fork|isCrossRepository/i);
+  assert.match(await attempt({ ...base, state: "CLOSED" }), /fermée/);
+  assert.match(await attempt({ ...base, state: "MERGED", mergedAt: "2026-12-20T08:00:00Z" }), /mergée/);
+  assert.match(await attempt({ ...base, body: "rien", closingIssuesReferences: [] }), /aucune issue/);
+  assert.match(
+    await attempt({ ...base, body: "Closes #331\nFixes #332", closingIssuesReferences: [{ number: 331 }, { number: 332 }] }),
+    /plusieurs issues/,
+  );
+  assert.match(await attempt(base, "CLOSED"), /issue #331 fermée/);
+});
+
+test("pr-link : lecture des PR ouvertes non rattachées — corps + lien officiel, jamais les commentaires (AC-5)", async () => {
+  const calls: Array<string> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "pr" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify([
+          {
+            number: 332,
+            title: "feat: radar",
+            url: "https://github.com/o/app/pull/332",
+            headRefOid: "head332",
+            updatedAt: "2026-12-10T08:00:00Z",
+            body: "Closes #331",
+            closingIssuesReferences: [{ number: 331, repository: { name: "app", owner: { login: "o" } } }],
+          },
+          {
+            number: 333,
+            title: "déjà suivie",
+            url: "https://github.com/o/app/pull/333",
+            headRefOid: "head333",
+            updatedAt: "2026-12-10T08:01:00Z",
+            body: "Fixes #334",
+            closingIssuesReferences: [{ number: 334 }],
+          },
+          {
+            number: 335,
+            title: "simple mention",
+            url: "https://github.com/o/app/pull/335",
+            headRefOid: "head335",
+            updatedAt: "2026-12-10T08:02:00Z",
+            body: "Contexte : #336",
+            closingIssuesReferences: [],
+          },
+          {
+            number: 337,
+            title: "prête pour agent",
+            url: "https://github.com/o/app/pull/337",
+            headRefOid: "head337",
+            updatedAt: "2026-12-10T08:03:00Z",
+            body: "Closes #338",
+            closingIssuesReferences: [],
+          },
+        ]),
+      };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      const labels: Record<string, Array<{ name: string }>> = {
+        "331": [],
+        "334": [{ name: "agent:pr-open" }],
+        "338": [{ name: "ready-for-agent" }],
+      };
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({ number: Number(args[2]), state: "OPEN", labels: labels[args[2] ?? ""] ?? [] }),
+      };
+    }
+    throw new Error(`gh inattendu : ${args.join(" ")}`);
+  };
+
+  const unlinked = await prLink.readGithubUnlinkedPrs("/repo", { slug: "o/app", run });
+  assert.deepEqual(
+    unlinked.map((pr) => [pr.number, pr.head, pr.issues, pr.updatedAt]),
+    [
+      ["332", "head332", ["#331"], "2026-12-10T08:00:00Z"],
+      ["337", "head337", ["#338"], "2026-12-10T08:03:00Z"],
+    ],
+  );
+  assert.match(calls.join("\n"), /pr list --repo o\/app --state open .*closingIssuesReferences/);
+  assert.doesNotMatch(calls.join("\n"), /comment/i, "les commentaires ne sont jamais lus pour résoudre l'issue");
+});
+
+test("followups : alerte d'échec link-ticket, message et journal local même schéma que after-merge (AC-2)", () => {
+  const message = followups.linkFailureMessage(
+    "https://github.com/o/app/pull/332",
+    "gh issue edit → 1\nrate limit",
+  );
+  assert.match(message, /https:\/\/github\.com\/o\/app\/pull\/332/);
+  assert.match(message, /just pr-link 332/);
+  assert.match(message, /rate limit/);
+  const journal = join(root, "followups-links.jsonl");
+  followups.recordLinkAlert(
+    {
+      at: "2026-12-20T10:00:00Z",
+      issue: "docs/tickets/0001-hello.md",
+      pr: "332",
+      url: "https://github.com/o/app/pull/332",
+      message,
+      channel: "journal",
+    },
+    journal,
+  );
+  const entry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.equal(entry.pr, "332");
+  assert.equal(entry.url, "https://github.com/o/app/pull/332");
+  assert.equal(entry.channel, "journal");
+  assert.equal(entry.message, message);
 });
 
 test("rework : le workflow lit le contrat par capabilities.readCapabilities (R1-1)", async () => {
@@ -11241,6 +11628,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       gateRed?: boolean;
       askChoice?: (name: string) => string | undefined;
       claimedFilesTicket?: boolean;
+      linkFails?: boolean;
     } = {},
   ) => {
     const label = opts.label ?? "";
@@ -11274,6 +11662,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const steps: Array<string> = [];
     const agents: Array<string> = [];
     const asks: Array<string> = [];
+    const linkOptions: Array<unknown> = [];
     const records: Array<{ key: string; value: any }> = [];
     const resolved = {
       name: "app",
@@ -11309,8 +11698,14 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     };
 
     const runtime: { step: Function; agent: Function; ask: Function; worktree?: any; dir?: string } = {
-      step: async (name: string, _options: unknown, effect: unknown) => {
+      step: async (name: string, options: unknown, effect: unknown) => {
         steps.push(name);
+        if (name === "link-ticket") {
+          linkOptions.push(options);
+          if (opts.linkFails === true) throw new Error("gh issue edit → 1\nrate limit");
+        }
+        if (name === "link-alert/notify") return "journal";
+        if (name === "link-alert/journal") return runEffect(effect, runtime);
         if (name === "resolve" && opts.resolveFails === true) throw new Error("models.json invalide (stub)");
         if (name === "resolve") return resolved;
         // Les transitions de sortie (#313) exécutent le vrai cœur : le fichier ticket le prouve.
@@ -11426,7 +11821,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       // Un import distinct par mode : la définition capture les globals T3 au chargement.
       const definition: any = (await import(`${stepUrl}?${mode}${label}-${Date.now()}`)).default;
       const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}${label}` }), runtime);
-      return { result, steps, agents, asks, worktree: runtime.worktree, T3, runtime, records, repo, home };
+      return { result, steps, agents, asks, linkOptions, worktree: runtime.worktree, T3, runtime, records, repo, home };
     } finally {
       Object.assign(globalThis as any, previous);
       for (const [key, value] of Object.entries(previousEnv)) {
@@ -11513,6 +11908,28 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const noDocs = await runMode("cage", { design: { ui: true, missingDocs: true }, label: "-nodocs" });
     assert.equal(noDocs.steps.some((name) => name.startsWith("shots/")), false, "DESIGN.md absent : passe sautée");
     assert.ok(noDocs.steps.some((name) => name.startsWith("design-skip/")), "le saut est journalisé");
+
+    // #335 AC-2 : un échec de link-ticket (après retry court) n'échoue pas le run ; ticketLinked
+    // vaut false et une alerte best-effort (ntfy + journal `links.jsonl`) nomme l'URL et la commande.
+    const linkFailed = await runMode("local", { linkFails: true, label: "-linkfail" });
+    assert.equal((linkFailed.result as { ticketLinked: boolean }).ticketLinked, false, "le run aboutit malgré l'échec");
+    assert.equal((linkFailed.result as { pr: string }).pr, "https://github.com/o/app/pull/183");
+    assert.deepEqual(
+      linkFailed.linkOptions.map((options: any) => options?.retry?.times),
+      [2],
+      "link-ticket retente court (2 essais) avant de rendre la main",
+    );
+    assert.ok(linkFailed.steps.includes("link-alert/notify"), "l'alerte ntfy est tentée");
+    assert.ok(linkFailed.steps.includes("link-alert/journal"), "le journal local est écrit");
+    const linksJournal = join(root, "state/home-repo/followups/links.jsonl");
+    const linkRecords = readFileSync(linksJournal, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    const linkRecord = linkRecords.filter((entry) => entry.url === "https://github.com/o/app/pull/183").at(-1);
+    assert.ok(linkRecord !== undefined, "le journal local porte l'alerte de link-ticket");
+    assert.match(String(linkRecord.message), /https:\/\/github\.com\/o\/app\/pull\/183/);
+    assert.match(String(linkRecord.message), /just pr-link 183/);
+    assert.match(String(linkRecord.message), /rate limit/);
+    assert.equal(linkRecord.channel, "journal");
+    assert.match(String(linkRecord.issue), /docs\/tickets\/0001-hello\.md/);
 
     // #313 AC-1 : `resolve` en échec signale le ticket (agent:failed) AVANT le stop, sans Resolved.
     const resolveFailRepo = join(root, "workflow-local-resolvefail", "app");
@@ -12167,6 +12584,54 @@ test("notify : ticket en cours sans run depuis ≥10 min → une alerte orphelin
   const undatedMessages = notify.computeNotifications(undated, {});
   assert.equal(undatedMessages.length, 1, "date de pose inconnue → signalé tout de suite (fermé par défaut, comme la pause)");
   assert.equal(undatedMessages[0]?.key, "orphan:agent-kit:#315:sans-date");
+});
+
+test("notify : PR ouverte fermant une issue sans label agent:* → alerte seule dédoublonnée par (PR, tête, date) (AC-5)", () => {
+  const pr: notify.NotifyUnlinkedPr = {
+    project: "agent-kit",
+    number: 332,
+    title: "feat(skills): radar",
+    url: "https://github.com/o/app/pull/332",
+    headSha: "abc123",
+    updatedAt: "2026-12-10T08:00:00Z",
+    issues: ["#331"],
+  };
+  const observed = (over: Partial<notify.NotifyObserved> = {}): notify.NotifyObserved => ({
+    ...notifyBase("2026-12-10T08:05:00.000Z"),
+    unlinkedPrs: [pr],
+    ...over,
+  });
+  const messages = notify.computeNotifications(observed(), {});
+  assert.equal(messages.length, 1, "PR ouverte sans label agent:* → une alerte");
+  assert.equal(messages[0]?.key, "unlinked-pr:agent-kit:332:abc123:2026-12-10T08:00:00Z");
+  assert.match(messages[0]?.title ?? "", /#332/);
+  assert.match(messages[0]?.body ?? "", /#331/);
+  assert.match(messages[0]?.body ?? "", /just pr-link 332/);
+  assert.match(messages[0]?.body ?? "", /ne .*modifie jamais|ne rattache/i, "alerte seule : jamais de mutation");
+  assert.equal(messages[0]?.priority, notify.PRIORITY_HIGH);
+  assert.equal(messages[0]?.url, pr.url);
+
+  const sent = { [String(messages[0]?.key)]: "2026-12-10T08:05:00.000Z" };
+  assert.equal(
+    notify.computeNotifications(observed(), sent).length,
+    0,
+    "deux ticks sur le même (PR, tête, date) → une seule alerte",
+  );
+  assert.equal(
+    notify.computeNotifications(observed({ unlinkedPrs: [{ ...pr, headSha: "def456" }] }), sent).length,
+    1,
+    "nouvelle tête → nouvelle alerte",
+  );
+  assert.equal(
+    notify.computeNotifications(observed({ unlinkedPrs: [{ ...pr, updatedAt: "2026-12-10T09:00:00Z" }] }), sent).length,
+    1,
+    "nouvelle date → nouvelle alerte",
+  );
+  assert.equal(
+    notify.computeNotifications(observed({ unlinkedPrs: [] }), sent).length,
+    0,
+    "aucune PR non rattachée → rien",
+  );
 });
 
 test("notify : pause du dispatch de plus de 30 min → une fois, raison, date et dispatch-resume (AC-1)", () => {

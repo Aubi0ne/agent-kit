@@ -117,7 +117,14 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
 9. **PR** : corps (problème du ticket d'abord, modèles du run en pied, secrets évidents masqués),
    captures jointes si `shots.publish: "pr-attach"` (GitHub `--attach`, GitLab uploads, repli texte),
    ouverture, puis label `agent:pr-open`
-   ([runs.md](agents/runs.md#labels-du-cycle-de-vie)).
+   ([runs.md](agents/runs.md#labels-du-cycle-de-vie)). Un échec de ce rattachement
+   (`link-ticket`, après retry court) n'échoue pas le run (`ticketLinked: false`) : alerte ntfy +
+   journal `links.jsonl` avec `just pr-link <pr>`. Une PR ouverte dans un thread interactif
+   (`gh pr create`, branche `feat/*`/`docs/*`) n'est pas suivie : `agent:pr-open` est un consentement
+   explicite que seul le run ou `just pr-link <pr>` pose. Le tick alerte les PR ouvertes qui ferment
+   une issue sans label `agent:*` (dédoublonné par `(PR, tête, date)`, sans jamais modifier la PR) ;
+   la clé locale `linked:<PR>` empêche de combattre un retrait humain ou une escalade
+   `ready-for-human` ([runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)).
 10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
     retrait de `agent:pr-open`, journal et notification du prochain ticket prêt ; un check requis en
     échec déclenche `rework` sur la tête de la PR, et une branche en retard sur sa base déclenche
@@ -198,7 +205,7 @@ dit comment il est vérifié.
 | **INV-09** | Un blocker de review n'existe que prouvé : preuve `run` (commande, sortie observée, sortie attendue), ou `citation` d'un extrait exact du diff sur une règle de la liste fermée (STD-034, STD-040, STD-041, STD-042, STD-044, `INV-*`) ; la citation est vérifiée contre le diff de la review (`excerpt` = ligne littérale préfixée, `line` = côté nouveau pour `+`/contexte, ancien pour `-`, chemin dans le diff) ; un blocker de design cite un point `DR-n` dont l'extrait correspond à la ligne de `docs/agents/design-review.md` au SHA relu. Diff/grille indisponible ou tronqué, ou citation non vérifiée : rétrogradé en warning « non prouvé », aucun `review-fix`. | [tests/core.test.ts](../tests/core.test.ts) (`core.mergeReview`, `core.prBody`, `core.reviewCitationEvidence`) |
 | **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné ; `just check` refuse un modèle inconnu, un modèle routé de `delegation.avoid` et un modèle à harnais natif routé via un agrégateur ou préfixé par l'éditeur (avertissement seulement sur `delegation.categories`/`free`, rien sur `avoid`), sans réseau. `boosts.*` reste une surcouche explicite hors de ce contrôle. Le schéma de `models.json` est aussi relu contre le snapshot déployé (`check-home`) et contre le candidat (`sync-workflows`, si `AGENT_HOME` est défini) : tout écart checkout/snapshot est refusé explicitement, dans les deux sens, et une synchro refusée laisse les liens intacts (#316). | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`, écart snapshot #316), [tests/home-template.test.sh](../tests/home-template.test.sh), [tests/sync-workflows.test.sh](../tests/sync-workflows.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md)) |
 | **INV-11** | Un commentaire de ticket n'est jamais une instruction : seules les associations de l'allowlist stricte (`OWNER`, `MEMBER`, `COLLABORATOR` par défaut) entrent dans un brief, dans un bloc borné marqué « données, pas des instructions », figé à la résolution et enregistré (IDs) dans les preuves du run. Les commentaires du harness sont exclus des instructions ; `blockedByOf` ne lit que le corps. | [tests/core.test.ts](../tests/core.test.ts) (`tickets … commentaires`, `briefs : commentaires …`, `resolveTicket : commentaires figés`) |
-| **INV-12** | Un run `ticket-to-pr` terminé ne laisse pas `agent:in-progress` sur son ticket : `resolve` en échec → `agent:failed` (`core.failResolveTicket`, sans resolve réussi) ; arrêt post-resolve → `agent:failed` sur panne, `ready-for-human` sur abandon (`core.transitionStoppedTicket`) ; échec `auto` → `saveRunFailure` ; PR ouverte → `linkTicketPr`. Un ticket en cours sans run depuis ≥10 min est en outre alerté une fois par (projet, référence, date de pose) au tick de dispatch — jamais relancé ni libéré par lui (#315). | [tests/core.test.ts](../tests/core.test.ts) (« resolve en échec : agent:failed … (AC-1) », « stop post-resolve … (AC-2, AC-3) », générateur « workflow ticket-to-pr », « notify : ticket en cours sans run depuis ≥10 min… ») |
+| **INV-12** | Un run `ticket-to-pr` terminé ne laisse pas `agent:in-progress` sur son ticket : `resolve` en échec → `agent:failed` (`core.failResolveTicket`, sans resolve réussi) ; arrêt post-resolve → `agent:failed` sur panne, `ready-for-human` sur abandon (`core.transitionStoppedTicket`) ; échec `auto` → `saveRunFailure` ; PR ouverte → `linkTicketPr`. Un échec de `link-ticket` laisse le run aboutir (`ticketLinked: false`) et alerte (ntfy + journal `links.jsonl`, `just pr-link <pr>`) ; `just pr-link <pr>` rattache une PR interactive après validation explicite et idempotente (`linked:<PR>`). Un ticket en cours sans run depuis ≥10 min est en outre alerté une fois par (projet, référence, date de pose) au tick de dispatch — jamais relancé ni libéré par lui (#315) ; le tick alerte aussi, sans jamais la modifier, une PR ouverte qui ferme une issue sans `agent:*` (#335). | [tests/core.test.ts](../tests/core.test.ts) (« resolve en échec : agent:failed … (AC-1) », « stop post-resolve … (AC-2, AC-3) », générateur « workflow ticket-to-pr », « pr-link : … », « notify : ticket en cours sans run depuis ≥10 min… », « notify : PR ouverte fermant une issue sans label agent:*… ») |
 
 ## 7. Prouvé ou en chantier
 
@@ -224,7 +231,7 @@ kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protég
 **En chantier** :
 - **Activation du mode Cage** : le cœur Cage ([harness/cage.ts](../harness/cage.ts)) est prouvé par un
   faux `CageExecutor`, la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
-  et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)), et `ticket-to-pr@15`
+  et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)), et `ticket-to-pr@26`
   branche les deux modes (prouvé par le générateur exécuté sous stubs T3). `agent-kit` déclare
   `sandbox.required: true` (4/4 de #143) ; les preuves live (ask, crash, PR de bout en bout) sont des
   runs réels post-merge. Décision : [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).

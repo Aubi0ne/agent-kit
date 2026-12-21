@@ -41,6 +41,7 @@ import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels
 import { checkModelsAgainstCatalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { localTicketPath, ticketPort, type CommandRunner, type Ticket, type TicketComment } from "./tickets.ts";
+import { markPrLinked, prNumberFromUrl, stateDir } from "./followup-state.ts";
 
 export { VERIFY_ENV_EXIT_CODE };
 
@@ -57,8 +58,7 @@ export const agentHome = (explicit?: string): string => {
   return value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(value);
 };
 
-/** État local des runs (preuves, faits de rétro), hors de tout dépôt. */
-export const stateDir = (): string => join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "home-repo");
+export { stateDir };
 
 const dispatchStateFile = (project: string): string =>
   join(stateDir(), "dispatch", `${project.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
@@ -1019,6 +1019,9 @@ export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
   if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
   const port = contractPort(r.remote, contract.capabilities.tickets);
   await port.linkPr(r.repo, await port.fetch(r.repo, r.ticketFile), url);
+  // Clé locale `linked:<PR>` : un retrait humain ou une escalade ready-for-human n'est pas combattu.
+  const number = prNumberFromUrl(url);
+  if (number !== undefined) markPrLinked(r.name, number);
 };
 
 export const ticketRelative = (r: Resolved): string => {
