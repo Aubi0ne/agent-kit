@@ -9690,6 +9690,259 @@ test("validateHome refuse un modèle hors catalogue T3 et un modèle évité (AC
   assert.match(avoided.errors.join("\n"), /"default".*delegation\.avoid.*piège à quota documenté/);
 });
 
+test("models.json v2 : allowlist exacte, politique régulée et contradiction avec avoid (AC-1, AC-3, AC-5)", () => {
+  const full = models.parseModelsConfig({
+    version: 2,
+    policy: "regulated",
+    allow: [
+      { provider: "p-exec", model: "m-fast" },
+      { provider: "p-exec", model: "m-backup" },
+      { provider: "p-review", model: "m-review" },
+    ],
+    default: { provider: "p-exec", model: "m-fast", fallback: [{ provider: "p-exec", model: "m-backup" }] },
+    roles: { review: { provider: "p-review", model: "m-review" } },
+    projects: { app: { default: { provider: "p-exec", model: "m-fast" } } },
+    boosts: {
+      opencode: { roles: { verify: { provider: "p-exec", model: "m-backup" } } },
+    },
+  });
+  assert.equal(full.ok, true, full.errors.join("\n"));
+  assert.equal(full.config?.policy, "regulated");
+  assert.equal(full.config?.allow?.length, 3);
+  assert.equal(full.config?.boosts?.opencode?.roles?.verify?.model, "m-backup");
+
+  const unknownKey = models.parseModelsConfig({
+    version: 2,
+    allow: [{ provider: "p", model: "m", extra: true }],
+  });
+  assert.equal(unknownKey.ok, false);
+  assert.match(unknownKey.errors.join("\n"), /allow\[0\]\.extra.*inconnu/);
+
+  const duplicate = models.parseModelsConfig({
+    version: 2,
+    allow: [
+      { provider: "p", model: "m" },
+      { provider: "p", model: "m" },
+    ],
+  });
+  assert.equal(duplicate.ok, false);
+  assert.match(duplicate.errors.join("\n"), /allow.*doublon.*p\/m/);
+
+  const missing = models.parseModelsConfig({
+    version: 2,
+    policy: "regulated",
+    default: { provider: "p", model: "m" },
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join("\n"), /"policy".*"regulated".*"allow"/);
+
+  const badPolicy = models.parseModelsConfig({ version: 2, policy: "permissif" });
+  assert.equal(badPolicy.ok, false);
+  assert.match(badPolicy.errors.join("\n"), /"policy".*"regulated"/);
+
+  const v1Allow = models.parseModelsConfig({
+    version: 1,
+    allow: [{ provider: "p", model: "m" }],
+  });
+  assert.equal(v1Allow.ok, false);
+  assert.match(v1Allow.errors.join("\n"), /"allow" réservé à la version 2/);
+
+  const contradiction = models.parseModelsConfig({
+    version: 2,
+    allow: [{ provider: "p", model: "m" }],
+    delegation: {
+      categories: [{ id: "arch", label: "Architecture", primary: [{ provider: "p", model: "m" }] }],
+      avoid: [{ provider: "p", model: "m", reason: "piège à quota" }],
+    },
+  });
+  assert.equal(contradiction.ok, false);
+  assert.match(
+    contradiction.errors.join("\n"),
+    /p\/m.*figure à la fois dans "allow" et "delegation\.avoid".*contradiction/,
+  );
+
+  const routed = models.parseModelsConfig({
+    version: 2,
+    allow: [{ provider: "ok", model: "autorise" }],
+    default: {
+      provider: "ok",
+      model: "autorise",
+      fallback: [{ provider: "ok", model: "secours-non-autorise" }],
+    },
+    roles: { review: { provider: "autre", model: "rev" } },
+    projects: { app: { roles: { verify: { provider: "ok", model: "app-non-autorise" } } } },
+    boosts: { opencode: { roles: { analyse: { provider: "ok", model: "boost-non-autorise" } } } },
+  });
+  assert.equal(routed.ok, false);
+  const routedErrors = routed.errors.join("\n");
+  assert.match(routedErrors, /"default\.fallback\[0\]".*secours-non-autorise.*absent de la liste blanche "allow"/);
+  assert.match(routedErrors, /"roles\.review".*autre\/rev.*absent de la liste blanche "allow"/);
+  assert.match(routedErrors, /"projects\.app\.roles\.verify".*app-non-autorise.*absent de la liste blanche/);
+  assert.match(routedErrors, /"boosts\.opencode\.roles\.analyse".*boost-non-autorise.*absent de la liste blanche/);
+  assert.match(routedErrors, /ajouter.*allow|ajouter le couple provider\/modèle à "allow"/);
+});
+
+test("models.json allowlist : validateHome refuse tout routage hors liste (canary non-ZDR) (AC-2, AC-4)", () => {
+  const { home } = fixture("models-allowlist-home");
+  const write = (modelsJson: unknown) => writeFileSync(join(home, "models.json"), JSON.stringify(modelsJson));
+  const allowed = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" };
+  const nonZdr = { provider: "opencode", model: "opencode-go/iceman-contributor-free" };
+
+  write({
+    version: 2,
+    policy: "regulated",
+    allow: [allowed],
+    default: { ...allowed, fallback: [nonZdr] },
+    projects: { app: { roles: { verify: { provider: "claudeAgent", model: "claude-haiku-5-5" } } } },
+  });
+  const refused = core.validateHome(home);
+  assert.equal(refused.ok, false);
+  const errors = refused.errors.join("\n");
+  assert.match(errors, /"default\.fallback\[0\]".*iceman-contributor-free.*absent de la liste blanche "allow"/);
+  assert.match(errors, /"projects\.app\.roles\.verify".*claudeAgent\/claude-haiku-5-5.*absent de la liste blanche "allow"/);
+
+  write({
+    version: 2,
+    policy: "regulated",
+    allow: [allowed, nonZdr, { provider: "claudeAgent", model: "claude-haiku-5-5" }],
+    default: { ...allowed, fallback: [nonZdr] },
+    projects: { app: { roles: { verify: { provider: "claudeAgent", model: "claude-haiku-5-5" } } } },
+  });
+  const accepted = core.validateHome(home);
+  assert.equal(accepted.ok, true, accepted.errors.join("\n"));
+
+  write({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" },
+  });
+  const legacy = core.validateHome(home);
+  assert.equal(legacy.ok, true, "sans allow ni policy : comportement historique inchangé");
+
+  write({
+    version: 2,
+    policy: "regulated",
+    default: { provider: "opencode", model: "opencode-go/mimo-v2.6-flash" },
+  });
+  const noAllow = core.validateHome(home);
+  assert.equal(noAllow.ok, false);
+  assert.match(noAllow.errors.join("\n"), /"policy".*"regulated".*"allow"/);
+});
+
+test("catalogue T3 du Home : remplacement complet sans fusion, source imposée, provider interne (AC-5)", () => {
+  const { home } = fixture("models-home-catalogue");
+  const write = (modelsJson: unknown) => writeFileSync(join(home, "models.json"), JSON.stringify(modelsJson));
+  const catalogueFile = join(home, "t3-catalogue.json");
+  const privateCatalogue = {
+    version: 1,
+    source: catalogue.T3_CATALOGUE_SOURCE,
+    providers: { "interne-zdr": ["modele-zdr", "modele-secours"] },
+  };
+  write({
+    version: 2,
+    policy: "regulated",
+    allow: [
+      { provider: "interne-zdr", model: "modele-zdr" },
+      { provider: "interne-zdr", model: "modele-secours" },
+    ],
+    default: {
+      provider: "interne-zdr",
+      model: "modele-zdr",
+      fallback: [{ provider: "interne-zdr", model: "modele-secours" }],
+    },
+  });
+  const withoutHomeCatalogue = core.validateHome(home);
+  assert.equal(withoutHomeCatalogue.ok, false);
+  assert.match(withoutHomeCatalogue.errors.join("\n"), /absent du catalogue T3/);
+
+  writeFileSync(catalogueFile, JSON.stringify(privateCatalogue));
+  const withHomeCatalogue = core.validateHome(home);
+  assert.equal(withHomeCatalogue.ok, true, withHomeCatalogue.errors.join("\n"));
+
+  // Remplacement, jamais fusion : un modèle du catalogue du kit n'existe plus dans celui du Home.
+  write({
+    version: 2,
+    policy: "regulated",
+    allow: [{ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" }],
+    default: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+  });
+  const replaced = core.validateHome(home);
+  assert.equal(replaced.ok, false);
+  assert.match(replaced.errors.join("\n"), /absent du catalogue T3.*t3-catalogue\.json/);
+
+  writeFileSync(catalogueFile, JSON.stringify({ ...privateCatalogue, source: undefined }));
+  const missingSource = core.validateHome(home);
+  assert.equal(missingSource.ok, false);
+  assert.match(missingSource.errors.join("\n"), /t3-catalogue\.json.*"source".*t3-capabilities/);
+
+  writeFileSync(
+    catalogueFile,
+    JSON.stringify({ ...privateCatalogue, providers: { "interne-zdr": [] } }),
+  );
+  const malformed = core.validateHome(home);
+  assert.equal(malformed.ok, false);
+  assert.match(malformed.errors.join("\n"), /providers\.interne-zdr/);
+
+  // Le manifeste privé est produit par le générateur existant, marqueur source imposé et dérive contrôlée.
+  const input = join(root, "models-home-catalogue-capabilities.json");
+  writeFileSync(
+    input,
+    JSON.stringify({ providers: [{ providerInstanceId: "interne-zdr", models: [{ id: "modele-zdr" }] }] }),
+  );
+  const script = join(core.KIT_ROOT, "scripts/t3-catalogue.mjs");
+  rmSync(catalogueFile, { force: true });
+  const generated = spawnSync(process.execPath, [script, "--from", input, "--out", catalogueFile], { encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+  const parsed = JSON.parse(readFileSync(catalogueFile, "utf8")) as catalogue.T3Catalogue;
+  assert.equal(parsed.source, catalogue.T3_CATALOGUE_SOURCE);
+  write({
+    version: 2,
+    policy: "regulated",
+    allow: [{ provider: "interne-zdr", model: "modele-zdr" }],
+    default: { provider: "interne-zdr", model: "modele-zdr" },
+  });
+  assert.equal(core.validateHome(home).ok, true);
+  const aligned = spawnSync(process.execPath, [script, "--from", input, "--out", catalogueFile, "--check"], { encoding: "utf8" });
+  assert.equal(aligned.status, 0, aligned.stderr);
+  writeFileSync(catalogueFile, JSON.stringify({ ...parsed, providers: { "interne-zdr": ["derive"] } }));
+  const drifted = spawnSync(process.execPath, [script, "--from", input, "--out", catalogueFile, "--check"], { encoding: "utf8" });
+  assert.equal(drifted.status, 1);
+  assert.match(drifted.stderr, /désynchronisé/);
+});
+
+test("allowlist : la résolution runtime refuse un fallback hors liste blanche (AC-2)", () => {
+  const home = join(root, "models-allowlist-runtime");
+  mkdirSync(home, { recursive: true });
+  const allowed = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" };
+  const forbidden = { provider: "opencode", model: "opencode-go/iceman-contributor-free" };
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      policy: "regulated",
+      allow: [allowed],
+      roles: { implement: { ...allowed, fallback: [forbidden] } },
+    }),
+  );
+  assert.throws(
+    () => core.resolveWorkflowModels("implement", undefined, home),
+    /iceman-contributor-free.*absent de la liste blanche "allow"/,
+  );
+  assert.throws(() => agentModels("implement", undefined, home), /absent de la liste blanche "allow"/);
+
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      policy: "regulated",
+      allow: [allowed, forbidden],
+      roles: { implement: { ...allowed, fallback: [forbidden] } },
+    }),
+  );
+  assert.deepEqual(agentModels("implement", undefined, home).fallback, [
+    { instanceId: "opencode", model: "opencode-go/iceman-contributor-free" },
+  ]);
+});
+
 // #316 AC-1/AC-3 : `check-home` (CLI publique) valide `models.json` contre le `harness/models.ts`
 // du snapshot réellement déployé quand `T3CODE_WORKFLOWS` y pointe, et refuse explicitement tout
 // écart avec le checkout — dans les deux sens (incident du 2026-12-10 : faux vert sur design-review).
@@ -10424,6 +10677,27 @@ test("rendu sans models.json : matrice vide explicite", () => {
   assert.match(md, /^# Matrice de délégation & modèles$/m);
   assert.match(md, /\| implement \| — \| — \| — \| — \|/);
   assert.match(md, /### Surcharges par projet\n\nAucune\./);
+});
+
+test("rendu de la matrice : liste blanche et politique régulée affichées, absentes = rendu inchangé", () => {
+  const cfg = models.parseModelsConfig({
+    version: 2,
+    policy: "regulated",
+    allow: [{ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" }],
+    default: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+  }).config;
+  assert.ok(cfg);
+  const md = models.renderModelsMarkdown(cfg);
+  assert.match(md, /Politique régulée.*liste blanche `allow` obligatoire/);
+  assert.match(md, /Modèles autorisés \(liste blanche\).*`opencode` \/ `opencode-go\/deepseek-v4\.1-flash`/);
+
+  const legacy = models.parseModelsConfig({
+    version: 2,
+    default: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+  }).config;
+  assert.ok(legacy);
+  const legacyMd = models.renderModelsMarkdown(legacy);
+  assert.doesNotMatch(legacyMd, /Politique régulée|Modèles autorisés \(liste blanche\)/);
 });
 
 test("script de rendu : --check refuse une dérive, l'écriture aligne, marqueurs requis", () => {

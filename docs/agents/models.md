@@ -9,7 +9,8 @@ harness.
 Schéma : `harness/models.ts` (version courante : **2**). Rendu : `renderModelsMarkdown` dans
 `harness/models.ts`, script `scripts/render-models.mjs`, recettes `just models` / `just check-models`.
 Décision : ADR 0018 (qui étend l'ADR 0014) pour la matrice, ADR 0022 pour l'exécution du fallback,
-ADR 0026 pour le catalogue T3 hors-ligne.
+ADR 0026 pour le catalogue T3 hors-ligne, ADR 0035 pour l'allowlist fail-closed et le catalogue
+privé du Home.
 
 ## Schéma version 2
 
@@ -93,6 +94,37 @@ ADR 0026 pour le catalogue T3 hors-ligne.
   rendus à côté du modèle ; `avoid` exige une `reason`.
 - `title` et `intro` sont optionnels et rendus tels quels.
 
+### Liste blanche et politique régulée (optionnelles, version 2)
+
+```json
+{
+  "version": 2,
+  "policy": "regulated",
+  "allow": [
+    { "provider": "provider-a", "model": "model-principal" },
+    { "provider": "provider-a", "model": "model-secours" }
+  ],
+  "default": {
+    "provider": "provider-a",
+    "model": "model-principal",
+    "fallback": [{ "provider": "provider-a", "model": "model-secours" }]
+  }
+}
+```
+
+- `allow` est une liste blanche **fermée** de couples `{ provider, model }` exacts (l'identité est
+  le couple provider/modèle ; les options ne changent pas l'appartenance) ; un doublon est refusé.
+  Quand elle est déclarée, tout modèle routé — `default`, `roles.*`, `projects.*`, `boosts.*`,
+  fallbacks et surcharges de projet compris — doit y figurer, sinon le schéma refuse avec le chemin
+  de la route, le couple fautif et la correction à faire. Absente, le comportement historique
+  s'applique (aucune restriction hors catalogue T3 et `delegation.avoid`).
+- `policy: "regulated"` est le marqueur de politique régulée : il rend `allow` **obligatoire**
+  (fail-closed). Sans marqueur ni `allow`, un Home existant reste valide sans migration.
+- Une même entrée dans `allow` et `delegation.avoid` est une contradiction de schéma refusée.
+- `boosts` (optionnel, objet nommé → `RoleModels` comme `projects`) est couvert par `allow` ; il
+  reste hors du refus catalogue/`delegation.avoid` : un boost peut dépenser sur un modèle évité en
+  temps normal.
+
 ## Catalogue T3 et modèles évités
 
 `just check` du Home valide les modèles routés contre `harness/t3-catalogue.json`, le manifeste
@@ -116,7 +148,8 @@ La prose de `delegation` (catégories, `free`) n'est pas contrôlée pour l'exis
 ni pour `avoid` : elle documente des recommandations humaines et n'est pas une seconde matrice.
 La règle du harnais natif y produit seulement un **avertissement** (jamais une erreur), sur
 `delegation.categories` et `free`, et rien sur `avoid`. `boosts.*` (#168), surcouche explicite,
-reste hors de cette validation : un boost peut dépenser sur un modèle évité en temps normal.
+reste hors de cette validation catalogue/`avoid` : un boost peut dépenser sur un modèle évité en
+temps normal ; la liste blanche `allow`, elle, le couvre.
 
 Le manifeste est généré depuis `orchestrator_capabilities`, sans réseau au moment du check. Passer
 plusieurs réponses `--from` quand le moteur omet des modèles (`omittedModels`) :
@@ -128,6 +161,24 @@ node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --check
 ```
 
 Un modèle ajouté côté T3 demande de régénérer le manifeste, puis de monter `kit_ref` sur le Home.
+
+### Catalogue privé du Home (provider interne/ZDR)
+
+Un Home peut fournir son propre catalogue hors-ligne à sa racine : `$AGENT_HOME/t3-catalogue.json`.
+**Présent, il remplace entièrement celui du kit** pour la validation de ce Home (jamais de fusion) ;
+absent, le catalogue du kit (`harness/t3-catalogue.json`) s'applique comme avant. Un fichier
+présent mais invalide échoue (aucun repli silencieux). Il se produit avec le générateur existant,
+marqueur `source: "t3-capabilities"` imposé, et se contrôle en dérive avec `--check` :
+
+```bash
+node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --out "$AGENT_HOME/t3-catalogue.json"
+node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --out "$AGENT_HOME/t3-catalogue.json" --check
+```
+
+Existence et autorisation restent deux questions séparées : l'appartenance au catalogue dit qu'un
+couple existe dans T3 (ou dans le catalogue privé du Home), la liste blanche `allow` dit qu'il est
+autorisé ; avec `policy: "regulated"`, `allow` reste le verrou fail-closed. Un provider interne
+absent du catalogue du kit devient ainsi déclarable dans le Home sans publier son nom dans le kit.
 
 ## Double contrôle : checkout et snapshot (#316)
 
@@ -192,7 +243,10 @@ API : `resolveWorkflowDesignReviewModels` (`harness/core.ts`), `designReviewCage
 
 ## Fallback à l'exécution
 
-`ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle :
+`ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle. Un
+`models.json` dont un principal ou un fallback sort de `allow` est refusé à la lecture
+(`readModelsConfig`), donc la bascule sur quota ne peut jamais atterrir sur un couple hors liste
+blanche :
 
 1. **Classification** (`harness/quota.ts`, `classifyAgentFailure`) : `agent.try` rend un `reason` ;
    quand un thread existe, l'adapter lit aussi son erreur (`t3 thread show`) pour récupérer la classe
@@ -216,9 +270,9 @@ API : `resolveWorkflowDesignReviewModels` (`harness/core.ts`), `designReviewCage
 
 ## Versions
 
-- **Version 2** (courante) : `fallback` et `delegation`.
-- **Version 1** : toujours lue sans changement ; `fallback` et `delegation` y sont refusés avec un
-  message qui demande de passer `"version": 2`.
+- **Version 2** (courante) : `fallback`, `delegation`, `allow`, `policy` et `boosts`.
+- **Version 1** : toujours lue sans changement ; `fallback`, `delegation`, `allow`, `policy` et
+  `boosts` y sont refusés avec un message qui demande de passer `"version": 2`.
 - Toute autre version est refusée. Les clés inconnues sont refusées à chaque niveau ; les messages
   sont en français.
 
@@ -242,12 +296,21 @@ node "$AGENT_KIT_DIR/scripts/render-models.mjs" "$AGENT_HOME" --check
 ```
 
 Le rendu français contient : le titre et l'introduction, les catégories de délégation (principal,
-fallback ordonné, notes), les pièges à quota avec leur raison, l'exploration gratuite, la table des
-rôles de workflow (avec colonne **Fallback**) et les surcharges explicites par projet.
+fallback ordonné, notes), les pièges à quota avec leur raison, l'exploration gratuite, la politique
+régulée et la liste blanche déclarée quand elles existent, la table des rôles de workflow (avec
+colonne **Fallback**) et les surcharges explicites par projet. Sans `allow` ni `policy`, le rendu
+reste inchangé.
 
 Migration depuis une prose écrite à la main : déplacer les marqueurs pour englober toute la section
 (titre, introduction, catégories, table) puis lancer `just models`. Le script ne remplace que le
 contenu entre les marqueurs ; la prose laissée à l'extérieur doit être supprimée à la main.
+
+## Limite : sessions interactives
+
+La matrice et son allowlist ne s'appliquent qu'aux workflows et aux runs qui lisent
+`$AGENT_HOME/models.json`. Les délégations lancées à la main dans une session interactive ne
+passent pas par cette matrice : elles restent hors du périmètre mécanisé, à cadrer par les règles
+globales du Home.
 
 ## Exemple de Home
 

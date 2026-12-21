@@ -31,7 +31,9 @@ utilisés.
 
    Les champs, le `fallback` ordonné et la priorité de résolution entre niveaux vivent dans
    [Schéma version 2](../agents/models.md#schéma-version-2) et
-   [Résolution](../agents/models.md#résolution). Si le rôle est nouveau pour le kit, déployez
+   [Résolution](../agents/models.md#résolution). Si le Home déclare une liste blanche `allow`
+   (obligatoire avec `policy: "regulated"`), ajoutez le nouveau couple provider/modèle à `allow`
+   et retirez-le de `delegation.avoid` s'il y figurait. Si le rôle est nouveau pour le kit, déployez
    d'abord le snapshot (étape 4) : un `models.json` en avance sur le snapshot déployé bloque les
    runs, rôles déjà configurés compris.
 
@@ -52,8 +54,9 @@ utilisés.
    ```
 
    `check-models` échoue si la table a dérivé de `models.json` ([Rendu](../agents/models.md#rendu)).
-   `check-home` valide le schéma, les rôles connus du kit et les modèles routés contre le
-   catalogue T3 ([Catalogue T3 et modèles évités](../agents/models.md#catalogue-t3-et-modèles-évités)).
+   `check-home` valide le schéma, les rôles connus du kit, la liste blanche déclarée et les
+   modèles routés contre le catalogue T3 (celui du kit ou le `t3-catalogue.json` privé du Home)
+   ([Catalogue T3 et modèles évités](../agents/models.md#catalogue-t3-et-modèles-évités)).
 
 4. **Déployer les workflows, si le rôle est nouveau pour le snapshot.** Un changement de modèle
    sur un rôle déjà connu du snapshot prend effet sans déploiement : les workflows lisent

@@ -150,6 +150,25 @@ check "models.json avec modèle inconnu du catalogue T3 refusé" '! just check >
 printf '{"version":2,"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"},"delegation":{"categories":[{"id":"arch","label":"Architecture","primary":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}]}],"avoid":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash","reason":"piège à quota"}]}}\n' > "$home/models.json"
 check "models.json avec modèle de delegation.avoid routé refusé" '! just check >"$work/models4.out" 2>&1 && grep -q "delegation.avoid" "$work/models4.out"'
 
+# 6b bis. #349 : allowlist fail-closed par Home, politique régulée, catalogue T3 privé du Home.
+printf '{"version":2,"policy":"regulated","allow":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}],"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash","fallback":[{"provider":"opencode","model":"opencode-go/iceman-contributor-free"}]}}\n' > "$home/models.json"
+check "models.json hors liste blanche refusé (canary non-ZDR)" '! just check >"$work/models5.out" 2>&1 && grep -q "absent de la liste blanche" "$work/models5.out" && grep -q "iceman-contributor-free" "$work/models5.out"'
+check "just check-models refuse aussi un routage hors liste blanche" '! just check-models >"$work/models6.out" 2>&1 && grep -q "absent de la liste blanche" "$work/models6.out"'
+printf '{"version":2,"policy":"regulated","allow":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}],"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"},"delegation":{"categories":[{"id":"arch","label":"Architecture","primary":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}]}],"avoid":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash","reason":"piège à quota"}]}}\n' > "$home/models.json"
+check "models.json allow et delegation.avoid contradictoires refusés" '! just check >"$work/models7.out" 2>&1 && grep -q "contradiction" "$work/models7.out"'
+printf '{"version":2,"policy":"regulated","allow":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}],"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}\n' > "$home/models.json"
+check "models.json allowlist valide passe just check" 'just check >/dev/null 2>&1'
+just models >/dev/null 2>&1
+check "rendu global/AGENTS.md affiche la liste blanche et la politique régulée" 'grep -q "Politique régulée" "$home/global/AGENTS.md" && grep -q "Modèles autorisés (liste blanche)" "$home/global/AGENTS.md" && grep -q "opencode-go/mimo-v2.6-flash" "$home/global/AGENTS.md"'
+check "just check-models vert après rendu de la liste blanche" 'just check-models >/dev/null 2>&1'
+printf '{"version":1,"source":"t3-capabilities","providers":{"interne-zdr":["modele-zdr"]}}\n' > "$home/t3-catalogue.json"
+printf '{"version":2,"policy":"regulated","allow":[{"provider":"interne-zdr","model":"modele-zdr"}],"default":{"provider":"interne-zdr","model":"modele-zdr"}}\n' > "$home/models.json"
+check "catalogue T3 privé du Home valide un provider interne hors catalogue du kit" 'just check >/dev/null 2>&1'
+printf '{"version":2,"policy":"regulated","allow":[{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}],"default":{"provider":"opencode","model":"opencode-go/mimo-v2.6-flash"}}\n' > "$home/models.json"
+check "catalogue T3 du Home remplace celui du kit sans fusion" '! just check >"$work/models8.out" 2>&1 && grep -q "absent du catalogue T3" "$work/models8.out" && grep -q "t3-catalogue.json" "$work/models8.out"'
+rm -f "$home/models.json" "$home/t3-catalogue.json"
+git -C "$home" checkout -- global/AGENTS.md
+
 # 6c. #316 : `just check` relit models.json contre le snapshot déployé (T3CODE_WORKFLOWS) quand il
 #     diffère du checkout ; écart refusé dans les deux sens, snapshot aligné accepté.
 snap_old="$work/snap-old"

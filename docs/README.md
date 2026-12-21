@@ -43,6 +43,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Revue de design](features/design-review.md)
 - [Outils retirés](features/retired-tools.md)
 - [Catalogue de modèles](features/models-catalogue.md)
+- [Allowlist de modèles](features/models-allowlist.md)
 - [Branche et état du Home](features/check-home.md)
 - [Règles UI](features/ui-rules.md)
 - [Specs UI : écrans et états](features/specs-ui.md)
