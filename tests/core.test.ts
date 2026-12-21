@@ -6538,6 +6538,53 @@ esac
   }
 });
 
+test("withRunCache : une lecture par liste et par run, relue après une annulation ou un échec", async () => {
+  const dir = join(root, "run-cache-cli");
+  const bin = join(dir, "bin");
+  const log = join(dir, "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$*" in
+  "workflow list --json --status waiting") echo '[{"runId":"w1","workflow":"ticket-to-pr","tags":["app"]}]' ;;
+  "workflow list --json --status "*) echo '[]' ;;
+  "workflow show w1 --json") echo '{"steps":[{"kind":"agent","status":"running"}]}' ;;
+  "workflow show flaky --json") if [ -e ${dir}/ok ]; then echo '{"steps":[]}'; else touch ${dir}/ok; exit 1; fi ;;
+  "workflow cancel "*) echo cancelled ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+  const calls = (): ReadonlyArray<string> => readFileSync(log, "utf8").trim().split("\n");
+  const reads = async (): Promise<void> => {
+    assert.deepEqual(await t3cli.runsHoldingSlots(), { pool: 1, machine: 1 });
+    assert.equal(await t3cli.activeDispatchRuns("app"), 1);
+    assert.deepEqual(await t3cli.activeReworkPrs("app"), []);
+  };
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    await t3cli.withRunCache(async () => {
+      await reads();
+      assert.equal(calls().length, 4, "trois listes et un détail pour tous les comptes");
+      await t3cli.cancelRun("w1");
+      await reads();
+      assert.equal(calls().length, 9, "une annulation vide le cache : tout est relu");
+      await assert.rejects(t3cli.showRun("flaky"));
+      assert.deepEqual(await t3cli.showRun("flaky"), { steps: [] }, "un échec n'est pas retenu");
+    });
+    const before = calls().length;
+    await t3cli.showRun("w1");
+    await t3cli.showRun("w1");
+    assert.equal(calls().length, before + 2, "hors de withRunCache, chaque appel lit le store");
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
 test("reaper : pausedFollowupRuns ne retient que refresh/rework en pause sur échec, cancelRun appelle workflow cancel", async () => {
   const bin = join(root, "reap-cli", "bin");
   const log = join(root, "reap-cli", "calls.log");
@@ -8476,7 +8523,18 @@ test("refresh : mergeBase sans identité git rend une erreur distincte du confli
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     GIT_CONFIG_SYSTEM: process.env.GIT_CONFIG_SYSTEM,
     GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    // La Cage pose une identité par l'environnement (#223) : elle primerait sur la config absente.
+    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME,
+    GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL,
+    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME,
+    GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL,
+    EMAIL: process.env.EMAIL,
   };
+  delete process.env.GIT_AUTHOR_NAME;
+  delete process.env.GIT_AUTHOR_EMAIL;
+  delete process.env.GIT_COMMITTER_NAME;
+  delete process.env.GIT_COMMITTER_EMAIL;
+  delete process.env.EMAIL;
   process.env.GIT_CONFIG_GLOBAL = "/dev/null";
   process.env.GIT_CONFIG_SYSTEM = "/dev/null";
   process.env.GIT_CONFIG_NOSYSTEM = "1";
@@ -10574,7 +10632,7 @@ test("briefs : la reprise après quota porte le diff courant et la consigne d'or
   assert.match(brief.resumeAfterQuota("", "consigne"), /aucun changement/);
 });
 
-test("rendu de la matrice : catégories, pièges, table des rôles et surcharges projet", () => {
+test("rendu de la matrice : catégories, secours, pièges et gratuits, sans la table machine", () => {
   const cfg = models.parseModelsConfig({
     version: 2,
     default: {
@@ -10638,45 +10696,36 @@ test("rendu de la matrice : catégories, pièges, table des rôles et surcharges
   const md = models.renderModelsMarkdown(cfg);
   assert.match(md, /^# Matrice de délégation & modèles \(T3 Code\)$/m);
   assert.match(md, /Préserver les petits quotas\./);
-  assert.match(md, /- \*\*1\. Architecture, Plan & Review critique\*\* :/);
   assert.match(
     md,
-    /  - Principal : \*\*Planificateur \(Neon\)\*\* \(`antigravity` \/ `gemini-pro-plan-neon`, `effort: high`\) — cible\./,
+    /- \*\*Architecture, Plan & Review critique\*\* : \*\*Planificateur \(Neon\)\*\* \(`antigravity` \/ `gemini-pro-plan-neon`, `effort: high`\) — cible\./,
   );
   assert.match(
     md,
-    /  - Fallback : \*\*Claude Opus 5\.5\*\* \(`claudeAgent` \/ `claude-opus-5-5`, `effort: medium`\) — relecture finale\./,
+    /  - Secours : \*\*Claude Opus 5\.5\*\* \(`claudeAgent` \/ `claude-opus-5-5`, `effort: medium`\) — relecture finale\./,
   );
   assert.match(md, /  - Ne jamais utiliser `gemini-4-neon` seul\./);
-  assert.match(md, /- \*\*Pièges à quota à éviter\*\* : `opencode-go\/kimi-k3` \(préférer kimi-k3\.1-pro\)\./);
-  assert.match(
-    md,
-    /- \*\*Exploration & secours \(0 % quota\)\*\* : `opencode\/deepseek-v4\.1-flash-free` \(vérifié le 2026-12-02\)\./,
-  );
-  assert.match(md, /\| Rôle \| Provider \| Modèle \| Options \| Fallback \|/);
-  assert.match(
-    md,
-    /\| implement \| `opencode` \| `opencode-go\/deepseek-v4\.1-flash` \| `variant: max` \| `opencode` \/ `opencode-go\/mimo-v2\.6-flash` \|/,
-  );
-  assert.match(
-    md,
-    /\| verify \| `opencode` \| `opencode-go\/muse-spark-1\.3-contributor` \| `variant: xhigh` \| — \|/,
-  );
-  assert.match(
-    md,
-    /\| review \| `claudeAgent` \| `claude-opus-5-5` \| `effort: medium` \| `antigravity` \/ `gemini-pro-plan-neon` \(`effort: high`\) \|/,
-  );
-  assert.match(md, /### Surcharges par projet/);
-  assert.match(md, /\| app \| `default` \| `p-app` \| `m-app` \| — \| `p-app` \/ `m-app-fallback` \|/);
-  assert.match(md, /\| app \| `roles\.verify` \| `p-app-verify` \| `m-app-verify` \| — \| — \|/);
-  assert.match(md, /Un fallback absent signifie « aucun secours »/);
+  assert.match(md, /- \*\*À éviter\*\* : `opencode-go\/kimi-k3` \(préférer kimi-k3\.1-pro\)\./);
+  assert.match(md, /- \*\*Gratuits \(0 % de quota\)\*\* : `opencode\/deepseek-v4\.1-flash-free` \(vérifié le 2026-12-02\)\./);
+  assert.match(md, /`models\.json` du Home, source unique/, "le routage des workflows se lit à sa source");
+  assert.doesNotMatch(md, /\| Rôle \|/, "la table des rôles n'est plus recopiée dans chaque session");
+  assert.doesNotMatch(md, /p-app|m-app/, "les surcharges par projet non plus");
+  // Ce que la table montrait reste prouvé à sa source : la résolution que lit le harness.
+  const flash = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } };
+  assert.deepEqual(models.resolveModels(cfg, "implement").primary, flash, "implement : défaut global");
+  assert.deepEqual(models.resolveModels(cfg, "implement").fallback, [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }]);
+  assert.equal(models.resolveModels(cfg, "verify").primary?.model, "opencode-go/muse-spark-1.3-contributor");
+  assert.deepEqual(models.resolveModels(cfg, "verify").fallback, [], "un secours absent n'est pas hérité du défaut");
+  assert.equal(models.resolveModels(cfg, "review").primary?.model, "claude-opus-5-5");
+  assert.equal(models.resolveModels(cfg, "review").fallback[0]?.model, "gemini-pro-plan-neon");
+  assert.equal(models.resolveModels(cfg, "implement", "app").primary?.model, "m-app", "surcharge projet : défaut");
+  assert.equal(models.resolveModels(cfg, "verify", "app").primary?.model, "m-app-verify", "surcharge projet : rôle");
 });
 
-test("rendu sans models.json : matrice vide explicite", () => {
+test("rendu sans models.json : renvoi vers la source unique", () => {
   const md = models.renderModelsMarkdown(undefined);
-  assert.match(md, /^# Matrice de délégation & modèles$/m);
-  assert.match(md, /\| implement \| — \| — \| — \| — \|/);
-  assert.match(md, /### Surcharges par projet\n\nAucune\./);
+  assert.match(md, /^# Déléguer : quel modèle pour quoi$/m);
+  assert.match(md, /`models\.json` du Home, source unique/);
 });
 
 test("rendu de la matrice : liste blanche et politique régulée affichées, absentes = rendu inchangé", () => {
@@ -10718,11 +10767,11 @@ test("script de rendu : --check refuse une dérive, l'écriture aligne, marqueur
 
   const stdout = run("--stdout");
   assert.equal(stdout.status, 0, stdout.stderr);
-  assert.match(stdout.stdout, /^# Matrice de délégation & modèles/m);
+  assert.match(stdout.stdout, /^# Déléguer : quel modèle pour quoi/m);
 
   const write = run();
   assert.equal(write.status, 0, write.stderr);
-  assert.match(readFileSync(target, "utf8"), /<!-- models:start -->\n# Matrice de délégation & modèles/);
+  assert.match(readFileSync(target, "utf8"), /<!-- models:start -->\n# Déléguer : quel modèle pour quoi/);
 
   const aligned = run("--check");
   assert.equal(aligned.status, 0, aligned.stderr);

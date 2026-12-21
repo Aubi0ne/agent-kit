@@ -28,6 +28,9 @@
  * Disjoncteur (#320) : deux runs consécutifs d'un même Projet terminés `stopped`/`failed` en moins
  * de 60 s posent la pause du dispatch (notification immédiate) avant tout nouveau claim ; elle
  * n'est levée que par `just dispatch-resume`.
+ *
+ * Chaque step ouvre `t3cli.withRunCache` : les runs T3 sont lus une fois par step, pas une fois par
+ * projet et par compte (chaque lecture démarre un processus `t3`).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -120,7 +123,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 17, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 18, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -137,7 +140,7 @@ export default workflow(
           returns: Report,
           retry: { times: 1, schedule: Schedule.exponential("30 seconds") },
         },
-        io(async () => {
+        io(() => t3cli.withRunCache(async () => {
           const home = core.agentHome();
           // Préflight (#314, AC-1) : un contrat models.json invalide rend le tick en échec
           // AVANT tout claim — resolveTicket le refuserait de toute façon, ~100 ms et un label en plus.
@@ -492,7 +495,7 @@ export default workflow(
             }
           }
           return out;
-        }),
+        })),
       );
     }
 
@@ -509,7 +512,7 @@ export default workflow(
         returns: NotifyReport,
         retry: { times: 0 },
       },
-      io(async () => {
+      io(() => t3cli.withRunCache(async () => {
         const delivered: Array<{
           key: string;
           title: string;
@@ -721,7 +724,7 @@ export default workflow(
         } catch {
           return delivered;
         }
-      }),
+      })),
     );
 
     yield* tags(["dispatch"]);

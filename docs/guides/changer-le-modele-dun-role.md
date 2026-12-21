@@ -7,7 +7,7 @@ réellement déployé fait échouer tout run au préflight `resolve` — l'incid
 bloqué 15 tickets en `agent:in-progress`. Savoir où modifier, régénérer et vérifier évite de
 relire toute la référence des modèles.
 
-À la fin : `models.json` porte le nouveau modèle, la table de `global/AGENTS.md` est régénérée,
+À la fin : `models.json` porte le nouveau modèle, la section de `global/AGENTS.md` est régénérée,
 `just check-models` et `just check-home` passent, et le snapshot déployé connaît les rôles
 utilisés.
 
@@ -37,7 +37,7 @@ utilisés.
    d'abord le snapshot (étape 4) : un `models.json` en avance sur le snapshot déployé bloque les
    runs, rôles déjà configurés compris.
 
-2. **Régénérer la table de délégation.** Depuis le Home Repo :
+2. **Régénérer la section de délégation.** Depuis le Home Repo :
 
    ```bash
    just models
@@ -53,7 +53,7 @@ utilisés.
    just check-home "$AGENT_HOME"
    ```
 
-   `check-models` échoue si la table a dérivé de `models.json` ([Rendu](../agents/models.md#rendu)).
+   `check-models` échoue si la section a dérivé de `models.json` ([Rendu](../agents/models.md#rendu)).
    `check-home` valide le schéma, les rôles connus du kit, la liste blanche déclarée et les
    modèles routés contre le catalogue T3 (celui du kit ou le `t3-catalogue.json` privé du Home)
    ([Catalogue T3 et modèles évités](../agents/models.md#catalogue-t3-et-modèles-évités)).
@@ -94,7 +94,7 @@ utilisés.
 
 ## Résultat
 
-- `just check-models` et `just check-home "$AGENT_HOME"` sortent sans erreur (code 0), et la
-  table régénérée de `global/AGENTS.md` montre le nouveau modèle du rôle.
+- `just check-models` et `just check-home "$AGENT_HOME"` sortent sans erreur (code 0). Le modèle du
+  rôle se lit dans `models.json` : la section de `global/AGENTS.md` ne recopie pas les rôles.
 - La vérification de l'étape 5 affiche `snapshot OK` : le parseur du snapshot déployé accepte le
   `models.json` du Home, donc le préflight `resolve` d'un nouveau run trouve le rôle.

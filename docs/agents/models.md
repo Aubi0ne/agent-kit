@@ -295,11 +295,11 @@ Le script accepte aussi `--target <fichier>` (relatif au home), `--stdout` et `-
 node "$AGENT_KIT_DIR/scripts/render-models.mjs" "$AGENT_HOME" --check
 ```
 
-Le rendu français contient : le titre et l'introduction, les catégories de délégation (principal,
-fallback ordonné, notes), les pièges à quota avec leur raison, l'exploration gratuite, la politique
-régulée et la liste blanche déclarée quand elles existent, la table des rôles de workflow (avec
-colonne **Fallback**) et les surcharges explicites par projet. Sans `allow` ni `policy`, le rendu
-reste inchangé.
+Le rendu contient ce qu'une session doit savoir pour déléguer : le titre et l'introduction, les
+catégories (principal, secours ordonnés, notes), les modèles à éviter avec leur raison et les modèles
+gratuits. Il affiche aussi la politique régulée et la liste blanche déclarée quand elles existent ;
+sans `allow` ni `policy`, le rendu reste inchangé. La table des rôles de workflow et les surcharges
+par projet n'y sont pas recopiées : elles vivent dans `models.json`, que le harness lit directement.
 
 Migration depuis une prose écrite à la main : déplacer les marqueurs pour englober toute la section
 (titre, introduction, catégories, table) puis lancer `just models`. Le script ne remplace que le

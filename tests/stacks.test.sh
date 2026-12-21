@@ -4,6 +4,7 @@
 # rapides et la preuve /verify marchent. Réseau requis (registres de paquets). Usage : stacks.test.sh <stack>
 set -euo pipefail
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
+export CHECK_QUEUE=0 # contrôles de projets jetables : jamais dans la file d'attente de la machine
 
 stack=${1:?python|ts|ts-web|ts-effect}
 repo="$(cd "$(dirname "$0")/.." && pwd)"

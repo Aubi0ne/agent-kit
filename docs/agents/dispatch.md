@@ -7,6 +7,13 @@ Référence du tick `dispatch`. L'adapter `.t3/workflows/dispatch.ts` (T3, `ever
 `harness/ratchet.ts` et `harness/machine.ts`. Carte et place du tick dans la boucle :
 [ARCHITECTURE.md §4](../ARCHITECTURE.md#4-la-boucle-dun-ticket).
 
+## Lectures du store
+
+Chaque lecture des runs démarre un processus `t3` (~1,5 s de CPU). Les steps `dispatch` et `notify`
+s'exécutent donc chacun sous `t3cli.withRunCache` : une liste par statut et un détail par run sont lus
+une fois par step, quel que soit le nombre de projets. Démarrer ou annuler un run vide ce cache ; une
+lecture en échec n'est pas retenue.
+
 ## Pause
 
 En tête de tick, `core.readDispatchPause()` lit la sentinelle locale
