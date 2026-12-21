@@ -1,6 +1,6 @@
 ---
 name: property-testing
-description: Écrire des tests de propriété (fast-check en TypeScript, Hypothesis en Python) plutôt qu'une liste d'exemples, quand une logique pure porte un invariant. Utiliser pendant le TDD dès qu'une fonction a un aller-retour, une idempotence, une conservation, un ordre ou un oracle de référence (STD-039), ou quand des tests d'exemples semblent tautologiques.
+description: Tests de propriété (fast-check, Hypothesis) pour logique pure à invariant (aller-retour, idempotence, conservation, ordre, oracle, STD-039) ou test tautologique.
 ---
 
 # Tests de propriété
