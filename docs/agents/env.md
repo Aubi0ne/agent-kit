@@ -131,6 +131,13 @@ Image Docker du profil de Cage (Git, Just, CLI OpenCode). Lue par `harness/cage.
 `harness/cage.ts` et le préflight. Exigé seulement si un rôle routé vers `opencode` tourne en
 Cage (#293) ; configurée, la valeur est validée (chemin absolu existant) ; aucun défaut.
 
+### AGENT_KIT_SANDBOX_CLAUDE_ENV
+
+Fichier d'identifiants de Claude Code pour la Cage, chemin absolu. Il contient une ligne :
+`CLAUDE_CODE_OAUTH_TOKEN=…` (abonnement) ou `ANTHROPIC_API_KEY=…` (API). Lu par `harness/cage.ts` et le
+préflight, qui ne manipulent que le chemin. Exigé si un rôle routé vers `claudeAgent` tourne en Cage
+(#294) ; aucun défaut.
+
 ### AGENT_KIT_SANDBOX_POLICY
 
 Politique d'egress du proxy, chemin absolu. Lue par `harness/cage.ts` et le préflight. Obligatoire

@@ -249,7 +249,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 26, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 27, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -257,7 +257,7 @@ export default workflow(
 
     // 0. Contrat du projet + espace de travail. `sandbox.required` : clone jetable de l'Exécuteur,
     //    aucun worktree de l'hôte ; sinon comportement historique.
-    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxAvailable)));
+    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxReadyFor)));
     if (resolved.outcome === "failed") {
       // #313 AC-1 : le dispatch a déjà claimé le ticket ; un resolve mort ne doit pas le laisser
       // en agent:in-progress. Le signalement n'exige pas un resolve réussi (contrat illisible).

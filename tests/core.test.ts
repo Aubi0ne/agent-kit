@@ -2870,6 +2870,10 @@ test("cage : configuration d'hôte obligatoire (image, auth, politique) et chemi
     }),
     { image: "agent-kit:dev", authFile: "/tmp/auth.json", policyFile: "/tmp/policy.json", runsRoot: "/var/lib/agent-kit/runs" },
   );
+  const claudeEnv = { AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev", AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json" };
+  assert.equal(cage.cageConfigFromEnv({ ...claudeEnv, AGENT_KIT_SANDBOX_CLAUDE_ENV: "/tmp/claude.env" }).claudeEnvFile, "/tmp/claude.env");
+  assert.equal("claudeEnvFile" in cage.cageConfigFromEnv(claudeEnv), false);
+  assert.throws(() => cage.cageConfigFromEnv({ ...claudeEnv, AGENT_KIT_SANDBOX_CLAUDE_ENV: "relatif.env" }), /AGENT_KIT_SANDBOX_CLAUDE_ENV doit être un chemin absolu/);
   assert.match(
     cage.cageConfigFromEnv({
       AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev",
@@ -3104,7 +3108,7 @@ test("cage : implement, gate, gate-fix, mutate et verify passent par l'Exécuteu
 test("cage : le tour transmet provider, effort et rôle ; l'auth OpenCode ne voyage que pour OpenCode (AC-1, AC-4)", async () => {
   const { home } = fixture("cage-provider");
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
-  const wt = await cage.createCageRun(r, "run_cage_provider", cageConfig("cage-provider"));
+  const wt = await cage.createCageRun(r, "run_cage_provider", { ...cageConfig("cage-provider"), claudeEnvFile: "/tmp/claude.env" });
   const head = "c".repeat(40);
   const calls: Array<cage.CageRequest> = [];
   const fake: cage.CageExecutor = async (request) => {
@@ -3125,10 +3129,12 @@ test("cage : le tour transmet provider, effort et rôle ; l'auth OpenCode ne voy
   assert.equal(claude?.role, "design-review");
   assert.equal(claude?.model, "claude-opus-5-5");
   assert.equal(claude?.authFile, undefined, "un tour Claude Code n'embarque pas l'auth.json OpenCode");
+  assert.equal(claude?.claudeEnvFile, "/tmp/claude.env", "un tour Claude Code reçoit ses identifiants (#294)");
 
   await cage.cageImplement(fake, wt, { step: "implement", prompt: "p", model: "opencode-go/deepseek-v4.1-flash#max", provider: "opencode", role: "implement" });
   assert.equal(calls[1]?.authFile, wt.cage.authFile, "un tour OpenCode garde son authFile dédié");
   assert.equal(calls[1]?.effort, undefined);
+  assert.equal(calls[1]?.claudeEnvFile, undefined, "un tour OpenCode ne reçoit pas le jeton Claude");
 
   // Legacy : sans provider, le tour reste un tour OpenCode (authFile inclus).
   await cage.cageImplement(fake, wt, { step: "implement", prompt: "p", model: "opencode/model#max" });
@@ -3495,6 +3501,38 @@ test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulemen
   const noDocker = await t3cli.sandboxAvailable(env, async () => false);
   assert.equal(noDocker.ok, false);
   assert.match(noDocker.detail, /Docker indisponible/);
+});
+
+test("t3-cli : un harnais routé en Cage sans identifiants est refusé à resolve, en nommant la variable (#294 AC-2)", async () => {
+  const dir = join(root, "executor-credentials");
+  mkdirSync(join(dir, "node_modules/@ai-hero/sandcastle"), { recursive: true });
+  for (const file of ["runner.mjs", "node_modules/@ai-hero/sandcastle/package.json", "auth.json", "policy.json", "claude.env"]) writeFileSync(join(dir, file), "{}\n");
+  const opencode = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" };
+  const claude = { provider: "claudeAgent", model: "claude-opus-5-5" };
+  const route = (roles: Record<string, unknown>) =>
+    writeFileSync(join(dir, "models.json"), JSON.stringify({ version: 2, roles }));
+  const env = {
+    AGENT_HOME: dir,
+    AGENT_KIT_EXECUTOR: join(dir, "runner.mjs"),
+    AGENT_KIT_SANDBOX_IMAGE: "agent-kit:dev",
+    AGENT_KIT_SANDBOX_POLICY: join(dir, "policy.json"),
+  };
+  const auth = { AGENT_KIT_SANDBOX_AUTH: join(dir, "auth.json") };
+  const claudeEnv = { AGENT_KIT_SANDBOX_CLAUDE_ENV: join(dir, "claude.env") };
+  const probe = (extra: Record<string, string>, designReview = false) =>
+    t3cli.sandboxReadyFor({ project: "app", designReview }, { ...env, ...extra }, async () => true);
+
+  route({ implement: opencode, verify: opencode, review: claude });
+  const noClaude = await probe(auth);
+  assert.equal(noClaude.ok, false);
+  assert.match(noClaude.detail, /« review ».*Claude Code.*AGENT_KIT_SANDBOX_CLAUDE_ENV/);
+  assert.match((await probe(claudeEnv)).detail, /« implement ».*OpenCode.*AGENT_KIT_SANDBOX_AUTH/);
+  assert.equal((await probe({ ...auth, ...claudeEnv })).ok, true);
+  assert.match((await probe({ ...auth, AGENT_KIT_SANDBOX_CLAUDE_ENV: join(dir, "absent.env") })).detail, /AGENT_KIT_SANDBOX_CLAUDE_ENV introuvable/);
+
+  route({ implement: opencode, verify: opencode, review: opencode, "design-review": claude });
+  assert.equal((await probe(auth)).ok, true, "sans passe de design, son harnais n'est pas exigé");
+  assert.match((await probe(auth, true)).detail, /« design-review ».*Claude Code/);
 });
 
 test("t3-cli : l'erreur d'un thread alimente la classification de quota (AC-1)", async () => {

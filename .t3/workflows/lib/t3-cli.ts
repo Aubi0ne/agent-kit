@@ -38,6 +38,8 @@ import {
   type RawRunDetail,
 } from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
+import { cageAgent, designReviewCageAgent, type CageAgentKind, type CageAgentSpec } from "./models.ts";
+import { CAGE_ENV } from "../../../harness/cage.ts";
 import type { PausedFollowupRun } from "../../../harness/followups.ts";
 
 export type RunStatus = "running" | "paused" | "waiting";
@@ -611,6 +613,38 @@ export const sandboxAvailable = async (
   dockerProbe?: () => Promise<boolean>,
 ): Promise<SandboxAvailability> =>
   dockerProbe === undefined ? executorAvailable(env) : executorAvailable(env, dockerProbe);
+
+/** Identifiant exigé par harnais de Cage. Codex n'a pas encore le sien : hors périmètre de #294. */
+const CAGE_CREDENTIALS: Readonly<Partial<Record<CageAgentKind, { readonly harness: string; readonly variable: string }>>> = {
+  opencode: { harness: "OpenCode", variable: CAGE_ENV.auth },
+  claudeCode: { harness: "Claude Code", variable: CAGE_ENV.claudeEnv },
+};
+
+/**
+ * Sonde d'un run précis (#294) : l'Exécuteur, puis les identifiants de chaque harnais que les rôles
+ * du Projet routent vers la Cage. Un manque refuse le run à `resolve`, avant tout clone, au lieu de
+ * l'arrêter à la review après une implémentation complète.
+ */
+export const sandboxReadyFor = async (
+  run: SandboxRun | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  dockerProbe?: () => Promise<boolean>,
+): Promise<SandboxAvailability> => {
+  const availability = await sandboxAvailable(env, dockerProbe);
+  if (!availability.ok || run === undefined) return availability;
+  const home = env.AGENT_HOME;
+  const agents: ReadonlyArray<readonly [string, CageAgentSpec]> = [
+    ...(["implement", "verify", "review"] as const).map((role) => [role, cageAgent(role, run.project, home)] as const),
+    ...(run.designReview ? [["design-review", designReviewCageAgent(run.project, home)] as const] : []),
+  ];
+  for (const [role, spec] of agents) {
+    const needed = CAGE_CREDENTIALS[spec.agent];
+    if (needed !== undefined && (env[needed.variable]?.trim() ?? "") === "") {
+      return { ok: false, detail: `rôle « ${role} » : identifiants de ${needed.harness} absents, ${needed.variable} non définie (fournie par le Home)` };
+    }
+  }
+  return availability;
+};
 
 // ── Entrée CLI de `just sync-workflows` / `just deploy-workflows` ────────────────
 // Le justfile ne parle jamais à T3 lui-même (ADR 0001) : il délègue ici la lecture des runs et du

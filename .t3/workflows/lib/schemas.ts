@@ -142,7 +142,8 @@ export const CageRef = Schema.Struct({
   branch: Schema.String,
   base: Schema.String, // SHA figé
   image: Schema.String,
-  authFile: Schema.String,
+  authFile: Schema.optional(Schema.String), // absent sans rôle OpenCode (#293)
+  claudeEnvFile: Schema.optional(Schema.String), // absent sans rôle Claude Code (#294)
   policyFile: Schema.String,
   hostRepo: Schema.String,
   artifacts: Schema.String,
