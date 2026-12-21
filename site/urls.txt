@@ -65,6 +65,7 @@ docs/adr/0031-pydantic-v2-schemas-python.md
 docs/adr/0032-ratchet-quotidien-une-entree-de-dette-par-jour.md
 docs/adr/0033-ts-erasable-syntax-only.md
 docs/adr/0034-starlight-remplace-docsify-pour-le-site-de-documentation.md
+docs/adr/0037-matrice-rendue-sans-routage-machine.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version

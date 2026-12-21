@@ -1,6 +1,6 @@
 ---
 name: characterize
-description: Fige le comportement ACTUEL d'un code legacy sans tests par des tests de caractérisation (golden master), avant de le modifier ou de le refactorer. Utiliser quand un ticket touche du code non couvert, quand la couverture du fichier visé est faible, ou avant tout refactoring de legacy.
+description: Fige le comportement actuel d'un code legacy sans tests (golden master) avant modification ou refactoring, si un ticket touche du code peu ou pas couvert.
 ---
 
 # /characterize — filet de sécurité avant de toucher au legacy
