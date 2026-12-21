@@ -109,6 +109,7 @@ docs/agents/contract.md#dispatchwip
 docs/agents/contract.md#ratchet
 docs/agents/contract.md#ratchetfiles
 docs/agents/dispatch.md
+docs/agents/dispatch.md#lectures-du-store
 docs/agents/dispatch.md#pause
 docs/agents/dispatch.md#notify
 docs/agents/dispatch.md#projets-du-home
@@ -145,6 +146,9 @@ docs/agents/env.md#t3code_home
 docs/agents/env.md#t3code_workflows
 docs/agents/env.md#verify_artifacts_dir
 docs/agents/env.md#check_tee
+docs/agents/env.md#check_queue
+docs/agents/env.md#check_queue_wait_s
+docs/agents/env.md#check_queue_lock
 docs/agents/env.md#agent_kit_dir
 docs/agents/env.md#agent_kit_sandbox_image
 docs/agents/env.md#agent_kit_sandbox_auth
