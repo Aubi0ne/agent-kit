@@ -85,12 +85,23 @@ test("proxy : coupé, une sonde CONNECT échoue ; relancé, elle reçoit le refu
   await controller.down();
 });
 
+test("proxy : chaque décision est journalisée, sinon le mode observe ne mesure rien (#294)", async () => {
+  const policy = join(scratch, "journal.json");
+  writeFileSync(policy, JSON.stringify({ mode: "enforce", allow: [] }));
+  const paths = runSocketPaths({ runId: "journal", env: { XDG_RUNTIME_DIR: scratch } });
+  const controller = createProxyController({ policyFile: policy, socket: paths.socket });
+  await controller.up();
+  await probe(paths.socket, "refuse.example.com:443");
+  await controller.down();
+  assert.match(controller.logs(), /"host":"refuse\.example\.com".*"decision":"deny"/);
+});
+
 test("proxy : le journal du démon reste lisible en cas d'échec", async () => {
   const paths = runSocketPaths({ runId: "bad-policy", env: { XDG_RUNTIME_DIR: scratch } });
   const controller = createProxyController({
     policyFile: join(scratch, "absent.json"),
     socket: paths.socket,
-    waitMs: 500,
+    waitMs: 5000, // le démon sort de lui-même : 500 ms expirait avant le démarrage de Node sur un hôte chargé
   });
   await assert.rejects(controller.up(), (error) => error instanceof ProxyError && error.code === "ESTART");
   const logs = readFileSync(join(paths.dir, "proxy.log"), "utf8");

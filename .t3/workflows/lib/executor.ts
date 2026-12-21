@@ -57,8 +57,10 @@ export const executorAvailable = async (
     };
   }
   const auth = env[CAGE_ENV.auth]?.trim() ?? "";
+  const claudeEnv = env[CAGE_ENV.claudeEnv]?.trim() ?? "";
   for (const [name, value] of [
     ...(auth === "" ? [] : [[CAGE_ENV.auth, auth] as const]),
+    ...(claudeEnv === "" ? [] : [[CAGE_ENV.claudeEnv, claudeEnv] as const]),
     [CAGE_ENV.policy, env[CAGE_ENV.policy]?.trim() ?? ""] as const,
   ]) {
     if (!isAbsolute(value)) return { ok: false, detail: `${name} doit être un chemin absolu : ${JSON.stringify(value)}` };

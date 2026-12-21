@@ -93,7 +93,7 @@ export const createProxyController = ({
     const fd = openSync(log, "a");
     try {
       child = spawnFn(node, [proxyScript, "--policy", policyFile, "--listen", socket], {
-        stdio: ["ignore", "ignore", fd],
+        stdio: ["ignore", fd, fd], // les décisions sont sur stdout : sans elles, `observe` ne mesure rien
       });
     } finally {
       closeSync(fd);

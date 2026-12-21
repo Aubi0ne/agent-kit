@@ -1,5 +1,5 @@
 {
-  "ticket-to-pr": { "version": 26, "sha256": "aeaa810e2a98b254" },
+  "ticket-to-pr": { "version": 27, "sha256": "9679c9cdd0a49f9a" },
   "dispatch": { "version": 18, "sha256": "5ddd545c90e824a8" },
   "rework": { "version": 2, "sha256": "f83ca47aec5b5ca5" },
   "refresh": { "version": 2, "sha256": "03b9ace90ee7796d" },
