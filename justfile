@@ -283,7 +283,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
@@ -363,15 +363,12 @@ check-workflows:
 check-ci-plan:
     node --test tests/ci-plan.test.mjs
 
-# Chaque skill a un SKILL.md dont le `name` est celui de son dossier ; chaque skill vendorisé a sa provenance.
+# Chaque skill a un frontmatter YAML Agent Skills conforme (`name` = dossier, `description` 1..1024) ; chaque skill vendorisé a sa provenance.
 check-skills:
     #!/usr/bin/env bash
     set -euo pipefail
-    for d in .agents/skills/*/ templates/project-base/.agents/skills/*/; do
-      name=$(basename "$d")
-      grep -qx "name: $name" "$d/SKILL.md" || { echo "$d : « name: $name » absent de SKILL.md" >&2; exit 1; }
-      grep -q '^description: ' "$d/SKILL.md" || { echo "$d : description absente" >&2; exit 1; }
-    done
+    node scripts/check-skills.mjs
+    node --test tests/check-skills.test.mjs
     node -e 'const fs = require("fs"); for (const s of JSON.parse(fs.readFileSync(".agents/vendored-skills.json")).sources) { fs.accessSync(s.licenseFile); for (const n of Object.keys(s.skills)) fs.accessSync(`.agents/skills/${n}/.vendored`); }'
     bash tests/link-skills.test.sh
     bash tests/link-global-rules.test.sh
