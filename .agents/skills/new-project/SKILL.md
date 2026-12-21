@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Runbook de création d'un Projet de bout en bout, sans état stocké — cadrage (/grill-with-docs ou /wayfinder) → /to-spec → /init-project en une passe stricte → /to-tickets → enregistrement T3 (t3_project_list / t3 project add) → premier ticket-to-pr manuel, puis proposition de la ligne ## Dispatch à copier (jamais écrite automatiquement). Chaque reprise repart de `just project-status <nom> --json` depuis $AGENT_HOME. Utiliser quand l'utilisateur veut créer un nouveau Projet ou reprendre un onboarding de Projet interrompu.
+description: "Runbook de création d'un Projet de bout en bout, sans état stocké — cadrage (/grill-with-docs ou /wayfinder) → /to-spec → /init-project en une passe stricte → /to-tickets → enregistrement T3 (t3_project_list / t3 project add) → premier ticket-to-pr manuel, puis proposition de la ligne ## Dispatch à copier (jamais écrite automatiquement). Chaque reprise repart de `just project-status <nom> --json` depuis $AGENT_HOME. Utiliser quand l'utilisateur veut créer un nouveau Projet ou reprendre un onboarding de Projet interrompu."
 disable-model-invocation: true
 ---
 
