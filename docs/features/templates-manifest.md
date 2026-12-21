@@ -45,7 +45,7 @@ dans la PR qui introduit ce manifeste, pas rejoué par `just check`.
 
 ## Risques connus
 
-`--diff` recompose avec les templates du checkout courant : après une montée de kit, `.agent-kit.json`
-lui-même apparaît dans le diff (`kit_ref`/`kit_sha` changés), ce qui est la dérive attendue. Un
-fichier de `project-base` dont le chemin est masqué par un `.example-files` de stack est écarté du
-périmètre pour ne pas signaler un exemple comme socle.
+`--diff` recompose avec les templates du checkout courant et exclut `.agent-kit.json` de la
+comparaison (`kit_ref`/`kit_sha` suivent le HEAD du kit, pas les templates) : un commit du kit sans
+changement de template laisse donc le code 0. Un fichier de `project-base` dont le chemin est masqué
+par un `.example-files` de stack est écarté du périmètre pour ne pas signaler un exemple comme socle.

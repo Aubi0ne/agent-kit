@@ -18,8 +18,9 @@
 #   --diff       relit le manifeste .agent-kit.json de <cible>, recompose le socle d'origine dans un
 #                dossier temporaire (sans les fichiers .example-files), liste « DIFF <fichier> » pour
 #                chaque fichier du socle différent ou absent côté projet et ne modifie aucun fichier.
-#                Codes de sortie : 0 aucune dérive, 1 dérive listée, 2 erreur (manifeste absent ou
-#                invalide, options). Sans manifeste, --diff échoue sans rien écrire.
+#                Le manifeste lui-même est exclu de la comparaison (il suit le HEAD du kit, pas les
+#                templates). Codes de sortie : 0 aucune dérive, 1 dérive listée, 2 erreur (manifeste
+#                absent ou invalide, options). Sans manifeste, --diff échoue sans rien écrire.
 # Blocs conditionnels (lignes « >>> nom » et « <<< nom ») des fichiers posés : « livraison-kit » /
 # « livraison-externe » (le bloc de l'autre mode est retiré), « ui-rules » (retiré si aucun profil
 # de la chaîne ne pose docs/agents/ui-rules.md, ex. ts-web) et « design » (retiré si aucun profil
@@ -236,6 +237,7 @@ if [ "$diff" = 1 ]; then
   drift=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    if [ "$f" = .agent-kit.json ]; then continue; fi
     if [ -n "$example_files" ] && printf '%s\n' "$example_files" | grep -Fxq "$f"; then continue; fi
     if [ ! -e "$target/$f" ] && [ ! -L "$target/$f" ]; then
       echo "DIFF $f"; drift=1

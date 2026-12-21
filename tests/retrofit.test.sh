@@ -129,6 +129,18 @@ if [ "$diff_code" = 0 ] && [ -z "$diff_out" ]; then
   ok "--diff : fichier .example-files modifié ignoré (hors socle d'origine)"
 else ko "--diff exemple (code $diff_code, sortie : $diff_out)"; fi
 
+# Régression : un commit du kit sans changement de template ne rend pas --diff rouge (manifeste exclu).
+kitm="$work/kit-moved"
+mkdir -p "$kitm/scripts" && cp "$repo/scripts/compose.sh" "$kitm/scripts/" && cp -r "$repo/templates" "$kitm/"
+git -C "$kitm" init -q -b main && git -C "$kitm" add -A && git -C "$kitm" commit -qm "chore: kit de test"
+"$kitm/scripts/compose.sh" ts "$work/drift-moved" >"$work/out" 2>&1
+git -C "$kitm" commit -q --allow-empty -m "chore: kit avance sans changer les templates"
+moved_code=0
+moved_out=$("$kitm/scripts/compose.sh" --diff "$work/drift-moved" 2>"$work/err") || moved_code=$?
+if [ "$moved_code" = 0 ] && [ -z "$moved_out" ]; then
+  ok "--diff : commit du kit sans changement de template reste sans dérive (manifeste exclu)"
+else ko "--diff après commit du kit (code $moved_code, sortie : $moved_out)"; fi
+
 # ── 3. Spécialisation (ce que fait /init-project) : dépendances, chemins, dette existante ──
 case $stack in
   python)
