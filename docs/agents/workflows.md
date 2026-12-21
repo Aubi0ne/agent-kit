@@ -97,8 +97,9 @@ drain-workflows` ferme cette course :
    `core.readDispatchPause()` en tête de tick : il ne démarre aucun run pendant la pause, mais son
    step `notify` continue de lire T3 et de signaler ce qui attend un humain. Au-delà de 30 min, la
    pause elle-même part sur ntfy avec `just dispatch-resume`
-   ([runs.md](runs.md#notifications-ntfy)). `just dispatch-resume` lève la pause (sans pause, la
-   recette ne fait rien).
+   ([runs.md](runs.md#notifications-ntfy)) ; une pause posée par le disjoncteur du dispatch part
+   tout de suite ([runs.md](runs.md#disjoncteur-du-dispatch)). `just dispatch-resume` lève la
+   pause (sans pause, la recette ne fait rien).
 2. `just drain-workflows` pose la pause, puis attend que les runs non terminés d'une
    `workflow@version` sortante passent à `completed` (relecture toutes les
    `DRAIN_WORKFLOWS_INTERVAL` secondes, `DRAIN_WORKFLOWS_ATTEMPTS` tentatives ; défauts 5 s et

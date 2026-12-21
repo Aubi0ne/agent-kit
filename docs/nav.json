@@ -65,6 +65,7 @@
             { "label": "Observabilité navigateur (ts-web)", "path": "docs/features/observabilite-navigateur.md" },
             { "label": "Suivis", "path": "docs/features/followups.md" },
             { "label": "Ratchet quotidien", "path": "docs/features/ratchet.md" },
+            { "label": "Disjoncteur du dispatch", "path": "docs/features/dispatch-circuit-breaker.md" },
             { "label": "Commentaires de ticket", "path": "docs/features/ticket-comments.md" },
             { "label": "CI par impact", "path": "docs/features/ci-impact.md" },
             { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" },

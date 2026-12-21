@@ -6589,6 +6589,145 @@ test("dispatch : claim avant start, un claim en échec ne démarre pas le ticket
   assert.deepEqual(result.failed, [{ ref: "b", step: "claim", error: "claim cassé" }]);
 });
 
+const breakerRun = (
+  runId: string,
+  status: string,
+  startedAt: string,
+  endedAt: string | null,
+  overrides: Partial<dispatch.CircuitRun> = {},
+): dispatch.CircuitRun => ({
+  runId,
+  workflow: "ticket-to-pr",
+  title: `ticket-to-pr app/${runId}`,
+  status,
+  startedAt,
+  ...(endedAt === null ? {} : { endedAt }),
+  ...overrides,
+});
+
+test("dispatch : circuit-breaker — deux runs consécutifs rapides stoppés/failed → pause (AC-1)", () => {
+  const runs = [
+    breakerRun("rapide-1", "stopped", "2026-12-10T12:34:06.998Z", "2026-12-10T12:34:07.103Z"),
+    breakerRun("rapide-2", "failed", "2026-12-10T12:36:07.055Z", "2026-12-10T12:36:07.159Z"),
+  ];
+  const trip = dispatch.dispatchCircuitBreaker("app", runs);
+  assert.ok(trip !== undefined, "deux morts rapides consécutives déclenchent la pause");
+  assert.equal(trip.project, "app");
+  assert.deepEqual(
+    trip.runs.map((run) => run.runId),
+    ["rapide-2", "rapide-1"],
+    "les runs qui déclenchent sont rendus du plus récent au plus ancien",
+  );
+  assert.match(trip.reason, /circuit-breaker/, "la raison nomme le disjoncteur");
+  assert.match(trip.reason, /app/, "la raison nomme le projet");
+  assert.match(trip.reason, /60 s/, "la raison porte la fenêtre de 60 s");
+
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", runs.slice(0, 1)),
+    undefined,
+    "un seul run rapide ne suffit pas",
+  );
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("self", runs),
+    undefined,
+    "les runs d'un autre projet ne comptent pas",
+  );
+  const recovered = [
+    ...runs,
+    breakerRun("ok", "completed", "2026-12-10T12:38:00.000Z", "2026-12-10T12:45:00.000Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", recovered),
+    undefined,
+    "un run terminé entre deux échecs casse la séquence consécutive",
+  );
+  const boundary = [
+    breakerRun("long", "stopped", "2026-12-10T12:50:00.000Z", "2026-12-10T12:51:00.000Z"),
+    breakerRun("court", "stopped", "2026-12-10T12:52:00.000Z", "2026-12-10T12:52:00.059Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", boundary),
+    undefined,
+    "60 s pile n'est pas « en moins de 60 s »",
+  );
+});
+
+test("dispatch : circuit-breaker — annulation humaine → pas de pause (AC-2)", () => {
+  const runs = [
+    breakerRun("avant", "stopped", "2026-12-10T12:00:00.000Z", "2026-12-10T12:00:00.080Z"),
+    breakerRun("annule", "cancelled", "2026-12-10T12:01:00.000Z", "2026-12-10T12:01:00.090Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", runs),
+    undefined,
+    "une annulation humaine est le dernier run : rien ne déclenche",
+  );
+  const sandwiched = [
+    ...runs,
+    breakerRun("encore", "failed", "2026-12-10T12:02:00.000Z", "2026-12-10T12:02:00.070Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", sandwiched),
+    undefined,
+    "une annulation humaine entre deux échecs casse la séquence",
+  );
+  const onlyCancels = [
+    breakerRun("c1", "cancelled", "2026-12-10T12:03:00.000Z", "2026-12-10T12:03:00.050Z"),
+    breakerRun("c2", "cancelled", "2026-12-10T12:04:00.000Z", "2026-12-10T12:04:00.050Z"),
+  ];
+  assert.equal(dispatch.dispatchCircuitBreaker("app", onlyCancels), undefined);
+});
+
+test("dispatch : circuit-breaker — run long en échec → pas de pause (AC-2)", () => {
+  const runs = [
+    breakerRun("long", "failed", "2026-12-10T12:00:00.000Z", "2026-12-10T12:10:00.000Z"),
+    breakerRun("rapide", "stopped", "2026-12-10T12:20:00.000Z", "2026-12-10T12:20:00.100Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", runs),
+    undefined,
+    "un run long qui échoue après avoir travaillé ne déclenche pas la pause",
+  );
+  const twoLong = [
+    breakerRun("long-1", "stopped", "2026-12-10T11:00:00.000Z", "2026-12-10T11:10:00.000Z"),
+    breakerRun("long-2", "stopped", "2026-12-10T12:00:00.000Z", "2026-12-10T12:10:00.000Z"),
+  ];
+  assert.equal(dispatch.dispatchCircuitBreaker("app", twoLong), undefined);
+});
+
+test("dispatch : circuit-breaker — après dispatch-resume, les morts antérieures ne re-déclenchent pas (AC-3)", () => {
+  const runs = [
+    breakerRun("rapide-1", "stopped", "2026-12-10T12:34:06.998Z", "2026-12-10T12:34:07.103Z"),
+    breakerRun("rapide-2", "stopped", "2026-12-10T12:36:07.055Z", "2026-12-10T12:36:07.159Z"),
+  ];
+  assert.ok(dispatch.dispatchCircuitBreaker("app", runs) !== undefined);
+  const resumedAt = "2026-12-10T12:40:00.000Z";
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", runs, { since: resumedAt }),
+    undefined,
+    "la reprise humaine remet le compteur à zéro",
+  );
+  const afterResume = [
+    ...runs,
+    breakerRun("rapide-3", "failed", "2026-12-10T12:41:00.000Z", "2026-12-10T12:41:00.080Z"),
+  ];
+  assert.equal(
+    dispatch.dispatchCircuitBreaker("app", afterResume, { since: resumedAt }),
+    undefined,
+    "un seul nouvel échec après la reprise ne suffit pas",
+  );
+  const twoAfterResume = [
+    ...afterResume,
+    breakerRun("rapide-4", "failed", "2026-12-10T12:42:00.000Z", "2026-12-10T12:42:00.090Z"),
+  ];
+  const retrip = dispatch.dispatchCircuitBreaker("app", twoAfterResume, { since: resumedAt });
+  assert.deepEqual(
+    retrip?.runs.map((run) => run.runId),
+    ["rapide-4", "rapide-3"],
+    "deux nouveaux morts rapides après reprise déclenchent à nouveau",
+  );
+});
+
 test("dispatch : models.json invalide en tête de tick → rapport en échec, aucun claim (AC-1)", async () => {
   const { home } = fixture("dispatch-models-invalide");
   writeFileSync(join(home, "models.json"), "{ invalide");
@@ -6742,6 +6881,29 @@ test("dispatch : la pause locale sort en skip sans step dispatch, mais le step n
   }
 });
 
+test("dispatch : circuit-breaker — la pause est immédiate et seule dispatch-resume la lève (AC-3)", () => {
+  const state = join(root, "dispatch-breaker-state");
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    assert.equal(core.readDispatchPause(), undefined);
+    assert.equal(core.lastDispatchResume(), undefined);
+    core.dispatchPause("circuit-breaker : 2 runs consécutifs de app", { immediate: true });
+    const posed = core.readDispatchPause();
+    assert.equal(posed?.reason, "circuit-breaker : 2 runs consécutifs de app");
+    assert.equal(posed?.immediate, true, "le disjoncteur demande une notification immédiate");
+    assert.match(posed?.at ?? "", /^\d{4}-\d{2}-\d{2}T/, "la date de pose est enregistrée");
+    assert.deepEqual(core.readDispatchPause(), posed, "aucune levée automatique");
+    core.dispatchResume();
+    assert.equal(core.readDispatchPause(), undefined, "dispatchResume lève la pause");
+    assert.match(core.lastDispatchResume() ?? "", /^\d{4}-\d{2}-\d{2}T/, "la reprise est datée");
+  } finally {
+    core.dispatchResume();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
 test("dispatch : le step dispatch relit models.json en tête et ne claim rien si invalide (AC-1)", async () => {
   const { home } = fixture("dispatch-step-models");
   const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
@@ -6824,6 +6986,125 @@ esac
     assert.match(readFileSync(log, "utf8"), /workflow list/, "le tick valide atteint la lecture des runs");
     assert.doesNotMatch(readFileSync(log, "utf8"), /workflow start/, "aucun run démarré par un projet sans dispatch");
   } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
+});
+
+test("dispatch : circuit-breaker — le tick pose la pause immédiate et ne démarre aucun ticket (AC-1, AC-3)", async () => {
+  const { home, repo } = fixture("dispatch-breaker");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, dispatch: { every: "1 minute", wip: 1 } }),
+  );
+  const bin = join(root, "dispatch-breaker", "bin");
+  const log = join(root, "dispatch-breaker", "t3.log");
+  mkdirSync(bin, { recursive: true });
+  const runs = [
+    {
+      runId: "r1",
+      workflow: "ticket-to-pr",
+      title: "ticket-to-pr app/#1",
+      status: "stopped",
+      startedAt: "2026-12-10T12:34:06.998Z",
+      endedAt: "2026-12-10T12:34:07.103Z",
+    },
+    {
+      runId: "r2",
+      workflow: "ticket-to-pr",
+      title: "ticket-to-pr app/#2",
+      status: "failed",
+      startedAt: "2026-12-10T12:36:07.055Z",
+      endedAt: "2026-12-10T12:36:07.159Z",
+    },
+  ];
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "workflow list")
+    if [[ "$*" == *"--status"* ]]; then echo '[]'; else cat <<'JSON'
+${JSON.stringify(runs)}
+JSON
+    fi ;;
+  "workflow start") echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = join(root, "dispatch-breaker-tick-state");
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+  /** Joue le workflow `dispatch` avec les globals T3 simulés et capture l'effet `io` du step dispatch. */
+  const captureDispatchStep = async (): Promise<{ try: () => Promise<Array<Record<string, unknown>>> }> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "dispatch") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?breaker-step-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt: "2026-12-10T12:44:00.000Z" }).next();
+      assert.ok(captured !== undefined, "le step dispatch est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    const step = await captureDispatchStep();
+    const report = await step.try();
+    assert.equal(report[0]?.project, "app");
+    const paused = core.readDispatchPause();
+    assert.ok(paused !== undefined, "le disjoncteur pose la pause du dispatch");
+    assert.match(paused.reason, /circuit-breaker/, "la raison nomme le disjoncteur");
+    assert.match(paused.reason, /app/, "la raison nomme le projet");
+    assert.equal(paused.immediate, true, "la notification part sans attendre 30 min");
+    assert.match(paused.at ?? "", /^\d{4}-\d{2}-\d{2}T/, "la date de pose est portée");
+    const calls = readFileSync(log, "utf8");
+    assert.match(calls, /workflow list --json/, "les runs récents sont relus dans T3");
+    assert.doesNotMatch(calls, /workflow start/, "aucun ticket n'est claimé ni démarré");
+    assert.deepEqual(core.readDispatchPause(), paused, "aucune levée automatique au tick suivant");
+    core.dispatchResume();
+    assert.equal(core.readDispatchPause(), undefined, "just dispatch-resume lève la pause");
+  } finally {
+    core.dispatchResume();
     if (previousHome === undefined) delete process.env.AGENT_HOME;
     else process.env.AGENT_HOME = previousHome;
     if (previousState === undefined) delete process.env.XDG_STATE_HOME;
@@ -11926,6 +12207,25 @@ test("notify : pause du dispatch de plus de 30 min → une fois, raison, date et
   const fallback = notify.computeNotifications(undated, {});
   assert.equal(fallback.length, 1, "pause sans date → signalée (fermé par défaut)");
   assert.match(fallback[0]?.body ?? "", /date inconnue/);
+});
+
+test("notify : pause du circuit-breaker signalée tout de suite, raison et date de pose (AC-1)", () => {
+  const reason = "circuit-breaker : 2 runs consécutifs de app terminés stopped en moins de 60 s (r2, r1)";
+  const at = "2026-12-10T12:44:00.000Z";
+  const observed: notify.NotifyObserved = {
+    ...notifyBase("2026-12-10T12:45:00.000Z"),
+    pause: { reason, at, immediate: true },
+  };
+  const messages = notify.computeNotifications(observed, {});
+  assert.equal(messages.length, 1, "même posée depuis une minute, la pause du disjoncteur notifie");
+  assert.equal(messages[0]?.key, `pause:${reason}:${at}`);
+  assert.match(messages[0]?.title ?? "", /circuit-breaker/, "la raison est portée au titre");
+  assert.match(messages[0]?.body ?? "", /circuit-breaker : 2 runs consécutifs/, "la raison est portée");
+  assert.match(messages[0]?.body ?? "", /2026-12-10T12:44/, "la date de pose est portée");
+  assert.match(messages[0]?.body ?? "", /just dispatch-resume/, "l'action utile est portée");
+  assert.equal(messages[0]?.priority, notify.PRIORITY_HIGH);
+  const sent: Record<string, string> = { [String(messages[0]?.key)]: "2026-12-10T12:45:00.000Z" };
+  assert.equal(notify.computeNotifications(observed, sent).length, 0, "même pause → une seule fois");
 });
 
 test("notify : pendant une pause du dispatch, les autres notifications continuent (AC-2)", () => {
