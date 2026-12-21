@@ -195,6 +195,7 @@ docs/agents/runs.md#étapes-et-questions
 docs/agents/runs.md#vérification-bloquée
 docs/agents/runs.md#gate-pr
 docs/agents/runs.md#run-qui-naboutit-pas
+docs/agents/runs.md#disjoncteur-du-dispatch
 docs/agents/runs.md#levée-du-guard
 docs/agents/runs.md#preuves-mécaniques-des-chemins
 docs/agents/runs.md#quota-épuisé
@@ -238,6 +239,11 @@ docs/features/design-review.md#ce-que-ça-fait
 docs/features/design-review.md#preuves
 docs/features/design-review.md#hors-périmètre
 docs/features/design-review.md#risques-connus
+docs/features/dispatch-circuit-breaker.md
+docs/features/dispatch-circuit-breaker.md#ce-que-ça-fait
+docs/features/dispatch-circuit-breaker.md#preuves
+docs/features/dispatch-circuit-breaker.md#hors-périmètre
+docs/features/dispatch-circuit-breaker.md#risques-connus
 docs/features/effect-diagnostics.md
 docs/features/effect-diagnostics.md#ce-que-ça-fait
 docs/features/effect-diagnostics.md#preuves

@@ -96,6 +96,8 @@ export interface NotifyPause {
   readonly reason: string;
   /** Date de pose (ISO) ; absente ou illisible = âge inconnu, signalé tout de suite. */
   readonly at?: string;
+  /** Signaler sans attendre 30 min (disjoncteur). */
+  readonly immediate?: boolean;
 }
 
 export interface NotifyObserved {
@@ -271,7 +273,7 @@ export const computeNotifications = (
       const posedMs = ms(pause.at);
       // Sans date lisible, impossible de prouver les 30 min : la sentinelle garde le dispatch fermé
       // (fermé par défaut) et mérite un humain tout de suite.
-      if (posedMs === undefined || nowMs - posedMs >= PAUSE_MS) {
+      if (posedMs === undefined || pause.immediate === true || nowMs - posedMs >= PAUSE_MS) {
         out.push({
           key,
           title: `Dispatch en pause — ${pause.reason}`,

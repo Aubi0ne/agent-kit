@@ -203,6 +203,102 @@ export const planProjectTick = (input: ProjectTickInput): ProjectTickPlan => {
   };
 };
 
+/** Durée maximale d'un run « mort instantanément » compté par le disjoncteur (strictement < 60 s). */
+export const CIRCUIT_BREAKER_MAX_MS = 60_000;
+
+/** Nombre de runs consécutifs en échec rapide qui posent la pause du dispatch. */
+export const CIRCUIT_BREAKER_THRESHOLD = 2;
+
+/** Run tel que lu dans le store T3 (`t3 workflow list --json`), filtré par le disjoncteur. */
+export interface CircuitRun {
+  readonly runId?: string;
+  readonly workflow?: string;
+  readonly title?: string;
+  readonly status?: string;
+  readonly tags?: ReadonlyArray<string>;
+  readonly startedAt?: string;
+  readonly endedAt?: string | null;
+}
+
+export interface CircuitBreakerOptions {
+  /** Ignore les runs terminés avant cette date ISO : une reprise humaine repart d'une séquence vide. */
+  readonly since?: string;
+}
+
+export interface CircuitBreakerFailure {
+  readonly runId: string;
+  readonly status: string;
+  readonly durationMs: number;
+}
+
+export interface CircuitBreakerTrip {
+  readonly project: string;
+  /** Raison affichée dans la pause et la notification (projet et fenêtre comprises). */
+  readonly reason: string;
+  readonly runs: ReadonlyArray<CircuitBreakerFailure>;
+}
+
+const CIRCUIT_BREAKER_STATUSES = new Set(["stopped", "failed"]);
+
+const runOfProject = (run: CircuitRun, project: string): boolean => {
+  if (Array.isArray(run.tags) && run.tags.includes(project)) return true;
+  return run.workflow === "ticket-to-pr" && String(run.title ?? "").startsWith(`ticket-to-pr ${project}/`);
+};
+
+/**
+ * Disjoncteur du dispatch (#320, incident du 2026-12-10) : `CIRCUIT_BREAKER_THRESHOLD` runs
+ * consécutifs du même Projet, terminés `stopped`/`failed` en moins de 60 s, posent la pause du
+ * dispatch. Une annulation humaine (`cancelled`), un run long ou un run terminé normalement casse
+ * la séquence : pas de pause sur l'attente d'un humain ni sur un échec après avoir travaillé.
+ * Les runs antérieurs à `since` (reprise par `just dispatch-resume`) ne recomptent pas.
+ */
+export const dispatchCircuitBreaker = (
+  project: string,
+  runs: ReadonlyArray<CircuitRun>,
+  options: CircuitBreakerOptions = {},
+): CircuitBreakerTrip | undefined => {
+  const sinceMs = options.since === undefined ? undefined : Date.parse(options.since);
+  const since = sinceMs !== undefined && Number.isFinite(sinceMs) ? sinceMs : undefined;
+  const ended = runs
+    .filter((run) => runOfProject(run, project))
+    .map((run) => {
+      const endedMs = run.endedAt == null ? Number.NaN : Date.parse(run.endedAt);
+      const startedMs = run.startedAt === undefined ? Number.NaN : Date.parse(run.startedAt);
+      return { run, endedMs, startedMs };
+    })
+    .filter((entry) => Number.isFinite(entry.endedMs))
+    .filter((entry) => since === undefined || entry.endedMs >= since)
+    .sort(
+      (a, b) =>
+        b.endedMs - a.endedMs ||
+        (Number.isFinite(b.startedMs) ? b.startedMs : b.endedMs) -
+          (Number.isFinite(a.startedMs) ? a.startedMs : a.endedMs),
+    );
+  if (ended.length < CIRCUIT_BREAKER_THRESHOLD) return undefined;
+  const failures: Array<CircuitBreakerFailure> = [];
+  for (const entry of ended.slice(0, CIRCUIT_BREAKER_THRESHOLD)) {
+    const status = String(entry.run.status ?? "");
+    if (!CIRCUIT_BREAKER_STATUSES.has(status)) return undefined;
+    if (!Number.isFinite(entry.startedMs)) return undefined;
+    const durationMs = entry.endedMs - entry.startedMs;
+    if (durationMs < 0 || durationMs >= CIRCUIT_BREAKER_MAX_MS) return undefined;
+    failures.push({
+      runId: String(entry.run.runId ?? "(sans id)"),
+      status,
+      durationMs,
+    });
+  }
+  const statuses = [...new Set(failures.map((failure) => failure.status))].join("/");
+  const listed = failures
+    .map((failure) => `${failure.runId} (${failure.status}, ${String(Math.round(failure.durationMs))} ms)`)
+    .join(", ");
+  return {
+    project,
+    runs: failures,
+    reason: `circuit-breaker : ${String(failures.length)} runs consécutifs de ${project} terminés ${statuses} en moins de 60 s (${listed})`,
+  };
+};
+
 export interface DispatchHandlers {
   readonly claim: (ticket: TicketRef) => Promise<void>;
   readonly start: (ticket: TicketRef) => Promise<void>;
