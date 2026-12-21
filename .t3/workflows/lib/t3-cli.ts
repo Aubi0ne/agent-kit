@@ -13,6 +13,7 @@
  * `just run <id>` : liste par tag, détail par run, modèle du thread quand il existe ; la
  * projection et le rendu vivent dans `harness/runs.ts`.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -84,23 +85,41 @@ export interface StartedRun {
 const STATUSES: ReadonlyArray<RunStatus> = ["running", "paused", "waiting"];
 const T3_TIMEOUT_MS = 60_000;
 
+/** Lectures du store déjà faites dans l'étape courante, par argv ; absent hors `withRunCache`. */
+const runCache = new AsyncLocalStorage<Map<string, Promise<string>>>();
+
+/**
+ * Partage les lectures `listRuns` / `showRun` pendant `body` : chaque appel de la CLI démarre un
+ * processus (~1,5 s de CPU) et un tick relit les mêmes runs pour chaque projet et chaque compte.
+ * À n'ouvrir que le temps d'une étape courte ; démarrer ou annuler un run vide le cache.
+ */
+export const withRunCache = <A>(body: () => Promise<A>): Promise<A> => runCache.run(new Map(), body);
+
+const forgetRuns = (): void => runCache.getStore()?.clear();
+
+const readStore = (args: ReadonlyArray<string>): Promise<string> => {
+  const read = (): Promise<string> => sh("t3", args, { cwd: KIT_ROOT, timeoutMs: T3_TIMEOUT_MS });
+  const cache = runCache.getStore();
+  if (cache === undefined) return read();
+  const key = args.join(" ");
+  const known = cache.get(key);
+  if (known !== undefined) return known;
+  const pending = read();
+  cache.set(key, pending);
+  // Un échec n'est jamais retenu : la lecture suivante réessaie, comme sans cache.
+  pending.catch(() => {
+    if (cache.get(key) === pending) cache.delete(key);
+  });
+  return pending;
+};
+
 /** Runs T3 pour un statut ; la liste brute plafonne à 500, d'où l'interrogation par statut. */
 export const listRuns = async (status: RunStatus): Promise<ReadonlyArray<RunSummary>> =>
-  JSON.parse(
-    await sh("t3", ["workflow", "list", "--json", "--status", status], {
-      cwd: KIT_ROOT,
-      timeoutMs: T3_TIMEOUT_MS,
-    }),
-  ) as ReadonlyArray<RunSummary>;
+  JSON.parse(await readStore(["workflow", "list", "--json", "--status", status])) as ReadonlyArray<RunSummary>;
 
 /** Détail d'un run (étapes journalisées). */
 export const showRun = async (runId: string): Promise<RunDetails> =>
-  JSON.parse(
-    await sh("t3", ["workflow", "show", runId, "--json"], {
-      cwd: KIT_ROOT,
-      timeoutMs: T3_TIMEOUT_MS,
-    }),
-  ) as RunDetails;
+  JSON.parse(await readStore(["workflow", "show", runId, "--json"])) as RunDetails;
 
 /** Runs d'un workflow par tag (le store plafonne la liste à 500, du plus récent au plus ancien). */
 export const listRunsByTag = async (tag: string): Promise<ReadonlyArray<RunSummary>> =>
@@ -497,6 +516,7 @@ export const pausedFollowupRuns = async (): Promise<ReadonlyArray<PausedFollowup
  * utilisé par le reaper pour libérer une place tenue.
  */
 export const cancelRun = async (runId: string, reason?: string): Promise<void> => {
+  forgetRuns();
   await sh(
     "t3",
     ["workflow", "cancel", runId, ...(reason === undefined ? [] : ["--reason", reason])],
@@ -532,6 +552,7 @@ export const startTicketRun = async (
     : { repoPath: project, ticketPath: ref };
   for (let attempt = 1; attempt <= MAX_TICKET_RUNS; attempt++) {
     const key = attempt === 1 ? base : `${base}~${attempt}`;
+    forgetRuns();
     const out = await sh(
       "t3",
       ["workflow", "start", "ticket-to-pr", "--key", key, "--json", "--input", JSON.stringify(input)],
@@ -555,6 +576,7 @@ export const startFollowupRun = async (
   input: unknown,
   home?: string,
 ): Promise<string> => {
+  forgetRuns();
   const out = await sh(
     "t3",
     ["workflow", "start", workflow, "--key", key, "--json", "--input", JSON.stringify(input)],

@@ -3,6 +3,7 @@
 # Cage (check + guard, sans Docker) ; `just verify-host` ajoute les contrôles d'hôte Docker :
 # /verify observe une sortie bornée qui finit par RESULT: PASS au lieu d'un flux de 500 lignes.
 set -euo pipefail
+export CHECK_QUEUE=0 # recettes factices hors de la file d'attente ; la section 3 la réactive sur son propre verrou
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)
@@ -61,5 +62,38 @@ if (cd "$work" && TMPDIR="$work/tmp" CHECK_TEE="$work/tests.log" ./check.sh gree
 check "runner : CHECK_TEE conserve le détail sans le montrer" '[ "$tee" = 0 ] && ! grep -q bruit-vert "$work/tee" && grep -q bruit-vert "$work/tests.log" && grep -qx "RESULT: PASS" "$work/tee"'
 if (cd "$work" && TMPDIR="$work/tmp" CHECK_TEE="$work/envecho.log" ./check.sh envecho > /dev/null 2>&1); then :; fi
 check "runner : CHECK_TEE ne descend pas dans les recettes" 'grep -q "tee=absent" "$work/envecho.log"'
+
+# 3. File d'attente : un seul contrôle à la fois, sans bloquer l'imbriqué, la CI ni --changed.
+if command -v flock >/dev/null; then
+  lock="$work/queue.lock"
+  cat >>"$work/justfile" <<'JUST'
+hold:
+    @echo start >>order; touch held; while [ ! -e release ]; do sleep 0.05; done; echo end >>order
+second:
+    @echo second >>order
+nested:
+    @./check.sh green
+daemon:
+    @sleep 30 >/dev/null 2>&1 & echo $! >daemon.pid
+JUST
+  queued() { (cd "$work" && env -u CI -u CHANGED_BASE TMPDIR="$work/tmp" CHECK_QUEUE_LOCK="$lock" CHECK_QUEUE=1 "$@"); }
+  queued ./check.sh hold >"$work/hold" 2>&1 & holder=$!
+  for _ in $(seq 200); do [ -e "$work/held" ] && break; sleep 0.05; done
+  queued ./check.sh second >"$work/second" 2>&1 & waiter=$!
+  for _ in $(seq 200); do grep -q attente "$work/second" 2>/dev/null && break; sleep 0.05; done
+  check "file : un second contrôle annonce qu'il attend" 'grep -q "attente (max 600 s)" "$work/second" && ! grep -q second "$work/order"'
+  if queued env CHECK_QUEUE_WAIT_S=0 ./check.sh green >"$work/late" 2>&1; then late=0; else late=$?; fi
+  check "file : délai dépassé, le contrôle passe avec un avertissement" '[ "$late" = 0 ] && grep -q "lancement sans attendre" "$work/late" && grep -qx "RESULT: PASS" "$work/late"'
+  if queued env -u CHECK_QUEUE CI=true ./check.sh green >"$work/ci" 2>&1; then ci=0; else ci=$?; fi
+  check "file : la CI n'attend pas" '[ "$ci" = 0 ] && ! grep -q attente "$work/ci"'
+  touch "$work/release"
+  wait "$holder" "$waiter" || true
+  check "file : les contrôles passent l'un après l'autre" '[ "$(tr "\n" " " <"$work/order")" = "start end second " ] && grep -qx "RESULT: PASS" "$work/second"'
+  if queued env CHECK_QUEUE_WAIT_S=5 ./check.sh nested >"$work/nested" 2>&1; then nested=0; else nested=$?; fi
+  check "file : un contrôle imbriqué ne s'attend pas lui-même" '[ "$nested" = 0 ] && ! grep -q attente "$work/nested"'
+  queued ./check.sh daemon >/dev/null 2>&1 || true
+  check "file : un démon laissé par une recette ne garde pas le verrou" 'flock -n "$lock" true'
+  kill "$(cat "$work/daemon.pid")" 2>/dev/null || true
+fi
 
 [ "$failures" -eq 0 ] && echo "check-runner : tous les cas passent" || { echo "check-runner : $failures cas en échec" >&2; exit 1; }
