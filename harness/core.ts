@@ -113,26 +113,61 @@ export const recordNotifySent = (key: string, at: string): void => {
 /** Sentinelle de pause du dispatch : un fichier local, jamais un état T3 (le cœur reste indépendant).
  *  Hors du dossier `dispatch/` : un projet nommé « pause » y aurait le même chemin que son état. */
 const dispatchPauseFile = (): string => join(stateDir(), "dispatch-pause.json");
+const dispatchResumedFile = (): string => join(stateDir(), "dispatch-resumed.json");
 
 export interface DispatchPause {
   /** Raison affichée par le workflow `dispatch` (jamais vide). */
   readonly reason: string;
   /** Date de pose (ISO), si la sentinelle la porte. */
   readonly at?: string;
+  /** Notifier la pause sans attendre 30 min (disjoncteur : elle mérite un humain tout de suite). */
+  readonly immediate?: boolean;
+}
+
+export interface DispatchPauseOptions {
+  readonly immediate?: boolean;
 }
 
 /** Met le dispatch en pause : plus aucun tick ne démarre de run jusqu'à `dispatchResume`. */
-export const dispatchPause = (reason: string): void => {
+export const dispatchPause = (reason: string, options: DispatchPauseOptions = {}): void => {
   const trimmed = reason.trim();
   if (trimmed === "") throw new Error("dispatchPause : raison requise (elle sera affichée au prochain tick)");
   const file = dispatchPauseFile();
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ reason: trimmed, at: new Date().toISOString() }));
+  writeFileSync(
+    file,
+    JSON.stringify({
+      reason: trimmed,
+      at: new Date().toISOString(),
+      ...(options.immediate === true ? { immediate: true } : {}),
+    }),
+  );
+};
+
+/**
+ * Date ISO de la dernière levée de pause du dispatch, ou `undefined`. Le disjoncteur ignore les
+ * runs terminés avant cette reprise : une pause levée à la main ne se re-déclenche pas sur
+ * l'historique qui l'avait posée.
+ */
+export const lastDispatchResume = (): string | undefined => {
+  const file = dispatchResumedFile();
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { at?: unknown };
+    return typeof raw.at === "string" && Number.isFinite(Date.parse(raw.at)) ? raw.at : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /** Lève la pause du dispatch ; sans pause posée, ne fait rien. */
 export const dispatchResume = (): void => {
-  rmSync(dispatchPauseFile(), { force: true });
+  const file = dispatchPauseFile();
+  if (!existsSync(file)) return;
+  rmSync(file, { force: true });
+  const resumed = dispatchResumedFile();
+  mkdirSync(dirname(resumed), { recursive: true });
+  writeFileSync(resumed, JSON.stringify({ at: new Date().toISOString() }));
 };
 
 /**
@@ -143,11 +178,12 @@ export const readDispatchPause = (): DispatchPause | undefined => {
   const file = dispatchPauseFile();
   if (!existsSync(file)) return undefined;
   try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as { reason?: unknown; at?: unknown };
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { reason?: unknown; at?: unknown; immediate?: unknown };
     const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
     return {
       reason: reason === "" ? "sentinelle illisible (pause maintenue)" : reason,
       ...(typeof raw.at === "string" ? { at: raw.at } : {}),
+      ...(raw.immediate === true ? { immediate: true } : {}),
     };
   } catch {
     return { reason: "sentinelle illisible (pause maintenue)" };

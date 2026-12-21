@@ -112,6 +112,18 @@ export const listRunsByTag = async (tag: string): Promise<ReadonlyArray<RunSumma
   ) as ReadonlyArray<RunSummary>;
 
 /**
+ * Runs récents de tous statuts (store plafonné à 500, du plus récent au plus ancien) pour le
+ * disjoncteur du dispatch (#320) : un run mort avant ses tags reste lisible par son titre.
+ */
+export const recentRuns = async (): Promise<ReadonlyArray<RunSummary>> =>
+  JSON.parse(
+    await sh("t3", ["workflow", "list", "--json"], {
+      cwd: KIT_ROOT,
+      timeoutMs: T3_TIMEOUT_MS,
+    }),
+  ) as ReadonlyArray<RunSummary>;
+
+/**
  * Modèle réellement exécuté sur un thread (`thread.model`), lu par l'adapter pour la vue des runs.
  * Best-effort comme `threadError` : illisible = `undefined`, que la projection rend « unmeasured ».
  */

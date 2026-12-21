@@ -128,6 +128,19 @@ un geste humain pour le relancer. Les runs annulés côté T3 et les orphelins h
 [Détection des orphelins](#détection-des-orphelins)) — alertés seulement, jamais relancés ni
 libérés par le dispatch.
 
+## Disjoncteur du dispatch
+
+Avant chaque départ, le tick relit les runs récents du store T3 et le disjoncteur pur
+(`dispatch.dispatchCircuitBreaker`) compte les runs terminés de chaque Projet. Deux runs consécutifs
+du même Projet terminés `stopped` ou `failed` en moins de 60 s (`endedAt - startedAt`) coupent le
+dispatch : la sentinelle locale est posée avec la raison (projet, runs, durées) et sa date, aucun
+ticket n'est claimé ni démarré, et `notify` signale la pause tout de suite (raison, date,
+`just dispatch-resume`, priorité haute). Une annulation humaine (`cancelled`), un run long ou un run
+terminé normalement casse la séquence et ne déclenche rien. La pause n'est jamais levée
+automatiquement : `just dispatch-resume` la lève et date la reprise, si bien que les morts
+antérieures à la reprise ne recomptent pas. Preuves : `just check-core` (« dispatch :
+circuit-breaker … »).
+
 ## Levée du guard
 
 `ALLOW_GUARD_CHANGES=1` reste la levée **globale** d'un humain en local : elle efface tous les
@@ -232,9 +245,10 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   jamais de mutation : le corps nomme l'issue et `just pr-link <pr>` ; une PR déjà rattachée
   (`linked:<PR>`) ou dont toutes les issues portent un label `agent:*` n'alerte pas.
 - Pause du dispatch posée depuis plus de 30 min (`raison, date de pose`) : raison, date et
-  `just dispatch-resume`. Une pause sans date lisible est signalée tout de suite (fermé par
-  défaut) ; une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la
-  pause, et aucun run ne démarre.
+  `just dispatch-resume`. La pause posée par le disjoncteur est signalée **tout de suite** sans
+  attendre ces 30 min. Une pause sans date lisible est signalée tout de suite (fermé par défaut) ;
+  une nouvelle pose a sa propre clé. Les autres notifications continuent pendant la pause, et
+  aucun run ne démarre.
 - Ticket en cours sans run depuis ≥10 min (`projet, référence, date de pose`) : ticket, projet
   et date de pose, priorité haute. Une date de pose illisible est signalée tout de suite (clé
   `sans-date`, fermé par défaut) ; un run non terminé pour la référence (file, pause ou attente
