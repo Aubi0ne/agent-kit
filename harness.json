@@ -13,11 +13,11 @@
     "gate": "auto"
   },
   "sandbox": {
-    "required": false,
+    "required": true,
     "network": "allowlist"
   },
   "dispatch": {
     "every": "2 minutes",
-    "wip": 3
+    "wip": 1
   }
 }
