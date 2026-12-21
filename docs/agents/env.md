@@ -114,6 +114,23 @@ Dossier des artefacts de preuve. Lue par `just verify` (défaut `/tmp/verify`), 
 Journal complet d'une recette. Lue par `templates/project-base/scripts/check.sh` ; `just verify` y
 écrit `check-tests.log` pour garder la sortie détaillée sans la noyer. Défaut : vide.
 
+### CHECK_QUEUE
+
+File d'attente des contrôles. Lue par `templates/project-base/scripts/check.sh` : un seul contrôle
+complet tourne à la fois par machine et par utilisateur, les autres attendent. `0` désactive l'attente ;
+le script transmet `0` à ses recettes, un contrôle imbriqué ne s'attend donc pas lui-même.
+`check-changed` n'attend jamais. Défaut : `1`, ou `0` quand `CI` est posée.
+
+### CHECK_QUEUE_WAIT_S
+
+Attente maximale en secondes avant de lancer le contrôle quand même, avec un avertissement. Lue par
+`check.sh`. Elle compte dans le délai du gate (30 min dans `harness/core.ts`). Défaut : `600`.
+
+### CHECK_QUEUE_LOCK
+
+Fichier de verrou de la file d'attente. Lue par `check.sh` ; à changer seulement dans les tests.
+Défaut : `/tmp/agent-kit-check-<uid>.lock`.
+
 ### AGENT_KIT_DIR
 
 Checkout du kit vu par un Home. Lue par `templates/home/justfile` (`kit_dir`). Défaut :
