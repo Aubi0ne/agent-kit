@@ -61,6 +61,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Scan de secrets](features/secret-scan.md)
 - [Outcomes post-merge](features/outcomes.md)
 - [Tickets orphelins](features/orphans.md)
+- [Manifeste de pose et diff des templates](features/templates-manifest.md)
 
 ### Ops
 - [Site de documentation](ops/docs-site.md)

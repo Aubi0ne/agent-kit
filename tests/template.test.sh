@@ -320,4 +320,20 @@ expect 1 "prove : arbre non propre refusé (la preuve porte sur HEAD)" just prov
 rm sale.txt
 [ -z "$(git status --porcelain)" ] && ok "prove : aucun artefact laissé dans le dépôt" || { git status --porcelain >"$work/out"; ko "prove : arbre propre"; }
 
+# ── manifeste de pose (.agent-kit.json) : chaque profil, forge gitlab, delivery external ──
+manifest_fail=0
+for spec in "python:python" "ts:ts" "ts-web:ts-web ts" "ts-effect:ts-effect ts"; do
+  prof=${spec%%:*} chain=${spec#*:}
+  if "$repo/scripts/compose.sh" --forge gitlab --delivery external "$prof" "$work/manifest-$prof" >"$work/out" 2>&1 \
+    && node -e '
+const fs = require("node:fs");
+const [file, chain] = process.argv.slice(1);
+const m = JSON.parse(fs.readFileSync(file, "utf8"));
+if (typeof m.kit_ref !== "string" || m.kit_ref.trim() === "") process.exit(1);
+if (JSON.stringify(m.stack) !== JSON.stringify(chain.split(" "))) process.exit(1);
+if (m.forge !== "gitlab" || m.delivery !== "external") process.exit(1);
+' "$work/manifest-$prof/.agent-kit.json" "$chain" >/dev/null 2>&1; then :; else manifest_fail=1; fi
+done
+if [ "$manifest_fail" = 0 ]; then ok "manifeste : .agent-kit.json valide pour chaque profil (chaîne .extends, forge gitlab, delivery external)"; else ko "manifeste .agent-kit.json"; fi
+
 [ "$failures" -eq 0 ] && echo "template: tous les cas passent" || { echo "template: $failures cas en échec" >&2; exit 1; }

@@ -14,6 +14,16 @@ ko() { printf 'FAIL delivery : %s\n' "$1"; failures=$((failures + 1)); }
 check() { if eval "$2"; then ok "$1"; else ko "$1"; fi; }
 compose() { "$repo/scripts/compose.sh" "$@" >"$work/out" 2>&1; }
 git() { command git -c user.email=t@t -c user.name=t "$@"; }
+manifest_check() { # <fichier> <forge> <delivery> [chaîne de profils séparée par des espaces]
+  node -e '
+const fs = require("node:fs");
+const [file, forge, delivery, chain] = process.argv.slice(1);
+const m = JSON.parse(fs.readFileSync(file, "utf8"));
+if (typeof m.kit_ref !== "string" || m.kit_ref.trim() === "") process.exit(1);
+if (m.forge !== forge || m.delivery !== delivery) process.exit(1);
+if (!Array.isArray(m.stack) || JSON.stringify(m.stack) !== JSON.stringify(chain ? chain.split(" ") : [])) process.exit(1);
+' "$1" "$2" "$3" "${4:-}" >/dev/null 2>&1
+}
 
 kit_only='deploy.just scripts/deploy.sh scripts/promote.sh scripts/release.sh docs/adr/0002-livraison-continue.md'
 
@@ -21,10 +31,14 @@ for forge in github gitlab; do
   t="$work/kit-$forge"; compose --forge "$forge" none "$t"
   check "$forge, kit : livraison du kit posée" \
     'for f in $kit_only; do [ -f "$t/$f" ] || exit 1; done; [ ! -e "$t/docs/adr/0002-livraison-externe.md" ]'
+  check "$forge, kit : manifeste .agent-kit.json (kit_ref, stack vide, forge, delivery kit)" \
+    'manifest_check "$t/.agent-kit.json" "$forge" kit ""'
   check "$forge, kit : aucun marqueur ni bloc externe restant" '! grep -rqE "(>>>|<<<) livraison-|Livraison externe" "$t"'
   check "$forge, kit : recettes deploy et promote" '(cd "$t" && just --summary) | grep -qw promote'
 
   t="$work/ext-$forge"; compose --forge "$forge" --delivery external none "$t"
+  check "$forge, external : manifeste .agent-kit.json (kit_ref, stack vide, forge, delivery external)" \
+    'manifest_check "$t/.agent-kit.json" "$forge" external ""'
   check "$forge, external : livraison du kit omise" \
     'for f in $kit_only; do [ ! -e "$t/$f" ] || exit 1; done; [ -f "$t/docs/adr/0002-livraison-externe.md" ]'
   check "$forge, external : aucun marqueur restant" '! grep -rqE "(>>>|<<<) livraison-" "$t"'
