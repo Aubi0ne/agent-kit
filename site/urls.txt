@@ -108,6 +108,17 @@ docs/agents/contract.md#dispatchevery
 docs/agents/contract.md#dispatchwip
 docs/agents/contract.md#ratchet
 docs/agents/contract.md#ratchetfiles
+docs/agents/dispatch.md
+docs/agents/dispatch.md#pause
+docs/agents/dispatch.md#notify
+docs/agents/dispatch.md#projets-du-home
+docs/agents/dispatch.md#cadence
+docs/agents/dispatch.md#suivis
+docs/agents/dispatch.md#wip-et-pool
+docs/agents/dispatch.md#claim
+docs/agents/dispatch.md#start
+docs/agents/dispatch.md#sortie-du-tick
+docs/agents/dispatch.md#rétro-hebdomadaire--weekly-retro
 docs/agents/domain.md
 docs/agents/domain.md#before-exploring-read-these
 docs/agents/domain.md#file-structure
