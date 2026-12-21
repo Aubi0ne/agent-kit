@@ -11,6 +11,21 @@ import { cageAgentKind } from "./model.mjs";
 
 export { cageAgentKind };
 
+/**
+ * Source les identifiants montés avant `claude`. L'option `env` de Sandcastle les écrirait en clair
+ * dans la commande (`export NOM='valeur'; …`), donc dans la liste des processus et les erreurs.
+ */
+const withClaudeEnv = (agent, path) =>
+  path === undefined
+    ? agent
+    : {
+        ...agent,
+        buildPrintCommand: (options) => {
+          const print = agent.buildPrintCommand(options);
+          return { ...print, command: `set -a; . ${path} || exit 1; set +a; ${print.command}` };
+        },
+      };
+
 /** Agent Sandcastle d'une spec de Cage ; un provider sans agent est refusé avant toute Cage. */
 export const buildAgent = (sandcastle, spec) => {
   const kind = cageAgentKind(spec.provider);
@@ -27,10 +42,11 @@ export const buildAgent = (sandcastle, spec) => {
     });
   }
   if (kind === "claudeCode") {
-    return sandcastle.claudeCode(spec.model, {
+    const agent = sandcastle.claudeCode(spec.model, {
       ...(spec.effort === undefined ? {} : { effort: spec.effort }),
       sessionStorage: { hostProjectsDir: spec.sessionsDir },
     });
+    return withClaudeEnv(agent, spec.claudeEnvPath);
   }
   return sandcastle.codex(spec.model, {
     ...(spec.effort === undefined ? {} : { effort: spec.effort }),

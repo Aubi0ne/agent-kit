@@ -89,12 +89,18 @@ test("protocole : authFile n'est exigé que pour un rôle OpenCode en Cage (AC-4
     policyFile: "/home/dev/egress-policy.json",
   };
   // Claude Code et Codex tournent sans auth.json OpenCode.
-  const claude = parseRequest(JSON.stringify({ ...base, provider: "claudeAgent", role: "review", model: "claude-opus-5-5", effort: "medium" }));
+  const claudeEnvFile = "/home/dev/claude.env";
+  const claude = parseRequest(JSON.stringify({ ...base, claudeEnvFile, provider: "claudeAgent", role: "review", model: "claude-opus-5-5", effort: "medium" }));
   assert.equal(claude.provider, "claudeAgent");
   const codex = parseRequest(JSON.stringify({ ...base, provider: "codex", role: "implement", model: "gpt-6-luna" }));
   assert.equal(codex.provider, "codex");
-  const resume = parseRequest(JSON.stringify({ ...base, op: "resume", provider: "claudeAgent", role: "review", model: "claude-opus-5-5" }));
+  const resume = parseRequest(JSON.stringify({ ...base, claudeEnvFile, op: "resume", provider: "claudeAgent", role: "review", model: "claude-opus-5-5" }));
   assert.equal(resume.op, "resume");
+  // Claude Code exige ses propres identifiants, avant tout clone (#294).
+  assert.throws(
+    () => parseRequest(JSON.stringify({ ...base, provider: "claudeAgent", role: "review", model: "claude-opus-5-5" })),
+    (error) => error instanceof ProtocolError && error.code === "EFIELD" && /claudeEnvFile/.test(error.message),
+  );
   // OpenCode (explicite ou legacy sans provider) exige toujours son authFile.
   for (const extra of [{ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" }, { model: "opencode-go/deepseek-v4.1-flash" }]) {
     assert.throws(

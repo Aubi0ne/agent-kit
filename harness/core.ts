@@ -808,7 +808,14 @@ export interface SandboxAvailability {
  * Sonde de l'Exécuteur, injectée par l'adapter (ADR 0019). `harness/` ne sonde jamais lui-même :
  * il ne connaît ni binaire, ni chemin. Sans port, le préflight reste fermé.
  */
-export type ExecutorProbe = () => Promise<SandboxAvailability>;
+export type ExecutorProbe = (run?: SandboxRun) => Promise<SandboxAvailability>;
+
+/** Ce que la sonde doit savoir du run pour exiger les identifiants de chaque agent routé (#294). */
+export interface SandboxRun {
+  readonly project: string;
+  /** La passe de design tournera-t-elle (`shots.kind: "recipe"`) ? */
+  readonly designReview: boolean;
+}
 
 /** Aucun Exécuteur disponible : un run `sandbox.required` ne démarre pas. */
 const noExecutor: ExecutorProbe = async () => ({
@@ -823,9 +830,10 @@ const noExecutor: ExecutorProbe = async () => ({
 const sandboxPreflight = async (
   sandbox: SandboxCapabilities,
   executorAvailable: ExecutorProbe,
+  run: SandboxRun,
 ): Promise<void> => {
   if (!sandbox.required) return;
-  const availability = await executorAvailable().catch(
+  const availability = await executorAvailable(run).catch(
     (error: unknown): SandboxAvailability => ({
       ok: false,
       detail: error instanceof Error ? error.message : String(error),
@@ -867,7 +875,10 @@ const resolveProjectContract = async (
     throw new Error(contract.errors.join("\n"));
   }
   for (const warning of contract.warnings) console.warn(`WARN ${warning}`);
-  await sandboxPreflight(contract.capabilities.sandbox, executorAvailable);
+  await sandboxPreflight(contract.capabilities.sandbox, executorAvailable, {
+    project: proj.name,
+    designReview: contract.capabilities.shots.kind === "recipe",
+  });
   return { proj, repo, remote, recipes, capabilities: contract.capabilities };
 };
 
@@ -1170,6 +1181,8 @@ export interface CageRef {
   readonly image: string;
   /** Auth OpenCode dédiée : absente quand aucun rôle routé vers OpenCode ne tourne en Cage (#293). */
   readonly authFile?: string;
+  /** Identifiants de Claude Code : chemin seulement, jamais la valeur (#294). */
+  readonly claudeEnvFile?: string;
   readonly policyFile: string;
   readonly hostRepo: string;
   readonly artifacts: string;
