@@ -10457,6 +10457,16 @@ test("rendu de la matrice : catégories, secours, pièges et gratuits, sans la t
   assert.match(md, /`models\.json` du Home, source unique/, "le routage des workflows se lit à sa source");
   assert.doesNotMatch(md, /\| Rôle \|/, "la table des rôles n'est plus recopiée dans chaque session");
   assert.doesNotMatch(md, /p-app|m-app/, "les surcharges par projet non plus");
+  // Ce que la table montrait reste prouvé à sa source : la résolution que lit le harness.
+  const flash = { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } };
+  assert.deepEqual(models.resolveModels(cfg, "implement").primary, flash, "implement : défaut global");
+  assert.deepEqual(models.resolveModels(cfg, "implement").fallback, [{ provider: "opencode", model: "opencode-go/mimo-v2.6-flash" }]);
+  assert.equal(models.resolveModels(cfg, "verify").primary?.model, "opencode-go/muse-spark-1.3-contributor");
+  assert.deepEqual(models.resolveModels(cfg, "verify").fallback, [], "un secours absent n'est pas hérité du défaut");
+  assert.equal(models.resolveModels(cfg, "review").primary?.model, "claude-opus-5-5");
+  assert.equal(models.resolveModels(cfg, "review").fallback[0]?.model, "gemini-pro-plan-neon");
+  assert.equal(models.resolveModels(cfg, "implement", "app").primary?.model, "m-app", "surcharge projet : défaut");
+  assert.equal(models.resolveModels(cfg, "verify", "app").primary?.model, "m-app-verify", "surcharge projet : rôle");
 });
 
 test("rendu sans models.json : renvoi vers la source unique", () => {
