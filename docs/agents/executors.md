@@ -65,6 +65,18 @@ proxy (`--network none`, ADR 0019), aucun téléchargement ni miroir n'y est joi
 `GITLEAKS_DOWNLOAD_URL` ne sert qu'aux runners CI et postes connectés. Sans le binaire,
 `just secrets` sort en 69 (panne d'environnement, ADR 0023), jamais en défaut de code.
 
+### Identifiants de Claude Code selon le Home
+
+Le kit ignore le mode de facturation ; seul le contenu du fichier change :
+
+| Home | Fichier `AGENT_KIT_SANDBOX_CLAUDE_ENV` (mode 600) |
+| :--- | :--- |
+| perso, abonnement | `CLAUDE_CODE_OAUTH_TOKEN=<jeton de claude setup-token>` |
+| pro, API seule | `ANTHROPIC_API_KEY=<clé API>` |
+
+La politique d'egress doit autoriser `api.anthropic.com`. L'image contient le CLI `claude` épinglé et
+`/home/agent/.claude` inscriptible.
+
 ## Preuve de la Cage et contrôles d'hôte
 
 Deux preuves distinctes, jamais interchangeables (AC-1, ADR 0019) :
@@ -125,6 +137,7 @@ n'obtient pas `low` (`cage.hostRisk`, `tests/core.test.ts`).
 | `provider`, `effort`, `role` | provider de la route (`opencode`, `claudeAgent`, `codex`) qui choisit l'agent Sandcastle, effort de Claude Code/Codex, rôle du tour (nommé dans les refus) ; un provider sans agent Cage (`antigravity`) est refusé avant toute Cage |
 | `prompt`, `gateCommand` | consigne de la phase et commande du gate (`just guard && just check`) |
 | `authFile`, `policyFile` | politique d'egress du Home ; `auth.json` OpenCode dédié, exigé seulement pour un tour routé vers `opencode` |
+| `claudeEnvFile` | fichier d'identifiants de Claude Code, exigé seulement pour un tour routé vers `claudeAgent` |
 | `memory`, `pidsLimit` | plafonds (défaut `1500m`, `512`) |
 | `maxAttempts` | corrections maximales (défaut 3) |
 | `retain` | `true` pour garder le clone après un succès (un `ask` suit) |
@@ -181,6 +194,12 @@ n'est jamais supprimé (`marqueur de run illisible`).
 - `auth.json` dédié en lecture seule sous `/home/agent/.local/share/opencode/auth.json`, monté
   seulement pour un tour routé vers OpenCode : Claude Code et Codex tournent dans leur harness
   natif (#293), sans auth OpenCode ni dans la requête ni dans la Cage.
+- Identifiants de Claude Code (#294) : `claudeEnvFile` est monté en lecture seule sous
+  `/home/agent/claude.env`, pour ses seuls tours d'agent, puis sourcé dans la Cage. Le kit n'en lit
+  pas la valeur, qui n'entre ni dans une commande, ni dans la requête, ni dans `docker inspect`. Un
+  `.credentials.json` monté en lecture seule casserait le rafraîchissement OAuth. Le code lancé par
+  l'agent pendant son tour peut lire ce fichier, comme l'`auth.json` : utiliser un jeton dédié et
+  révocable ; l'egress borne où il peut partir.
 - Le proxy tourne sur l'hôte derrière un socket Unix de `$XDG_RUNTIME_DIR` (moins de 108 octets),
   monté dans la Cage et relayé par `127.0.0.1:3128`. `down()` fait SIGTERM puis SIGKILL ; le gate
   est prouvé sans réseau par une sonde CONNECT qui échoue.

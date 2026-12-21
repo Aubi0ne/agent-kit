@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CAGE_AUTH_PATH,
+  CAGE_CLAUDE_ENV_PATH,
   CAGE_EGRESS_PATH,
   CAGE_RELAY_PATH,
   CageError,
@@ -115,6 +116,15 @@ test("cage : Claude Code reçoit un modèle nu, l'effort à part, et aucun auth 
   assert.equal(codex.effort, "high");
   assert.throws(() => buildCageSpec({ ...request, provider: "claudeAgent", model: "claude-opus-5-5", effort: "beaucoup" }), /effort/);
   assert.throws(() => buildCageSpec({ ...request, provider: "claudeAgent", model: "claudeAgent/claude-opus-5-5" }), /modèle nu/);
+});
+
+test("cage : les identifiants de Claude Code sont montés en lecture seule pour ses seuls tours (#294)", () => {
+  const claudeEnvFile = "/home/dev/.config/agent-kit/claude.env";
+  const mounted = (extra) => buildCageSpec({ ...request, claudeEnvFile, ...extra }).mounts.find((mount) => mount.sandboxPath === CAGE_CLAUDE_ENV_PATH);
+  assert.deepEqual(mounted({ provider: "claudeAgent", model: "claude-opus-5-5" }), { hostPath: claudeEnvFile, sandboxPath: CAGE_CLAUDE_ENV_PATH, readonly: true });
+  assert.equal(mounted({ provider: "opencode" }), undefined, "un tour OpenCode ne voit pas le jeton Claude");
+  assert.equal(mounted({ provider: "claudeAgent", model: undefined }), undefined, "une Cage sans agent (gate, exec) ne le voit pas");
+  assert.throws(() => mounted({ claudeEnvFile: "relatif.env" }), /chemin absolu/);
 });
 
 test("cage : OpenCode garde modèle#variante et son auth monté (AC-2)", () => {

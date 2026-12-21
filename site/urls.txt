@@ -152,6 +152,7 @@ docs/agents/env.md#check_queue_lock
 docs/agents/env.md#agent_kit_dir
 docs/agents/env.md#agent_kit_sandbox_image
 docs/agents/env.md#agent_kit_sandbox_auth
+docs/agents/env.md#agent_kit_sandbox_claude_env
 docs/agents/env.md#agent_kit_sandbox_policy
 docs/agents/env.md#agent_kit_runs
 docs/agents/env.md#agent_kit_executor
@@ -165,6 +166,7 @@ docs/agents/executors.md
 docs/agents/executors.md#dans-les-runs
 docs/agents/executors.md#installation-sur-lhôte
 docs/agents/executors.md#en-production
+docs/agents/executors.md#identifiants-de-claude-code-selon-le-home
 docs/agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte
 docs/agents/executors.md#contrat-json
 docs/agents/executors.md#cœur-et-configuration-dhôte
