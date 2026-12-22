@@ -26,8 +26,10 @@ routage des workflows (`implement`, `verify`, `review`, `analyse`) : fallbacks o
 humaines, pièges à quota, exploration gratuite et surcharges par projet. La section générée de
 `global/AGENTS.md` (marqueurs `<!-- models:start -->` / `<!-- models:end -->`) se régénère avec
 `just models` et se vérifie avec `just check-models`. `just check` refuse un modèle routé inconnu du
-catalogue T3 versionné du kit ou listé dans `delegation.avoid`. Schéma et exemple :
-`docs/agents/models.md` du kit.
+catalogue T3 versionné du kit (ou du `t3-catalogue.json` privé du Home) ou listé dans
+`delegation.avoid` ; une liste blanche `allow` (obligatoire avec `policy: "regulated"`) restreint
+le routage aux seuls couples provider/modèle autorisés. Schéma et exemple : `docs/agents/models.md`
+du kit.
 
 ## Machine
 Plafond de runs simultanés de l'hôte, tous les Projets du Home confondus : `machine.json`
