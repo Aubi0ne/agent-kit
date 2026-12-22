@@ -235,7 +235,7 @@ export const projectGlance = (observed: GlanceObserved): GlanceSnapshot => {
       if (step.status !== "running" || step.kind === "ask" || step.kind === "queue") continue;
       const startedAt = step.startedAt ?? run.updatedAt;
       const age = ageMs(startedAt, nowMs);
-      if (age === null || age < STALE_MS) continue;
+      if (age === null || age <= STALE_MS) continue;
       dyingRuns.push({
         ...runItem(run),
         staleStep: {

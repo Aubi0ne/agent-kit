@@ -13270,6 +13270,29 @@ test("glance : projection pure ordonnée action humaine, runs mourants, dispatch
   assert.doesNotMatch(absent, /Action humaine/);
 });
 
+test("glance : une étape sans activité depuis exactement 2 h n'est pas mourante, au-delà oui (AC-1)", () => {
+  const at = (startedAt: string) =>
+    glance.projectGlance({
+      now: "2026-12-22T12:00:00.000Z",
+      runs: [
+        {
+          runId: "run",
+          workflow: "ticket-to-pr",
+          title: "projet · feat(x)",
+          status: "running",
+          updatedAt: startedAt,
+          steps: [{ name: "implement", kind: "agent", status: "running", startedAt }],
+        },
+      ],
+      questions: [],
+      prs: [],
+      projects: [],
+    });
+  assert.equal(at("2026-12-22T10:00:00.000Z").dyingRuns.length, 0, "exactement 2 h n'est pas > 2 h");
+  assert.equal(at("2026-12-22T10:00:00.001Z").dyingRuns.length, 0, "1 h 59 min 59,999 s n'est pas mourant");
+  assert.equal(at("2026-12-22T09:59:59.999Z").dyingRuns.length, 1, "2 h + 1 ms est mourant");
+});
+
 test("glance : page HTML statique 1 fichier, bandeau de fraîcheur et liens profonds PR / runs T3 (AC-4)", () => {
   const snapshot = glance.projectGlance(glanceObserved());
   const nowMs = Date.parse(snapshot.generatedAt);
