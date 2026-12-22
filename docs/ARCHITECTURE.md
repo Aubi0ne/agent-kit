@@ -233,7 +233,7 @@ kit : `scripts/risk.mjs`, `just risk` classe le diff (docs-only = `low`, protég
   faux `CageExecutor`, la sonde `sandboxAvailable` vérifie runner, Sandcastle, configuration d'hôte
   et Docker ([.t3/workflows/lib/executor.ts](../.t3/workflows/lib/executor.ts)), et `ticket-to-pr@27`
   branche les deux modes (prouvé par le générateur exécuté sous stubs T3). `agent-kit` déclare
-  `sandbox.required: true`, avec un WIP de 1 (une Cage est plafonnée à 1,5 Go). OpenCode et Claude
+  `sandbox.required: true` (une Cage est plafonnée à 1,5 Go). OpenCode et Claude
   Code ont chacun fait un tour réel en Cage (#223, #294) ; un run complet jusqu'à la PR reste à
   observer. `refresh`, `rework` et le ratchet n'ont pas de Cage : ils refusent ce Projet.
   Décision : [ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md).
