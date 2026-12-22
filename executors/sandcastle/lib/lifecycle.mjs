@@ -54,12 +54,14 @@ export const createRunClone = ({
   runDir,
   branch,
   base,
+  start = base,
   runId,
   now = new Date(),
   exec = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
 }) => {
   try {
     assertPinnedSha(base);
+    assertPinnedSha(start);
   } catch (error) {
     throw new LifecycleError("EBASE", error.message);
   }
@@ -75,9 +77,10 @@ export const createRunClone = ({
   mkdirSync(sessionDir(runDir), { recursive: true });
   try {
     exec("git", cloneArgs(source, clone));
+    // `start` (rework) : tête de la PR à reprendre ; `base` reste la référence du guard et du bundle.
     // Le clone reste détaché au SHA : Sandcastle crée SON worktree sur la branche du run. Un clone
     // déjà sur cette branche empêcherait `git worktree add` (« already checked out »).
-    exec("git", ["-C", clone, "checkout", "--quiet", "--detach", base]);
+    exec("git", ["-C", clone, "checkout", "--quiet", "--detach", start]);
   } catch (error) {
     rmSync(runDir, { recursive: true, force: true });
     throw new LifecycleError("ECLONE", `clone du run impossible : ${String(error.stderr ?? error.message).trim()}`);
@@ -86,6 +89,7 @@ export const createRunClone = ({
     runId,
     branch,
     base,
+    ...(start === base ? {} : { start }),
     status: "running",
     createdAt: now.toISOString(),
   };

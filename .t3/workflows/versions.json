@@ -1,8 +1,8 @@
 {
   "ticket-to-pr": { "version": 27, "sha256": "9679c9cdd0a49f9a" },
   "dispatch": { "version": 18, "sha256": "5ddd545c90e824a8" },
-  "rework": { "version": 2, "sha256": "f83ca47aec5b5ca5" },
-  "refresh": { "version": 2, "sha256": "03b9ace90ee7796d" },
+  "rework": { "version": 3, "sha256": "4f1f4754cbad77e0" },
+  "refresh": { "version": 3, "sha256": "354d38be0a89283e" },
   "after-merge": { "version": 2, "sha256": "0d0b215c93bd4d19" },
   "ratchet": { "version": 1, "sha256": "769fe931ba483874" },
   "weekly-retro": { "version": 5, "sha256": "9b981fe508dabd9f" }
