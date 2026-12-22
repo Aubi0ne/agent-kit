@@ -36,6 +36,17 @@ git -C "$home" add -A && git -C "$home" commit -qm "chore: init home-perso"
 # 3. Cibles utilisateur isolées dans $work (avec un service.env pré-rempli) et un faux `t3`.
 mkdir -p "$work/t3/workflows" "$work/skills/claude" "$work/skills/agents" "$work/bin"
 printf 'T3CODE_LAN=1\n' > "$work/t3/service.env"
+# Faux npm : `sync-workflows` installe Sandcastle dans le snapshot ; la Cage n'a pas de réseau (#223).
+# L'installation elle-même est prouvée par tests/sync-workflows.test.sh.
+cat > "$work/bin/npm" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$*" = "ci --ignore-scripts --prefer-offline" ] || { echo "faux npm : commande inattendue : $*" >&2; exit 1; }
+[ -f package-lock.json ] || { echo "faux npm : package-lock.json absent de $PWD" >&2; exit 1; }
+mkdir -p node_modules/@ai-hero/sandcastle
+printf '{ "name": "@ai-hero/sandcastle", "version": "0.0.0-fixture" }\n' > node_modules/@ai-hero/sandcastle/package.json
+EOF
+chmod +x "$work/bin/npm"
 cat > "$work/bin/t3" <<'EOF'
 #!/usr/bin/env bash
 case "${1:-} ${2:-}" in

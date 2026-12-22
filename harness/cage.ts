@@ -48,6 +48,7 @@ import { shq } from "./sandbox.ts";
 export const CAGE_ENV = {
   image: "AGENT_KIT_SANDBOX_IMAGE",
   auth: "AGENT_KIT_SANDBOX_AUTH",
+  claudeEnv: "AGENT_KIT_SANDBOX_CLAUDE_ENV",
   policy: "AGENT_KIT_SANDBOX_POLICY",
   runs: "AGENT_KIT_RUNS",
   executor: "AGENT_KIT_EXECUTOR",
@@ -57,6 +58,8 @@ export interface CageConfig {
   readonly image: string;
   /** Auth OpenCode dédiée : exigée seulement si un rôle routé vers `opencode` tourne en Cage (#293, AC-4). */
   readonly authFile?: string;
+  /** Fichier d'identifiants de Claude Code : exigé seulement si un rôle routé vers `claudeAgent` tourne en Cage (#294). */
+  readonly claudeEnvFile?: string;
   readonly policyFile: string;
   readonly runsRoot: string;
 }
@@ -94,6 +97,7 @@ export interface CageRequest {
   readonly prompt?: string;
   readonly gateCommand?: string;
   readonly authFile?: string;
+  readonly claudeEnvFile?: string;
   readonly policyFile?: string;
   readonly sessionId?: string;
   readonly command?: string;
@@ -256,9 +260,11 @@ const requiredPath = (env: NodeJS.ProcessEnv, name: string, why: string): string
  */
 export const cageConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): CageConfig => {
   const auth = env[CAGE_ENV.auth]?.trim() ?? "";
+  const claudeEnv = env[CAGE_ENV.claudeEnv]?.trim() ?? "";
   return {
     image: requiredEnv(env, CAGE_ENV.image, "image Docker du profil de Cage"),
     ...(auth === "" ? {} : { authFile: requiredPath(env, CAGE_ENV.auth, "fichier auth.json dédié, monté en lecture seule") }),
+    ...(claudeEnv === "" ? {} : { claudeEnvFile: requiredPath(env, CAGE_ENV.claudeEnv, "fichier d'identifiants de Claude Code, monté en lecture seule") }),
     policyFile: requiredPath(env, CAGE_ENV.policy, "politique d'egress du Home, portée par le proxy"),
     runsRoot: (env[CAGE_ENV.runs]?.trim() ?? "") === "" ? resolve(stateDir(), "cages") : requiredPath(env, CAGE_ENV.runs, "racine des clones de l'Exécuteur"),
   };
@@ -282,6 +288,9 @@ const parseCageRef = (file: string): CageRef => {
   // présent, il doit rester une chaîne non vide.
   if (raw.authFile !== undefined && (typeof raw.authFile !== "string" || raw.authFile === "")) {
     throw new Error(`cage.json (${file}) : champ « authFile » absent ou vide`);
+  }
+  if (raw.claudeEnvFile !== undefined && (typeof raw.claudeEnvFile !== "string" || raw.claudeEnvFile === "")) {
+    throw new Error(`cage.json (${file}) : champ « claudeEnvFile » absent ou vide`);
   }
   if (!SHA.test(String(raw.base))) throw new Error(`cage.json (${file}) : base non figée (${String(raw.base)})`);
   return raw as unknown as CageRef;
@@ -313,6 +322,7 @@ export const createCageRun = async (r: Resolved, runId: string, config: CageConf
           base,
           image: config.image,
           ...(config.authFile === undefined ? {} : { authFile: config.authFile }),
+          ...(config.claudeEnvFile === undefined ? {} : { claudeEnvFile: config.claudeEnvFile }),
           policyFile: config.policyFile,
           hostRepo: r.repo,
           artifacts,
@@ -362,6 +372,7 @@ const cageTurn = async (execute: CageExecutor, wt: CageWorktree, options: CageAg
         ? {}
         : { authFile: wt.cage.authFile }
       : {}),
+    ...(options.provider === "claudeAgent" && wt.cage.claudeEnvFile !== undefined ? { claudeEnvFile: wt.cage.claudeEnvFile } : {}),
     policyFile: wt.cage.policyFile,
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

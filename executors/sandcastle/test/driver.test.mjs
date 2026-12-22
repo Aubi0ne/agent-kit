@@ -74,6 +74,30 @@ test("driver : Claude Code reçoit le modèle nu et l'effort, sessions dans le d
   assert.deepEqual(calls[1].options, { sessionStorage: { hostSessionsDir: "/runs/run-42/sessions" } });
 });
 
+test("driver : le jeton Claude est sourcé dans la Cage, jamais écrit dans la commande (#294)", () => {
+  const options = [];
+  const sandcastle = {
+    claudeCode: (model, given) => {
+      options.push(given);
+      return { model, buildPrintCommand: ({ prompt }) => ({ command: "claude --print", stdin: prompt }) };
+    },
+  };
+  const spec = buildCageSpec({
+    runId: "run-42",
+    step: "review",
+    image: "agent-kit:dev",
+    relayFile: "/opt/agent-kit/relay.cjs",
+    egressDir: "/run/user/1000/agent-kit-run-42",
+    provider: "claudeAgent",
+    model: "claude-opus-5-5",
+    claudeEnvFile: "/home/dev/.config/agent-kit/claude.env",
+  });
+  const print = buildAgent(sandcastle, spec).buildPrintCommand({ prompt: "relis" });
+  assert.equal(print.command, "set -a; . /home/agent/claude.env || exit 1; set +a; claude --print");
+  assert.equal(print.stdin, "relis");
+  assert.equal("env" in options[0], false, "l'option env de Sandcastle écrirait la valeur dans la commande");
+});
+
 test("driver : un provider sans agent Cage est refusé avant toute Cage, en nommant rôle et provider (AC-1)", async () => {
   const { sandcastle, sandboxCalls } = fakeSandcastle();
   // Spec construite à la main : le driver refuse même ce que `buildCageSpec` et le protocole

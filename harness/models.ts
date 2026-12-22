@@ -606,109 +606,35 @@ const renderModelList = (
   separator: string,
 ): string => specs.map((spec) => renderModelWithNote(spec, spec.note)).join(separator);
 
-const renderTableModel = (spec: ModelSpec): string => {
-  const options = renderOptions(spec.options);
-  return `\`${spec.provider}\` / \`${spec.model}\`${options === undefined ? "" : ` (${options})`}`;
-};
-
-const renderFallbackCell = (specs: ReadonlyArray<ModelSpec>): string =>
-  specs.length === 0 ? "—" : specs.map(renderTableModel).join("<br>");
-
-const renderRoleRow = (role: WorkflowRole, resolved: ResolvedModels): string => {
-  const primary = resolved.primary;
-  return [
-    "|",
-    role,
-    "|",
-    primary === undefined ? "—" : `\`${primary.provider}\``,
-    "|",
-    primary === undefined ? "—" : `\`${primary.model}\``,
-    "|",
-    primary === undefined ? "—" : (renderOptions(primary.options) ?? "—"),
-    "|",
-    renderFallbackCell(resolved.fallback),
-    "|",
-  ].join(" ");
-};
-
-const renderProjectRow = (project: string, scope: string, spec: RoleModelSpec): string =>
-  [
-    "|",
-    project,
-    "|",
-    `\`${scope}\``,
-    "|",
-    `\`${spec.provider}\``,
-    "|",
-    `\`${spec.model}\``,
-    "|",
-    renderOptions(spec.options) ?? "—",
-    "|",
-    renderFallbackCell(spec.fallback ?? []),
-    "|",
-  ].join(" ");
-
-const renderProjectOverrides = (config: ModelsConfig | undefined): string => {
-  const rows: Array<string> = [];
-  for (const project of Object.keys(config?.projects ?? {}).sort()) {
-    const entry = config?.projects?.[project];
-    if (entry === undefined) continue;
-    if (entry.default !== undefined) rows.push(renderProjectRow(project, "default", entry.default));
-    for (const role of WORKFLOW_ROLES) {
-      const spec = entry.roles?.[role];
-      if (spec !== undefined) rows.push(renderProjectRow(project, `roles.${role}`, spec));
-    }
-  }
-  if (rows.length === 0) return "Aucune.";
-  return [
-    "| Projet | Portée | Provider | Modèle | Options | Fallback |",
-    "| :--- | :--- | :--- | :--- | :--- | :--- |",
-    ...rows,
-  ].join("\n");
-};
-
 /**
- * Rend la matrice complète en Markdown français : catégories humaines (principal, fallback,
- * notes), pièges à quota, exploration gratuite, table des rôles avec fallbacks et surcharges par
- * projet. Fonction pure : le script `scripts/render-models.mjs` l'insère entre les marqueurs.
+ * Rend la section lue par toutes les sessions : catégories humaines (principal, secours, notes),
+ * modèles à éviter et modèles gratuits. Le routage des workflows et les surcharges par projet n'y
+ * sont pas recopiés : seul `models.json` les porte, et seul le harness les lit. Fonction pure : le
+ * script `scripts/render-models.mjs` l'insère entre les marqueurs.
  */
 export const renderModelsMarkdown = (config: ModelsConfig | undefined): string => {
   const lines: Array<string> = [];
   const delegation = config?.delegation;
-  lines.push(`# ${delegation?.title ?? "Matrice de délégation & modèles"}`, "");
+  lines.push(`# ${delegation?.title ?? "Déléguer : quel modèle pour quoi"}`, "");
   if (delegation?.intro !== undefined) lines.push(delegation.intro, "");
-  const categories = delegation?.categories ?? [];
-  categories.forEach((category, index) => {
-    lines.push(`- **${index + 1}. ${category.label}** :`);
-    lines.push(`  - Principal : ${renderModelList(category.primary, " ou ")}.`);
+  for (const category of delegation?.categories ?? []) {
+    lines.push(`- **${category.label}** : ${renderModelList(category.primary, " ou ")}.`);
     if (category.fallback !== undefined && category.fallback.length > 0) {
-      lines.push(`  - Fallback : ${renderModelList(category.fallback, " puis ")}.`);
+      lines.push(`  - Secours : ${renderModelList(category.fallback, " puis ")}.`);
     }
     for (const note of category.notes ?? []) lines.push(`  - ${note}`);
-  });
-  if (categories.length > 0) lines.push("");
+  }
   const avoid = delegation?.avoid ?? [];
   if (avoid.length > 0) {
-    const rendered = avoid.map((item) => renderModelWithNote(item, item.reason));
-    lines.push(`- **Pièges à quota à éviter** : ${rendered.join(", ")}.`, "");
+    lines.push(`- **À éviter** : ${avoid.map((item) => renderModelWithNote(item, item.reason)).join(", ")}.`);
   }
   const free = delegation?.free ?? [];
   if (free.length > 0) {
-    const rendered = free.map((item) => renderModelWithNote(item, item.note));
-    lines.push(`- **Exploration & secours (0 % quota)** : ${rendered.join(", ")}.`, "");
+    lines.push(`- **Gratuits (0 % de quota)** : ${free.map((item) => renderModelWithNote(item, item.note)).join(", ")}.`);
   }
+  if (lines.at(-1) !== "") lines.push("");
   lines.push(
-    "**Routage machine des workflows** — source unique : `models.json` (table générée par `just models`, ne pas éditer à la main) :",
-    "",
-    "| Rôle | Provider | Modèle | Options | Fallback |",
-    "| :--- | :--- | :--- | :--- | :--- |",
-    ...WORKFLOW_ROLES.map((role) => renderRoleRow(role, resolveModels(config, role))),
-    "",
-    "### Surcharges par projet",
-    "",
-    renderProjectOverrides(config),
-    "",
-    "Un fallback absent signifie « aucun secours » : il n'est pas hérité d'un niveau moins spécifique. `[]` est équivalent.",
+    "Rôles des workflows et secours : `models.json` du Home, source unique. Cette section se régénère avec `just models`.",
   );
   return lines.join("\n");
 };

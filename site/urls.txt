@@ -65,6 +65,7 @@ docs/adr/0031-pydantic-v2-schemas-python.md
 docs/adr/0032-ratchet-quotidien-une-entree-de-dette-par-jour.md
 docs/adr/0033-ts-erasable-syntax-only.md
 docs/adr/0034-starlight-remplace-docsify-pour-le-site-de-documentation.md
+docs/adr/0037-matrice-rendue-sans-routage-machine.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version
@@ -152,6 +153,7 @@ docs/agents/env.md#check_queue_lock
 docs/agents/env.md#agent_kit_dir
 docs/agents/env.md#agent_kit_sandbox_image
 docs/agents/env.md#agent_kit_sandbox_auth
+docs/agents/env.md#agent_kit_sandbox_claude_env
 docs/agents/env.md#agent_kit_sandbox_policy
 docs/agents/env.md#agent_kit_runs
 docs/agents/env.md#agent_kit_executor
@@ -165,6 +167,7 @@ docs/agents/executors.md
 docs/agents/executors.md#dans-les-runs
 docs/agents/executors.md#installation-sur-lhôte
 docs/agents/executors.md#en-production
+docs/agents/executors.md#identifiants-de-claude-code-selon-le-home
 docs/agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte
 docs/agents/executors.md#contrat-json
 docs/agents/executors.md#cœur-et-configuration-dhôte

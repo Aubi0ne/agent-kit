@@ -7,6 +7,12 @@
 import { assertEffort, cageAgentKind, modelWithVariant } from "./model.mjs";
 
 export const CAGE_AUTH_PATH = "/home/agent/.local/share/opencode/auth.json";
+/**
+ * Identifiants de Claude Code (#294) : un fichier `NOM=valeur` du Home, monté en lecture seule et
+ * sourcé DANS la Cage. Le kit n'en lit jamais le contenu : la valeur n'est ni dans une requête, ni
+ * dans une commande, ni dans `docker inspect`.
+ */
+export const CAGE_CLAUDE_ENV_PATH = "/home/agent/claude.env";
 export const CAGE_EGRESS_PATH = "/run/egress";
 export const CAGE_RELAY_PATH = "/home/agent/relay.cjs";
 
@@ -88,6 +94,9 @@ export const buildCageSpec = (request) => {
   if (request.authFile !== undefined && (typeof request.authFile !== "string" || !request.authFile.startsWith("/"))) {
     throw new CageError("EMOUNT", "authFile doit être un chemin absolu");
   }
+  if (request.claudeEnvFile !== undefined && (typeof request.claudeEnvFile !== "string" || !request.claudeEnvFile.startsWith("/"))) {
+    throw new CageError("EMOUNT", "claudeEnvFile doit être un chemin absolu");
+  }
   if (request.socketName !== undefined && (typeof request.socketName !== "string" || !SOCKET.test(request.socketName))) {
     throw new CageError("ESOCKET", `socketName invalide : ${JSON.stringify(request.socketName)}`);
   }
@@ -96,10 +105,13 @@ export const buildCageSpec = (request) => {
   const model = request.model === undefined ? undefined : modelWithVariant(request.model, request.variant, request.provider);
   // L'effort n'existe que pour Claude Code et Codex ; OpenCode porte sa variante dans le modèle.
   const effort = agentKind === "opencode" ? undefined : assertEffort(request.effort);
+  // Seulement pour un tour d'agent Claude Code : ni gate, ni exec, ni OpenCode ne le voient.
+  const claudeEnv = agentKind === "claudeCode" && model !== undefined ? request.claudeEnvFile : undefined;
   const mounts = [
     ...(request.authFile === undefined || agentKind !== "opencode"
       ? []
       : [{ hostPath: request.authFile, sandboxPath: CAGE_AUTH_PATH, readonly: true }]),
+    ...(claudeEnv === undefined ? [] : [{ hostPath: claudeEnv, sandboxPath: CAGE_CLAUDE_ENV_PATH, readonly: true }]),
     { hostPath: request.egressDir, sandboxPath: CAGE_EGRESS_PATH, readonly: true },
     { hostPath: request.relayFile, sandboxPath: CAGE_RELAY_PATH, readonly: true },
     ...optionalMount(request),
@@ -139,6 +151,7 @@ export const buildCageSpec = (request) => {
     provider: request.provider,
     agentKind,
     effort,
+    claudeEnvPath: claudeEnv === undefined ? undefined : CAGE_CLAUDE_ENV_PATH,
     role: request.role ?? step,
     // Sandcastle 0.19 passerait `--variant` ; OpenCode 2.4 le refuse. La variante est déjà dans `model`.
     variantOption: undefined,
