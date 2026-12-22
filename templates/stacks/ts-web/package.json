@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@11.8.0",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=26"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -23,7 +23,7 @@
     "@swc/core": "1.16.22",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "24.10.1",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
