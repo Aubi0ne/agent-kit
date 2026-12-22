@@ -183,6 +183,13 @@ const ageMs = (value: string | undefined, nowMs: number): number | null => {
   return Number.isFinite(parsed) ? Math.max(0, nowMs - parsed) : null;
 };
 
+/** Âge du dernier tick recalculé au rendu depuis `lastTickAt` : jamais figé à la projection. */
+const lastTickAgeMs = (snapshot: GlanceSnapshot, nowMs: number): number | null => {
+  if (snapshot.dispatch.lastTickAt === undefined) return snapshot.dispatch.lastTickAgeMs;
+  const parsed = Date.parse(snapshot.dispatch.lastTickAt);
+  return Number.isFinite(parsed) && Number.isFinite(nowMs) ? Math.max(0, nowMs - parsed) : null;
+};
+
 const runItem = (run: GlanceRun): GlanceRunItem => ({
   runId: run.runId,
   workflow: run.workflow,
@@ -415,8 +422,9 @@ export const renderGlanceText = (snapshot: GlanceSnapshot | undefined, options: 
     const ageText = pause.ageMs === null ? "date inconnue" : `depuis ${formatDuration(pause.ageMs)}`;
     lines.push(`  pause : ${pause.reason} (${ageText})`);
   }
+  const tickAgeValue = lastTickAgeMs(snapshot, nowMs);
   const tickAge =
-    snapshot.dispatch.lastTickAgeMs === null ? "" : ` (il y a ${formatDuration(snapshot.dispatch.lastTickAgeMs)})`;
+    tickAgeValue === null ? "" : ` (il y a ${formatDuration(tickAgeValue)})`;
   lines.push(`  dernier tick : ${snapshot.dispatch.lastTickAt ?? "inconnu"}${tickAge}`);
   lines.push(`  runs actifs : ${String(snapshot.activeRuns)}`);
 
@@ -533,10 +541,11 @@ ${items(
 </section>`);
 
     const pause = snapshot.dispatch.pause;
+    const renderedTickAge = lastTickAgeMs(snapshot, nowMs);
     sections.push(`<section id="dispatch"><h2>Dispatch</h2>
 <p>${pause === undefined ? "actif" : `pause : ${escapeHtml(pause.reason)} (${pause.ageMs === null ? "date inconnue" : `depuis ${escapeHtml(formatDuration(pause.ageMs))}`})`}</p>
 <p>dernier tick : ${escapeHtml(snapshot.dispatch.lastTickAt ?? "inconnu")}${
-      snapshot.dispatch.lastTickAgeMs === null ? "" : ` (il y a ${escapeHtml(formatDuration(snapshot.dispatch.lastTickAgeMs))})`
+      renderedTickAge === null ? "" : ` (il y a ${escapeHtml(formatDuration(renderedTickAge))})`
     }</p>
 <p>runs actifs : ${String(snapshot.activeRuns)}</p>
 </section>`);

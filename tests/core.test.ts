@@ -13270,6 +13270,22 @@ test("glance : projection pure ordonnée action humaine, runs mourants, dispatch
   assert.doesNotMatch(absent, /Action humaine/);
 });
 
+test("glance : la fraîcheur du dernier tick est calculée au rendu, pas figée à la projection (AC-1)", () => {
+  const snapshot = glance.projectGlance({
+    now: "2026-12-22T08:00:00.000Z",
+    lastTickAt: "2026-12-22T08:00:00.000Z",
+    runs: [],
+    questions: [],
+    prs: [],
+    projects: [],
+  });
+  const later = Date.parse("2026-12-22T11:00:00.000Z");
+  const text = glance.renderGlanceText(snapshot, { now: later });
+  assert.match(text, /dernier tick : 2026-12-22T08:00:00\.000Z \(il y a 3h00m\)/);
+  const html = glance.renderGlanceHtml(snapshot, { now: later, t3BaseUrl: "https://t3.example" });
+  assert.match(html, /dernier tick : 2026-12-22T08:00:00\.000Z \(il y a 3h00m\)/);
+});
+
 test("glance : une étape sans activité depuis exactement 2 h n'est pas mourante, au-delà oui (AC-1)", () => {
   const at = (startedAt: string) =>
     glance.projectGlance({
