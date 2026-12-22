@@ -16,6 +16,14 @@ test("models.md documente le double contrôle checkout/snapshot et ses deux mome
   assert.match(doc, /liens actuels intacts/);
 });
 
+test("models.md documente l'allowlist, le catalogue privé du Home et la limite interactive (#349)", () => {
+  assert.match(doc, /### Liste blanche et politique régulée/);
+  assert.match(doc, /`policy: "regulated"`.*`allow` \*\*obligatoire\*\*/);
+  assert.match(doc, /## Catalogue privé du Home|### Catalogue privé du Home/);
+  assert.match(doc, /remplace entièrement celui du kit/);
+  assert.match(doc, /sessions interactives/);
+});
+
 test("le schéma JSON de models.md est accepté par le vrai parseur", () => {
   assert.ok(block !== null, "bloc ```json du schéma version 2 absent");
   const check = parseModelsConfig(JSON.parse(block[1]));

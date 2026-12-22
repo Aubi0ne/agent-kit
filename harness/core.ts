@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, DEFAULT_CAPABILITIES, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
-import { checkModelsAgainstCatalogue, readT3Catalogue } from "./catalogue.ts";
+import { checkModelsAgainstCatalogue, readHomeT3Catalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { localTicketPath, ticketPort, type CommandRunner, type Ticket, type TicketComment } from "./tickets.ts";
 import { markPrLinked, prNumberFromUrl, stateDir } from "./followup-state.ts";
@@ -608,11 +608,12 @@ export const validateHome = (home?: string, fileName?: string): HomeCheck => {
     }
   }
   if (modelsCheck.ok && modelsCheck.config !== undefined) {
-    const catalogue = readT3Catalogue(KIT_ROOT);
+    // Un catalogue privé à la racine du Home remplace entièrement celui du kit (jamais fusion).
+    const catalogue = readHomeT3Catalogue(dir) ?? readT3Catalogue(KIT_ROOT);
     if (!catalogue.ok) {
       errors.push(...catalogue.errors);
     } else if (catalogue.catalogue !== undefined) {
-      const checked = checkModelsAgainstCatalogue(modelsCheck.config, catalogue.catalogue);
+      const checked = checkModelsAgainstCatalogue(modelsCheck.config, catalogue.catalogue, catalogue.source);
       errors.push(...checked.errors);
       warnings.push(...checked.warnings);
     }

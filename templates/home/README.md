@@ -27,9 +27,12 @@ Changer `kit_ref` dans le [justfile](justfile) du home, puis relancer `just setu
 - **`models.json`** (optionnel) : matrice de délégation, source unique des rôles, des fallbacks et des
   catégories humaines. Le bloc de `global/AGENTS.md` est généré (`just models`) et vérifié
   (`just check-models`) ; `just check` refuse un modèle routé inconnu du catalogue T3 versionné du
-  kit ou listé dans `delegation.avoid`. Voir [docs/agents/models.md](../../docs/agents/models.md),
-  [ADR 0018](../../docs/adr/0018-matrice-modeles-unique.md) et
-  [ADR 0026](../../docs/adr/0026-catalogue-t3-hors-ligne.md).
+  kit (ou du `t3-catalogue.json` privé du Home) ou listé dans `delegation.avoid`. Une liste blanche
+  `allow` optionnelle (obligatoire avec `policy: "regulated"`) ferme le routage aux seuls couples
+  provider/modèle autorisés. Voir [docs/agents/models.md](../../docs/agents/models.md),
+  [ADR 0018](../../docs/adr/0018-matrice-modeles-unique.md),
+  [ADR 0026](../../docs/adr/0026-catalogue-t3-hors-ligne.md) et
+  [ADR 0035](../../docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md).
 - **`machine.json`** (optionnel) : plafond de runs simultanés de l'hôte, tous Projets confondus
   (`{ "version": 1, "maxRuns": 3 }`). Un Projet peut demander moins (`dispatch.wip`), jamais plus ; un
   run qui attend un humain ne compte pas.
