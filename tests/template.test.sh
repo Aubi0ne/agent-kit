@@ -5,6 +5,7 @@
 set -euo pipefail
 # Les variables du guard héritées (ex. posées par la CI pour le dépôt réel) faussent les dépôts jetables.
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
+export CHECK_QUEUE=0 # contrôles de projets jetables : jamais dans la file d'attente de la machine
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 tpl="$repo/templates/project-base"

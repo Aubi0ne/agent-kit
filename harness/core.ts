@@ -41,6 +41,7 @@ import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels
 import { checkModelsAgainstCatalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { localTicketPath, ticketPort, type CommandRunner, type Ticket, type TicketComment } from "./tickets.ts";
+import { markPrLinked, prNumberFromUrl, stateDir } from "./followup-state.ts";
 
 export { VERIFY_ENV_EXIT_CODE };
 
@@ -57,8 +58,7 @@ export const agentHome = (explicit?: string): string => {
   return value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(value);
 };
 
-/** État local des runs (preuves, faits de rétro), hors de tout dépôt. */
-export const stateDir = (): string => join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state"), "home-repo");
+export { stateDir };
 
 const dispatchStateFile = (project: string): string =>
   join(stateDir(), "dispatch", `${project.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
@@ -807,7 +807,14 @@ export interface SandboxAvailability {
  * Sonde de l'Exécuteur, injectée par l'adapter (ADR 0019). `harness/` ne sonde jamais lui-même :
  * il ne connaît ni binaire, ni chemin. Sans port, le préflight reste fermé.
  */
-export type ExecutorProbe = () => Promise<SandboxAvailability>;
+export type ExecutorProbe = (run?: SandboxRun) => Promise<SandboxAvailability>;
+
+/** Ce que la sonde doit savoir du run pour exiger les identifiants de chaque agent routé (#294). */
+export interface SandboxRun {
+  readonly project: string;
+  /** La passe de design tournera-t-elle (`shots.kind: "recipe"`) ? */
+  readonly designReview: boolean;
+}
 
 /** Aucun Exécuteur disponible : un run `sandbox.required` ne démarre pas. */
 const noExecutor: ExecutorProbe = async () => ({
@@ -822,9 +829,10 @@ const noExecutor: ExecutorProbe = async () => ({
 const sandboxPreflight = async (
   sandbox: SandboxCapabilities,
   executorAvailable: ExecutorProbe,
+  run: SandboxRun,
 ): Promise<void> => {
   if (!sandbox.required) return;
-  const availability = await executorAvailable().catch(
+  const availability = await executorAvailable(run).catch(
     (error: unknown): SandboxAvailability => ({
       ok: false,
       detail: error instanceof Error ? error.message : String(error),
@@ -866,7 +874,10 @@ const resolveProjectContract = async (
     throw new Error(contract.errors.join("\n"));
   }
   for (const warning of contract.warnings) console.warn(`WARN ${warning}`);
-  await sandboxPreflight(contract.capabilities.sandbox, executorAvailable);
+  await sandboxPreflight(contract.capabilities.sandbox, executorAvailable, {
+    project: proj.name,
+    designReview: contract.capabilities.shots.kind === "recipe",
+  });
   return { proj, repo, remote, recipes, capabilities: contract.capabilities };
 };
 
@@ -1019,6 +1030,9 @@ export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {
   if (!contract.ok || contract.capabilities === undefined) throw new Error(contract.errors.join("\n"));
   const port = contractPort(r.remote, contract.capabilities.tickets);
   await port.linkPr(r.repo, await port.fetch(r.repo, r.ticketFile), url);
+  // Clé locale `linked:<PR>` : un retrait humain ou une escalade ready-for-human n'est pas combattu.
+  const number = prNumberFromUrl(url);
+  if (number !== undefined) markPrLinked(r.name, number);
 };
 
 export const ticketRelative = (r: Resolved): string => {
@@ -1166,6 +1180,8 @@ export interface CageRef {
   readonly image: string;
   /** Auth OpenCode dédiée : absente quand aucun rôle routé vers OpenCode ne tourne en Cage (#293). */
   readonly authFile?: string;
+  /** Identifiants de Claude Code : chemin seulement, jamais la valeur (#294). */
+  readonly claudeEnvFile?: string;
   readonly policyFile: string;
   readonly hostRepo: string;
   readonly artifacts: string;

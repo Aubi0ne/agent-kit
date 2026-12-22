@@ -28,6 +28,9 @@
  * Disjoncteur (#320) : deux runs consécutifs d'un même Projet terminés `stopped`/`failed` en moins
  * de 60 s posent la pause du dispatch (notification immédiate) avant tout nouveau claim ; elle
  * n'est levée que par `just dispatch-resume`.
+ *
+ * Chaque step ouvre `t3cli.withRunCache` : les runs T3 sont lus une fois par step, pas une fois par
+ * projet et par compte (chaque lecture démarre un processus `t3`).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,6 +43,7 @@ import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
 import * as models from "../../harness/models.ts";
 import * as notify from "../../harness/notify.ts";
+import * as prLink from "../../harness/pr-link.ts";
 import { projectOfRun, ticketRefOf } from "../../harness/runs.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
@@ -119,7 +123,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 16, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 18, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -136,7 +140,7 @@ export default workflow(
           returns: Report,
           retry: { times: 1, schedule: Schedule.exponential("30 seconds") },
         },
-        io(async () => {
+        io(() => t3cli.withRunCache(async () => {
           const home = core.agentHome();
           // Préflight (#314, AC-1) : un contrat models.json invalide rend le tick en échec
           // AVANT tout claim — resolveTicket le refuserait de toute façon, ~100 ms et un label en plus.
@@ -491,7 +495,7 @@ export default workflow(
             }
           }
           return out;
-        }),
+        })),
       );
     }
 
@@ -508,7 +512,7 @@ export default workflow(
         returns: NotifyReport,
         retry: { times: 0 },
       },
-      io(async () => {
+      io(() => t3cli.withRunCache(async () => {
         const delivered: Array<{
           key: string;
           title: string;
@@ -522,6 +526,7 @@ export default workflow(
           const prs: Array<notify.NotifyPr> = [];
           const projects: Array<notify.NotifyProjectState> = [];
           const inProgress: Array<notify.NotifyInProgress> = [];
+          const unlinkedPrs: Array<notify.NotifyUnlinkedPr> = [];
           for (const name of names) {
             try {
               const project = core.resolveProject(name, home);
@@ -577,6 +582,28 @@ export default workflow(
                   }
                 } catch {
                   // Tracker illisible : déjà signalé pour les PR ci-dessus, rien à ajouter ici.
+                }
+              }
+              // PR ouvertes qui ferment une issue sans label `agent:*` (#335) : alerte seule,
+              // jamais de mutation au tick ; une PR déjà rattachée (clé `linked:<PR>`) est ignorée
+              // pour ne pas combattre un retrait humain ou une escalade ready-for-human.
+              const forge = core.forgeOf(project.remote);
+              if (forge?.kind === "github") {
+                try {
+                  for (const pr of await prLink.readGithubUnlinkedPrs(project.path, { slug: forge.slug })) {
+                    if (followups.isPrLinked(name, pr.number)) continue;
+                    unlinkedPrs.push({
+                      project: name,
+                      number: pr.number,
+                      title: pr.title,
+                      url: pr.url,
+                      headSha: pr.head,
+                      ...(pr.updatedAt === undefined ? {} : { updatedAt: pr.updatedAt }),
+                      issues: pr.issues,
+                    });
+                  }
+                } catch {
+                  // Forge illisible : aucune alerte devinée ce tick.
                 }
               }
               projects.push({ name, wip, activeRuns, openAgentPrs: details.length, retainedReady });
@@ -674,6 +701,7 @@ export default workflow(
               runs,
               questions,
               inProgress,
+              unlinkedPrs,
               known: knownWorkflows(),
               now: tick.scheduledAt,
               ...(pause === undefined ? {} : { pause }),
@@ -696,7 +724,7 @@ export default workflow(
         } catch {
           return delivered;
         }
-      }),
+      })),
     );
 
     yield* tags(["dispatch"]);

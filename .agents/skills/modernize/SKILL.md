@@ -1,6 +1,7 @@
 ---
 name: modernize
-description: "Remettre à jour une PR ou une branche figée : établit son intention, regarde ce qui a changé sur la base depuis la divergence (au-delà des conflits de lignes), puis rend un verdict MODERNISER, REFAIRE ou FERMER avec preuves. Utiliser quand une PR reste en retard après un redémarrage ou un changement de version, ou quand on demande de rebaser, moderniser ou trancher une PR figée."
+description: "Tranche une PR ou une branche figée : moderniser, refaire ou fermer, avec preuves."
+disable-model-invocation: true
 ---
 
 # /modernize — la PR a une intention, le rebase n'est pas la réponse

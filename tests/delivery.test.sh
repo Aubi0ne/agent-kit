@@ -4,6 +4,7 @@
 # livraison externe vert sur `just check` (stack factice, comme tests/template.test.sh).
 set -euo pipefail
 unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
+export CHECK_QUEUE=0 # contrôles de projets jetables : jamais dans la file d'attente de la machine
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)

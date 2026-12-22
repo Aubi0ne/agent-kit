@@ -11,10 +11,24 @@
  *
  * Aucune dépendance, aucun import d'adapter : TypeScript effaçable uniquement.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { forgeOf, stateDir } from "./core.ts";
+import { forgeOf } from "./core.ts";
 import { commandRunner, type CommandRunner } from "./tickets.ts";
+import {
+  emptyFollowupState,
+  isPrLinked,
+  linkedKey,
+  markPrLinked,
+  prNumberFromUrl,
+  readFollowupState,
+  stateDir,
+  writeFollowupState,
+} from "./followup-state.ts";
+import type { FollowupAttempt, FollowupState } from "./followup-state.ts";
+
+export { emptyFollowupState, isPrLinked, linkedKey, markPrLinked, prNumberFromUrl, readFollowupState, writeFollowupState };
+export type { FollowupAttempt, FollowupState };
 
 export const CHECK_STATES = ["pass", "fail", "pending", "skipping"] as const;
 export type CheckState = (typeof CHECK_STATES)[number];
@@ -48,22 +62,6 @@ export interface FollowupPr {
   /** SHA de pointe de la branche de base résolue par la compare ; entre dans la clé de refresh. */
   readonly baseHead?: string;
 }
-
-export interface FollowupAttempt {
-  /** Clé `rework:<PR>:<SHA>:<check>` déjà tentée. */
-  readonly key: string;
-  readonly pr: string;
-  readonly check: string;
-  readonly head: string;
-}
-
-/** Mémoire locale (par Projet) des tentatives et des clés déjà traitées. */
-export interface FollowupState {
-  readonly attempts: ReadonlyArray<FollowupAttempt>;
-  readonly handled: ReadonlyArray<string>;
-}
-
-export const emptyFollowupState: FollowupState = { attempts: [], handled: [] };
 
 export interface FollowupSkip {
   readonly issue: string;
@@ -567,41 +565,6 @@ export const planReapFollowups = (
 
 // ── Mémoire locale et effets ──────────────────────────────────────────────────
 
-const stateFile = (project: string): string =>
-  join(stateDir(), "followups", `${project.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
-
-/** État local du suivi d'un Projet ; un fichier absent ou illisible repart de zéro. */
-export const readFollowupState = (project: string): FollowupState => {
-  const file = stateFile(project);
-  if (!existsSync(file)) return emptyFollowupState;
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as {
-      attempts?: unknown;
-      handled?: unknown;
-    };
-    const attempts = Array.isArray(raw.attempts)
-      ? raw.attempts.filter(isRecord).flatMap((attempt) =>
-          typeof attempt.key === "string" &&
-          typeof attempt.pr === "string" &&
-          typeof attempt.check === "string" &&
-          typeof attempt.head === "string"
-            ? [{ key: attempt.key, pr: attempt.pr, check: attempt.check, head: attempt.head }]
-            : [],
-        )
-      : [];
-    const handled = Array.isArray(raw.handled) ? raw.handled.filter((key): key is string => typeof key === "string") : [];
-    return { attempts, handled };
-  } catch {
-    return emptyFollowupState;
-  }
-};
-
-export const writeFollowupState = (project: string, state: FollowupState): void => {
-  const file = stateFile(project);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(state, null, 2));
-};
-
 const ghWrite = async (
   repo: string,
   args: ReadonlyArray<string>,
@@ -696,6 +659,21 @@ export interface MergeRecord {
 /** Journal local des merges : toujours écrit, même sans notification (AC-4). */
 export const recordMerge = (record: MergeRecord, file?: string): string => {
   const target = file ?? join(stateDir(), "followups", "merges.jsonl");
+  mkdirSync(dirname(target), { recursive: true });
+  appendFileSync(target, `${JSON.stringify(record)}\n`);
+  return target;
+};
+
+/** Message d'alerte quand `link-ticket` échoue après l'ouverture de la PR (AC-2). */
+export const linkFailureMessage = (prUrl: string, reason = ""): string => {
+  const ref = prNumberFromUrl(prUrl) ?? prUrl;
+  const detail = reason.trim().replace(/\s+/g, " ").slice(0, 300);
+  return `PR ouverte mais ticket non rattaché : ${prUrl}${detail === "" ? "" : ` (${detail})`}. Action : just pr-link ${ref}`;
+};
+
+/** Journal local des échecs de rattachement : même schéma que le journal `after-merge` (AC-2). */
+export const recordLinkAlert = (record: MergeRecord, file?: string): string => {
+  const target = file ?? join(stateDir(), "followups", "links.jsonl");
   mkdirSync(dirname(target), { recursive: true });
   appendFileSync(target, `${JSON.stringify(record)}\n`);
   return target;

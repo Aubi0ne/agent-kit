@@ -67,6 +67,7 @@ export const parseRequest = (raw) => {
       );
     }
     if (kind === "opencode") field(request, "authFile");
+    if (kind === "claudeCode") field(request, "claudeEnvFile");
     if (request.effort !== undefined && (typeof request.effort !== "string" || request.effort.trim() === "")) {
       throw new ProtocolError("EFIELD", `champ « effort » invalide (opération ${String(request.op)})`);
     }

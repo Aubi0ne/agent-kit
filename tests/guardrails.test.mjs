@@ -310,13 +310,12 @@ test("fixture specs UI : spec « Écrans et états » et carte à référence vi
 
 test("init-project ts-web neuf : étape optionnelle de prototypes avant DESIGN.md, retrofit inchangé (#300)", () => {
   const read = (rel) => readFileSync(resolve(import.meta.dirname, "..", rel), "utf8");
-  const init = read(".agents/skills/init-project/SKILL.md");
-  // Le segment de l'étape : du titre « direction visuelle » au puce suivante (Adapter T3 Code).
+  assert.match(read(".agents/skills/init-project/SKILL.md"), /\]\(ts-web\.md\)/, "init-project : SKILL.md renvoie vers ts-web.md");
+  const init = read(".agents/skills/init-project/ts-web.md");
+  // Le segment de l'étape : de « direction visuelle » à la fin du fichier du profil ts-web.
   const start = init.search(/Profil `ts-web` \*\*neuf\*\*, direction visuelle/);
   assert.ok(start >= 0, "init-project : étape « direction visuelle » absente");
-  const end = init.indexOf("\n- Adapter T3 Code", start);
-  assert.ok(end > start, "init-project : fin du segment direction visuelle introuvable");
-  const step = init.slice(start, end);
+  const step = init.slice(start);
   // AC-1 : ts-web neuf seulement, optionnelle, 2 à 3 directions jetables capturées avant DESIGN.md.
   assert.match(step, /ts-web/, "AC-1 : profil ts-web");
   assert.match(step, /neuf/, "AC-1 : mode neuf");

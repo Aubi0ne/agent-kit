@@ -33,6 +33,7 @@
 import * as core from "../../harness/core.ts";
 import * as brief from "../../harness/briefs.ts";
 import * as cage from "../../harness/cage.ts";
+import * as followups from "../../harness/followups.ts";
 import * as quota from "../../harness/quota.ts";
 import { join } from "node:path";
 import { agentModels, cageAgent, designReviewCageAgent, reportedModel } from "./lib/models.ts";
@@ -40,6 +41,7 @@ import type { CageAgentSpec, T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { createCageExecutor } from "./lib/executor.ts";
+import { ntfyAccessToken, ntfyTopicUrl } from "./lib/service-env.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import {
   BlastVerdict,
@@ -247,7 +249,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 25, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 27, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -255,7 +257,7 @@ export default workflow(
 
     // 0. Contrat du projet + espace de travail. `sandbox.required` : clone jetable de l'Exécuteur,
     //    aucun worktree de l'hôte ; sinon comportement historique.
-    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxAvailable)));
+    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.ticketPath, input.baseBranch, undefined, t3cli.sandboxReadyFor)));
     if (resolved.outcome === "failed") {
       // #313 AC-1 : le dispatch a déjà claimé le ticket ; un resolve mort ne doit pas le laisser
       // en agent:in-progress. Le signalement n'exige pas un resolve réussi (contrat illisible).
@@ -931,8 +933,36 @@ export default workflow(
     ));
     const prSubject = core.webUrl(pr);
     if (prSubject !== undefined) yield* subject(prSubject);
-    // Le ticket suit la PR (label prOpen, lien) ; un échec ici ne défait pas la PR, il se lit dans le résultat.
-    const linked = yield* step.try("link-ticket", { returns: Schema.Void }, io(() => core.linkTicketPr(r, pr)));
+    // Le ticket suit la PR (label prOpen, lien) ; un échec après un retry court ne défait pas la
+    // PR : le run rend `ticketLinked: false` et alerte (ntfy + journal local, #335 AC-2).
+    const linked = yield* step.try(
+      "link-ticket",
+      { returns: Schema.Void, retry: { times: 2, schedule: Schedule.exponential("5 seconds") } },
+      io(() => core.linkTicketPr(r, pr)),
+    );
+    if (linked.outcome === "failed") {
+      const message = followups.linkFailureMessage(pr, linked.reason);
+      const delivered = yield* step.try(
+        "link-alert/notify",
+        { returns: Schema.Literals(["ntfy", "journal"]) },
+        io(() => followups.publishNtfy(ntfyTopicUrl(), message, { token: ntfyAccessToken() })),
+      );
+      const channel: "ntfy" | "journal" = delivered.outcome === "done" ? delivered.value : "journal";
+      yield* step.try(
+        "link-alert/journal",
+        { returns: Schema.String },
+        io(() =>
+          followups.recordLinkAlert({
+            at: new Date().toISOString(),
+            issue: core.ticketRelative(r),
+            pr: followups.prNumberFromUrl(pr) ?? pr,
+            url: pr,
+            message,
+            channel,
+          }),
+        ),
+      );
+    }
     // Succès : la Cage peut disparaître (clone et sessions), les preuves restent. Un échec ici ne
     // défait pas la PR : le balayage des runs finira le ménage.
     if (sandboxed) yield* step.try("finish-cage", { returns: Schema.Void }, io(() => cage.cageFinish(execute!, cwt!, "finish")));

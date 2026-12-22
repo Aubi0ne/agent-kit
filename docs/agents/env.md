@@ -114,6 +114,23 @@ Dossier des artefacts de preuve. Lue par `just verify` (défaut `/tmp/verify`), 
 Journal complet d'une recette. Lue par `templates/project-base/scripts/check.sh` ; `just verify` y
 écrit `check-tests.log` pour garder la sortie détaillée sans la noyer. Défaut : vide.
 
+### CHECK_QUEUE
+
+File d'attente des contrôles. Lue par `templates/project-base/scripts/check.sh` : un seul contrôle
+complet tourne à la fois par machine et par utilisateur, les autres attendent. `0` désactive l'attente ;
+le script transmet `0` à ses recettes, un contrôle imbriqué ne s'attend donc pas lui-même.
+`check-changed` n'attend jamais. Défaut : `1`, ou `0` quand `CI` est posée.
+
+### CHECK_QUEUE_WAIT_S
+
+Attente maximale en secondes avant de lancer le contrôle quand même, avec un avertissement. Lue par
+`check.sh`. Elle compte dans le délai du gate (30 min dans `harness/core.ts`). Défaut : `600`.
+
+### CHECK_QUEUE_LOCK
+
+Fichier de verrou de la file d'attente. Lue par `check.sh` ; à changer seulement dans les tests.
+Défaut : `/tmp/agent-kit-check-<uid>.lock`.
+
 ### AGENT_KIT_DIR
 
 Checkout du kit vu par un Home. Lue par `templates/home/justfile` (`kit_dir`). Défaut :
@@ -130,6 +147,13 @@ Image Docker du profil de Cage (Git, Just, CLI OpenCode). Lue par `harness/cage.
 `auth.json` dédié d'OpenCode, chemin absolu, monté en lecture seule dans la Cage. Lu par
 `harness/cage.ts` et le préflight. Exigé seulement si un rôle routé vers `opencode` tourne en
 Cage (#293) ; configurée, la valeur est validée (chemin absolu existant) ; aucun défaut.
+
+### AGENT_KIT_SANDBOX_CLAUDE_ENV
+
+Fichier d'identifiants de Claude Code pour la Cage, chemin absolu. Il contient une ligne :
+`CLAUDE_CODE_OAUTH_TOKEN=…` (abonnement) ou `ANTHROPIC_API_KEY=…` (API). Lu par `harness/cage.ts` et le
+préflight, qui ne manipulent que le chemin. Exigé si un rôle routé vers `claudeAgent` tourne en Cage
+(#294) ; aucun défaut.
 
 ### AGENT_KIT_SANDBOX_POLICY
 

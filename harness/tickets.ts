@@ -553,6 +553,13 @@ export const githubTicketPort = (
       ]);
     },
     async linkPr(repo, ticket, url) {
+      // Idempotent : le label agent:pr-open déjà posé vaut rattachement — aucune écriture ni
+      // second commentaire, même si la clé locale `linked:<PR>` a disparu (#335).
+      const current = await view(repo, ticket.ref, "labels");
+      const labels = Array.isArray(current.labels)
+        ? current.labels.map((label) => String((label as { name?: unknown }).name ?? label))
+        : [];
+      if (labels.includes(capabilities.labels.prOpen)) return;
       await gh(repo, [
         "issue",
         "edit",
