@@ -52,6 +52,96 @@ if grep -qx "CONFLIT $manifest" "$work/out" && [ ! -e src ] && [ -f .gitlab-ci.y
   ok "compose --retrofit --forge gitlab : manifeste préservé, ni exemple ni .github/, aucune ADR de profil (0003 à 0005), CODEOWNERS dans .gitlab/, canaries posés"
 else ko "compose --retrofit"; fi
 
+# ── 2 bis. Manifeste de pose et --diff : lecture seule, sans manifeste refusé ──
+tree_snapshot() {
+  (cd "$1" && {
+    find . -printf '%y %p\n' | sort
+    find . -type f -print0 | sort -z | xargs -0 -r sha256sum
+  })
+}
+
+sans="$work/sans-manifeste" && mkdir -p "$sans" && printf 'témoin\n' >"$sans/README.md"
+sans_before=$(tree_snapshot "$sans")
+sans_code=0
+"$repo/scripts/compose.sh" --diff "$sans" >"$work/out" 2>&1 || sans_code=$?
+sans_after=$(tree_snapshot "$sans")
+if [ "$sans_code" = 2 ] && grep -q 'manifeste absent' "$work/out" \
+  && [ "$sans_before" = "$sans_after" ] && [ ! -e "$sans/.agent-kit.json" ]; then
+  ok "--diff sans manifeste : refus explicite (code 2), arbre intact"
+else ko "--diff sans manifeste (code $sans_code)"; fi
+
+diffproj="$work/diff-projet"
+"$repo/scripts/compose.sh" --forge gitlab --delivery external "$stack" "$diffproj" >"$work/out" 2>&1
+case $stack in
+  python) expected_chain='["python"]' ;;
+  ts) expected_chain='["ts"]' ;;
+  ts-web) expected_chain='["ts-web","ts"]' ;;
+  ts-effect) expected_chain='["ts-effect","ts"]' ;;
+esac
+if [ -f "$diffproj/.agent-kit.json" ] && node -e '
+const fs = require("node:fs");
+const [file, stack, chain] = process.argv.slice(1);
+const m = JSON.parse(fs.readFileSync(file, "utf8"));
+if (typeof m.kit_ref !== "string" || m.kit_ref.trim() === "") process.exit(1);
+if (m.forge !== "gitlab" || m.delivery !== "external") process.exit(1);
+if (JSON.stringify(m.stack) !== chain) process.exit(1);
+if (m.stack[0] !== stack) process.exit(1);
+' "$diffproj/.agent-kit.json" "$stack" "$expected_chain" >/dev/null 2>&1; then
+  ok "manifeste : chaîne $expected_chain, forge gitlab, delivery external"
+else ko "manifeste du projet de diff"; fi
+
+diff_code=0
+diff_out=$("$repo/scripts/compose.sh" --diff "$diffproj" 2>"$work/err") || diff_code=$?
+if [ "$diff_code" = 0 ] && [ -z "$diff_out" ]; then
+  ok "--diff sans dérive : code 0, aucune ligne"
+else ko "--diff sans dérive (code $diff_code)"; fi
+
+cp "$diffproj/GLOSSARY.md" "$work/glossary.orig"
+printf '\n# Dérive locale\n' >>"$diffproj/GLOSSARY.md"
+before_diff=$(tree_snapshot "$diffproj")
+diff_code=0
+diff_out=$("$repo/scripts/compose.sh" --diff "$diffproj" 2>"$work/err") || diff_code=$?
+after_diff=$(tree_snapshot "$diffproj")
+if [ "$diff_code" = 1 ] && [ "$diff_out" = "DIFF GLOSSARY.md" ] && [ "$before_diff" = "$after_diff" ]; then
+  ok "--diff : fichier modifié signalé seul (DIFF GLOSSARY.md), code 1, arbre intact"
+else ko "--diff fichier modifié (code $diff_code, sortie : $diff_out)"; fi
+
+cp "$work/glossary.orig" "$diffproj/GLOSSARY.md"
+mv "$diffproj/CLAUDE.md" "$work/claude.orig"
+before_diff=$(tree_snapshot "$diffproj")
+diff_code=0
+diff_out=$("$repo/scripts/compose.sh" --diff "$diffproj" 2>"$work/err") || diff_code=$?
+after_diff=$(tree_snapshot "$diffproj")
+mv "$work/claude.orig" "$diffproj/CLAUDE.md"
+if [ "$diff_code" = 1 ] && [ "$diff_out" = "DIFF CLAUDE.md" ] && [ "$before_diff" = "$after_diff" ]; then
+  ok "--diff : fichier absent signalé seul (DIFF CLAUDE.md), code 1, arbre intact"
+else ko "--diff fichier absent (code $diff_code, sortie : $diff_out)"; fi
+
+case $stack in
+  python) example=tests/test_greeting.py ;;
+  ts) example=src/main.ts ;;
+  ts-web) example=e2e/shots.spec.ts ;;
+  ts-effect) example=index.html ;;
+esac
+printf '\n# Exemple modifié\n' >>"$diffproj/$example"
+diff_code=0
+diff_out=$("$repo/scripts/compose.sh" --diff "$diffproj" 2>"$work/err") || diff_code=$?
+if [ "$diff_code" = 0 ] && [ -z "$diff_out" ]; then
+  ok "--diff : fichier .example-files modifié ignoré (hors socle d'origine)"
+else ko "--diff exemple (code $diff_code, sortie : $diff_out)"; fi
+
+# Régression : un commit du kit sans changement de template ne rend pas --diff rouge (manifeste exclu).
+kitm="$work/kit-moved"
+mkdir -p "$kitm/scripts" && cp "$repo/scripts/compose.sh" "$kitm/scripts/" && cp -r "$repo/templates" "$kitm/"
+git -C "$kitm" init -q -b main && git -C "$kitm" add -A && git -C "$kitm" commit -qm "chore: kit de test"
+"$kitm/scripts/compose.sh" ts "$work/drift-moved" >"$work/out" 2>&1
+git -C "$kitm" commit -q --allow-empty -m "chore: kit avance sans changer les templates"
+moved_code=0
+moved_out=$("$kitm/scripts/compose.sh" --diff "$work/drift-moved" 2>"$work/err") || moved_code=$?
+if [ "$moved_code" = 0 ] && [ -z "$moved_out" ]; then
+  ok "--diff : commit du kit sans changement de template reste sans dérive (manifeste exclu)"
+else ko "--diff après commit du kit (code $moved_code, sortie : $moved_out)"; fi
+
 # ── 3. Spécialisation (ce que fait /init-project) : dépendances, chemins, dette existante ──
 case $stack in
   python)

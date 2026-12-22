@@ -91,13 +91,63 @@ if "$kit/scripts/compose.sh" --retrofit bare "$work/bare" >"$work/out" 2>&1 && [
 else ko "profil vide"; fi
 
 # ── Alignement d'un enfant sur son parent, pour ce qu'il recopie en entier ──
-if node - "$repo/templates/stacks" >"$work/out" 2>&1 <<'EOF'; then ok "enfants alignés sur leur parent (versions, lint, tsconfig, knip, opt-outs)"; else ko "alignement"; fi
+cat >"$work/align.cjs" <<'EOF'
 const fs = require("node:fs");
 const path = require("node:path");
 const root = process.argv[2];
 const read = (p, f) => { const file = path.join(root, p, f); return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined; };
 const json = (p, f) => { const s = read(p, f); return s === undefined ? undefined : JSON.parse(s); };
 const errors = [];
+const vitestEntries = (source) => {
+  const map = new Map();
+  for (const raw of source.split("\n")) {
+    const line = raw.replace(/\/\/.*$/, "");
+    const match = /^\s*([A-Za-z_$][\w$]*):\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const key = match[1];
+    let value = match[2].trim();
+    if (value.endsWith(",")) value = value.slice(0, -1).trim();
+    if (value === "" || value.startsWith("{") || value.endsWith("{") || /[{}]/.test(value)) continue;
+    if (value.startsWith("[") && !value.endsWith("]")) continue;
+    const set = map.get(key) ?? new Set();
+    set.add(value.replace(/[ \t]+/g, " "));
+    map.set(key, set);
+  }
+  return map;
+};
+const stackSide = (source) => {
+  const vars = new Map();
+  for (const match of source.matchAll(/^([A-Za-z_][A-Za-z0-9_-]*)\s*:=\s*(.+?)\s*$/gm))
+    vars.set(match[1], match[2].replace(/\s+#.*$/, "").trim());
+  const recipes = new Map();
+  const lines = source.split("\n");
+  let current;
+  const flush = () => {
+    if (!current) return;
+    recipes.set(current.name, current.body.join("\n"));
+    current = undefined;
+  };
+  for (const line of lines) {
+    const recipe = /^([A-Za-z_][A-Za-z0-9_-]*)(?:[ \t][^:\n]*)?:(?!=)/.exec(line);
+    if (recipe) {
+      flush();
+      current = { name: recipe[1], body: [] };
+      continue;
+    }
+    if (line !== "" && !/^[ \t#]/.test(line)) {
+      flush();
+      continue;
+    }
+    if (!current || /^[ \t]*(#.*)?$/.test(line)) continue;
+    current.body.push(line.replace(/[ \t]+$/, ""));
+  }
+  flush();
+  return { vars, recipes };
+};
+const stackOverrides = {
+  "ts-web": new Set(["ci-setup", "fix", "integration", "verify", "_targets", "_lint-report"]),
+  "ts-effect": new Set(["verify", "_types-report"]),
+};
 for (const child of fs.readdirSync(root)) {
   const ext = read(child, ".extends");
   if (ext === undefined) continue;
@@ -135,9 +185,63 @@ for (const child of fs.readdirSync(root)) {
   if (optOuts[1])
     for (const row of optOuts[0].split("\n").filter((l) => /^\| \d{4}-/.test(l)))
       if (!optOuts[1].includes(row)) errors.push(`${child} : opt-out absent : ${row.slice(0, 80)}`);
+
+  // biome.json : les clés copiées du parent restent alignées (l'enfant peut étendre files.includes).
+  const biome = [json(parent, "biome.json"), json(child, "biome.json")];
+  if (biome[1]) {
+    for (const [key, value] of Object.entries(biome[0] ?? {})) {
+      if (key === "files" && value && typeof value === "object" && !Array.isArray(value)) {
+        const files = biome[1].files ?? {};
+        for (const [k, v] of Object.entries(value)) {
+          if (k === "includes" && Array.isArray(v)) {
+            for (const include of v)
+              if (!Array.isArray(files.includes) || !files.includes.includes(include))
+                errors.push(`${child} : biome files.includes ${include}`);
+          } else if (JSON.stringify(files[k]) !== JSON.stringify(v)) errors.push(`${child} : biome files.${k}`);
+        }
+      } else if (JSON.stringify(biome[1][key]) !== JSON.stringify(value)) {
+        errors.push(`${child} : biome ${key}`);
+      }
+    }
+  }
+
+  // vitest.config.ts : clés communes alignées (hors motifs include/exclude spécialisés), retry 0.
+  const vitest = [read(parent, "vitest.config.ts"), read(child, "vitest.config.ts")];
+  if (vitest[1]) {
+    const pv = vitestEntries(vitest[0]);
+    const cv = vitestEntries(vitest[1]);
+    const specialized = new Set(["include", "exclude", "files"]);
+    for (const [key, values] of pv) {
+      if (specialized.has(key) || values.size !== 1) continue;
+      const expected = [...values][0];
+      const got = cv.get(key);
+      if (!got || got.size !== 1 || !got.has(expected)) errors.push(`${child} : vitest ${key}`);
+    }
+    const retry = /^\s*retry:\s*([^,\s]+)/m.exec(vitest[1]);
+    if (!retry || retry[1] !== "0") errors.push(`${child} : vitest retry 0 absent`);
+  }
+
+  // stack.just : variables et recettes copiées du parent restent alignées (hors spécialisations).
+  if (read(child, "stack.just") !== undefined) {
+    const stack = [stackSide(read(parent, "stack.just")), stackSide(read(child, "stack.just"))];
+    for (const [name, value] of stack[0].vars)
+      if (stack[1].vars.get(name) !== value) errors.push(`${child} : stack variable ${name}`);
+    for (const [name, body] of stack[0].recipes) {
+      if (!stack[1].recipes.has(name)) { errors.push(`${child} : stack recette ${name} absente`); continue; }
+      if ((stackOverrides[child] ?? new Set()).has(name)) continue;
+      if (stack[1].recipes.get(name) !== body) errors.push(`${child} : stack recette ${name} divergente`);
+    }
+  }
 }
 if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
 EOF
+if node "$work/align.cjs" "$repo/templates/stacks" >"$work/out" 2>&1; then ok "enfants alignés sur leur parent (versions, lint, tsconfig, knip, opt-outs, biome, vitest, stack.just)"; else ko "alignement"; fi
+# Le contrôle mord : retirer retry: 0 d'un enfant fait échouer l'alignement.
+cp -a "$repo/templates/stacks" "$work/stacks-alt"
+sed -i '/retry: 0/d' "$work/stacks-alt/ts-web/vitest.config.ts"
+if ! node "$work/align.cjs" "$work/stacks-alt" >"$work/out" 2>&1 && grep -q 'vitest retry' "$work/out"; then
+  ok "alignement : retrait de retry: 0 d'un enfant refusé"
+else ko "canary alignement retry"; fi
 
 # ── Profil ts-effect : diagnostics Effect officiels, opt-outs Promise documentés, canary ──
 if node - "$repo/templates/stacks/ts-effect" >"$work/out" 2>&1 <<'EOF'; then ok "ts-effect : language-service configuré, opt-outs Promise documentés, canary posé"; else ko "language-service ts-effect"; fi
@@ -229,8 +333,12 @@ for (const oxlintPath of oxlintPaths) {
 }
 EOF
 
-if grep -q 'retry: 0' "$repo/templates/stacks/ts/vitest.config.ts" && ! grep -q 'fakeTimers' "$repo/templates/stacks/ts/vitest.config.ts"; then
-  ok "vitest : retry: 0 explicite, aucun fakeTimers global"
+retry_ok=1
+for prof in ts ts-web ts-effect; do
+  grep -q 'retry: 0' "$repo/templates/stacks/$prof/vitest.config.ts" || retry_ok=0
+done
+if [ "$retry_ok" = 1 ] && ! grep -q 'fakeTimers' "$repo/templates/stacks/ts/vitest.config.ts"; then
+  ok "vitest : retry: 0 explicite dans les trois stacks TS, aucun fakeTimers global"
 else ko "vitest retry"; fi
 
 # ── Runtime Node 26 (#357) : le kit et les trois profils TS visent la ligne 26 ──
