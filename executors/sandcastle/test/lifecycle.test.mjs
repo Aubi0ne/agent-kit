@@ -77,6 +77,22 @@ test("clone : un vrai .git, une branche au SHA de base, la source intacte", () =
   assert.equal(again.clone, run.clone);
 });
 
+test("clone : `start` fait partir le clone d'une tête de PR, la base reste celle du run", () => {
+  const { dir: source, base } = sourceRepo("source-start");
+  git(source, "checkout", "-q", "-b", "pr");
+  git(source, "commit", "-q", "--allow-empty", "-m", "tête de PR");
+  const start = git(source, "rev-parse", "HEAD");
+  git(source, "checkout", "-q", "main");
+  const run = createRunClone({ source, runDir: join(scratch, "run-start"), branch: "agent/rework", base, start, runId: "run-start" });
+  assert.equal(git(run.clone, "rev-parse", "HEAD"), start);
+  assert.equal(run.marker.base, base);
+  assert.equal(run.marker.start, start);
+  assert.throws(
+    () => createRunClone({ source, runDir: join(scratch, "run-start-named"), branch: "agent/x", base, start: "pr", runId: "r" }),
+    (error) => error instanceof LifecycleError && error.code === "EBASE",
+  );
+});
+
 test("clone : une base nommée est refusée", () => {
   const { dir: source } = sourceRepo("source-named");
   assert.throws(
