@@ -2,6 +2,8 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // STD-032 : un test instable se corrige, il ne se réessaie pas.
+    retry: 0,
     // jsdom : les composants se testent sans navigateur ; les parcours réels vont dans e2e/ (Playwright).
     environment: "jsdom",
     // Démonte le DOM après chaque test (Testing Library ne le fait seul qu'avec `globals: true`).
