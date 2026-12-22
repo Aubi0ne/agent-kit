@@ -6,9 +6,9 @@
  * Le manifeste est généré depuis les capacités T3 par `scripts/t3-catalogue.mjs`.
  * `validateModelsAgainstCatalogue` refuse un modèle routé absent du manifeste et un modèle
  * routé listé dans `delegation.avoid`. Seuls `default`, `roles` et `projects` sont routés :
- * la prose de `delegation` (catégories, `free`) reste libre, et `boosts.*` (#168) sera une
- * surcouche explicite hors de cette validation, puisqu'un boost peut dépenser sur un modèle
- * évité en temps normal.
+ * la prose de `delegation` (catégories, `free`) reste libre. `boosts.*` (#168) reste hors du
+ * refus catalogue/`avoid` (un boost peut dépenser sur un modèle évité), mais la liste blanche
+ * `allow` déclarée le couvre comme tout routage.
  *
  * Harness natif (#295) : un modèle dont le nom nu existe chez un provider natif du catalogue
  * (un provider qui liste ce nom tel quel, sans préfixe d'agrégateur) ne se route pas via un
@@ -26,6 +26,8 @@ import { join } from "node:path";
 import {
   MODELS_FILE,
   WORKFLOW_ROLES,
+  checkModelsAllowlist,
+  modelPairKey,
   type ModelSpec,
   type ModelsConfig,
   type RoleModelSpec,
@@ -70,8 +72,6 @@ const fail = (source: string, ...errors: ReadonlyArray<string>): CatalogueCheck 
   errors,
 });
 
-const providerKey = (spec: ModelSpec): string => `${spec.provider}\u0000${spec.model}`;
-
 /** Valide un manifeste déjà parsé ; `source` sert aux messages. */
 export const parseT3Catalogue = (raw: unknown, source = T3_CATALOGUE_FILE): CatalogueCheck => {
   if (!isRecord(raw)) return fail(source, `${T3_CATALOGUE_FILE} : objet JSON attendu`);
@@ -88,7 +88,7 @@ export const parseT3Catalogue = (raw: unknown, source = T3_CATALOGUE_FILE): Cata
       `${T3_CATALOGUE_FILE} : version ${String(raw.version)} inconnue ; attendu ${T3_CATALOGUE_VERSION}`,
     );
   }
-  if (raw.source !== undefined && raw.source !== T3_CATALOGUE_SOURCE) {
+  if (raw.source !== T3_CATALOGUE_SOURCE) {
     errors.push(
       `${T3_CATALOGUE_FILE} : "source" doit valoir "${T3_CATALOGUE_SOURCE}" (générer avec scripts/t3-catalogue.mjs)`,
     );
@@ -210,6 +210,17 @@ export const buildT3Catalogue = (payloads: ReadonlyArray<unknown>): CatalogueChe
   );
 };
 
+const readCatalogueFile = (file: string): CatalogueCheck => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return fail(file, `${T3_CATALOGUE_FILE} illisible : ${message}`);
+  }
+  return parseT3Catalogue(raw, file);
+};
+
 /** Lit `harness/t3-catalogue.json` à la racine du kit ; un manifeste absent est une erreur fermée. */
 export const readT3Catalogue = (kitRoot: string): CatalogueCheck => {
   const file = join(kitRoot, "harness", T3_CATALOGUE_FILE);
@@ -219,14 +230,19 @@ export const readT3Catalogue = (kitRoot: string): CatalogueCheck => {
       `catalogue T3 introuvable : ${file} ; le régénérer avec node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from <capacites-t3.json>`,
     );
   }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return fail(file, `${T3_CATALOGUE_FILE} illisible : ${message}`);
-  }
-  return parseT3Catalogue(raw, file);
+  return readCatalogueFile(file);
+};
+
+/**
+ * Catalogue T3 privé optionnel à la racine du Home (`$AGENT_HOME/t3-catalogue.json`). Présent,
+ * il remplace entièrement celui du kit pour la validation de ce Home (jamais de fusion) ; absent,
+ * `undefined` laisse l'appelant lire le catalogue du kit. Un fichier présent mais invalide est une
+ * erreur fermée.
+ */
+export const readHomeT3Catalogue = (homeDir: string): CatalogueCheck | undefined => {
+  const file = join(homeDir, T3_CATALOGUE_FILE);
+  if (!existsSync(file)) return undefined;
+  return readCatalogueFile(file);
 };
 
 /**
@@ -285,6 +301,7 @@ const checkSpec = (
   avoided: ReadonlyMap<string, string>,
   bareOwners: ReadonlyMap<string, ReadonlyArray<string>>,
   errors: Array<string>,
+  cataloguePath: string,
 ): void => {
   if (spec === undefined) return;
   const checks: Array<readonly [ModelSpec, string]> = [
@@ -299,7 +316,7 @@ const checkSpec = (
       errors.push(`${MODELS_FILE} : "${where}" cite « ${model.provider}/${model.model} », ${native}`);
       continue;
     }
-    const reason = avoided.get(providerKey(model));
+    const reason = avoided.get(modelPairKey(model));
     if (reason !== undefined) {
       errors.push(
         `${MODELS_FILE} : "${where}" utilise « ${model.provider}/${model.model} », listé dans delegation.avoid (« ${reason} ») : choisir un autre modèle ou le retirer de delegation.avoid`,
@@ -308,7 +325,7 @@ const checkSpec = (
     }
     if (!known.get(model.provider)?.has(model.model)) {
       errors.push(
-        `${MODELS_FILE} : "${where}" cite « ${model.provider}/${model.model} », absent du catalogue T3 (harness/${T3_CATALOGUE_FILE}) ; corriger le modèle ou régénérer le catalogue avec node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from <capacites-t3.json>`,
+        `${MODELS_FILE} : "${where}" cite « ${model.provider}/${model.model} », absent du catalogue T3 (${cataloguePath}) ; corriger le modèle ou régénérer le catalogue avec node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from <capacites-t3.json>`,
       );
     }
   }
@@ -350,26 +367,27 @@ const checkDelegationHarness = (
 export const checkModelsAgainstCatalogue = (
   config: ModelsConfig,
   catalogue: T3Catalogue,
+  cataloguePath = `harness/${T3_CATALOGUE_FILE}`,
 ): CatalogueValidation => {
-  const errors: Array<string> = [];
+  const errors: Array<string> = [...checkModelsAllowlist(config)];
   const warnings: Array<string> = [];
   const known = new Map<string, ReadonlySet<string>>(
     Object.entries(catalogue.providers).map(([provider, models]) => [provider, new Set(models)]),
   );
   const avoided = new Map<string, string>(
-    (config.delegation?.avoid ?? []).map((item) => [providerKey(item), item.reason]),
+    (config.delegation?.avoid ?? []).map((item) => [modelPairKey(item), item.reason]),
   );
   const bareOwners = bareOwnersOf(catalogue);
-  checkSpec(config.default, "default", known, avoided, bareOwners, errors);
+  checkSpec(config.default, "default", known, avoided, bareOwners, errors, cataloguePath);
   for (const role of WORKFLOW_ROLES) {
-    checkSpec(config.roles?.[role], `roles.${role}`, known, avoided, bareOwners, errors);
+    checkSpec(config.roles?.[role], `roles.${role}`, known, avoided, bareOwners, errors, cataloguePath);
   }
   for (const project of Object.keys(config.projects ?? {}).sort()) {
     const entry = config.projects?.[project];
     if (entry === undefined) continue;
-    checkSpec(entry.default, `projects.${project}.default`, known, avoided, bareOwners, errors);
+    checkSpec(entry.default, `projects.${project}.default`, known, avoided, bareOwners, errors, cataloguePath);
     for (const role of WORKFLOW_ROLES) {
-      checkSpec(entry.roles?.[role], `projects.${project}.roles.${role}`, known, avoided, bareOwners, errors);
+      checkSpec(entry.roles?.[role], `projects.${project}.roles.${role}`, known, avoided, bareOwners, errors, cataloguePath);
     }
   }
   checkDelegationHarness(config, bareOwners, warnings);

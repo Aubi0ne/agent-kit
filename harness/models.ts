@@ -14,6 +14,10 @@
  * La section `delegation` décrit la matrice humaine (catégories, pièges à quota, exploration
  * gratuite) ; les workflows ne la lisent pas. `renderModelsMarkdown` la rend en Markdown.
  *
+ * Version 2 : `allow` est une liste blanche fermée de couples provider/modèle exacts ; déclarée,
+ * elle s'applique à tout routage (default, roles, projects, boosts, fallbacks), et `policy:
+ * "regulated"` la rend obligatoire. Sans elle, le comportement historique reste inchangé.
+ *
  * Versions : la version 1 (sans fallback ni délégation) reste lisible ; ses champs v2 sont refusés
  * avec un message qui demande de passer `"version": 2`.
  *
@@ -76,11 +80,22 @@ export interface DelegationConfig {
   readonly free?: ReadonlyArray<DelegationModel>;
 }
 
+export type ModelsPolicy = "regulated";
+
 export interface ModelsConfig extends RoleModels {
   readonly version: ModelsVersion;
   readonly projects?: Readonly<Record<string, RoleModels>>;
+  /** Surcouches explicites (ex. mode boost), validées comme les rôles routés. */
+  readonly boosts?: Readonly<Record<string, RoleModels>>;
   readonly delegation?: DelegationConfig;
+  /** Liste blanche fermée de couples provider/modèle exacts (version 2). */
+  readonly allow?: ReadonlyArray<ModelSpec>;
+  /** Marqueur de politique régulée : `allow` devient obligatoire (fail-closed). */
+  readonly policy?: ModelsPolicy;
 }
+
+/** Identité d'un couple provider/modèle : index commun allowlist, liste noire et catalogue. */
+export const modelPairKey = (spec: ModelSpec): string => `${spec.provider}\u0000${spec.model}`;
 
 export interface ModelsCheck {
   readonly ok: boolean;
@@ -97,7 +112,8 @@ export interface ResolvedModels {
 }
 
 const TOP_KEYS_V1 = new Set(["version", "default", "roles", "projects"]);
-const TOP_KEYS_V2 = new Set([...TOP_KEYS_V1, "delegation"]);
+const TOP_KEYS_V2 = new Set([...TOP_KEYS_V1, "delegation", "allow", "policy", "boosts"]);
+const V2_ONLY_TOP_KEYS = new Set(["delegation", "allow", "policy", "boosts"]);
 const ROLE_MODELS_KEYS = new Set(["default", "roles"]);
 const BASE_SPEC_KEYS = ["provider", "model", "options"];
 const DELEGATION_KEYS = new Set(["title", "intro", "categories", "avoid", "free"]);
@@ -357,6 +373,64 @@ const parseAvoidList = (
   return out;
 };
 
+const parseAllow = (
+  value: unknown,
+  errors: Array<string>,
+): ReadonlyArray<ModelSpec> | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    errors.push(`${MODELS_FILE} : "allow" doit être une liste de couples provider/modèle`);
+    return undefined;
+  }
+  const out: Array<ModelSpec> = [];
+  const seen = new Set<string>();
+  value.forEach((entry, index) => {
+    const path = `allow[${index}]`;
+    const spec = parseModelSpec(entry, path, errors);
+    if (spec === undefined) return;
+    const key = modelPairKey(spec);
+    if (seen.has(key)) {
+      errors.push(`${MODELS_FILE} : "${path}" en doublon dans "allow" : ${spec.provider}/${spec.model}`);
+      return;
+    }
+    seen.add(key);
+    out.push(spec);
+  });
+  return out;
+};
+
+const parsePolicy = (value: unknown, errors: Array<string>): ModelsPolicy | undefined => {
+  if (value === undefined) return undefined;
+  if (value !== "regulated") {
+    errors.push(`${MODELS_FILE} : "policy" doit valoir "regulated"`);
+    return undefined;
+  }
+  return value;
+};
+
+const parseBoosts = (
+  value: unknown,
+  errors: Array<string>,
+  version: ModelsVersion,
+): Record<string, RoleModels> | undefined => {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    errors.push(`${MODELS_FILE} : "boosts" doit être un objet`);
+    return undefined;
+  }
+  const parsed: Record<string, RoleModels> = {};
+  for (const [name, entry] of Object.entries(value)) {
+    const cleanName = text(name);
+    if (cleanName === undefined) {
+      errors.push(`${MODELS_FILE} : "boosts" contient un nom vide`);
+      continue;
+    }
+    const roleModels = parseRoleModels(entry, `boosts.${cleanName}`, errors, version);
+    if (roleModels !== undefined) parsed[cleanName] = roleModels;
+  }
+  return Object.keys(parsed).length === 0 ? undefined : parsed;
+};
+
 const parseCategory = (
   value: unknown,
   path: string,
@@ -449,6 +523,48 @@ const parseDelegation = (value: unknown, errors: Array<string>): DelegationConfi
   };
 };
 
+/**
+ * Refuse tout modèle routé hors de la liste blanche `allow` quand elle est déclarée :
+ * `default`, `roles.*`, `projects.*`, `boosts.*` et leurs fallbacks. Sans `allow`, aucun refus
+ * (comportement historique).
+ */
+export const checkModelsAllowlist = (config: ModelsConfig): ReadonlyArray<string> => {
+  const allow = config.allow;
+  if (allow === undefined) return [];
+  const allowed = new Set(allow.map(modelPairKey));
+  const errors: Array<string> = [];
+  const checkSpec = (spec: RoleModelSpec | undefined, path: string): void => {
+    if (spec === undefined) return;
+    const entries: Array<readonly [ModelSpec, string]> = [
+      [spec, path],
+      ...(spec.fallback ?? []).map(
+        (fallback, index) => [fallback, `${path}.fallback[${index}]`] as const,
+      ),
+    ];
+    for (const [model, where] of entries) {
+      if (allowed.has(modelPairKey(model))) continue;
+      errors.push(
+        `${MODELS_FILE} : "${where}" utilise « ${model.provider}/${model.model} », absent de la liste blanche "allow" : ajouter le couple provider/modèle à "allow" ou router vers un modèle autorisé`,
+      );
+    }
+  };
+  const checkRoleModels = (scopes: Readonly<Record<string, RoleModels>> | undefined, prefix: string): void => {
+    for (const name of Object.keys(scopes ?? {}).sort()) {
+      const entry = scopes?.[name];
+      if (entry === undefined) continue;
+      checkSpec(entry.default, `${prefix}.${name}.default`);
+      for (const role of WORKFLOW_ROLES) {
+        checkSpec(entry.roles?.[role], `${prefix}.${name}.roles.${role}`);
+      }
+    }
+  };
+  checkSpec(config.default, "default");
+  for (const role of WORKFLOW_ROLES) checkSpec(config.roles?.[role], `roles.${role}`);
+  checkRoleModels(config.projects, "projects");
+  checkRoleModels(config.boosts, "boosts");
+  return errors;
+};
+
 /** Valide une configuration de modèles déjà parsée ; `source` sert aux messages. */
 export const parseModelsConfig = (raw: unknown, source = MODELS_FILE): ModelsCheck => {
   if (!isRecord(raw)) return fail(source, `${MODELS_FILE} : objet JSON attendu`);
@@ -466,8 +582,8 @@ export const parseModelsConfig = (raw: unknown, source = MODELS_FILE): ModelsChe
   const topKeys = version === 1 ? TOP_KEYS_V1 : TOP_KEYS_V2;
   for (const key of Object.keys(raw)) {
     if (!topKeys.has(key)) {
-      if (key === "delegation") {
-        errors.push(`${MODELS_FILE} : "delegation" réservé à la version 2 ; passer "version" à 2`);
+      if (V2_ONLY_TOP_KEYS.has(key)) {
+        errors.push(`${MODELS_FILE} : "${key}" réservé à la version 2 ; passer "version" à 2`);
       } else {
         errors.push(
           `${MODELS_FILE} : clé racine "${key}" inconnue ; clés autorisées : ${[...topKeys].join(", ")}`,
@@ -494,14 +610,37 @@ export const parseModelsConfig = (raw: unknown, source = MODELS_FILE): ModelsChe
       if (Object.keys(parsed).length > 0) projects = parsed;
     }
   }
+  const boosts = version >= 2 && raw.boosts !== undefined ? parseBoosts(raw.boosts, errors, version) : undefined;
   const delegation = version >= 2 && raw.delegation !== undefined ? parseDelegation(raw.delegation, errors) : undefined;
+  const allow = version >= 2 && raw.allow !== undefined ? parseAllow(raw.allow, errors) : undefined;
+  const policy = version >= 2 && raw.policy !== undefined ? parsePolicy(raw.policy, errors) : undefined;
+  if (allow !== undefined && delegation?.avoid !== undefined) {
+    const allowed = new Set(allow.map(modelPairKey));
+    for (const item of delegation.avoid) {
+      if (allowed.has(modelPairKey(item))) {
+        errors.push(
+          `${MODELS_FILE} : « ${item.provider}/${item.model} » figure à la fois dans "allow" et "delegation.avoid" (contradiction liste blanche / liste noire) : retirer l'entrée de l'une des deux listes`,
+        );
+      }
+    }
+  }
+  if (policy === "regulated" && allow === undefined) {
+    errors.push(
+      `${MODELS_FILE} : "policy": "regulated" exige une liste blanche "allow" déclarée (fail-closed) : ajouter "allow": [...] ou retirer "policy"`,
+    );
+  }
   if (errors.length > 0) return { ok: false, source, errors };
   const config: ModelsConfig = {
     version,
     ...rootRoles,
     ...(projects === undefined ? {} : { projects }),
+    ...(boosts === undefined ? {} : { boosts }),
     ...(delegation === undefined ? {} : { delegation }),
+    ...(allow === undefined ? {} : { allow }),
+    ...(policy === undefined ? {} : { policy }),
   };
+  const allowErrors = checkModelsAllowlist(config);
+  if (allowErrors.length > 0) return { ok: false, source, errors: allowErrors };
   return { ok: true, source, config, errors: [] };
 };
 
@@ -519,6 +658,13 @@ export const readModelsConfig = (homeDir: string): ModelsCheck => {
     return fail(file, `${MODELS_FILE} illisible : ${message}`);
   }
   return parseModelsConfig(raw, file);
+};
+
+/** Refus fail-closed à la résolution si la liste blanche déclarée n'est pas respectée. */
+const assertModelsAllowed = (config: ModelsConfig | undefined): void => {
+  if (config === undefined) return;
+  const errors = checkModelsAllowlist(config);
+  if (errors.length > 0) throw new Error(errors.join("\n"));
 };
 
 const resolveRoleSpec = (
@@ -543,7 +689,10 @@ export const resolveModel = (
   config: ModelsConfig | undefined,
   role: WorkflowRole,
   project?: string,
-): ModelSpec | undefined => bareSpec(resolveRoleSpec(config, role, project));
+): ModelSpec | undefined => {
+  assertModelsAllowed(config);
+  return bareSpec(resolveRoleSpec(config, role, project));
+};
 
 /**
  * Résout le principal et sa liste de fallbacks. Le fallback appartient à la spec gagnante : une
@@ -554,6 +703,7 @@ export const resolveModels = (
   role: WorkflowRole,
   project?: string,
 ): ResolvedModels => {
+  assertModelsAllowed(config);
   const spec = resolveRoleSpec(config, role, project);
   return {
     ...(spec === undefined ? {} : { primary: bareSpec(spec) }),
@@ -567,6 +717,7 @@ export const resolveModels = (
  * fallback du rôle retenu est celui de sa spec, jamais hérité d'un niveau moins spécifique.
  */
 export const resolveDesignReviewModels = (config: ModelsConfig | undefined, project?: string): ResolvedModels => {
+  assertModelsAllowed(config);
   const projectSpec = project === undefined ? undefined : config?.projects?.[project]?.roles?.["design-review"];
   const globalSpec = config?.roles?.["design-review"];
   const spec = projectSpec ?? globalSpec;
@@ -606,6 +757,11 @@ const renderModelList = (
   separator: string,
 ): string => specs.map((spec) => renderModelWithNote(spec, spec.note)).join(separator);
 
+const renderAllowlistModel = (spec: ModelSpec): string => {
+  const options = renderOptions(spec.options);
+  return `\`${spec.provider}\` / \`${spec.model}\`${options === undefined ? "" : ` (${options})`}`;
+};
+
 /**
  * Rend la section lue par toutes les sessions : catégories humaines (principal, secours, notes),
  * modèles à éviter et modèles gratuits. Le routage des workflows et les surcharges par projet n'y
@@ -631,6 +787,15 @@ export const renderModelsMarkdown = (config: ModelsConfig | undefined): string =
   const free = delegation?.free ?? [];
   if (free.length > 0) {
     lines.push(`- **Gratuits (0 % de quota)** : ${free.map((item) => renderModelWithNote(item, item.note)).join(", ")}.`);
+  }
+  if (config?.policy === "regulated") {
+    lines.push("- **Politique régulée** : liste blanche `allow` obligatoire (fail-closed).");
+  }
+  if (config?.allow !== undefined) {
+    const rendered = config.allow.length === 0
+      ? "aucun modèle (tout routage est refusé)"
+      : config.allow.map(renderAllowlistModel).join(", ");
+    lines.push(`- **Modèles autorisés (liste blanche)** : ${rendered}.`);
   }
   if (lines.at(-1) !== "") lines.push("");
   lines.push(

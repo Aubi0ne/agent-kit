@@ -13,7 +13,9 @@ listé tel quel chez un autre provider natif du catalogue, ou id préfixé `anth
 seconde matrice : la règle du harnais natif y avertit sur les catégories et `free`, sans jamais
 errer, et reste muette sur `avoid`.
 
-Le schéma est aussi relu contre le snapshot réellement servi (#316) : `just check-home` valide
+Un Home peut remplacer ce manifeste par son propre `$AGENT_HOME/t3-catalogue.json` (jamais de
+fusion) ; voir [Allowlist de modèles](models-allowlist.md). Le schéma est aussi relu contre le
+snapshot réellement servi (#316) : `just check-home` valide
 `models.json` avec le `harness/models.ts` du snapshot déployé derrière `$T3CODE_WORKFLOWS` quand
 il diffère du checkout, et `just sync-workflows` valide `$AGENT_HOME/models.json` (si `AGENT_HOME`
 est défini) contre le snapshot candidat avant la bascule. Tout écart checkout/snapshot est refusé
@@ -38,6 +40,7 @@ node "$AGENT_KIT_DIR/scripts/t3-catalogue.mjs" --from capabilities.json --check
 | Écart checkout/snapshot déployé refusé dans les deux sens par `check-home` (CLI) | `just check-core` | `ok` sur « check-home : écart checkout/snapshot déployé refusé dans les deux sens (#316) » |
 | Snapshot déployé divergant refusé, snapshot aligné accepté, sur Home instancié | `just check-kit` | `ok   home-template : #316 AC-1/AC-3 : rôle présent checkout absent snapshot déployé refusé`, `… #316 AC-3 : rôle présent snapshot déployé absent checkout refusé` et `… #316 AC-1 : snapshot déployé aligné (setup) accepté` |
 | Candidat incompatible refusé avant bascule, liens intacts ; candidat aligné accepté | `just check-sync-workflows` | `ok   #316 AC-2 : candidat sans le rôle design-review du Home : sync refusé`, `… les liens restent inchangés après le refus` et `… candidat aligné sur models.json du Home : sync accepté` |
+| Catalogue privé du Home : remplacement sans fusion, provider interne et générateur | `just check-core` | `ok` sur « catalogue T3 du Home : remplacement complet sans fusion, source imposée, provider interne (AC-5) » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
