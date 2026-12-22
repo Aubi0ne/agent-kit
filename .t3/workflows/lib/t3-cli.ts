@@ -21,11 +21,19 @@ import {
   dispatchPause,
   dispatchResume,
   modelsByRole,
+  readStatusSnapshot,
   resolveWorkflowDesignReviewModels,
+  writeFileAtomic,
   KIT_ROOT,
   sh,
   type SandboxAvailability,
 } from "../../../harness/core.ts";
+import {
+  isGlanceSnapshot,
+  renderGlanceHtml,
+  renderGlanceText,
+  snapshotBanner,
+} from "../../../harness/glance.ts";
 import {
   EXPECTED_RUN_FIELDS,
   EXPECTED_STEP_FIELDS,
@@ -846,6 +854,76 @@ const runCommand = async (argv: ReadonlyArray<string>): Promise<void> => {
   console.log(json ? JSON.stringify(timeline, null, 2) : renderRunTimeline(timeline).trimEnd());
 };
 
+/** `just status [--json]` : snapshot Glance écrit par le tick dispatch, jamais un état inventé. */
+const statusCommand = async (argv: ReadonlyArray<string>): Promise<void> => {
+  let json = false;
+  for (const arg of argv) {
+    if (arg === "--json") json = true;
+    else throw new Error(`option inconnue : ${arg} (usage : t3-cli.ts status [--json])`);
+  }
+  const now = Date.now();
+  const read = readStatusSnapshot();
+  const snapshot = read.status === "ok" && isGlanceSnapshot(read.snapshot) ? read.snapshot : undefined;
+  const problem =
+    read.status === "invalid"
+      ? `status.json illisible (${read.error})`
+      : read.status === "ok" && snapshot === undefined
+        ? "status.json ne porte pas un snapshot Glance version 1"
+        : undefined;
+  if (json) {
+    if (snapshot === undefined) {
+      console.error(snapshotBanner(undefined, now, problem));
+      process.exit(1);
+    }
+    const banner = snapshotBanner(snapshot, now);
+    if (banner !== undefined) console.error(banner);
+    console.log(JSON.stringify(snapshot, null, 2));
+    return;
+  }
+  console.log(renderGlanceText(snapshot, { now, ...(problem === undefined ? {} : { problem }) }).trimEnd());
+};
+
+/** `just status-page <fichier>` : page HTML statique du Glance, écrite atomiquement (timer infra). */
+const statusPageCommand = async (argv: ReadonlyArray<string>): Promise<void> => {
+  let output: string | undefined;
+  let t3BaseUrl = (process.env.GLANCE_T3_URL ?? "").trim() || "https://t3.fabertools.app";
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "--t3-url") {
+      const value = argv[index + 1];
+      if (value === undefined || value === "") throw new Error("status-page : --t3-url attend une URL");
+      t3BaseUrl = value;
+      index++;
+      continue;
+    }
+    if (arg?.startsWith("--") === true) {
+      throw new Error(`option inconnue : ${arg} (usage : t3-cli.ts status-page <fichier> [--t3-url <url>])`);
+    }
+    if (output !== undefined) {
+      throw new Error(`status-page : argument en trop « ${arg ?? ""} »`);
+    }
+    output = arg;
+  }
+  if (output === undefined) {
+    throw new Error("status-page : fichier de sortie requis (usage : t3-cli.ts status-page <fichier>)");
+  }
+  const read = readStatusSnapshot();
+  const snapshot = read.status === "ok" && isGlanceSnapshot(read.snapshot) ? read.snapshot : undefined;
+  const problem =
+    read.status === "invalid"
+      ? `status.json illisible (${read.error})`
+      : read.status === "ok" && snapshot === undefined
+        ? "status.json ne porte pas un snapshot Glance version 1"
+        : undefined;
+  const html = renderGlanceHtml(snapshot, {
+    now: Date.now(),
+    t3BaseUrl,
+    ...(problem === undefined ? {} : { problem }),
+  });
+  writeFileAtomic(output, html);
+  console.log(`page Glance : ${output}`);
+};
+
 if (invokedDirectly()) {
   const [command, versionsFile, journalFile, offset] = process.argv.slice(2);
   try {
@@ -888,6 +966,10 @@ if (invokedDirectly()) {
       await runsCommand(process.argv.slice(3));
     } else if (command === "run") {
       await runCommand(process.argv.slice(3));
+    } else if (command === "status") {
+      await statusCommand(process.argv.slice(3));
+    } else if (command === "status-page") {
+      await statusPageCommand(process.argv.slice(3));
     } else if (command === "unfinished-runs") {
       console.log(unfinishedMessage(await unfinishedRuns()));
     } else if (command === "dispatch-pause") {
@@ -910,7 +992,7 @@ if (invokedDirectly()) {
       process.exit(status.code);
     } else {
       console.error(
-        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | wait-registration <versions.json> <journal> [offset] | unfinished-runs | runs [--project nom] [--since durée] [--workflow nom] [--json] | run <id> [--json] | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
+        "usage : t3-cli.ts outgoing-runs <versions.json> | check-registration <versions.json> <journal> [offset] | wait-registration <versions.json> <journal> [offset] | unfinished-runs | runs [--project nom] [--since durée] [--workflow nom] [--json] | run <id> [--json] | status [--json] | status-page <fichier> [--t3-url <url>] | dispatch-pause <raison> | dispatch-resume | drain-status <versions.json>",
       );
       process.exit(2);
     }

@@ -135,6 +135,7 @@ docs/agents/env.md#agent_home
 docs/agents/env.md#agent_home_projects_file
 docs/agents/env.md#xdg_state_home
 docs/agents/env.md#ntfy_topic_url--ntfy_url
+docs/agents/env.md#glance_t3_url
 docs/agents/env.md#xdg_runtime_dir
 docs/agents/env.md#gitlab_hosts
 docs/agents/env.md#allow_guard_changes
@@ -218,6 +219,7 @@ docs/agents/runs.md#détection-des-orphelins
 docs/agents/runs.md#tâches-de-suivi--rework-refresh-et-after-merge
 docs/agents/runs.md#frontière-pr-interactive-et-just-pr-link
 docs/agents/runs.md#tâche-ratchet-quotidienne
+docs/agents/runs.md#visibilité--glance-just-status-page-html-et-digest-matinal
 docs/agents/runs.md#labels-du-cycle-de-vie
 docs/agents/skills.md
 docs/agents/skills.md#valider-les-skills
@@ -271,6 +273,12 @@ docs/features/followups.md#frontière-pr-interactive--boucle-automatique
 docs/features/followups.md#preuves
 docs/features/followups.md#hors-périmètre
 docs/features/followups.md#risques-connus
+docs/features/glance.md
+docs/features/glance.md#ce-que-ça-fait
+docs/features/glance.md#pilotage-et-pièges
+docs/features/glance.md#preuves
+docs/features/glance.md#hors-périmètre
+docs/features/glance.md#risques-connus
 docs/features/models-allowlist.md
 docs/features/models-allowlist.md#ce-que-ça-fait
 docs/features/models-allowlist.md#preuves

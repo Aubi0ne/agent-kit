@@ -29,8 +29,8 @@ seuls `.t3/workflows/` parlent à T3, via
 [.t3/workflows/lib/t3-cli.ts](../.t3/workflows/lib/t3-cli.ts) ([ADR 0001](adr/0001-harness-independant-du-moteur.md)).
 
 **Où ça tourne** : le serveur T3 lit `~/.t3/` (workflows liés au snapshot, logs) ; les runs créent
-des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, quotas) vit dans
-`~/.local/state/home-repo/`. Détail : [docs/agents/workflows.md](agents/workflows.md).
+des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, quotas, snapshot Glance
+`status.json`) vit dans `~/.local/state/home-repo/`. Détail : [docs/agents/workflows.md](agents/workflows.md).
 
 ## 3. Composants
 
@@ -42,7 +42,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [templates/stacks/](../templates/stacks/) | profils `python`, `ts`, `ts-web`, `ts-effect` (héritage, [ADR 0011](adr/0011-profils-par-heritage.md)) ; `ts`/`ts-web` parscent leurs entrées externes par des schémas zod 4 ([ADR 0030](adr/0030-zod-4-api-classique-pour-ts.md)), `python` par des modèles pydantic v2 ([ADR 0031](adr/0031-pydantic-v2-schemas-python.md)), `ts-effect` garde `effect/Schema` ; `ts-web` compile ses composants avec React Compiler (option `compiler` oxc, écart Vitest documenté dans son ADR 0006, carte [features/react-compiler.md](features/react-compiler.md)) et porte l'observabilité navigateur mince (port `report()` no-op sans endpoint, `redact()` prouvé par propriété, vitals, budget de bundle dans `just check` ; ADR 0007 du template, carte [features/observabilite-navigateur.md](features/observabilite-navigateur.md)) avec un adapter Sentry opt-in par recette `just observe-sentry` (actifs inertes hors `src/`, erreurs seulement, conformité partagée, plafond de bundle séparé, réversible ; ADR 0008 du template), ainsi que la recette `shots` + `harness.json`, `docs/design/tokens.css` gardé hors-tokens et l'index `src/ui/` des composants partagés (frontière dependency-cruiser `ui-may-not-depend-on-app` ; carte [features/design-review.md](features/design-review.md)) | `compose.sh`, `just check-stacks` |
 | [templates/forges/](../templates/forges/) | forge GitLab ([ADR 0008](adr/0008-independance-de-la-forge.md)) | `compose.sh --forge gitlab` |
 | [templates/home/](../templates/home/) | modèle de Home Repo | humain (`cp -a`), `just check-home` |
-| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) ; planner du ratchet quotidien (`ratchet.ts`, ADR 0032) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
+| [harness/](../harness/) | cœur déterministe : verdicts, gate, preuve, review, PR, dispatch, quotas, modèles et catalogue T3 hors-ligne (`catalogue.ts`, `t3-catalogue.json`) ; mode Cage (`cage.ts`, ADR 0019) ; projection pure des runs du store T3 (`runs.ts`, lue par l'adapter pour `just runs`/`just run`) ; projection pure du Glance (`glance.ts`, snapshot `status.json`, `just status`, page HTML et digest matinal) ; planner du ratchet quotidien (`ratchet.ts`, ADR 0032) | adapters `.t3/`, `scripts/*.mjs`, `tests/` |
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `ratchet`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
