@@ -133,6 +133,7 @@ n'obtient pas `low` (`cage.hostRisk`, `tests/core.test.ts`).
 | :--- | :--- |
 | `repo`, `runDir` | dépôt source et dossier du run ; le clone est `runDir/clone` (clone jetable par run) |
 | `branch`, `base` | branche du run et **SHA de base figé** (40 ou 64 hexadécimaux) |
+| `start` | SHA figé d'où part le clone, `base` par défaut ; un `rework` y met la tête de la PR, et `base` reste la référence du guard et du bundle (toutes les opérations) |
 | `image`, `model`, `variant` | image du Home ; modèle prêt pour l'agent : `provider/modèle#variante` pour OpenCode, **nu** pour Claude Code et Codex |
 | `provider`, `effort`, `role` | provider de la route (`opencode`, `claudeAgent`, `codex`) qui choisit l'agent Sandcastle, effort de Claude Code/Codex, rôle du tour (nommé dans les refus) ; un provider sans agent Cage (`antigravity`) est refusé avant toute Cage |
 | `prompt`, `gateCommand` | consigne de la phase et commande du gate (`just guard && just check`) |
@@ -187,6 +188,9 @@ n'est jamais supprimé (`marqueur de run illisible`).
 
 ## Cage
 
+- L'image doit rester sur l'hôte entre deux runs. Un nettoyage qui supprime les images sans conteneur
+  (`docker image prune --all`, nettoyage quotidien de Dokploy) l'emporte : le préflight refuse alors
+  tout run avant le clone, et le Home doit la retenir par un conteneur dormant.
 - Clone jetable `git clone --no-hardlinks` par run, jamais un worktree du dépôt principal ; les
   sessions vivent dans `runDir/sessions` et suivent le clone.
 - `network: none`, `capDrop: ALL` sauf `CHOWN`, `no-new-privileges`, `--init`, mémoire et

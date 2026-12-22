@@ -465,6 +465,25 @@ export const prMergeability = async (
   }
 };
 
+/** Borne du journal de CI joint au brief d'un rework sandboxé. */
+export const MAX_CHECK_LOG = 20_000;
+
+/**
+ * Journal d'un check GitHub Actions en échec, lu par l'hôte : la Cage n'a ni `gh` ni accès à la
+ * forge. Un lien d'un autre service ou une lecture impossible rend `""` : l'agent reproduit alors.
+ */
+export const failedCheckLog = async (
+  repo: string,
+  link: string | undefined,
+  options: { readonly run?: CommandRunner } = {},
+): Promise<string> => {
+  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(link ?? "");
+  if (match === null) return "";
+  const run = options.run ?? commandRunner;
+  const result = await run("gh", ["run", "view", match[2] ?? "", "--repo", match[1] ?? "", "--job", match[3] ?? "", "--log-failed"], repo);
+  return result.code === 0 ? result.stdout.trim().slice(-MAX_CHECK_LOG) : "";
+};
+
 /** État d'une PR pour le reaper de suivis : toute lecture impossible rend `unknown` (aucun reap). */
 export type ReapPrState = "merged" | "closed" | "open" | "unknown";
 

@@ -43,3 +43,4 @@ La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Sta
 | 0034 | [Starlight remplace docsify pour le site de documentation](0034-starlight-remplace-docsify-pour-le-site-de-documentation.md) | accepted | 2026-12-12 |
 | 0035 | [Allowlist fermée des modèles et catalogue T3 privé du Home](0035-allowlist-modeles-et-catalogue-prive-du-home.md) | accepted | 2026-12-21 |
 | 0037 | [La matrice rendue ne recopie plus le routage des workflows](0037-matrice-rendue-sans-routage-machine.md) | — | 2026-12-22 |
+| 0038 | [Les suivis d'un Projet sandboxé : rework en Cage, refresh sur l'hôte sans code du Projet](0038-suivis-d-un-projet-sandboxe.md) | — | 2026-12-22 |
