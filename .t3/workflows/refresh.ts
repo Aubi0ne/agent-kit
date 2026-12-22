@@ -35,11 +35,14 @@ const MergeBase = Schema.Union([
 const HeadCheck = Schema.Struct({ moved: Schema.Boolean, current: Schema.String });
 const PushResult = Schema.Struct({ pushed: Schema.Boolean, sha: Schema.String });
 
+/** Ni agent ni code du Projet : git seul, hooks neutralisés. Un Projet sandboxé n'exige pas d'Exécuteur ici. */
+const noCageNeeded: core.ExecutorProbe = async () => ({ ok: true, detail: "refresh : fusion git sans code du Projet" });
+
 export default workflow(
   "refresh",
-  { version: 2, payload: Payload, concurrency: 1 },
+  { version: 3, payload: Payload, concurrency: 1 },
   Effect.fn(function* (input, run) {
-    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue)));
+    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue, undefined, undefined, noCageNeeded)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
     const r = resolved.value;
     yield* title(`refresh ${r.name} · PR #${input.pr}`);
@@ -74,12 +77,6 @@ export default workflow(
         return yield* stop(comment);
       });
 
-    if (r.sandbox?.required === true) {
-      return yield* markHuman(
-        "sandbox",
-        `refresh : le Projet exige l'isolation (sandbox.required: true) et cette tâche courte n'a pas de Cage ; la PR reste à un humain.`,
-      );
-    }
     // Branche disparue sur origin (PR mergée, branche supprimée) : arrêt propre, jamais une pause
     // indéfinie qui tiendrait une place du pool (incident du 2026-12-12, refresh figé 64 h).
     const branchState = yield* step(
@@ -130,7 +127,7 @@ export default workflow(
     }
     const push = yield* step("push", { returns: PushResult }, io(async () => {
       try {
-        await core.pushNormal(wt, input.branch);
+        await core.pushNormal(wt, input.branch, { hooks: false });
         return { pushed: true, sha: await core.headOf(wt) };
       } catch {
         return { pushed: false, sha: "" };

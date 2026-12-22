@@ -24,12 +24,16 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 export const executorScript = (env: NodeJS.ProcessEnv = process.env): string =>
   env[CAGE_ENV.executor]?.trim() || join(KIT_ROOT, "executors/sandcastle/runner.mjs");
 
+/** L'image de la Cage est-elle présente ? Un nettoyage Docker de l'hôte peut l'avoir supprimée. */
+export const cageImagePresent = async (image: string): Promise<boolean> =>
+  (await exec("docker", ["image", "inspect", image], { cwd: KIT_ROOT, timeoutMs: 15_000 })).code === 0;
+
 /** Docker répond-il ? Séparé pour que les tests n'exigent pas le démon. */
 export const dockerAvailable = async (): Promise<boolean> =>
   (await exec("docker", ["info"], { cwd: KIT_ROOT, timeoutMs: 15_000 })).code === 0;
 
 /**
- * Sonde du préflight : runner, Sandcastle installé, configuration d'hôte complète, Docker vivant.
+ * Sonde du préflight : runner, Sandcastle installé, configuration d'hôte complète, Docker vivant, image présente.
  * Fail-closed : un run `sandbox.required` ne démarre pas si l'une manque (avant tout clone).
  * L'auth OpenCode fait exception (#293, AC-4) : elle n'est exigée que si un rôle routé vers
  * `opencode` tourne en Cage — la sonde ne peut pas le savoir, le protocole la refuse alors au
@@ -38,6 +42,7 @@ export const dockerAvailable = async (): Promise<boolean> =>
 export const executorAvailable = async (
   env: NodeJS.ProcessEnv = process.env,
   dockerProbe: () => Promise<boolean> = dockerAvailable,
+  imageProbe: (image: string) => Promise<boolean> = dockerProbe === dockerAvailable ? cageImagePresent : async () => true,
 ): Promise<SandboxAvailability> => {
   const runner = executorScript(env);
   if (!existsSync(runner)) {
@@ -68,6 +73,10 @@ export const executorAvailable = async (
   }
   if (!(await dockerProbe().catch(() => false))) {
     return { ok: false, detail: "Docker indisponible pour l'Exécuteur (ADR 0019) : la Cage ne peut pas démarrer" };
+  }
+  const image = env[CAGE_ENV.image]?.trim() ?? "";
+  if (!(await imageProbe(image).catch(() => false))) {
+    return { ok: false, detail: `image de Cage absente : ${image} (supprimée par un nettoyage Docker ?) ; la reconstruire avec le script d'installation de l'Exécuteur du Home` };
   }
   return { ok: true, detail: `Exécuteur prêt (${runner})` };
 };

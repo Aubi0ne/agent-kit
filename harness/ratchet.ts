@@ -94,7 +94,7 @@ export interface RatchetTickInput {
   readonly slots?: number;
   /** Un run ratchet tourne déjà pour ce Projet (lu par l'adapter dans le store T3). */
   readonly activeRuns?: number;
-  /** Projet `sandbox.required: true` : pas de Cage pour cette tâche, aucun run (comme `rework`). */
+  /** Projet `sandbox.required: true` : pas de Cage pour cette tâche, aucun run. */
   readonly sandboxRequired?: boolean;
 }
 
