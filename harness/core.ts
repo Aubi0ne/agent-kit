@@ -1178,6 +1178,8 @@ export interface CageRef {
   readonly branch: string;
   /** SHA de base figé : une branche ne remplace jamais cette valeur (gate, risk, bundle). */
   readonly base: string;
+  /** Tête de la PR reprise par un `rework`, figée ; absente = le clone part de `base`. */
+  readonly start?: string;
   readonly image: string;
   /** Auth OpenCode dédiée : absente quand aucun rôle routé vers OpenCode ne tourne en Cage (#293). */
   readonly authFile?: string;
@@ -1261,6 +1263,9 @@ export const createWorktree = async (r: Resolved, runId: string): Promise<Worktr
   return { path, branch, baseSha: await sh("git", ["merge-base", start, "HEAD"], { cwd: path }), artifacts };
 };
 
+/** Git de l'hôte sans aucun hook : une fusion mécanique n'exécute jamais de code du Projet (ADR 0029). */
+const NO_HOOKS: ReadonlyArray<string> = ["-c", "core.hooksPath=/dev/null"];
+
 /**
  * Worktree d'un `rework` sur la branche existante d'une PR : fetch de la branche et de la base, puis
  * tête détachée sur `origin/<branche>` (aucun rebase, aucune réécriture de branche locale). Un
@@ -1272,8 +1277,9 @@ export const createBranchWorktree = async (
   runId: string,
   options: { readonly setup?: boolean } = {},
 ): Promise<Worktree> => {
-  if (r.sandbox?.required === true) {
-    throw new Error("run sandboxé (sandbox.required: true) : le rework n'a pas de Cage, refuser plutôt que sortir de l'isolation");
+  // `setup: false` (refresh) n'exécute aucun code du Projet : seul git tourne, hooks neutralisés.
+  if (r.sandbox?.required === true && options.setup !== false) {
+    throw new Error("run sandboxé (sandbox.required: true) : aucun worktree de l'agent sur l'hôte ; utiliser cage.createCageRun (ADR 0019)");
   }
   const id = runId.replace(/[^A-Za-z0-9]/g, "").slice(-8);
   const slug = branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(-40);
@@ -1286,7 +1292,7 @@ export const createBranchWorktree = async (
   const start = hasOrigin ? `origin/${branch}` : branch;
   const listed = await sh("git", ["worktree", "list", "--porcelain"], { cwd: r.repo });
   if (!listed.split("\n").includes(`worktree ${path}`)) {
-    await sh("git", ["worktree", "add", "--detach", path, start], { cwd: r.repo });
+    await sh("git", [...(options.setup === false ? NO_HOOKS : []), "worktree", "add", "--detach", path, start], { cwd: r.repo });
   }
   // `setup: false` (refresh) : une fusion mécanique n'a pas besoin des dépendances du Projet.
   if (options.setup !== false) {
@@ -1326,9 +1332,9 @@ export const remoteBranchState = async (
 };
 
 /** Pousse un commit normal sur la branche d'une PR : jamais `--force`, le non-fast-forward échoue. */
-export const pushNormal = async (wt: Worktree, branch: string): Promise<void> => {
+export const pushNormal = async (wt: Worktree, branch: string, options: { readonly hooks?: boolean } = {}): Promise<void> => {
   assertLocalWorktree(wt);
-  await sh("git", ["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], {
+  await sh("git", [...(options.hooks === false ? NO_HOOKS : []), "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], {
     cwd: wt.path,
     timeoutMs: 120_000,
   });
@@ -1344,7 +1350,7 @@ export type MergeBaseResult =
  * Fusion mécanique de la base dans le worktree d'un refresh (ADR 0029) : `git merge --no-edit` de
  * la base distante, jamais de rebase ni de résolution de conflit. Un conflit (chemins non fusionnés)
  * avorte la fusion et laisse l'arbre propre — l'appelant escalade à un humain. Tout autre échec
- * (identité git absente, hooks, histoires sans lien) est rendu en `error`, jamais en conflit : le
+ * (identité git absente, histoires sans lien) est rendu en `error`, jamais en conflit : le
  * commentaire « rebaser la branche » n'y aurait aucun sens. Le commit de merge reste local :
  * `pushNormal` le publie en fast-forward, ce qui relance la CI de la PR sur la tête à jour.
  */
@@ -1354,7 +1360,7 @@ export const mergeBase = async (wt: Worktree, base: string): Promise<MergeBaseRe
   const hasOrigin = (await exec("git", ["remote", "get-url", "origin"], { cwd: wt.path })).code === 0;
   if (hasOrigin) await sh("git", ["fetch", "--quiet", "origin", base], { cwd: wt.path, timeoutMs: 120_000 });
   const target = hasOrigin ? `origin/${base}` : base;
-  const merged = await exec("git", ["merge", "--no-edit", target], { cwd: wt.path, timeoutMs: 120_000 });
+  const merged = await exec("git", [...NO_HOOKS, "merge", "--no-edit", target], { cwd: wt.path, timeoutMs: 120_000 });
   if (merged.code !== 0) {
     const unmerged = await exec("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: wt.path });
     await exec("git", ["merge", "--abort"], { cwd: wt.path });

@@ -349,6 +349,9 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
   WIP du Projet, il passe avant un nouveau `ticket-to-pr` (finir une PR avant d'en ouvrir une autre).
 - Le run corrige seulement cet échec, repasse `just guard && just check` puis `just verify` machine,
   et pousse un commit normal. Il ne rebase jamais, ne change jamais la base et ne force-pushe jamais.
+- Projet `sandbox.required: true` : agent, gate et `just verify` tournent dans une Cage partie de la
+  tête de la PR. L'hôte joint au brief la fin du journal du check (GitHub Actions seulement), importe
+  le bundle et pousse exactement le commit de la gate. Aucun commit de l'agent → `ready-for-human`.
 - Un conflit avec la base n'est pas résolu : commentaire qui nomme la branche à rebaser, puis
   `ready-for-human`.
 - Au 3e échec du même check (deux tentatives automatiques déjà faites), aucun run : label
@@ -363,8 +366,9 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
   tête, le refresh repartira au tick suivant si le retard persiste.
 - Sans agent : le run fusionne mécaniquement la base courante dans la branche
   (`core.mergeBase`, `git merge --no-edit`) et pousse le commit de merge en fast-forward, avec les
-  credentials locaux du harness — la CI de la PR repart donc sur la tête à jour. Un Projet
-  `sandbox.required: true` le refuse comme le rework.
+  credentials locaux du harness — la CI de la PR repart donc sur la tête à jour. Il tourne sur
+  l'hôte même pour un Projet `sandbox.required: true` : git seul, hooks neutralisés, aucun code du
+  Projet exécuté.
 - Un conflit avorte la fusion (arbre propre, tête inchangée) et escalade par le commentaire de
   conflit existant : rebase manuel, jamais de résolution automatique ni de force-push.
 
@@ -442,8 +446,7 @@ Les cinq questions d'ADR 0025, dans son ordre :
    `## À regarder` si le rayon d'impact n'est pas `low`, prête sinon (sémantique ADR 0020). Gate
    rouge après correction, `/verify` machine rouge ou entrée toujours dans la baseline après le
    fix (`debt-after`, vérifié mécaniquement par le run) : arrêt sans PR, visible dans le run. Un
-   Projet `sandbox.required: true` refuse le ratchet (pas de Cage pour cette tâche courte, comme
-   `rework`) : le tick le journalise en `skipped`, sans consommer le jour.
+   Projet `sandbox.required: true` refuse le ratchet (pas de Cage pour cette tâche courte) : le tick le journalise en `skipped`, sans consommer le jour.
 5. **Ce qui empêche deux runs de faire le même travail** : clé T3 `ratchet:<jour>:<entrée>`
    (idempotente), mémoire locale du dernier jour lancé (un run par jour et par Projet, même si la
    PR est mergée dans la journée), runs ratchet actifs lus par l'adapter, et le marqueur de corps

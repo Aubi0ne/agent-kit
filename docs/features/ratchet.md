@@ -47,7 +47,6 @@ n'a pas d'issue).
 - Une entrée insoluble (gate ou `/verify` toujours rouge) est retentée chaque jour — borné à un
   run par jour — tant qu'elle est la première entrée triée : l'humain la résorbe à la main ou la
   retire de la baseline sur la base.
-- `sandbox.required: true` refuse le ratchet (pas de Cage pour cette tâche courte, comme
-  `rework`/`refresh`) : le tick journalise le refus en `skipped`, aucun run ne part.
+- `sandbox.required: true` refuse le ratchet (pas de Cage pour cette tâche courte) : le tick journalise le refus en `skipped`, aucun run ne part.
 - La perte de la mémoire locale (`~/.local/state/home-repo/ratchet/`) relance au plus un run de
   plus le même jour — le marqueur de PR empêche toujours le doublon sur une même entrée.

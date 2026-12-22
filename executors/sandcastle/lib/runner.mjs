@@ -83,6 +83,7 @@ const prepareRun = (request, deps) => {
     runDir: request.runDir,
     branch: request.branch,
     base: request.base,
+    ...(request.start === undefined ? {} : { start: request.start }),
     runId: request.runId,
     now: deps.now(),
   });

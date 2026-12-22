@@ -85,6 +85,13 @@ export const parseRequest = (raw) => {
       throw new ProtocolError("EBASE", error.message);
     }
   }
+  if (request.start !== undefined) {
+    try {
+      assertPinnedSha(request.start);
+    } catch (error) {
+      throw new ProtocolError("ESTART", error.message);
+    }
+  }
   return request;
 };
 
