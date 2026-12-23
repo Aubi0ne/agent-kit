@@ -34,8 +34,8 @@ seul quand une pause l'a sauté. Il rassemble l'état observé :
   `## À regarder`, et tickets prêts retenus quand le WIP est plein ;
 - runs T3 non terminés (`running`, `paused`, `waiting`), avec leurs étapes, leur projet et la
   référence de ticket lue sur le run (`ticketRefOf`, `projectOfRun`) ;
-- questions ouvertes, tickets `in-progress` lus sur la forge, échecs du rapport du tick
-  (`dispatchFailures`) et pause en cours.
+- questions ouvertes, tickets `in-progress` et issues ouvertes `agent:failed`/`ready-for-human`
+  lus sur la forge, échecs du rapport du tick (`dispatchFailures`) et pause en cours.
 
 `notify.computeNotifications` produit les messages à partir de cet état et du journal local des
 clés déjà envoyées (`core.readNotifyJournal`). Le même état est projeté en snapshot Glance
