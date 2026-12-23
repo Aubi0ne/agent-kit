@@ -120,7 +120,10 @@ export const toCageAgent = (spec: ModelSpec | undefined): CageAgentSpec | undefi
   }
   if (agent === "opencode") {
     const variant = optionString(spec, "variant");
-    return { agent, provider: spec.provider, model: variant === undefined ? `${spec.provider}/${spec.model}` : `${spec.provider}/${spec.model}#${variant}` };
+    // `models.json` porte déjà le fournisseur d'OpenCode (`opencode-go/…`) ; `spec.provider` est
+    // l'instance T3 et ne le remplace que pour un modèle nu.
+    const model = spec.model.includes("/") ? spec.model : `${spec.provider}/${spec.model}`;
+    return { agent, provider: spec.provider, model: variant === undefined ? model : `${model}#${variant}` };
   }
   const effort = optionString(spec, "effort") ?? optionString(spec, "variant");
   return { agent, provider: spec.provider, model: spec.model, ...(effort === undefined ? {} : { effort }) };

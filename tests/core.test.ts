@@ -2899,7 +2899,7 @@ test("models : la traduction Cage choisit l'agent d'après le provider ; Claude 
   assert.deepEqual(toCageAgent({ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }), {
     agent: "opencode",
     provider: "opencode",
-    model: "opencode/opencode-go/deepseek-v4.1-flash#max",
+    model: "opencode-go/deepseek-v4.1-flash#max",
   });
   assert.deepEqual(toCageAgent({ provider: "claudeAgent", model: "claude-opus-5-5", options: { effort: "medium" } }), {
     agent: "claudeCode",
@@ -2918,10 +2918,11 @@ test("models : la traduction Cage choisit l'agent d'après le provider ; Claude 
     provider: "claudeAgent",
     model: "claude-opus-5-5",
   });
+  assert.equal(toCageAgent({ provider: "opencode", model: "deepseek-v4.1-flash-free" })?.model, "opencode/deepseek-v4.1-flash-free", "un modèle nu prend l'instance pour fournisseur");
   assert.equal(toCageAgent(undefined), undefined);
   assert.throws(() => toCageAgent({ provider: "antigravity", model: "gemini-pro-plan-neon" }), /antigravity/);
   assert.equal(toCageModel({ provider: "claudeAgent", model: "claude-opus-5-5", options: { effort: "medium" } }), "claude-opus-5-5");
-  assert.equal(toCageModel({ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }), "opencode/opencode-go/deepseek-v4.1-flash#max");
+  assert.equal(toCageModel({ provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", options: { variant: "max" } }), "opencode-go/deepseek-v4.1-flash#max");
 });
 
 test("models : un rôle routé vers un provider sans agent Cage est refusé en nommant rôle et provider (AC-1)", () => {
@@ -2941,7 +2942,7 @@ test("models : un rôle routé vers un provider sans agent Cage est refusé en n
   assert.deepEqual(cageAgent("implement", "app", home), {
     agent: "opencode",
     provider: "opencode",
-    model: "opencode/opencode-go/deepseek-v4.1-flash#max",
+    model: "opencode-go/deepseek-v4.1-flash#max",
   });
 });
 
