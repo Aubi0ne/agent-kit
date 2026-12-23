@@ -130,6 +130,19 @@ if [ "$diff_code" = 0 ] && [ -z "$diff_out" ]; then
   ok "--diff : fichier .example-files modifié ignoré (hors socle d'origine)"
 else ko "--diff exemple (code $diff_code, sortie : $diff_out)"; fi
 
+# Régression : la pose fusionne un .gitignore existant ; seule une ligne du socle retirée est une dérive.
+gi="$work/diff-gitignore" && mkdir -p "$gi" && printf 'local-au-projet\n' >"$gi/.gitignore"
+"$repo/scripts/compose.sh" --retrofit "$stack" "$gi" >"$work/out" 2>&1
+gi_code=0
+gi_out=$("$repo/scripts/compose.sh" --diff "$gi" 2>"$work/err") || gi_code=$?
+gi_line=$(grep -vE '^(#|$|local-au-projet$)' "$gi/.gitignore" | head -1)
+grep -vxF -- "$gi_line" "$gi/.gitignore" >"$work/gi" && cp "$work/gi" "$gi/.gitignore"
+gi_code2=0
+gi_out2=$("$repo/scripts/compose.sh" --diff "$gi" 2>"$work/err") || gi_code2=$?
+if [ "$gi_code" = 0 ] && [ -z "$gi_out" ] && [ "$gi_code2" = 1 ] && [ "$gi_out2" = "DIFF .gitignore" ]; then
+  ok "--diff : .gitignore fusionné sans dérive, ligne du socle retirée signalée"
+else ko "--diff .gitignore (codes $gi_code/$gi_code2, sorties : $gi_out / $gi_out2)"; fi
+
 # Régression : un commit du kit sans changement de template ne rend pas --diff rouge (manifeste exclu).
 kitm="$work/kit-moved"
 mkdir -p "$kitm/scripts" && cp "$repo/scripts/compose.sh" "$kitm/scripts/" && cp -r "$repo/templates" "$kitm/"

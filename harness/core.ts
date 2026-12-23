@@ -31,7 +31,7 @@
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,6 +108,48 @@ export const recordNotifySent = (key: string, at: string): void => {
   const current = readNotifyJournal();
   current[key] = at;
   writeFileSync(file, JSON.stringify(current));
+};
+
+/**
+ * Écriture atomique (fichier temporaire dans le même dossier puis `rename`) : un lecteur ne voit
+ * jamais un fichier à moitié écrit (snapshot Glance, page HTML du timer).
+ */
+export const writeFileAtomic = (file: string, content: string): void => {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${String(process.pid)}-${String(Date.now())}-${Math.random().toString(16).slice(2)}`;
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, file);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+};
+
+/** Snapshot Glance du Home (`status.json`), hors dépôt, à côté de l'état du dispatch. */
+export const statusSnapshotFile = (): string => join(stateDir(), "status.json");
+
+/** Écrit le snapshot Glance de façon atomique et rend son chemin. */
+export const writeStatusSnapshot = (snapshot: unknown): string => {
+  const file = statusSnapshotFile();
+  writeFileAtomic(file, `${JSON.stringify(snapshot, null, 2)}\n`);
+  return file;
+};
+
+export type StatusSnapshotRead =
+  | { readonly status: "ok"; readonly file: string; readonly snapshot: unknown }
+  | { readonly status: "absent"; readonly file: string }
+  | { readonly status: "invalid"; readonly file: string; readonly error: string };
+
+/** Lit `status.json` sans jamais inventer un état : absent, illisible ou objet JSON rendu tel quel. */
+export const readStatusSnapshot = (): StatusSnapshotRead => {
+  const file = statusSnapshotFile();
+  if (!existsSync(file)) return { status: "absent", file };
+  try {
+    return { status: "ok", file, snapshot: JSON.parse(readFileSync(file, "utf8")) as unknown };
+  } catch (error) {
+    return { status: "invalid", file, error: error instanceof Error ? error.message : String(error) };
+  }
 };
 
 /** Sentinelle de pause du dispatch : un fichier local, jamais un état T3 (le cœur reste indépendant).

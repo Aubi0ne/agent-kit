@@ -1,0 +1,158 @@
+{
+  "now": "2026-12-22T09:00:00.000Z",
+  "lastTickAt": "2026-12-22T08:59:30.000Z",
+  "pause": {
+    "reason": "maintenance planifiée",
+    "at": "2026-12-22T07:00:00.000Z"
+  },
+  "questions": [
+    {
+      "runId": "run-paused",
+      "name": "gate/pr",
+      "title": "Ouvrir la PR ?",
+      "createdAt": "2026-12-22T06:00:00.000Z",
+      "subjectUrl": "https://github.com/octo/projet/issues/42"
+    }
+  ],
+  "prs": [
+    {
+      "project": "projet",
+      "number": 229,
+      "title": "feat(docs): vérifier les liens",
+      "url": "https://github.com/octo/projet/pull/229",
+      "isDraft": true,
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reasons": ["rayon high", "levée du guard"]
+    },
+    {
+      "project": "projet",
+      "number": 230,
+      "title": "feat(api): endpoint prêt",
+      "url": "https://github.com/octo/projet/pull/230",
+      "isDraft": false,
+      "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "reasons": []
+    }
+  ],
+  "runs": [
+    {
+      "runId": "run-stale",
+      "workflow": "ticket-to-pr",
+      "version": 27,
+      "title": "projet · feat(exemple): étape figée",
+      "project": "projet",
+      "ref": "#40",
+      "status": "running",
+      "updatedAt": "2026-12-22T08:30:00.000Z",
+      "steps": [
+        {
+          "name": "implement/try",
+          "kind": "agent",
+          "status": "running",
+          "startedAt": "2026-12-22T06:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "runId": "run-active",
+      "workflow": "ticket-to-pr",
+      "version": 27,
+      "title": "projet · feat(exemple): run actif",
+      "project": "projet",
+      "ref": "#41",
+      "status": "running",
+      "updatedAt": "2026-12-22T08:55:00.000Z",
+      "steps": [
+        {
+          "name": "implement",
+          "kind": "agent",
+          "status": "running",
+          "startedAt": "2026-12-22T08:50:00.000Z"
+        }
+      ]
+    },
+    {
+      "runId": "run-paused",
+      "workflow": "ticket-to-pr",
+      "version": 27,
+      "title": "projet · feat(exemple): quota épuisé",
+      "project": "projet",
+      "ref": "#42",
+      "status": "paused",
+      "detail": "quotas épuisés : opencode-go",
+      "updatedAt": "2026-12-22T08:00:00.000Z",
+      "steps": [
+        {
+          "name": "implement/try",
+          "kind": "agent",
+          "status": "failed",
+          "detail": "usage_limit",
+          "startedAt": "2026-12-22T07:00:00.000Z",
+          "endedAt": "2026-12-22T07:10:00.000Z"
+        }
+      ]
+    },
+    {
+      "runId": "run-failed",
+      "workflow": "ticket-to-pr",
+      "version": 27,
+      "title": "projet · feat(exemple): échec",
+      "project": "projet",
+      "ref": "#43",
+      "status": "failed",
+      "detail": "review bloquée",
+      "updatedAt": "2026-12-22T07:30:00.000Z",
+      "steps": []
+    },
+    {
+      "runId": "run-done",
+      "workflow": "ticket-to-pr",
+      "version": 27,
+      "title": "projet · feat(exemple): terminé",
+      "project": "projet",
+      "ref": "#44",
+      "status": "completed",
+      "updatedAt": "2026-12-22T06:00:00.000Z",
+      "steps": []
+    }
+  ],
+  "projects": [
+    {
+      "name": "projet",
+      "wip": 3,
+      "activeRuns": 2,
+      "openAgentPrs": 2,
+      "ready": [
+        { "ref": "#50", "title": "prêt un", "url": "https://github.com/octo/projet/issues/50", "blockedBy": [] },
+        { "ref": "#51", "title": "bloqué", "url": "https://github.com/octo/projet/issues/51", "blockedBy": ["#50"] },
+        { "ref": "#52", "title": "prêt deux", "url": "https://github.com/octo/projet/issues/52", "blockedBy": [] }
+      ]
+    },
+    {
+      "name": "autre",
+      "wip": 2,
+      "activeRuns": 0,
+      "openAgentPrs": 0,
+      "ready": [
+        { "ref": "#60", "title": "bloqué", "blockedBy": ["#59"] }
+      ]
+    }
+  ],
+  "readyForHuman": [
+    {
+      "project": "projet",
+      "ref": "#45",
+      "title": "feat(a): décision humaine",
+      "url": "https://github.com/octo/projet/issues/45",
+      "labeledAt": "2026-12-21T10:00:00.000Z"
+    }
+  ],
+  "agentFailed": [
+    {
+      "project": "projet",
+      "ref": "#46",
+      "title": "feat(b): run en échec",
+      "url": "https://github.com/octo/projet/issues/46"
+    }
+  ]
+}

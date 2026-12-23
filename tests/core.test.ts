@@ -25,6 +25,7 @@ import * as quota from "../harness/quota.ts";
 import * as machine from "../harness/machine.ts";
 import * as sandbox from "../harness/sandbox.ts";
 import * as notify from "../harness/notify.ts";
+import * as glance from "../harness/glance.ts";
 import * as prLink from "../harness/pr-link.ts";
 import { agentFallbackModels, agentModel, agentModels, cageAgent, designReviewCageAgent, reportedModel, toCageAgent, toCageModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
@@ -13427,4 +13428,505 @@ test("notify : journal local des clés envoyées, hors dépôt", () => {
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
   }
+});
+
+// ── Glance (#372) : projection pure, CLI `just status`, page HTML et digest matinal ───────────
+
+const glanceFixturePath = join(core.KIT_ROOT, "tests/fixtures/glance/observed.json");
+const glanceObserved = (): glance.GlanceObserved =>
+  JSON.parse(readFileSync(glanceFixturePath, "utf8")) as glance.GlanceObserved;
+
+test("glance : projection pure ordonnée action humaine, runs mourants, dispatch, file par projet (AC-1)", () => {
+  const observed = glanceObserved();
+  const snapshot = glance.projectGlance(observed);
+  const nowMs = Date.parse(observed.now);
+  assert.equal(snapshot.version, 1);
+  assert.equal(snapshot.generatedAt, observed.now);
+  assert.deepEqual(
+    Object.keys(snapshot.humanActions),
+    ["questions", "prs", "pausedRuns", "failedRuns", "readyForHuman", "agentFailed"],
+    "les sous-sections d'action humaine gardent l'ordre du ticket",
+  );
+  assert.equal(snapshot.humanActions.questions[0]?.runId, "run-paused");
+  assert.equal(snapshot.humanActions.questions[0]?.ageMs, 3 * 3_600_000);
+  assert.deepEqual(snapshot.humanActions.prs[0]?.reasons, ["rayon high", "levée du guard"]);
+  assert.deepEqual(snapshot.humanActions.pausedRuns.map((run) => run.runId), ["run-paused"]);
+  assert.deepEqual(snapshot.humanActions.failedRuns.map((run) => run.runId), ["run-failed"]);
+  assert.deepEqual(snapshot.humanActions.readyForHuman.map((ticket) => ticket.ref), ["#45"]);
+  assert.deepEqual(snapshot.humanActions.agentFailed.map((ticket) => ticket.ref), ["#46"]);
+
+  assert.deepEqual(snapshot.dyingRuns.map((run) => run.runId), ["run-stale"], "seule l'étape sans activité > 2 h");
+  assert.equal(snapshot.dyingRuns[0]?.staleStep.name, "implement/try");
+  assert.ok((snapshot.dyingRuns[0]?.staleStep.ageMs ?? 0) > glance.STALE_MS);
+
+  assert.equal(snapshot.dispatch.pause?.reason, "maintenance planifiée");
+  assert.equal(snapshot.dispatch.pause?.ageMs, 2 * 3_600_000);
+  assert.equal(snapshot.dispatch.lastTickAt, observed.lastTickAt);
+  assert.equal(snapshot.dispatch.lastTickAgeMs, 30_000);
+
+  assert.deepEqual(
+    snapshot.queue.map((project) => ({
+      project: project.project,
+      used: project.wip.used,
+      max: project.wip.max,
+      activeRuns: project.activeRuns,
+      ready: project.ready,
+    })),
+    [
+      { project: "projet", used: 4, max: 3, activeRuns: 2, ready: { unblocked: 2, blocked: 1 } },
+      { project: "autre", used: 0, max: 2, activeRuns: 0, ready: { unblocked: 0, blocked: 1 } },
+    ],
+  );
+  assert.equal(snapshot.activeRuns, 2, "runs running/waiting actifs");
+
+  const text = glance.renderGlanceText(snapshot, { now: nowMs });
+  assert.match(text, /Glance — généré/);
+  assert.doesNotMatch(text, /PÉRIMÉ|ABSENT/);
+  const order = ["Action humaine", "Runs mourants", "Dispatch", "File par projet"].map((label) => text.indexOf(label));
+  assert.ok(order.every((index) => index >= 0), "les quatre sections sont présentes");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "action humaine d'abord, puis mourants, dispatch, file");
+  assert.match(text, /Questions ouvertes \(1\)/);
+  assert.match(text, /PR en attente \(2\)/);
+  assert.match(text, /rayon high/);
+  assert.match(text, /https:\/\/github\.com\/octo\/projet\/pull\/229/);
+  assert.match(text, /run-stale/);
+  assert.match(text, /maintenance planifiée/);
+  assert.match(text, /WIP 4\/3/);
+  assert.match(text, /prêts 2 débloqué\(s\), 1 bloqué\(s\)/);
+
+  // Bandeau de fraîcheur : plus de 5 min = périmé, absent = dit absent, jamais un état frais simulé.
+  const stale = glance.renderGlanceText(snapshot, { now: nowMs + glance.SNAPSHOT_STALE_MS + 1_000 });
+  assert.match(stale.split("\n")[0] ?? "", /PÉRIMÉ/, "le bandeau périmé est la première ligne");
+  assert.match(stale, /Action humaine/, "le contenu reste lisible sous le bandeau");
+  const absent = glance.renderGlanceText(undefined, { now: nowMs });
+  assert.match(absent, /ABSENT/);
+  assert.doesNotMatch(absent, /Action humaine/);
+});
+
+test("glance : la fraîcheur du dernier tick est calculée au rendu, pas figée à la projection (AC-1)", () => {
+  const snapshot = glance.projectGlance({
+    now: "2026-12-22T08:00:00.000Z",
+    lastTickAt: "2026-12-22T08:00:00.000Z",
+    runs: [],
+    questions: [],
+    prs: [],
+    projects: [],
+  });
+  const later = Date.parse("2026-12-22T11:00:00.000Z");
+  const text = glance.renderGlanceText(snapshot, { now: later });
+  assert.match(text, /dernier tick : 2026-12-22T08:00:00\.000Z \(il y a 3h00m\)/);
+  const html = glance.renderGlanceHtml(snapshot, { now: later, t3BaseUrl: "https://t3.example" });
+  assert.match(html, /dernier tick : 2026-12-22T08:00:00\.000Z \(il y a 3h00m\)/);
+});
+
+test("glance : une étape sans activité depuis exactement 2 h n'est pas mourante, au-delà oui (AC-1)", () => {
+  const at = (startedAt: string) =>
+    glance.projectGlance({
+      now: "2026-12-22T12:00:00.000Z",
+      runs: [
+        {
+          runId: "run",
+          workflow: "ticket-to-pr",
+          title: "projet · feat(x)",
+          status: "running",
+          updatedAt: startedAt,
+          steps: [{ name: "implement", kind: "agent", status: "running", startedAt }],
+        },
+      ],
+      questions: [],
+      prs: [],
+      projects: [],
+    });
+  assert.equal(at("2026-12-22T10:00:00.000Z").dyingRuns.length, 0, "exactement 2 h n'est pas > 2 h");
+  assert.equal(at("2026-12-22T10:00:00.001Z").dyingRuns.length, 0, "1 h 59 min 59,999 s n'est pas mourant");
+  assert.equal(at("2026-12-22T09:59:59.999Z").dyingRuns.length, 1, "2 h + 1 ms est mourant");
+});
+
+test("glance : page HTML statique 1 fichier, bandeau de fraîcheur et liens profonds PR / runs T3 (AC-4)", () => {
+  const snapshot = glance.projectGlance(glanceObserved());
+  const nowMs = Date.parse(snapshot.generatedAt);
+  const html = glance.renderGlanceHtml(snapshot, {
+    now: nowMs + glance.SNAPSHOT_STALE_MS + 60_000,
+    t3BaseUrl: "https://t3.example",
+  });
+  assert.match(html, /^<!DOCTYPE html>/i);
+  assert.doesNotMatch(html, /<script\b/i, "page sans script ni dépendance");
+  assert.doesNotMatch(html, /<link\b[^>]*href=["']https?:/i, "aucune ressource externe");
+  assert.match(html, /Périmé/, "bandeau de fraîcheur périmé");
+  assert.match(html, /href="https:\/\/github\.com\/octo\/projet\/pull\/229"/);
+  assert.match(html, /href="https:\/\/t3\.example\/workflows\?run=run-stale"/);
+  assert.match(html, /run-paused/);
+  assert.match(html, /rayon high/);
+  assert.match(html, /maintenance planifiée/);
+  assert.match(html, /prêts 2 débloqué\(s\), 1 bloqué\(s\)/);
+  const fresh = glance.renderGlanceHtml(snapshot, { now: nowMs, t3BaseUrl: "https://t3.example" });
+  assert.match(fresh, /Frais/);
+  assert.doesNotMatch(fresh, /Périmé/);
+  const missing = glance.renderGlanceHtml(undefined, { now: nowMs, t3BaseUrl: "https://t3.example" });
+  assert.match(missing, /Absent/);
+
+  // Échappement HTML des données de la forge / des runs.
+  const injected = glance.projectGlance({
+    ...glanceObserved(),
+    prs: [
+      {
+        project: "projet",
+        number: 1,
+        title: "<script>alert(1)</script>",
+        url: "https://github.com/octo/projet/pull/1",
+        isDraft: false,
+        headSha: "c".repeat(40),
+        reasons: ["<b>raison</b>"],
+      },
+    ],
+  });
+  const escaped = glance.renderGlanceHtml(injected, { now: nowMs, t3BaseUrl: "https://t3.example" });
+  assert.match(escaped, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(escaped, /<script>alert\(1\)<\/script>/);
+  assert.match(escaped, /&lt;b&gt;raison&lt;\/b&gt;/);
+});
+
+test("glance : digest matinal conditionnel, priorité basse, au plus un par matin, journal d'envoi (AC-5)", () => {
+  const snapshot = glance.projectGlance(glanceObserved());
+  const morning = new Date(2026, 11, 22, 8, 30, 0);
+  const first = glance.morningDigest(snapshot, {}, morning);
+  assert.ok(first !== undefined, "action en attente le matin → un digest");
+  assert.equal(first.priority, 2, "Priority: low");
+  assert.equal(first.key, "digest:morning:2026-12-22");
+  assert.match(first.title, /Glance matin/);
+  assert.match(first.body, /just status/);
+
+  assert.equal(
+    glance.morningDigest(snapshot, { [first.key]: morning.toISOString() }, morning),
+    undefined,
+    "même matin déjà envoyé → rien",
+  );
+  const afternoon = new Date(2026, 11, 22, 15, 0, 0);
+  assert.equal(glance.morningDigest(snapshot, {}, afternoon), undefined, "hors matin → rien");
+
+  const empty = glance.projectGlance({
+    now: "2026-12-22T09:00:00.000Z",
+    runs: [],
+    questions: [],
+    prs: [],
+    projects: [],
+  });
+  assert.equal(glance.morningDigest(empty, {}, morning), undefined, "ni action ni run actif → rien");
+
+  const activeOnly = glance.projectGlance({
+    now: "2026-12-22T09:00:00.000Z",
+    runs: [
+      {
+        runId: "run-active",
+        workflow: "ticket-to-pr",
+        title: "projet · feat(actif)",
+        status: "running",
+        updatedAt: "2026-12-22T08:55:00.000Z",
+        steps: [
+          { name: "implement", kind: "agent", status: "running", startedAt: "2026-12-22T08:50:00.000Z" },
+        ],
+      },
+    ],
+    questions: [],
+    prs: [],
+    projects: [],
+  });
+  const activeDigest = glance.morningDigest(activeOnly, {}, morning);
+  assert.ok(activeDigest !== undefined, "run actif seul → digest");
+  assert.match(activeDigest.title, /run/);
+
+  // Journal d'envoi partagé (`notify.json`) : la clé enregistrée supprime le digest suivant.
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(root, "glance-digest-journal");
+  try {
+    core.recordNotifySent(first.key, morning.toISOString());
+    assert.equal(
+      glance.morningDigest(snapshot, core.readNotifyJournal(), morning),
+      undefined,
+      "journal d'envoi consulté avant d'envoyer",
+    );
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
+test("status : CLI texte, --json, bandeau absent/périmé et recette just (AC-3)", () => {
+  const state = join(root, "status-cli-state");
+  const previous = process.env.XDG_STATE_HOME;
+  const previousAgentHome = process.env.AGENT_HOME;
+  process.env.XDG_STATE_HOME = state;
+  delete process.env.AGENT_HOME;
+  const runCli = (args: ReadonlyArray<string>) => {
+    const env: Record<string, string> = { ...process.env, XDG_STATE_HOME: state };
+    delete env.AGENT_HOME;
+    const result = spawnSync(process.execPath, [join(core.KIT_ROOT, ".t3/workflows/lib/t3-cli.ts"), ...args], {
+      cwd: core.KIT_ROOT,
+      encoding: "utf8",
+      env,
+    });
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr, out: `${result.stdout}${result.stderr}` };
+  };
+  const write = (generatedAt: string) => {
+    const snapshot = glance.projectGlance({ ...glanceObserved(), now: generatedAt, lastTickAt: generatedAt });
+    core.writeStatusSnapshot(snapshot);
+    return snapshot;
+  };
+  try {
+    // Snapshot absent : bandeau, jamais un état frais.
+    const absent = runCli(["status"]);
+    assert.equal(absent.code, 0, absent.out);
+    assert.match(absent.stdout, /ABSENT/);
+    const absentJson = runCli(["status", "--json"]);
+    assert.notEqual(absentJson.code, 0, "sans snapshot, --json ne peut pas rendre le snapshot");
+    assert.match(absentJson.stderr, /ABSENT/);
+
+    // Snapshot frais : texte lisible et --json tel quel.
+    const fresh = write(new Date().toISOString());
+    const text = runCli(["status"]);
+    assert.equal(text.code, 0, text.out);
+    assert.match(text.stdout, /Action humaine/);
+    assert.match(text.stdout, /File par projet/);
+    assert.doesNotMatch(text.stdout, /PÉRIMÉ|ABSENT/);
+    const json = runCli(["status", "--json"]);
+    assert.equal(json.code, 0, json.out);
+    assert.deepEqual(JSON.parse(json.stdout), fresh, "--json rend le snapshot tel quel");
+
+    // Snapshot vieilli de plus de 5 min : bandeau en tête, contenu toujours là.
+    write(new Date(Date.now() - glance.SNAPSHOT_STALE_MS - 60_000).toISOString());
+    const stale = runCli(["status"]);
+    assert.equal(stale.code, 0, stale.out);
+    assert.match(stale.stdout.split("\n")[0] ?? "", /PÉRIMÉ/);
+    assert.match(stale.stdout, /Action humaine/);
+    const staleJson = runCli(["status", "--json"]);
+    assert.equal(staleJson.code, 0, staleJson.out);
+    assert.match(staleJson.stderr, /PÉRIMÉ/);
+    assert.doesNotThrow(() => JSON.parse(staleJson.stdout), "stdout reste du JSON valide");
+
+    // Recette `just status` présente et délègue.
+    const summary = spawnSync("just", ["--summary"], { cwd: core.KIT_ROOT, encoding: "utf8" });
+    assert.equal(summary.status, 0, summary.stderr);
+    for (const recipe of ["status", "status-page"]) {
+      assert.match(summary.stdout, new RegExp(`(^| )${recipe}( |$)`));
+    }
+    const viaJust = spawnSync("just", ["status"], {
+      cwd: core.KIT_ROOT,
+      encoding: "utf8",
+      env: { ...process.env, XDG_STATE_HOME: state, AGENT_HOME: "" },
+    });
+    assert.equal(viaJust.status, 0, `${viaJust.stdout}${viaJust.stderr}`);
+    assert.match(viaJust.stdout, /Action humaine/);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+    if (previousAgentHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousAgentHome;
+  }
+});
+
+test("status-page : écrit un fichier HTML atomique depuis status.json (AC-4)", () => {
+  const dir = join(root, "status-page-state");
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  try {
+    const snapshot = glance.projectGlance({
+      ...glanceObserved(),
+      now: new Date().toISOString(),
+      lastTickAt: new Date().toISOString(),
+    });
+    core.writeStatusSnapshot(snapshot);
+    const outDir = join(root, "status-page-out");
+    mkdirSync(outDir, { recursive: true });
+    const file = join(outDir, "index.html");
+    const result = spawnSync(
+      process.execPath,
+      [join(core.KIT_ROOT, ".t3/workflows/lib/t3-cli.ts"), "status-page", file],
+      {
+        cwd: core.KIT_ROOT,
+        encoding: "utf8",
+        env: { ...process.env, XDG_STATE_HOME: dir, GLANCE_T3_URL: "https://t3.example" },
+      },
+    );
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    const html = readFileSync(file, "utf8");
+    assert.match(html, /^<!DOCTYPE html>/i);
+    assert.doesNotMatch(html, /<script\b/i);
+    assert.match(html, /https:\/\/t3\.example\/workflows\?run=run-stale/);
+    assert.match(html, /Action humaine/);
+    assert.deepEqual(readdirSync(outDir), ["index.html"], "écriture atomique : aucun fichier temporaire résiduel");
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  }
+});
+
+test("dispatch : chaque tick écrit status.json atomiquement avec generatedAt qui avance (AC-2)", async () => {
+  const { home } = fixture("dispatch-glance");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  const bin = join(root, "dispatch-glance", "bin");
+  const log = join(root, "dispatch-glance", "t3.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow questions") echo '[]' ;;
+  "workflow show") echo '{"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "t3"), 0o755);
+
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  const state = join(root, "dispatch-glance-state");
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = state;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+
+  /** Joue le workflow `dispatch` et capture l'effet `io` du step notify. */
+  const captureNotifyStep = async (scheduledAt: string) => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<unknown> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<unknown> }) => {
+        if (name === "notify") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?glance-status-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt }).next();
+      assert.ok(captured !== undefined, "le step notify est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    const firstAt = "2026-12-22T09:00:00.000Z";
+    const secondAt = "2026-12-22T09:02:00.000Z";
+    await (await captureNotifyStep(firstAt)).try();
+    const first = core.readStatusSnapshot();
+    assert.equal(first.status, "ok", "status.json écrit par le tick");
+    const firstSnapshot = first.status === "ok" ? (first.snapshot as { generatedAt: string }) : undefined;
+    assert.equal(firstSnapshot?.generatedAt, firstAt);
+
+    await (await captureNotifyStep(secondAt)).try();
+    const second = core.readStatusSnapshot();
+    assert.equal(second.status, "ok");
+    const secondSnapshot = second.status === "ok" ? (second.snapshot as { generatedAt: string }) : undefined;
+    assert.equal(secondSnapshot?.generatedAt, secondAt, "l'horodatage avance entre deux ticks");
+    assert.notEqual(firstSnapshot?.generatedAt, secondSnapshot?.generatedAt);
+    const raw = readFileSync(join(state, "home-repo", "status.json"), "utf8");
+    assert.doesNotThrow(() => JSON.parse(raw), "JSON valide");
+    assert.deepEqual(
+      readdirSync(join(state, "home-repo")).filter((name) => name.includes("status.json") && name !== "status.json"),
+      [],
+      "aucun fichier temporaire atomique résiduel",
+    );
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
+});
+
+test("tickets : listQueue et listEscalated exposent la file et les tickets humains pour le Glance (AC-1)", async () => {
+  const { repo } = fixture("glance-ports");
+  writeFileSync(
+    join(repo, "docs/tickets/0002-bloque.md"),
+    "# feat(b): bloqué\n\n**Status:** ready-for-agent\n**Blocked by:** #1\n",
+  );
+  writeFileSync(join(repo, "docs/tickets/0003-humain.md"), "# feat(h): humain\n\n**Status:** ready-for-human\n");
+  writeFileSync(join(repo, "docs/tickets/0004-echec.md"), "# feat(e): échec\n\n**Status:** failed\n");
+  writeFileSync(join(repo, "docs/tickets/0005-libre.md"), "# feat(l): libre\n\n**Status:** ready-for-agent\n");
+  const filesPort = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  const queue = await filesPort.listQueue?.(repo);
+  assert.deepEqual(
+    queue?.map((ticket) => [ticket.ref, ticket.blockedBy]),
+    [
+      ["docs/tickets/0002-bloque.md", ["#1"]],
+      ["docs/tickets/0005-libre.md", []],
+    ],
+    "files : les prêts incluent les bloqués, la file garde blockedBy",
+  );
+  const escalated = await filesPort.listEscalated?.(repo);
+  assert.deepEqual(escalated?.readyForHuman.map((ticket) => ticket.ref), ["docs/tickets/0003-humain.md"]);
+  assert.deepEqual(escalated?.failed.map((ticket) => ticket.ref), ["docs/tickets/0004-echec.md"]);
+  assert.match(escalated?.readyForHuman[0]?.labeledAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
+
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      const label = args[args.indexOf("--label") + 1];
+      if (label === "ready-for-agent") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify([
+            { number: 12, title: "bloqué", url: "u12", body: "**Blocked by:** #1", labels: [] },
+            { number: 11, title: "libre", url: "u11", body: "", labels: [] },
+          ]),
+        };
+      }
+      if (label === "ready-for-human") {
+        return { code: 0, stderr: "", stdout: JSON.stringify([{ number: 13, title: "humain", url: "u13", updatedAt: "2026-12-22T08:00:00Z" }]) };
+      }
+      if (label === "agent:failed") {
+        return { code: 0, stderr: "", stdout: JSON.stringify([{ number: 14, title: "échec", url: "u14", updatedAt: "2026-12-22T07:00:00Z" }]) };
+      }
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return { code: 0, stderr: "", stdout: JSON.stringify({ state: "OPEN", stateReason: "" }) };
+    }
+    return { code: 1, stderr: `inattendu : ${args.join(" ")}`, stdout: "" };
+  };
+  const githubPort = tickets.githubTicketPort(
+    { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const },
+    { slug: "o/r", run },
+  );
+  const ghQueue = await githubPort.listQueue?.("/repo");
+  assert.deepEqual(
+    ghQueue?.map((ticket) => [ticket.ref, ticket.blockedBy]),
+    [
+      ["#11", []],
+      ["#12", ["#1"]],
+    ],
+    "github : la file inclut les bloqués, triés par numéro",
+  );
+  const ghEscalated = await githubPort.listEscalated?.("/repo");
+  assert.deepEqual(ghEscalated?.readyForHuman, [
+    { ref: "#13", title: "humain", url: "u13", labeledAt: "2026-12-22T08:00:00Z" },
+  ]);
+  assert.deepEqual(ghEscalated?.failed, [
+    { ref: "#14", title: "échec", url: "u14", labeledAt: "2026-12-22T07:00:00Z" },
+  ]);
 });

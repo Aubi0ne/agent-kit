@@ -28,6 +28,12 @@ l'environnement du serveur puis dans `~/.t3/service.env` (ou `T3CODE_SERVICE_ENV
 prime sur `NTFY_URL`. Absente, la notification ne part que dans le journal local
 (`~/.local/state/home-repo/followups/merges.jsonl`). Défaut : vide.
 
+### GLANCE_T3_URL
+
+Base de l'UI T3 pour les liens profonds vers les runs dans la page Glance. Lue par
+[`.t3/workflows/lib/t3-cli.ts`](../../.t3/workflows/lib/t3-cli.ts) (`status-page`) ; `--t3-url` la
+surcharge. Défaut : `https://t3.fabertools.app`.
+
 ### XDG_RUNTIME_DIR
 
 Répertoire des sockets du proxy de sortie. Lu par `executors/sandcastle/lib/proxy.mjs` ; le socket
