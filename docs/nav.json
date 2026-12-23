@@ -72,6 +72,7 @@
             { "label": "CI par impact", "path": "docs/features/ci-impact.md" },
             { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" },
             { "label": "Runs observables", "path": "docs/features/runs.md" },
+            { "label": "Glance", "path": "docs/features/glance.md" },
             { "label": "Scan de secrets", "path": "docs/features/secret-scan.md" },
             { "label": "Outcomes post-merge", "path": "docs/features/outcomes.md" },
             { "label": "Tickets orphelins", "path": "docs/features/orphans.md" },

@@ -286,8 +286,8 @@ Priorités ntfy (canaux Android distincts possibles côté téléphone) : `4` po
 humain (pause du dispatch, ticket orphelin, tick dispatch en erreur, run en pause, question ou
 étape figée), `5` pour un run sur une
 version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2` pour l'info
-d'après-merge. Aucun bouton de mutation depuis la notification : seul le lien (`Click`) mène à
-la PR ou au run, où l'humain décide avec le contexte.
+d'après-merge et le digest matinal. Aucun bouton de mutation depuis la notification : seul le lien
+(`Click`) mène à la PR ou au run, où l'humain décide avec le contexte.
 
 Configuration : poser le sujet dans `~/.t3/service.env`, puis redémarrer T3 pour qu'il le charge :
 
@@ -461,6 +461,33 @@ Les cinq questions d'ADR 0025, dans son ordre :
 | Désactivé / sandbox / actif / sans place → aucun run | `ratchet : désactivé, sandboxé, run actif ou sans place…` ; tick : `ratchet : dans le tick du projet…` |
 | Opt-in et baselines au contrat | `capacités : une recette incomplète ou un dispatch invalide…` (`ratchet.files`, fichier absent refusé) |
 | Versions `ratchet@1`, `dispatch@11` | `just check-workflows` |
+
+## Visibilité : Glance (`just status`, page HTML et digest matinal)
+
+Le tick `dispatch` écrit à chaque passage, même en pause, un snapshot JSON atomique dans
+`~/.local/state/home-repo/status.json` (`core.writeStatusSnapshot`, temporaire + `rename`) avec
+`generatedAt`. La projection est pure (`harness/glance.ts`, `projectGlance`) : elle ordonne
+**l'action humaine d'abord** (questions ouvertes, PR en attente avec leurs raisons, runs en
+pause/échoués, `ready-for-human`, `agent:failed`), puis les **runs mourants** (étape sans activité
+depuis plus de 2 h), l'**état du dispatch** (pause, raison, âge, fraîcheur du dernier tick) et la
+**file par projet** (WIP utilisé/max, prêts débloqués vs bloqués). Aucun nouvel état éditable, aucune
+mutation : le snapshot ne fait que projeter l'état déjà observé par le tick.
+
+- `just status` affiche le Glance en texte ; `just status --json` rend le snapshot tel quel. Un
+  snapshot absent, illisible ou vieux de plus de 5 min est annoncé par un bandeau en tête (et sur
+  `stderr` pour `--json`) au lieu de prétendre un état frais.
+- `just status-page <fichier>` écrit une page HTML statique d'un seul fichier (zéro framework, zéro
+  script) avec bandeau de fraîcheur et liens profonds vers les PR GitHub et les runs T3
+  (`GLANCE_T3_URL` ou `--t3-url`, défaut `https://t3.fabertools.app`). Un timer indépendant de T3 la
+  régénère au plus toutes les 5 min ; Traefik la sert en `tailscale-only` sur son sous-domaine dédié
+  (infra du Home, après merge).
+- Le **digest matinal** (`glance.morningDigest`) envoie au plus une notification `Priority: low` (2)
+  par matin (fenêtre locale [07:00, 10:00), clé `digest:morning:<AAAA-MM-JJ>` dans le journal
+  `notify.json`) s'il reste une action humaine, un run mourant ou des runs actifs ; rien quand tout
+  est calme. Le dispatch ne merge, ne ferme, ne relance ni ne libère rien.
+
+Preuves : `tests/core.test.ts` (`glance : …`, `status : …`, `status-page : …`,
+`dispatch : chaque tick écrit status.json…`) et [carte](../features/glance.md).
 
 ## Labels du cycle de vie
 

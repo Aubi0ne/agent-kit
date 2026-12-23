@@ -38,12 +38,15 @@ seul quand une pause l'a sauté. Il rassemble l'état observé :
   (`dispatchFailures`) et pause en cours.
 
 `notify.computeNotifications` produit les messages à partir de cet état et du journal local des
-clés déjà envoyées (`core.readNotifyJournal`). L'adapter POSTe chaque message sur le sujet ntfy
-configuré, ne journalise la clé (`core.recordNotifySent`) qu'après un envoi réussi — ou sans URL,
-le message restant dans le rapport — et un échec de lecture ou d'envoi n'échoue jamais le tick.
-Ce sont des alertes seulement : le tick ne merge, ne ferme, ne relance ni ne libère rien. Ce qui
-notifie, les seuils, le dédoublonnage, les priorités, les en-têtes et la configuration ntfy :
-[runs.md](runs.md#notifications-ntfy).
+clés déjà envoyées (`core.readNotifyJournal`). Le même état est projeté en snapshot Glance
+(`glance.projectGlance`, écrit atomiquement dans `~/.local/state/home-repo/status.json`) et
+alimente le digest matinal conditionnel (`glance.morningDigest`, `Priority: low`). L'adapter POSTe
+chaque message sur le sujet ntfy configuré, ne journalise la clé (`core.recordNotifySent`) qu'après
+un envoi réussi — ou sans URL, le message restant dans le rapport — et un échec de lecture ou
+d'envoi n'échoue jamais le tick. Ce sont des alertes seulement : le tick ne merge, ne ferme, ne
+relance ni ne libère rien. Ce qui notifie, les seuils, le dédoublonnage, les priorités, les en-têtes
+et la configuration ntfy : [runs.md](runs.md#notifications-ntfy) ; le snapshot, `just status`, la
+page HTML et le digest : [runs.md](runs.md#visibilité-glance-just-status-page-html-et-digest-matinal).
 
 ## Projets du Home
 

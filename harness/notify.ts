@@ -172,6 +172,9 @@ export const PRIORITY_HIGH = 4;
 /** Priorité ntfy d'infrastructure : run sur une version sortante, à drainer avant déploiement. */
 export const PRIORITY_URGENT = 5;
 
+/** Priorité ntfy basse : digest matinal informatif (`Priority: low`). */
+export const PRIORITY_LOW = 2;
+
 /** Clé d'une PR : une notification par (projet, PR, SHA de tête). */
 export const prKey = (project: string, number: number, headSha: string): string =>
   `pr:${project}:${String(number)}:${headSha}`;
