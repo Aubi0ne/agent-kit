@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@11.8.0",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=26"
   },
   "dependencies": {
     "zod": "4.6.7"
@@ -16,7 +16,7 @@
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@swc/core": "1.16.22",
-    "@types/node": "24.10.1",
+    "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "18.9.0",
     "fast-check": "4.10.2",
