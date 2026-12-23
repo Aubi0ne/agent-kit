@@ -97,7 +97,8 @@ export const callExecutor = (request: CageRequest, env: NodeJS.ProcessEnv = proc
     const runner = executorScript(env);
     const timeout = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const child = execFile(
-      process.execPath,
+      // Jamais `process.execPath` : T3 est un binaire autonome, il relancerait `t3` au lieu du runner.
+      "node",
       [runner],
       { cwd: KIT_ROOT, env: { ...process.env, ...env }, timeout, maxBuffer: MAX_BUFFER },
       (error, stdout, stderr) => {
