@@ -75,7 +75,8 @@
             { "label": "Glance", "path": "docs/features/glance.md" },
             { "label": "Scan de secrets", "path": "docs/features/secret-scan.md" },
             { "label": "Outcomes post-merge", "path": "docs/features/outcomes.md" },
-            { "label": "Tickets orphelins", "path": "docs/features/orphans.md" }
+            { "label": "Tickets orphelins", "path": "docs/features/orphans.md" },
+            { "label": "Manifeste de pose et diff des templates", "path": "docs/features/templates-manifest.md" }
           ]
         },
         {

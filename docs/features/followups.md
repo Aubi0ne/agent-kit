@@ -37,14 +37,15 @@ fusion est avortée, l'arbre reste propre, et le même commentaire de conflit es
 Aucune des trois tâches ne merge, n'active l'auto-merge ni ne ferme une PR. Un rework ou un refresh
 en attente passe avant un nouveau `ticket-to-pr` dans le WIP.
 Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
-[ADR 0029](../adr/0029-refresh-mecanique-des-branches-en-retard.md).
+[ADR 0029](../adr/0029-refresh-mecanique-des-branches-en-retard.md),
+[ADR 0038](../adr/0038-suivis-d-un-projet-sandboxe.md).
 
 ## Frontière PR interactive / boucle automatique
 
 La boucle automatique ne suit que les issues qui portent `agent:pr-open` : une PR ouverte dans un
 thread interactif (`gh pr create`) sur une branche `feat/*` ou `docs/*` reste invisible pour les
-suivis. `agent:pr-open` est un **consentement explicite** : il arme `rework`, qui tourne en
-`full-access` sans Cage et pousse des commits sur la branche. Il n'est jamais inféré d'un
+suivis. `agent:pr-open` est un **consentement explicite** : il arme `rework`, qui pousse des commits
+sur la branche (en Cage si le Projet l'exige, sinon en `full-access` sur l'hôte). Il n'est jamais inféré d'un
 `Closes #N` ni posé par le tick.
 
 Le geste explicite est `just pr-link <pr>` (cœur pur dans `harness/pr-link.ts`, recette dans le
@@ -104,8 +105,8 @@ de fork (`isCrossRepository`, refusées) et le mode « spec » (branche d'intég
 
 - Seule la forge GitHub est lue : un Projet GitLab ne déclenche encore ni `rework`, ni `refresh`,
   ni `after-merge` — la mise à jour d'une branche en retard y reste manuelle.
-- `rework` et `refresh` refusent un Projet `sandbox.required: true` (aucune Cage pour ces tâches
-  courtes) : la PR reste alors à un humain.
+- Sur un Projet `sandbox.required: true`, `rework` ne lit que les journaux de GitHub Actions ; pour
+  un autre service de CI, l'agent doit reproduire l'échec sans son journal.
 - Chaque merge relance un refresh et une CI complète sur chaque PR en retard : coût assumé, il
   remplace le geste manuel de mise à jour.
 - La mémoire locale des tentatives vit dans `stateDir()` ; sa perte relance au plus deux reworks

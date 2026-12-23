@@ -8,7 +8,7 @@
  *
  * Déclenché par le tick de `dispatch` sous la clé `ratchet:<jour>:<entrée>` : au plus un run par
  * jour et par Projet, jamais deux PR sur la même entrée (marqueur en tête du corps de PR). Pas de
- * Cage pour cette tâche courte : un Projet `sandbox.required: true` est refusé, comme `rework`.
+ * Cage pour cette tâche courte : un Projet `sandbox.required: true` est refusé.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

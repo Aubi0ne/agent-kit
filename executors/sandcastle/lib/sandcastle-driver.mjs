@@ -71,7 +71,7 @@ export const createSandcastle = async ({ request, spec, paths, clone }, injected
   const agent = spec.model === undefined ? undefined : buildAgent(sandcastle, spec);
   const sandbox = await sandcastle.createSandbox({
     branch: request.branch,
-    baseBranch: request.base,
+    baseBranch: request.start ?? request.base,
     cwd: clone ?? (request.runDir === undefined ? undefined : `${request.runDir}/clone`),
     sandbox: docker({
       imageName: spec.image,

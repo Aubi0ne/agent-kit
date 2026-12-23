@@ -70,6 +70,7 @@ docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#contexte
 docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#décision
 docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#conséquences
 docs/adr/0037-matrice-rendue-sans-routage-machine.md
+docs/adr/0038-suivis-d-un-projet-sandboxe.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version
@@ -350,6 +351,11 @@ docs/features/t3-restart.md#ce-que-ça-fait
 docs/features/t3-restart.md#preuves
 docs/features/t3-restart.md#hors-périmètre
 docs/features/t3-restart.md#risques-connus
+docs/features/templates-manifest.md
+docs/features/templates-manifest.md#ce-que-ça-fait
+docs/features/templates-manifest.md#preuves
+docs/features/templates-manifest.md#hors-périmètre
+docs/features/templates-manifest.md#risques-connus
 docs/features/ticket-comments.md
 docs/features/ticket-comments.md#ce-que-ça-fait
 docs/features/ticket-comments.md#preuves

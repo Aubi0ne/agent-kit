@@ -86,6 +86,8 @@ export interface CageRequest {
   readonly hostRepo?: string;
   readonly branch?: string;
   readonly base?: string;
+  /** Commit de départ du clone quand il diffère de `base` (tête de PR d'un rework). */
+  readonly start?: string;
   readonly image?: string;
   readonly model?: string;
   /** Provider de la route (`opencode`, `claudeAgent`, `codex`) : choisit l'agent Cage (#293). */
@@ -293,6 +295,7 @@ const parseCageRef = (file: string): CageRef => {
     throw new Error(`cage.json (${file}) : champ « claudeEnvFile » absent ou vide`);
   }
   if (!SHA.test(String(raw.base))) throw new Error(`cage.json (${file}) : base non figée (${String(raw.base)})`);
+  if (raw.start !== undefined && !SHA.test(String(raw.start))) throw new Error(`cage.json (${file}) : départ non figé (${String(raw.start)})`);
   return raw as unknown as CageRef;
 };
 
@@ -301,8 +304,15 @@ const parseCageRef = (file: string): CageRef => {
  * est le dépôt hôte, réservé aux commandes de forge et au `scripts/risk.mjs` du SHA de base.
  * Le SHA de base, la branche et le dossier du clone sont écrits une fois puis relus : un rejeu après
  * crash garde exactement la même base, même si `main` a bougé entre-temps.
+ * `prBranch` (rework) : le clone part de la tête de cette branche ; `base` est alors son ancêtre
+ * commun avec la base, pour que le guard et le bundle couvrent toute la PR.
  */
-export const createCageRun = async (r: Resolved, runId: string, config: CageConfig): Promise<CageWorktree> => {
+export const createCageRun = async (
+  r: Resolved,
+  runId: string,
+  config: CageConfig,
+  options: { readonly prBranch?: string } = {},
+): Promise<CageWorktree> => {
   const { branch, slug, id } = worktreeIdentity(r, runId);
   const artifacts = join(stateDir(), "runs", id);
   mkdirSync(artifacts, { recursive: true });
@@ -313,13 +323,20 @@ export const createCageRun = async (r: Resolved, runId: string, config: CageConf
     : await (async () => {
         const hasOrigin = (await hostGit(r.repo, ["remote", "get-url", "origin"])).code === 0;
         if (hasOrigin) await hostGitSh(r.repo, ["fetch", "--quiet", "origin", r.base], 120_000);
-        const start = hasOrigin ? `origin/${r.base}` : r.base;
-        const base = await hostGitSh(r.repo, ["rev-parse", "--verify", `${start}^{commit}`]);
+        const remoteRef = (name: string): string => (hasOrigin ? `origin/${name}` : name);
+        const tip = await hostGitSh(r.repo, ["rev-parse", "--verify", `${remoteRef(r.base)}^{commit}`]);
+        let start: string | undefined;
+        if (options.prBranch !== undefined) {
+          if (hasOrigin) await hostGitSh(r.repo, ["fetch", "--quiet", "origin", options.prBranch], 120_000);
+          start = await hostGitSh(r.repo, ["rev-parse", "--verify", `${remoteRef(options.prBranch)}^{commit}`]);
+        }
+        const base = start === undefined ? tip : await hostGitSh(r.repo, ["merge-base", tip, start]);
         const frozen: CageRef = {
           runId: executorRunId(runId),
           runDir: join(config.runsRoot, `${slug}-${id}`),
           branch,
           base,
+          ...(start === undefined ? {} : { start }),
           image: config.image,
           ...(config.authFile === undefined ? {} : { authFile: config.authFile }),
           ...(config.claudeEnvFile === undefined ? {} : { claudeEnvFile: config.claudeEnvFile }),
@@ -349,6 +366,7 @@ const baseRequest = (wt: CageWorktree, op: CageOp, step: string): CageRequest =>
   hostRepo: wt.cage.hostRepo,
   branch: wt.cage.branch,
   base: wt.cage.base,
+  ...(wt.cage.start === undefined ? {} : { start: wt.cage.start }),
   image: wt.cage.image,
 });
 
@@ -806,6 +824,18 @@ export const hostRisk = async (repo: string, base: string, head: string): Promis
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+};
+
+/**
+ * Pousse sur la branche d'une PR le commit importé de la Cage, en fast-forward et sans hook. Le ref
+ * importé doit être exactement `expected`, le commit qui a passé la gate.
+ */
+export const cagePush = async (wt: CageWorktree, branch: string, expected: string): Promise<void> => {
+  const head = await resolveCommit(wt.cage.hostRepo, wt.headRef);
+  if (head === undefined || head !== expected) {
+    throw new Error(`push refusé : le commit importé (${String(head).slice(0, 8)}) n'est pas celui de la gate (${expected.slice(0, 8)})`);
+  }
+  await hostGitSh(wt.cage.hostRepo, ["push", "--quiet", "origin", `${expected}:refs/heads/${branch}`], 120_000);
 };
 
 /** Succès du run : le clone et ses sessions sont supprimés, les preuves restent. */

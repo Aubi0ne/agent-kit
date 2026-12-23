@@ -19,7 +19,7 @@ variables:
   # (NPM_CONFIG_REGISTRY, UV_DEFAULT_INDEX, PLAYWRIGHT_DOWNLOAD_HOST) et proxy (HTTPS_PROXY,
   # NO_PROXY) : variables lues nativement par les outils, à déclarer au même endroit.
   # [TODO: CUSTOMIZE] image de la stack, idéalement depuis le registre interne, `just` préinstallé
-  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:24-bookworm + pnpm ; ts-web : idem,
+  # (Python : ghcr.io/astral-sh/uv:python3.12-bookworm ; TS : node:26-bookworm + pnpm ; ts-web : idem,
   # en root car `just ci-setup` installe Chromium et ses paquets système pour Playwright)
   CI_IMAGE: "ghcr.io/astral-sh/uv:python3.12-bookworm"
   JUST_INSTALL_URL: "https://just.systems/install.sh"

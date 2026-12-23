@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import * as core from "../harness/core.ts";
 import * as cage from "../harness/cage.ts";
+import { executorAvailable } from "../.t3/workflows/lib/executor.ts";
 import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
 import * as ci from "../harness/ci.ts";
@@ -3502,6 +3503,12 @@ test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulemen
   const noDocker = await t3cli.sandboxAvailable(env, async () => false);
   assert.equal(noDocker.ok, false);
   assert.match(noDocker.detail, /Docker indisponible/);
+
+  const asked: Array<string> = [];
+  const noImage = await executorAvailable(env, docker, async (image) => (asked.push(image), false));
+  assert.equal(noImage.ok, false, "une image supprimée par un nettoyage refuse le run avant tout clone");
+  assert.match(noImage.detail, /image de Cage absente/);
+  assert.deepEqual(asked, [env.AGENT_KIT_SANDBOX_IMAGE]);
 });
 
 test("t3-cli : un agent routé en Cage sans identifiants est refusé à resolve, en nommant la variable (#294 AC-2)", async () => {
@@ -8394,6 +8401,216 @@ test("rework : worktree sur la branche de la PR, push normal sans force (AC-3)",
   git(repo, "push", "-q", "origin", "agent/issue-1-fix");
   commit(wt.path, "encore.txt", "divergence");
   await assert.rejects(() => core.pushNormal(wt, "agent/issue-1-fix"), /push/);
+});
+
+/** Dépôt avec origin et une PR ouverte dont la branche a divergé de `main`. */
+const cagePrFixture = (name: string) => {
+  const { repo } = fixture(name);
+  const bare = join(root, name, "origin.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "origin", "main");
+  const fork = git(repo, "rev-parse", "main");
+  git(repo, "checkout", "-qb", "agent/issue-1-fix");
+  commit(repo, "fix.txt", "le fix de la PR");
+  const head = git(repo, "rev-parse", "HEAD");
+  git(repo, "push", "-q", "origin", "agent/issue-1-fix");
+  git(repo, "checkout", "-q", "main");
+  commit(repo, "main.txt", "main avance");
+  git(repo, "push", "-q", "origin", "main");
+  const resolved: core.Resolved = {
+    name: "app",
+    repo,
+    remote: bare,
+    base: "main",
+    ticket: "#1",
+    ticketTitle: "corriger la CI",
+    sandbox: { required: true, network: "allowlist" },
+  };
+  return { repo, bare, fork, head, resolved };
+};
+
+test("rework en Cage : le clone part de la tête de la PR, la base est l'ancêtre commun, le tout figé", async () => {
+  const { repo, fork, head, resolved } = cagePrFixture("rework-cage-start");
+  await assert.rejects(core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-rc-0"), /aucun worktree de l'agent sur l'hôte/);
+  const config = cageConfig("rework-cage-start");
+  const wt = await cage.createCageRun(resolved, "run_rework_cage", config, { prBranch: "agent/issue-1-fix" });
+  assert.equal(wt.cage.start, head);
+  assert.equal(wt.cage.base, fork, "le guard et le bundle couvrent toute la PR, pas les commits de main");
+  assert.notEqual(wt.branch, "agent/issue-1-fix", "la branche du clone reste propre au run");
+  const seen: Array<cage.CageRequest> = [];
+  await cage.cageHarvest(async (request) => (seen.push(request), { ok: true, head }), wt, "harvest");
+  assert.equal(seen[0]?.start, head, "l'Exécuteur reçoit le commit de départ");
+  git(repo, "push", "-q", "-f", "origin", "main:agent/issue-1-fix");
+  const replayed = await cage.createCageRun(resolved, "run_rework_cage", config, { prBranch: "agent/issue-1-fix" });
+  assert.deepEqual(replayed.cage, wt.cage, "un rejeu garde la tête figée");
+});
+
+test("rework en Cage : cagePush ne pousse que le commit de la gate, en fast-forward et sans hook", async () => {
+  const { repo, bare, head, resolved } = cagePrFixture("rework-cage-push");
+  const wt = await cage.createCageRun(resolved, "run_rework_push", cageConfig("rework-cage-push"), { prBranch: "agent/issue-1-fix" });
+  const tree = git(repo, "rev-parse", `${head}^{tree}`);
+  const fixed = git(repo, "commit-tree", tree, "-p", head, "-m", "fix: correction");
+  await assert.rejects(cage.cagePush(wt, "agent/issue-1-fix", fixed), /push refusé/, "aucun ref importé : aucun push");
+  git(repo, "update-ref", wt.headRef, fixed);
+  await assert.rejects(cage.cagePush(wt, "agent/issue-1-fix", head), /push refusé/, "autre commit que celui de la gate");
+  writeFileSync(join(repo, ".git/hooks/pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await cage.cagePush(wt, "agent/issue-1-fix", fixed);
+  assert.equal(git(bare, "rev-parse", "refs/heads/agent/issue-1-fix"), fixed);
+  const rival = git(repo, "commit-tree", tree, "-p", head, "-m", "fix: divergent");
+  git(repo, "update-ref", wt.headRef, rival);
+  await assert.rejects(cage.cagePush(wt, "agent/issue-1-fix", rival), /push/, "non fast-forward : refusé");
+  assert.equal(git(bare, "rev-parse", "refs/heads/agent/issue-1-fix"), fixed);
+});
+
+/**
+ * Joue le workflow `rework` sur un Projet sandboxé : vrais dépôts git, faux `gh` et faux Exécuteur
+ * qui enregistre ses requêtes. `commits: false` simule un agent qui ne commite rien.
+ */
+const playSandboxedRework = async (name: string, options: { readonly commits: boolean }) => {
+  const { repo, bare, head, resolved } = cagePrFixture(name);
+  const dir = join(root, name);
+  const requests = join(dir, "requests.jsonl");
+  writeFileSync(requests, "");
+  const executor = join(dir, "runner.mjs");
+  writeFileSync(
+    executor,
+    `import { appendFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+const r = JSON.parse(readFileSync(0, "utf8"));
+appendFileSync(${JSON.stringify(requests)}, JSON.stringify(r) + "\\n");
+const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: r.hostRepo, encoding: "utf8" }).trim();
+const ref = "refs/agent-kit/" + r.runId + "/" + r.branch;
+if (r.op === "resume") git("update-ref", ref, ${options.commits} ? git("commit-tree", r.start + "^{tree}", "-p", r.start, "-m", "fix: ci") : r.start);
+const at = git("rev-parse", ref);
+const ok = { exitCode: 0, stdout: "", stderr: "" };
+const extra = { resume: { sessionId: "s1", output: { text: "cause corrigée" } }, gate: { dirty: "", guard: ok, check: ok }, exec: { ...ok, stdout: "AGENT_KIT_VERIFY_ABSENT" } }[r.op] ?? {};
+console.log(JSON.stringify({ ok: true, head: at, ...extra }));
+`,
+  );
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\n[ \"$1 $2\" = 'run view' ] && echo 'error TS2322 du check'\nexit 0\n", { mode: 0o755 });
+  const home = join(dir, "cage-home");
+  mkdirSync(home);
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, roles: { implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" } } }));
+
+  const steps: Array<string> = [];
+  const stopped: Array<string> = [];
+  const stub = () => ({});
+  type Io = { readonly try: () => Promise<unknown> };
+  class Halt extends Error {}
+  const step = Object.assign(
+    function* (stepName: string, _options: unknown, effect: Io): Generator<Promise<unknown>, unknown, unknown> {
+      steps.push(stepName);
+      return yield effect.try();
+    },
+    {
+      try: function* (stepName: string, _options: unknown, effect: Io): Generator<Promise<unknown>, unknown, unknown> {
+        steps.push(stepName);
+        if (stepName === "resolve") return { outcome: "done", value: resolved };
+        return yield effect.try().then((value) => ({ outcome: "done", value }), (error: unknown) => ({ outcome: "failed", reason: String(error) }));
+      },
+    },
+  );
+  const slots = globalThis as Record<string, unknown>;
+  const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+  const env = { AGENT_HOME: home, AGENT_KIT_EXECUTOR: executor, AGENT_KIT_SANDBOX_IMAGE: "img", AGENT_KIT_SANDBOX_AUTH: "/tmp/auth.json", AGENT_KIT_SANDBOX_POLICY: "/tmp/policy.json", XDG_STATE_HOME: join(dir, "state"), PATH: `${bin}:${process.env.PATH ?? ""}` };
+  const savedEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+  slots.Effect = { fn: (f: unknown) => f, gen: (f: () => unknown) => f(), sync: (f: () => unknown) => ({ try: async () => f() }), tryPromise: (io: Io) => io };
+  slots.Schedule = { exponential: stub };
+  slots.T3 = {
+    workflow: (id: string, config: unknown, body: unknown) => ({ id, config, body }),
+    step,
+    agent: () => assert.fail("aucun agent T3 sur l'hôte pour un Projet sandboxé"),
+    stop: function* (reason: string) {
+      stopped.push(reason);
+      yield Promise.reject(new Halt(reason));
+    },
+    title: function* () {},
+    tags: function* () {},
+  };
+  let result: unknown;
+  try {
+    const url = `../.t3/workflows/rework.ts?cage-test=${name}`;
+    const definition = (await import(url)).default as { body: (input: unknown, run: unknown) => Generator<Promise<unknown>, unknown, unknown> };
+    const link = "https://github.com/o/app/actions/runs/12/job/34";
+    const body = definition.body({ repoPath: "app", issue: "#1", pr: "1", url: "https://github.com/o/app/pull/1", branch: "agent/issue-1-fix", head, check: "check", checkLink: link }, { id: `run-${name}` });
+    let next = body.next();
+    while (next.done !== true) next = body.next(await next.value);
+    result = next.value;
+  } catch (error) {
+    if (!(error instanceof Halt)) throw error;
+  } finally {
+    for (const [target, values] of [[slots, saved], [process.env, savedEnv]] as const) {
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete (target as Record<string, unknown>)[key];
+        else (target as Record<string, unknown>)[key] = value;
+      }
+    }
+  }
+  const sent = readFileSync(requests, "utf8").trim().split("\n").map((line) => JSON.parse(line) as cage.CageRequest);
+  return { bare, repo, head, steps, stopped, result, sent, remote: git(bare, "rev-parse", "refs/heads/agent/issue-1-fix") };
+};
+
+test("rework en Cage : de l'échec au push, agent, gate et verify passent par l'Exécuteur", async () => {
+  const played = await playSandboxedRework("rework-cage-flow", { commits: true });
+  assert.deepEqual(played.stopped, []);
+  assert.deepEqual(played.sent.map((request) => request.op), ["resume", "gate", "exec", "harvest", "finish"]);
+  assert.ok(played.sent.every((request) => request.start === played.head), "chaque Cage repart de la tête de la PR");
+  assert.match(played.sent[0]?.prompt ?? "", /error TS2322 du check/, "le journal lu par l'hôte arrive dans le brief");
+  assert.notEqual(played.remote, played.head, "la correction est poussée");
+  assert.equal(git(played.bare, "rev-parse", `${played.remote}^`), played.head, "en fast-forward sur la tête de la PR");
+  assert.equal((played.result as { sha: string }).sha, played.remote);
+  assert.equal(existsSync(join(dirname(played.repo), ".worktrees")), false, "aucun worktree de l'agent sur l'hôte");
+});
+
+test("rework en Cage : un agent qui ne commite rien escalade à un humain, sans push", async () => {
+  const played = await playSandboxedRework("rework-cage-empty", { commits: false });
+  assert.match(played.stopped[0] ?? "", /n'a commité aucune correction/);
+  assert.ok(played.steps.some((name) => name.startsWith("ready-for-human/harvest")));
+  assert.equal(played.steps.includes("push"), false);
+  assert.equal(played.remote, played.head);
+});
+
+test("refresh d'un Projet sandboxé : fusion et push sur l'hôte sans exécuter aucun hook", async () => {
+  const { repo, bare, resolved } = cagePrFixture("refresh-sandboxed");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "user.name", "t");
+  const witness = join(root, "refresh-sandboxed", "hook-lance");
+  for (const hook of ["post-checkout", "pre-merge-commit", "commit-msg", "post-merge", "pre-push"]) {
+    writeFileSync(join(repo, ".git/hooks", hook), `#!/bin/sh\necho ${hook} >> ${witness}\n`, { mode: 0o755 });
+  }
+  const wt = await core.createBranchWorktree(resolved, "agent/issue-1-fix", "run-refresh-sb", { setup: false });
+  const merged = await core.mergeBase(wt, "main");
+  assert.equal(merged.outcome, "merged");
+  await core.pushNormal(wt, "agent/issue-1-fix", { hooks: false });
+  assert.equal(git(bare, "rev-parse", "refs/heads/agent/issue-1-fix"), git(wt.path, "rev-parse", "HEAD"));
+  assert.equal(existsSync(witness), false, "aucun hook n'a tourné sur l'hôte");
+});
+
+test("rework en Cage : l'hôte lit le journal du check, le brief ne demande plus gh", async () => {
+  const link = "https://github.com/o/app/actions/runs/12/job/34";
+  const calls: Array<ReadonlyArray<string>> = [];
+  const run = async (_command: string, args: ReadonlyArray<string>) => (calls.push(args), { code: 0, stdout: `${"x".repeat(30_000)}FIN`, stderr: "" });
+  const log = await followups.failedCheckLog("/repo", link, { run });
+  assert.deepEqual(calls, [["run", "view", "12", "--repo", "o/app", "--job", "34", "--log-failed"]]);
+  assert.equal(log.length, followups.MAX_CHECK_LOG);
+  assert.match(log, /FIN$/, "la fin du journal est gardée");
+  assert.equal(await followups.failedCheckLog("/repo", "https://ailleurs.example/actions/runs/12/job/34", { run }), "");
+  assert.equal(await followups.failedCheckLog("/repo", undefined, { run }), "");
+  assert.equal(calls.length, 1, "un lien étranger n'appelle jamais gh");
+
+  const { resolved } = cagePrFixture("rework-cage-brief");
+  const wt = { path: "/x", branch: "agent/issue-1-fix", baseSha: "a", artifacts: "/a" };
+  const target = { check: "check", prUrl: "https://github.com/o/app/pull/1", head: "aaaa1111bbbb" };
+  const sandboxed = brief.rework(resolved, wt, { ...target, log: "erreur TS2322" });
+  assert.match(sandboxed, /JOURNAL DU CHECK[\s\S]*erreur TS2322/);
+  assert.doesNotMatch(sandboxed, /gh run view/);
+  assert.match(brief.rework(resolved, wt, { ...target, log: "" }), /reproduis l'échec en local/);
+  assert.match(brief.rework(resolved, wt, target), /gh run view/, "hors Cage, le brief ne change pas");
 });
 
 test("refresh/rework : remoteBranchState distingue branche présente, supprimée, origin injoignable et sans origin", async () => {

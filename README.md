@@ -44,7 +44,7 @@ just check-forges                 # pipelines GitLab + release.sh (réseau, uv)
 just link-skills                  # rend les skills du kit disponibles
 ```
 
-Prérequis : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `openssl` (TLS de la recette Jira).
+Prérequis du kit : `git`, `bash`, [`just`](https://just.systems), Node ≥ 22.18, `openssl` (TLS de la recette Jira) ; profils TS posés (`ts`, `ts-web`, `ts-effect`) : Node ≥ 26.
 
 ## Carte du dépôt
 

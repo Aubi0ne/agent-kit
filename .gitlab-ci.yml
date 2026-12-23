@@ -9,7 +9,7 @@ variables:
   GIT_DEPTH: "0"
   JUST_VERSION: "1.59.0"
   PNPM_VERSION: "11.8.0"
-  CI_IMAGE: "node:24-bookworm"
+  CI_IMAGE: "node:26-bookworm"
   JUST_INSTALL_URL: "https://just.systems/install.sh"
   UV_INSTALL_URL: "https://astral.sh/uv/install.sh"
   GITLEAKS_DOWNLOAD_URL: "https://github.com/gitleaks/gitleaks/releases/download"
