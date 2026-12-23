@@ -245,6 +245,9 @@ if [ "$diff" = 1 ]; then
       if [ ! -L "$tmp/$f" ] || [ ! -L "$target/$f" ] || [ "$(readlink "$tmp/$f")" != "$(readlink "$target/$f")" ]; then
         echo "DIFF $f"; drift=1
       fi
+    elif [ "$(basename "$f")" = .gitignore ] && [ -f "$target/$f" ]; then
+      # Fusion additive à la pose : seule une ligne du socle absente du projet est une dérive.
+      if grep -vxF -f "$target/$f" "$tmp/$f" | grep -v '^#' | grep -q .; then echo "DIFF $f"; drift=1; fi
     elif [ ! -f "$target/$f" ] || ! cmp -s "$tmp/$f" "$target/$f"; then
       echo "DIFF $f"; drift=1
     fi

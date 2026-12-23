@@ -19,7 +19,7 @@ sert de contrat de pose.
 
 `scripts/compose.sh --diff <cible>` relit ce manifeste, recompose le socle d'origine dans un dossier
 temporaire (sans les fichiers `.example-files`) et liste `DIFF <fichier>` pour chaque fichier du
-socle différent ou absent côté projet. La cible n'est jamais modifiée. Codes de sortie : `0` aucune
+socle différent ou absent côté projet ; un `.gitignore` ne compte que si une ligne du socle y manque. La cible n'est jamais modifiée. Codes de sortie : `0` aucune
 dérive, `1` dérive listée, `2` erreur (manifeste absent ou invalide, option). Sans manifeste, `--diff`
 échoue explicitement sans rien écrire.
 
@@ -31,7 +31,8 @@ L'alignement parent/enfant des profils TS couvre aussi les clés communes de `vi
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Manifeste dans chaque profil composé (gitlab, external) et chaque forge/delivery ; `--diff` liste une dérive seule, sans toucher l'arbre ; sans manifeste, refus code 2 sans écriture | `just check-templates` | `ok manifeste : .agent-kit.json valide pour chaque profil…`, `ok delivery : … manifeste…`, `ok retrofit ts : --diff …` |
+| Manifeste dans chaque profil composé (gitlab, external) et chaque forge/delivery | `just check-templates` | `ok manifeste : .agent-kit.json valide pour chaque profil…`, `ok delivery : … manifeste…` |
+| `--diff` liste une dérive seule, sans toucher l'arbre ; un `.gitignore` fusionné n'est pas une dérive ; sans manifeste, refus code 2 sans écriture | `just check-stacks <stack>` (réseau, hors `just check`) | `ok retrofit ts : --diff …` |
 | Alignement parent/enfant étendu (biome, vitest, stack.just) et canary de retrait de `retry: 0` | `just check-templates` | `ok profils : enfants alignés…`, `ok profils : alignement : retrait de retry: 0 d'un enfant refusé` |
 | Parcours retrofit de bout en bout (réseau) | `./tests/retrofit.test.sh ts` | `ok retrofit ts : --diff : fichier modifié signalé seul (DIFF GLOSSARY.md), code 1, arbre intact` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
