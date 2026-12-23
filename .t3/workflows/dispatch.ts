@@ -43,8 +43,9 @@ import * as ratchet from "../../harness/ratchet.ts";
 import * as machine from "../../harness/machine.ts";
 import * as models from "../../harness/models.ts";
 import * as notify from "../../harness/notify.ts";
+import * as glance from "../../harness/glance.ts";
 import * as prLink from "../../harness/pr-link.ts";
-import { projectOfRun, ticketRefOf } from "../../harness/runs.ts";
+import { projectOfRun, ticketRefOf, type RawRun } from "../../harness/runs.ts";
 import * as t3cli from "./lib/t3-cli.ts";
 import { POOL_CONCURRENCY } from "../../harness/pool.ts";
 import { io } from "./lib/schemas.ts";
@@ -123,7 +124,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 18, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 19, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -527,6 +528,9 @@ export default workflow(
           const projects: Array<notify.NotifyProjectState> = [];
           const inProgress: Array<notify.NotifyInProgress> = [];
           const unlinkedPrs: Array<notify.NotifyUnlinkedPr> = [];
+          const glanceProjects: Array<glance.GlanceProject> = [];
+          const readyForHuman: Array<glance.GlanceTicket> = [];
+          const agentFailed: Array<glance.GlanceTicket> = [];
           for (const name of names) {
             try {
               const project = core.resolveProject(name, home);
@@ -564,6 +568,7 @@ export default workflow(
               }
               // Tickets en cours (#315) : lus par le port du kind ; illisibles ou kind sans
               // lecture (`recipe`), la détection d'orphelins n'en invente aucun ce tick-ci.
+              let queue: ReadonlyArray<glance.GlanceQueueTicket> | undefined;
               if (contract.ok && contract.capabilities !== undefined) {
                 try {
                   const forge = core.forgeOf(project.remote);
@@ -579,6 +584,47 @@ export default workflow(
                       ...(ticket.url === undefined ? {} : { url: ticket.url }),
                       ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
                     });
+                  }
+                  // File du Glance (#372) : prêts débloqués vs bloqués ; absent si le port ne
+                  // sait pas lire la file (jamais un zéro inventé).
+                  try {
+                    const listed = await port.listQueue?.(project.path);
+                    if (listed !== undefined) {
+                      queue = listed.map((ticket) => ({
+                        ref: ticket.ref,
+                        ...(ticket.title === undefined ? {} : { title: ticket.title }),
+                        ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                        blockedBy: ticket.blockedBy,
+                      }));
+                    }
+                  } catch {
+                    queue = undefined;
+                  }
+                  // Tickets escaladés à un humain : ready-for-human et agent:failed.
+                  try {
+                    const escalated = await port.listEscalated?.(project.path);
+                    if (escalated !== undefined) {
+                      for (const ticket of escalated.readyForHuman) {
+                        readyForHuman.push({
+                          project: name,
+                          ref: ticket.ref,
+                          title: ticket.title,
+                          ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                          ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
+                        });
+                      }
+                      for (const ticket of escalated.failed) {
+                        agentFailed.push({
+                          project: name,
+                          ref: ticket.ref,
+                          title: ticket.title,
+                          ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                          ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
+                        });
+                      }
+                    }
+                  } catch {
+                    // Tracker illisible : aucun ticket escaladé inventé ce tick.
                   }
                 } catch {
                   // Tracker illisible : déjà signalé pour les PR ci-dessus, rien à ajouter ici.
@@ -607,6 +653,13 @@ export default workflow(
                 }
               }
               projects.push({ name, wip, activeRuns, openAgentPrs: details.length, retainedReady });
+              glanceProjects.push({
+                name,
+                wip,
+                activeRuns,
+                openAgentPrs: details.length,
+                ...(queue === undefined ? {} : { ready: queue }),
+              });
             } catch {
               // Projet illisible : déjà signalé dans le rapport dispatch, ignoré ici.
             }
@@ -690,25 +743,102 @@ export default workflow(
             questions = [];
           }
 
+          // Runs échoués/arrêtés récents pour l'action humaine du Glance (#372) : fenêtre 24 h,
+          // jamais tout l'historique du store.
+          const glanceRuns: Array<glance.GlanceRun> = runs.map((run) => ({ ...run }));
+          try {
+            const recent = await t3cli.recentRuns();
+            const nowMs = Date.parse(tick.scheduledAt);
+            for (const summary of recent) {
+              if (summary.workflow === undefined) continue;
+              const status = String(summary.status ?? "");
+              if (status !== "failed" && status !== "stopped") continue;
+              const runId = String(summary.runId);
+              if (glanceRuns.some((run) => run.runId === runId)) continue;
+              const endedAt =
+                typeof summary.endedAt === "string"
+                  ? summary.endedAt
+                  : typeof summary.updatedAt === "string"
+                    ? summary.updatedAt
+                    : undefined;
+              const endedMs = endedAt === undefined ? Number.NaN : Date.parse(endedAt);
+              if (
+                Number.isFinite(endedMs) &&
+                Number.isFinite(nowMs) &&
+                nowMs - endedMs > glance.FAILED_RUN_WINDOW_MS
+              ) {
+                continue;
+              }
+              const raw = summary as unknown as RawRun;
+              const runProject = projectOfRun(raw, []);
+              const ticketRef = ticketRefOf(raw, []);
+              const subjectUrl = core.webUrl(summary.subject?.url);
+              glanceRuns.push({
+                runId,
+                workflow: String(summary.workflow),
+                ...(typeof summary.version === "number" ? { version: summary.version } : {}),
+                title: String(summary.title ?? runId),
+                ...(runProject === undefined ? {} : { project: runProject }),
+                ...(ticketRef === undefined ? {} : { ref: ticketRef }),
+                status,
+                ...(summary.detail == null || String(summary.detail) === ""
+                  ? {}
+                  : { detail: String(summary.detail) }),
+                ...(subjectUrl === undefined ? {} : { subjectUrl }),
+                updatedAt: typeof summary.updatedAt === "string" ? summary.updatedAt : tick.scheduledAt,
+                steps: [],
+              });
+            }
+          } catch {
+            // Store illisible : aucun run échoué inventé pour le Glance.
+          }
+
+          // Snapshot Glance (#372, AC-2) : écrit atomiquement à chaque tick, même en pause, avant
+          // les notifications ; un échec d'écriture n'échoue jamais le tick.
+          let glanceSnapshot: glance.GlanceSnapshot | undefined;
+          try {
+            glanceSnapshot = glance.projectGlance({
+              now: tick.scheduledAt,
+              runs: glanceRuns,
+              questions,
+              prs,
+              projects: glanceProjects,
+              readyForHuman,
+              agentFailed,
+              lastTickAt: tick.scheduledAt,
+              ...(pause === undefined ? {} : { pause }),
+            });
+            core.writeStatusSnapshot(glanceSnapshot);
+          } catch {
+            glanceSnapshot = undefined;
+          }
+
           // Échecs du tick qui vient de tourner (#314, AC-2) : sans cette projection, un tick en
           // erreur (contrat models.json invalide…) tournait en boucle sans aucune alerte.
           const dispatchFailures = dispatch.dispatchFailures(report);
           const sent = core.readNotifyJournal();
-          const messages = notify.computeNotifications(
-            {
-              prs,
-              projects,
-              runs,
-              questions,
-              inProgress,
-              unlinkedPrs,
-              known: knownWorkflows(),
-              now: tick.scheduledAt,
-              ...(pause === undefined ? {} : { pause }),
-              ...(dispatchFailures.length > 0 ? { dispatchFailures } : {}),
-            },
-            sent,
-          );
+          const digest =
+            glanceSnapshot === undefined
+              ? undefined
+              : glance.morningDigest(glanceSnapshot, sent, tick.scheduledAt);
+          const messages = [
+            ...notify.computeNotifications(
+              {
+                prs,
+                projects,
+                runs,
+                questions,
+                inProgress,
+                unlinkedPrs,
+                known: knownWorkflows(),
+                now: tick.scheduledAt,
+                ...(pause === undefined ? {} : { pause }),
+                ...(dispatchFailures.length > 0 ? { dispatchFailures } : {}),
+              },
+              sent,
+            ),
+            ...(digest === undefined ? [] : [digest]),
+          ];
           // Sans sujet, le rapport du tick est le seul canal : la clé y est livrée une fois, sinon
           // chaque tick répéterait les mêmes notifications et ne serait plus jamais `skipped`.
           const topic = (process.env.NTFY_TOPIC_URL ?? "").trim();

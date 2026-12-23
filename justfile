@@ -470,6 +470,18 @@ runs *args:
 run id *args:
     node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" run "$@"
 
+# Glance (#372) : état courant des agents, action humaine d'abord, bandeau si snapshot absent/périmé.
+[no-cd]
+[positional-arguments]
+status *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" status "$@"
+
+# Page HTML statique du Glance (#372), écrite atomiquement pour un timer indépendant de T3.
+[no-cd]
+[positional-arguments]
+status-page out *args:
+    node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" status-page "$@"
+
 # Runs observables : projection pure sur fixtures anonymisées, adapter sur faux `t3`, canary de schéma (#287).
 check-runs:
     node --test tests/runs.test.ts

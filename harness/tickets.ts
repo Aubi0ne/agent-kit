@@ -71,6 +71,12 @@ export interface InProgressTicket {
   readonly labeledAt?: string;
 }
 
+/** Tickets escaladés à un humain (`ready-for-human` ou `failed`) : action humaine du Glance (#372). */
+export interface EscalatedTickets {
+  readonly readyForHuman: ReadonlyArray<InProgressTicket>;
+  readonly failed: ReadonlyArray<InProgressTicket>;
+}
+
 export interface TicketPort {
   readonly kind: TicketsCapabilities["kind"];
   listReady(repo: string): Promise<ReadonlyArray<TicketRef>>;
@@ -79,6 +85,10 @@ export interface TicketPort {
    * (`recipe` sans recette dédiée), la détection d'orphelins n'est alors pas alimentée.
    */
   readonly listInProgress?: (repo: string) => Promise<ReadonlyArray<InProgressTicket>>;
+  /** Tickets prêts y compris bloqués, pour la file du Glance (#372) ; absent = file non lue. */
+  readonly listQueue?: (repo: string) => Promise<ReadonlyArray<TicketRef>>;
+  /** Tickets en attente d'un humain (`ready-for-human`, `failed`), pour le Glance (#372). */
+  readonly listEscalated?: (repo: string) => Promise<EscalatedTickets>;
   fetch(repo: string, ref: string): Promise<Ticket>;
   isDone(repo: string, ticket: Ticket): Promise<boolean>;
   claim(repo: string, ticket: Ticket): Promise<void>;
@@ -272,6 +282,14 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
     if (!ticket.file) throw new Error(`ticket ${ticket.ref} sans fichier local`);
     return ticket.file;
   };
+  const allTickets = (repo: string): Array<Ticket> => {
+    const dir = join(repo, TICKETS_DIR);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+      .map((name) => read(repo, join(TICKETS_DIR, name)));
+  };
   const withStatus = (body: string, status: string): string =>
     STATUS_LINE.test(body)
       ? body.replace(STATUS_LINE, () => `**Status:** ${status}`)
@@ -283,12 +301,7 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
   return {
     kind: "files",
     async listReady(repo) {
-      const dir = join(repo, TICKETS_DIR);
-      if (!existsSync(dir)) return [];
-      return readdirSync(dir)
-        .filter((name) => name.endsWith(".md"))
-        .sort()
-        .map((name) => read(repo, join(TICKETS_DIR, name)))
+      return allTickets(repo)
         .filter(
           (ticket) =>
             ticket.status === capabilities.label &&
@@ -297,13 +310,27 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
         )
         .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
     },
+    async listQueue(repo) {
+      return allTickets(repo)
+        .filter((ticket) => ticket.status === capabilities.label && prOf(ticket.body) === "")
+        .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
+    },
+    async listEscalated(repo) {
+      const escalated = allTickets(repo).filter(
+        (ticket) => ticket.status === READY_FOR_HUMAN_LABEL || ticket.status === FILES_FAILED_STATUS,
+      );
+      const toEntry = (ticket: Ticket): InProgressTicket => ({
+        ref: ticket.ref,
+        title: ticket.title,
+        labeledAt: statSync(fileOf(ticket)).mtime.toISOString(),
+      });
+      return {
+        readyForHuman: escalated.filter((ticket) => ticket.status === READY_FOR_HUMAN_LABEL).map(toEntry),
+        failed: escalated.filter((ticket) => ticket.status === FILES_FAILED_STATUS).map(toEntry),
+      };
+    },
     async listInProgress(repo) {
-      const dir = join(repo, TICKETS_DIR);
-      if (!existsSync(dir)) return [];
-      return readdirSync(dir)
-        .filter((name) => name.endsWith(".md"))
-        .sort()
-        .map((name) => read(repo, join(TICKETS_DIR, name)))
+      return allTickets(repo)
         .filter((ticket) => ticket.status === capabilities.labels.inProgress)
         // Pas de journal de pose côté fichier : l'écriture du statut par `claim` date la pose.
         .map((ticket) => ({
@@ -414,42 +441,90 @@ export const githubTicketPort = (
     );
     return blockers.filter((_, index) => open[index]);
   };
+  const readyCandidates = async (
+    repo: string,
+  ): Promise<Array<{ ref: string; title: string; url: string; blockedBy: ReadonlyArray<string>; labels: ReadonlyArray<string> }>> => {
+    const raw = JSON.parse(
+      await gh(repo, [
+        "issue",
+        "list",
+        "--repo",
+        options.slug,
+        "--label",
+        capabilities.label,
+        "--state",
+        "open",
+        "--json",
+        "number,title,url,body,labels",
+      ]),
+    ) as ReadonlyArray<Record<string, unknown>>;
+    const candidates = [...raw]
+      .sort((a, b) => Number(a.number) - Number(b.number))
+      .map((issue) => {
+        const labels = Array.isArray(issue.labels)
+          ? issue.labels.map((label) => String((label as { name?: unknown }).name ?? label))
+          : [];
+        return {
+          ref: `#${String(issue.number)}`,
+          title: String(issue.title ?? ""),
+          url: String(issue.url ?? ""),
+          blockedBy: blockedByOf(String(issue.body ?? ""), capabilities.blockedBy),
+          labels,
+        };
+      })
+      .filter((issue) => !hasBlockingLifecycleLabel(issue.labels, capabilities.labels))
+      .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
+    return Promise.all(candidates);
+  };
+  const listByLabel = async (repo: string, label: string): Promise<Array<InProgressTicket>> => {
+    const raw = JSON.parse(
+      await gh(repo, [
+        "issue",
+        "list",
+        "--repo",
+        options.slug,
+        "--label",
+        label,
+        "--state",
+        "open",
+        "--json",
+        "number,title,url,updatedAt",
+      ]),
+    ) as ReadonlyArray<Record<string, unknown>>;
+    return [...raw]
+      .sort((a, b) => Number(a.number) - Number(b.number))
+      .map((issue) => {
+        const url = typeof issue.url === "string" && issue.url !== "" ? issue.url : undefined;
+        return {
+          ref: `#${String(issue.number)}`,
+          title: String(issue.title ?? ""),
+          ...(url === undefined ? {} : { url }),
+          ...(typeof issue.updatedAt === "string" && issue.updatedAt !== ""
+            ? { labeledAt: issue.updatedAt }
+            : {}),
+        };
+      });
+  };
   return {
     kind: "github",
     async listReady(repo) {
-      const raw = JSON.parse(
-        await gh(repo, [
-          "issue",
-          "list",
-          "--repo",
-          options.slug,
-          "--label",
-          capabilities.label,
-          "--state",
-          "open",
-          "--json",
-          "number,title,url,body,labels",
-        ]),
-      ) as ReadonlyArray<Record<string, unknown>>;
-      const candidates = [...raw]
-        .sort((a, b) => Number(a.number) - Number(b.number))
-        .map((issue) => {
-          const labels = Array.isArray(issue.labels)
-            ? issue.labels.map((label) => String((label as { name?: unknown }).name ?? label))
-            : [];
-          return {
-            ref: `#${String(issue.number)}`,
-            title: String(issue.title ?? ""),
-            url: String(issue.url ?? ""),
-            blockedBy: blockedByOf(String(issue.body ?? ""), capabilities.blockedBy),
-            labels,
-          };
-        })
-        .filter((issue) => !hasBlockingLifecycleLabel(issue.labels, capabilities.labels))
-        .map(async (issue) => ({ ...issue, blockedBy: await stillOpen(repo, issue.blockedBy) }));
-      return (await Promise.all(candidates))
+      return (await readyCandidates(repo))
         .filter((issue) => issue.blockedBy.length === 0)
         .map(({ ref, title, url, blockedBy, labels }) => ({ ref, title, url, blockedBy, labels }));
+    },
+    async listQueue(repo) {
+      return (await readyCandidates(repo)).map(({ ref, title, url, blockedBy }) => ({
+        ref,
+        title,
+        url,
+        blockedBy,
+      }));
+    },
+    async listEscalated(repo) {
+      return {
+        readyForHuman: await listByLabel(repo, READY_FOR_HUMAN_LABEL),
+        failed: await listByLabel(repo, capabilities.labels.failed),
+      };
     },
     async listInProgress(repo) {
       const raw = JSON.parse(
@@ -766,6 +841,12 @@ export const recipeTicketPort = (
       return parseRecipeTicketList(raw).filter(
         (item) => !hasBlockingLifecycleLabel(item.labels ?? [], capabilities.labels),
       );
+    },
+    async listQueue(repo) {
+      const raw = await readJson<unknown>(repo, recipe.list, {});
+      return parseRecipeTicketList(raw)
+        .filter((item) => !hasBlockingLifecycleLabel(item.labels ?? [], capabilities.labels))
+        .map(({ ref, title, blockedBy }) => ({ ref, title, blockedBy }));
     },
     async fetch(repo, ref) {
       const raw = await readJson<{
