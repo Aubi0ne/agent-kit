@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import * as core from "../harness/core.ts";
 import * as cage from "../harness/cage.ts";
-import { executorAvailable } from "../.t3/workflows/lib/executor.ts";
+import { callExecutor, executorAvailable } from "../.t3/workflows/lib/executor.ts";
 import * as brief from "../harness/briefs.ts";
 import * as capabilities from "../harness/capabilities.ts";
 import * as ci from "../harness/ci.ts";
@@ -3508,6 +3508,21 @@ test("t3-cli : la sonde d'Exécuteur est fermée par défaut et ouverte seulemen
   assert.equal(noImage.ok, false, "une image supprimée par un nettoyage refuse le run avant tout clone");
   assert.match(noImage.detail, /image de Cage absente/);
   assert.deepEqual(asked, [env.AGENT_KIT_SANDBOX_IMAGE]);
+});
+
+test("executor : le runner est lancé par node même quand T3 est un binaire autonome", async () => {
+  const dir = join(root, "executor-exec-path");
+  mkdirSync(dir, { recursive: true });
+  const runner = join(dir, "runner.mjs");
+  writeFileSync(runner, 'console.log(JSON.stringify({ ok: true, runId: "lance-par-node" }));\n');
+  const saved = process.execPath;
+  process.execPath = "/bin/false"; // T3 : `process.execPath` désigne `t3`, pas Node
+  try {
+    const response = await callExecutor({ op: "finish", runId: "r", step: "s", runDir: dir }, { AGENT_KIT_EXECUTOR: runner });
+    assert.equal(response.runId, "lance-par-node");
+  } finally {
+    process.execPath = saved;
+  }
 });
 
 test("t3-cli : un agent routé en Cage sans identifiants est refusé à resolve, en nommant la variable (#294 AC-2)", async () => {
