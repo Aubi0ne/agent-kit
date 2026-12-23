@@ -28,6 +28,16 @@ l'environnement du serveur puis dans `~/.t3/service.env` (ou `T3CODE_SERVICE_ENV
 prime sur `NTFY_URL`. Absente, la notification ne part que dans le journal local
 (`~/.local/state/home-repo/followups/merges.jsonl`). Défaut : vide.
 
+### NTFY_ACCESS_TOKEN
+
+Jeton d'accès ntfy du harness, envoyé en `Authorization: Bearer` par `dispatch` et `after-merge`.
+Lu par [`.t3/workflows/lib/service-env.ts`](../../.t3/workflows/lib/service-env.ts)
+(`ntfyAccessToken`) dans l'environnement du serveur puis dans `~/.t3/service.env` (ou
+`T3CODE_SERVICE_ENV`). Requis quand le serveur ntfy est fermé par défaut
+(`auth-default-access: deny-all`) ; absent, l'envoi reçoit 401/403 et la notification est
+retentée au tick suivant (le dispatch n'échoue jamais). Ne vit que dans `~/.t3/service.env` :
+jamais dans le dépôt, un test ou un message. Défaut : vide.
+
 ### GLANCE_T3_URL
 
 Base de l'UI T3 pour les liens profonds vers les runs dans la page Glance. Lue par

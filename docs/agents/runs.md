@@ -289,26 +289,26 @@ version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2
 d'après-merge et le digest matinal. Aucun bouton de mutation depuis la notification : seul le lien
 (`Click`) mène à la PR ou au run, où l'humain décide avec le contexte.
 
-Configuration : poser le sujet dans `~/.t3/service.env`, puis redémarrer T3 pour qu'il le charge :
-
-```bash
-NTFY_TOPIC_URL=https://ntfy.exemple/…
-```
-
-L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il n'est pas ASCII,
-`Click` quand le sujet porte une URL, `Tags`, `Priority` quand la décision en pose une). Si
-l'hôte pose aussi un jeton dans le même fichier, il part en `Authorization: Bearer …` des deux
-côtés (`dispatch` et `after-merge`) — nécessaire seulement quand le serveur ntfy exige une auth
-(`auth-default-access: deny-all`) :
+Configuration : poser le sujet et le jeton d'accès dans `~/.t3/service.env`, puis redémarrer T3
+pour qu'il le charge :
 
 ```bash
 NTFY_TOPIC_URL=https://ntfy.exemple/…
 NTFY_ACCESS_TOKEN=tk_…
 ```
 
-Variable absente : chaque notification apparaît une
-fois dans le rapport du tick, sans erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi n'échoue jamais le dispatch (la clé n'est pas enregistrée, le tick
-suivant réessaie). L'URL du sujet est un secret : jamais dans le dépôt, un test ou un message.
+L'adapter POSTe le corps sur cette URL (en-têtes `Title`, encodé RFC 2047 s'il n'est pas ASCII,
+`Click` quand le sujet porte une URL, `Tags`, `Priority` quand la décision en pose une). Le jeton
+part en `Authorization: Bearer …` des deux côtés (`dispatch` et `after-merge`) : il est **requis**
+quand le serveur ntfy est fermé par défaut (`auth-default-access: deny-all`), et optionnel
+seulement pour un serveur sans auth. Le téléphone a son propre jeton en lecture seule, saisi dans
+l'app Android, jamais celui du harness.
+
+`NTFY_TOPIC_URL` absente : chaque notification apparaît une fois dans le rapport du tick, sans
+erreur, et sa clé est enregistrée comme livrée. Un échec d'envoi (dont un 401/403 faute de jeton
+valide en `deny-all`) n'échoue jamais le dispatch : la clé n'est pas enregistrée, le tick suivant
+réessaie. Le sujet et le jeton sont des secrets : jamais dans le dépôt, un test ou un message ;
+`NTFY_ACCESS_TOKEN` ne vit que dans `~/.t3/service.env`.
 
 ### Détection des orphelins
 
