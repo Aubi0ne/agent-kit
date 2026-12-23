@@ -155,6 +155,7 @@ for (const child of fs.readdirSync(root)) {
   const pkg = [json(parent, "package.json"), json(child, "package.json")];
   if (pkg[1]) {
     if (pkg[1].packageManager !== pkg[0].packageManager) errors.push(`${child} : packageManager`);
+    if (JSON.stringify(pkg[1].engines) !== JSON.stringify(pkg[0].engines)) errors.push(`${child} : engines`);
     for (const kind of ["dependencies", "devDependencies"])
       for (const [name, v] of Object.entries(pkg[0][kind] ?? {})) {
         const mine = pkg[1].dependencies?.[name] ?? pkg[1].devDependencies?.[name];
@@ -339,5 +340,38 @@ done
 if [ "$retry_ok" = 1 ] && ! grep -q 'fakeTimers' "$repo/templates/stacks/ts/vitest.config.ts"; then
   ok "vitest : retry: 0 explicite dans les trois stacks TS, aucun fakeTimers global"
 else ko "vitest retry"; fi
+
+# ── Runtime Node 26 (#357) : le kit et les trois profils TS visent la ligne 26 ──
+if node - "$repo" >"$work/out" 2>&1 <<'EOF'; then ok "kit : CI GitHub/GitLab et Dockerfile sur Node 26"; else ko "runtime Node 26 du kit"; fi
+const fs = require("node:fs");
+const path = require("node:path");
+const root = process.argv[2];
+const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
+const errors = [];
+for (const file of [".github/workflows/check.yml", ".github/actions/check-stack/action.yml", "templates/stacks/ts/.github/actions/setup/action.yml"]) {
+  const versions = [...read(file).matchAll(/^\s*node-version:\s*(\S+)\s*$/gm)].map((match) => match[1]);
+  if (versions.length === 0 || versions.some((version) => version !== "26")) errors.push(`${file} : node-version ${versions.join(", ") || "absent"}`);
+}
+if (!/^\s*CI_IMAGE:\s*"node:26-bookworm"\s*$/m.test(read(".gitlab-ci.yml"))) errors.push(".gitlab-ci.yml : CI_IMAGE hors Node 26");
+if (!/^FROM node:26-alpine AS build$/m.test(read("Dockerfile"))) errors.push("Dockerfile : build hors Node 26");
+if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+EOF
+
+for prof in ts ts-web ts-effect; do
+  "$repo/scripts/compose.sh" "$prof" "$work/node-$prof" >"$work/out" 2>&1
+  if node - "$work/node-$prof" >"$work/out" 2>&1 <<'EOF'; then ok "$prof : Node 26 (engines >=26, @types/node 26, setup CI 26)"; else ko "runtime Node 26 $prof"; fi
+const fs = require("node:fs");
+const path = require("node:path");
+const root = process.argv[2];
+const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const setup = fs.readFileSync(path.join(root, ".github/actions/setup/action.yml"), "utf8");
+const errors = [];
+if (pkg.engines?.node !== ">=26") errors.push(`engines.node ${pkg.engines?.node} ≠ >=26`);
+const types = pkg.devDependencies?.["@types/node"];
+if (!/^26\.\d+\.\d+$/.test(types ?? "")) errors.push(`@types/node ${types} hors ligne 26`);
+if (!/^\s*node-version:\s*26\s*$/m.test(setup)) errors.push("action setup : node-version 26 absent");
+if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+EOF
+done
 
 [ "$failures" -eq 0 ] && echo "profils : tous les cas passent" || { echo "profils : $failures cas en échec" >&2; exit 1; }

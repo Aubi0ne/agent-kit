@@ -20,7 +20,7 @@ just docs-check        # staging temporaire + liens/ancres/urls, sans écrire
 docker build -t agent-kit-docs .   # build complet : staging, npm ci, astro build, nginx
 ```
 
-Le `Dockerfile` racine est multi-stage (`node:24-alpine` → `nginx:alpine`, Node `>= 22.23.4`
+Le `Dockerfile` racine est multi-stage (`node:26-alpine` → `nginx:alpine`, Node `>= 22.23.4`
 requis par `astro@7.5.1`) : il stage les sources, installe les dépendances épinglées de `site/`
 (`npm ci`), build le site (`astro build`, validation `starlight-links-validator` incluse) et
 sert le `dist/` avec nginx. Le contexte reste la racine du dépôt pour Dokploy ; l'étape de build
