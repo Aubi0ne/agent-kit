@@ -1,7 +1,8 @@
 /**
  * after-merge — adapter T3. Déclenché par le tick de `dispatch` quand l'issue porte encore
  * `agent:pr-open` et que sa PR est mergée : ferme l'issue si elle est ouverte, retire le label,
- * journalise le merge et notifie le prochain ticket prêt (ntfy si l'hôte fournit l'URL du sujet,
+ * enrichit le journal du merge (projet, titre, mode, risque, preuve, signaux à tester) et notifie
+ * le prochain ticket prêt (ntfy priorité 2 avec lien cliquable si l'hôte fournit l'URL du sujet,
  * sinon journal seul). Retirer `agent:pr-open` rend la tâche idempotente (ADR 0025).
  *
  * Ne merge jamais, n'active jamais l'auto-merge et ne ferme jamais la PR (AC-6).
@@ -25,10 +26,15 @@ const Payload = Schema.Struct({
 
 const Closed = Schema.Struct({ closed: Schema.Boolean });
 const Channel = Schema.Literals(["ntfy", "journal"]);
+const Delivered = Schema.Struct({
+  channel: Channel,
+  journal: Schema.String,
+  message: Schema.String,
+});
 
 export default workflow(
   "after-merge",
-  { version: 2, payload: Payload, concurrency: 1 },
+  { version: 3, payload: Payload, concurrency: 1 },
   Effect.fn(function* (input) {
     const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
@@ -41,6 +47,8 @@ export default workflow(
       return yield* stop(`contrat invalide : ${contract.errors.join(" ; ")}`);
     }
     const prOpenLabel = contract.capabilities.tickets.labels.prOpen;
+    const uiPaths =
+      contract.capabilities.shots.kind === "recipe" ? contract.capabilities.shots.uiPaths : undefined;
     const closed = yield* step("close-issue", { returns: Closed }, io(() =>
       followups.closeMergedIssue(r.repo, r.remote, input.issue, prOpenLabel),
     ));
@@ -54,23 +62,29 @@ export default workflow(
       const ready = await port.listReady(r.repo);
       return ready[0]?.ref;
     }));
-    const message = followups.mergeMessage(next);
-
-    const delivered = yield* step.try("notify", { returns: Channel }, io(() =>
-      followups.publishNtfy(ntfyTopicUrl(), message, { token: ntfyAccessToken() }),
-    ));
-    const channel: "ntfy" | "journal" = delivered.outcome === "done" ? delivered.value : "journal";
-    const journal = yield* step("journal", { returns: Schema.String }, io(() =>
-      followups.recordMerge({
-        at: new Date().toISOString(),
+    const token = ntfyAccessToken();
+    const delivered = yield* step("deliver", { returns: Delivered }, io(async () => {
+      const result = await followups.deliverMerge({
+        project: r.name,
+        repo: r.repo,
+        remote: r.remote,
         issue: input.issue,
         pr: input.pr,
         url: input.url,
         ...(input.mergedAt === undefined ? {} : { mergedAt: input.mergedAt }),
-        message,
-        channel,
-      }),
-    ));
-    return { closed: closed.closed, next: next ?? null, message, channel, journal };
+        ...(next === undefined ? {} : { next }),
+        ...(uiPaths === undefined ? {} : { uiPaths }),
+        ntfyUrl: ntfyTopicUrl(),
+        ...(token === undefined ? {} : { ntfyToken: token }),
+      });
+      return { channel: result.channel, journal: result.journal, message: result.notification.body };
+    }));
+    return {
+      closed: closed.closed,
+      next: next ?? null,
+      message: delivered.message,
+      channel: delivered.channel,
+      journal: delivered.journal,
+    };
   }),
 );
