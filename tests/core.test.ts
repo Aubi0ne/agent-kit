@@ -7947,6 +7947,435 @@ test("followups : after-merge ferme l'issue, retire le label, journalise et noti
   assert.equal(entry.channel, "journal");
 });
 
+test("followups : after-merge enrichit le journal depuis une forge factice, append-only (AC-1)", async () => {
+  const dir = join(root, "followups-enriched");
+  mkdirSync(dir, { recursive: true });
+  const journal = join(dir, "merges.jsonl");
+  const calls: Array<string> = [];
+  const facts = {
+    title: "feat(ui): bouton de validation",
+    body: [
+      "## Risque & Preuves",
+      "- **Risque :** **low** — porte réversible.",
+      "- **Niveau de preuve : 4/5** — scénario AC-n observé · `/verify` `pass` (`aaaa1111`)",
+      "- **Non prouvé :** parcours mobile non exercé",
+    ].join("\n"),
+    files: [{ path: "src/ui/Button.tsx" }],
+    mergedAt: "2026-12-23T10:00:00Z",
+  };
+  const run: tickets.CommandRunner = async (_command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "pr" && args[1] === "view") {
+      return { code: 0, stdout: JSON.stringify(facts), stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: "commande inattendue" };
+  };
+  const base = {
+    project: "app",
+    repo: "/repo",
+    remote: "https://github.com/o/app.git",
+    issue: "#395",
+    pr: "396",
+    url: "https://github.com/o/app/pull/396",
+    next: "#397",
+    uiPaths: ["src/ui/**"],
+    run,
+    journalFile: journal,
+    traceFile: join(dir, "auto-merge.jsonl"),
+  };
+  const delivered = await followups.deliverMerge({
+    ...base,
+    at: "2026-12-23T10:01:00Z",
+    ntfyUrl: "https://ntfy.example/app",
+    fetch: async () => new Response("ok"),
+  });
+  assert.equal(delivered.channel, "ntfy");
+  assert.match(calls.join("\n"), /pr view https:\/\/github.com\/o\/app\/pull\/396 --json title,body,files,mergedAt/);
+  const entry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.deepEqual(
+    {
+      project: entry.project,
+      title: entry.title,
+      url: entry.url,
+      mode: entry.mode,
+      risk: entry.risk,
+      proofLevel: entry.proofLevel,
+      visible: entry.visible,
+      ui: entry.ui,
+      unproven: entry.unproven,
+    },
+    {
+      project: "app",
+      title: "feat(ui): bouton de validation",
+      url: "https://github.com/o/app/pull/396",
+      mode: "human",
+      risk: "low",
+      proofLevel: 4,
+      visible: true,
+      ui: true,
+      unproven: true,
+    },
+    "le journal enrichi porte les faits de la PR, le mode humain par défaut et les signaux à tester",
+  );
+  assert.equal(entry.issue, "#395", "les champs existants restent présents");
+  assert.equal(entry.pr, "396");
+  assert.equal(entry.mergedAt, "2026-12-23T10:00:00Z");
+  assert.equal(entry.channel, "ntfy");
+
+  const second = await followups.deliverMerge({
+    ...base,
+    pr: "397",
+    url: "https://github.com/o/app/pull/397",
+    at: "2026-12-23T10:02:00Z",
+  });
+  assert.equal(second.channel, "journal");
+  const lines = readFileSync(journal, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2, "le journal reste append-only : deux merges, deux lignes");
+  assert.equal((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).pr, "396");
+  assert.equal((JSON.parse(lines[1] ?? "{}") as Record<string, unknown>).pr, "397");
+});
+
+test("followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide (AC-1)", () => {
+  for (const title of [
+    "feat(ui): bouton",
+    "fix: crash au démarrage",
+    "perf(api): moins d'appels",
+    "revert: annuler le correctif",
+    "docs!: retirer l'ancienne API",
+    "feat(security): durcir la porte",
+    "feat: drop legacy flag",
+  ]) {
+    assert.equal(followups.isVisibleChange(title), true, `${title} est visible au sens de cliff.toml`);
+  }
+  for (const title of [
+    "docs: guide",
+    "chore: ménage",
+    "test: couvrir le cas",
+    "refactor: renommer",
+    "refactor(security): durcir la porte",
+    "docs: drop legacy flag",
+    "ci: accélérer",
+    "wip: indécis",
+    "",
+  ]) {
+    assert.equal(followups.isVisibleChange(title), false, `${title || "(vide)"} n'est pas visible`);
+  }
+  assert.equal(followups.hasUnproven("- **Non prouvé :** rien"), false, "un Non prouvé neutre ne compte pas");
+  assert.equal(followups.hasUnproven("- **Non prouvé :** mobile non vérifié"), true);
+  assert.equal(followups.hasUnproven("corps sans bloc"), false);
+});
+
+test("followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés (AC-2)", async () => {
+  const dir = join(root, "followups-mode");
+  mkdirSync(dir, { recursive: true });
+  const journal = join(dir, "merges.jsonl");
+  const trace = join(dir, "auto-merge.jsonl");
+  const url = "https://github.com/o/app/pull/396";
+  followups.recordAutoMergeTrace(
+    { at: "2026-12-23T10:00:00Z", project: "app", pr: "396", url },
+    trace,
+  );
+  assert.equal(followups.mergeModeOf("app", "396", { url, file: trace }), "auto");
+  assert.equal(followups.mergeModeOf("autre", "396", { url, file: trace }), "human", "la trace est par projet");
+  assert.equal(followups.mergeModeOf("app", "999", { file: trace }), "human", "une autre PR reste humaine");
+
+  const readFacts = async () => ({ code: 0, stdout: JSON.stringify({ title: "fix: livrer", body: "", files: [] }), stderr: "" });
+  const auto = await followups.deliverMerge({
+    project: "app",
+    repo: "/repo",
+    remote: "https://github.com/o/app.git",
+    issue: "#395",
+    pr: "396",
+    url,
+    next: "#397",
+    run: readFacts,
+    journalFile: journal,
+    traceFile: trace,
+    at: "2026-12-23T10:01:00Z",
+  });
+  const autoEntry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.equal(autoEntry.mode, "auto");
+  assert.equal(autoEntry.risk, "unknown", "un corps vide dégrade le risque en unknown");
+  assert.equal(autoEntry.proofLevel, "unknown", "un corps vide dégrade le niveau de preuve en unknown");
+  assert.equal(autoEntry.visible, true, "fix reste visible même sans corps");
+  assert.equal(autoEntry.ui, false);
+  assert.equal(autoEntry.unproven, false);
+  assert.match(auto.notification.body, /· auto ·/, "la notification nomme le mode auto");
+  assert.match(auto.notification.body, /mergé, prochain ticket prêt : #397/);
+
+  const human = await followups.deliverMerge({
+    project: "app",
+    repo: "/repo",
+    remote: "https://github.com/o/app.git",
+    issue: "#395",
+    pr: "398",
+    url: "https://github.com/o/app/pull/398",
+    run: async () => ({ code: 1, stdout: "", stderr: "PR introuvable" }),
+    journalFile: journal,
+    traceFile: trace,
+    at: "2026-12-23T10:02:00Z",
+  });
+  const lines = readFileSync(journal, "utf8").trim().split("\n");
+  const degraded = JSON.parse(lines[1] ?? "{}") as Record<string, unknown>;
+  assert.equal(degraded.mode, "human");
+  assert.equal(degraded.title, "unknown", "une PR illisible dégrade le titre en unknown");
+  assert.equal(degraded.risk, "unknown");
+  assert.equal(degraded.proofLevel, "unknown");
+  assert.equal(degraded.visible, false);
+  assert.equal(degraded.ui, false);
+  assert.equal(degraded.unproven, false);
+  assert.equal(human.channel, "journal");
+  assert.match(human.notification.body, /· humain ·/);
+
+  writeFileSync(trace, "ligne illisible\n");
+  assert.equal(followups.mergeModeOf("app", "396", { url, file: trace }), "human", "trace illisible : human sans échouer");
+});
+
+test("followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé (AC-3)", async () => {
+  const dir = join(root, "followups-notify");
+  mkdirSync(dir, { recursive: true });
+  const url = "https://github.com/o/app/pull/396";
+  const posts: Array<{ url: string; body: string; headers: Record<string, string> }> = [];
+  const notification = followups.mergeNotification({
+    project: "app",
+    title: "fix(ui): corriger le bouton",
+    mode: "human",
+    risk: "medium",
+    url,
+    next: "#42",
+  });
+  assert.equal(notification.priority, 2);
+  assert.equal(notification.url, url);
+  assert.match(notification.body, /app · fix\(ui\): corriger le bouton · humain · medium · https:\/\/github\.com\/o\/app\/pull\/396/);
+  assert.match(notification.body, /mergé, prochain ticket prêt : #42/);
+
+  const delivered = await followups.deliverMerge({
+    project: "app",
+    repo: "/repo",
+    remote: "https://github.com/o/app.git",
+    issue: "#395",
+    pr: "396",
+    url,
+    next: "#42",
+    ntfyUrl: "https://ntfy.example/app",
+    ntfyToken: "tk_secret",
+    run: async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        title: "fix(ui): corriger le bouton",
+        body: "- **Risque :** **medium** — revue requise.",
+        files: [],
+      }),
+      stderr: "",
+    }),
+    fetch: async (target, init) => {
+      posts.push({
+        url: String(target),
+        body: String(init?.body ?? ""),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+      });
+      return new Response("ok");
+    },
+    journalFile: join(dir, "merges.jsonl"),
+    traceFile: join(dir, "auto-merge.jsonl"),
+  });
+  assert.equal(delivered.channel, "ntfy");
+  const sent = posts[0];
+  assert.ok(sent !== undefined, "la notification part sur ntfy");
+  assert.equal(sent.headers.Priority, "2", "priorité basse informative");
+  assert.equal(sent.headers.Click, url, "lien cliquable en en-tête Click");
+  const encoded = sent.headers.Title ?? "";
+  const encodedValue = /^=\?UTF-8\?B\?(.*)\?=$/.exec(encoded)?.[1];
+  const decodedTitle = encodedValue === undefined ? encoded : Buffer.from(encodedValue, "base64").toString("utf8");
+  assert.match(decodedTitle, /app/);
+  assert.match(decodedTitle, /corriger le bouton/);
+  assert.match(decodedTitle, /humain/);
+  assert.match(decodedTitle, /medium/);
+  assert.match(sent.body, new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(sent.body, /mergé, prochain ticket prêt : #42/);
+});
+
+test("followups : échec d'envoi ntfy non bloquant, journal seul écrit (AC-4)", async () => {
+  const dir = join(root, "followups-ntfy-fail");
+  mkdirSync(dir, { recursive: true });
+  const journal = join(dir, "merges.jsonl");
+  let posts = 0;
+  const delivered = await followups.deliverMerge({
+    project: "app",
+    repo: "/repo",
+    remote: "https://github.com/o/app.git",
+    issue: "#395",
+    pr: "396",
+    url: "https://github.com/o/app/pull/396",
+    next: "#397",
+    ntfyUrl: "https://ntfy.example/app",
+    run: async () => ({
+      code: 0,
+      stdout: JSON.stringify({ title: "feat: nouveau flux", body: "- **Risque :** **low**", files: [] }),
+      stderr: "",
+    }),
+    fetch: async () => {
+      posts++;
+      return new Response("panne", { status: 503 });
+    },
+    journalFile: journal,
+    traceFile: join(dir, "auto-merge.jsonl"),
+    at: "2026-12-23T10:00:00Z",
+  });
+  assert.equal(posts, 1, "l'envoi ntfy est tenté");
+  assert.equal(delivered.channel, "journal", "un échec ntfy n'empêche pas la livraison");
+  const entry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.equal(entry.channel, "journal");
+  assert.equal(entry.project, "app");
+  assert.equal(entry.title, "feat: nouveau flux");
+  assert.equal(entry.risk, "low");
+  assert.match(String(entry.message), /mergé, prochain ticket prêt : #397/);
+});
+
+test("workflow after-merge : forge factice, trace auto, journal enrichi et notification cliquable (AC-1, AC-3)", async () => {
+  const { repo } = fixture("after-merge-workflow");
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "files" },
+      shots: { kind: "recipe", run: "just shots", publish: "none", uiPaths: ["src/ui/**"] },
+      sandbox: { required: false, network: "open" },
+    }),
+  );
+  const dir = join(root, "after-merge-workflow");
+  const state = join(dir, "state");
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const calls = join(dir, "gh-calls.log");
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+if [ "$1 $2" = "pr view" ]; then
+  printf '%s' ${JSON.stringify(
+    JSON.stringify({
+      title: "feat(ui): bouton",
+      body: "- **Risque :** **low**\n- **Niveau de preuve : 4/5**\n- **Non prouvé :** mobile non vérifié",
+      files: [{ path: "src/ui/Button.tsx" }],
+    }),
+  )}
+  exit 0
+fi
+exit 1
+`,
+    { mode: 0o755 },
+  );
+  const url = "https://github.com/o/app/pull/396";
+  followups.recordAutoMergeTrace(
+    { at: "2026-12-23T10:00:00Z", project: "app", pr: "396", url },
+    join(state, "home-repo", "followups", "auto-merge.jsonl"),
+  );
+  const posts: Array<{ headers: Record<string, string>; body: string }> = [];
+  const originalFetch = globalThis.fetch;
+  const env = {
+    XDG_STATE_HOME: state,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    NTFY_TOPIC_URL: "https://ntfy.example/app",
+    T3CODE_SERVICE_ENV: join(dir, "absent.env"),
+  };
+  const savedEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  const slots = globalThis as Record<string, unknown>;
+  const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+  const stub = () => ({});
+  class Halt extends Error {}
+  const resolved = {
+    name: "app",
+    repo,
+    remote: "https://github.com/o/app.git",
+    base: "main",
+    ticket: "#395",
+    ticketTitle: "feat(merge): journal enrichi",
+  };
+  const steps: Array<string> = [];
+  const step = Object.assign(
+    function* (name: string, _options: unknown, effect: { readonly try: () => Promise<unknown> }): Generator<Promise<unknown>, unknown, unknown> {
+      steps.push(name);
+      if (name === "close-issue") return { closed: true };
+      if (name === "next-ready") return "#397";
+      return yield effect.try();
+    },
+    {
+      try: function* (name: string, _options: unknown, effect: { readonly try: () => Promise<unknown> }): Generator<Promise<unknown>, unknown, unknown> {
+        steps.push(name);
+        if (name === "resolve") return { outcome: "done", value: resolved };
+        return yield effect.try().then(
+          (value) => ({ outcome: "done", value }),
+          (error: unknown) => ({ outcome: "failed", reason: String(error) }),
+        );
+      },
+    },
+  );
+  let result: Record<string, unknown> = {};
+  try {
+    Object.assign(process.env, env);
+    globalThis.fetch = async (_target, init) => {
+      posts.push({
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: String(init?.body ?? ""),
+      });
+      return new Response("ok");
+    };
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: () => unknown) => f(), sync: (f: () => unknown) => ({ try: async () => f() }), tryPromise: (io: { readonly try: () => Promise<unknown> }) => io };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step,
+      stop: function* (reason: string) {
+        yield Promise.reject(new Halt(reason));
+      },
+      title: function* () {},
+      tags: function* () {},
+    };
+    const imported = await import(`../.t3/workflows/after-merge.ts?workflow-test=${String(Date.now())}`);
+    const definition = imported.default as { body: (input: unknown, run: unknown) => Generator<Promise<unknown>, unknown, unknown> };
+    const body = definition.body({ repoPath: "app", issue: "#395", pr: "396", url }, { id: "run-after-merge" });
+    let next = body.next();
+    while (next.done !== true) next = body.next(await next.value);
+    result = next.value as Record<string, unknown>;
+  } catch (error) {
+    if (!(error instanceof Halt)) throw error;
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [target, values] of [[slots, saved], [process.env, savedEnv]] as const) {
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete (target as Record<string, unknown>)[key];
+        else (target as Record<string, unknown>)[key] = value;
+      }
+    }
+  }
+  assert.deepEqual(steps, ["resolve", "close-issue", "next-ready", "deliver"]);
+  assert.equal(result.channel, "ntfy");
+  assert.equal(result.next, "#397");
+  assert.match(String(result.message), /app · feat\(ui\): bouton · auto · low · https:\/\/github\.com\/o\/app\/pull\/396/);
+  const journal = join(state, "home-repo", "followups", "merges.jsonl");
+  const entry = JSON.parse(readFileSync(journal, "utf8").trim()) as Record<string, unknown>;
+  assert.deepEqual(
+    [
+      entry.project,
+      entry.title,
+      entry.mode,
+      entry.risk,
+      entry.proofLevel,
+      entry.visible,
+      entry.ui,
+      entry.unproven,
+      entry.channel,
+    ],
+    ["app", "feat(ui): bouton", "auto", "low", 4, true, true, true, "ntfy"],
+  );
+  assert.match(readFileSync(calls, "utf8"), /pr view https:\/\/github\.com\/o\/app\/pull\/396 --json title,body,files,mergedAt/);
+  assert.equal(posts[0]?.headers.Priority, "2");
+  assert.equal(posts[0]?.headers.Click, url);
+  assert.match(posts[0]?.body ?? "", /mergé, prochain ticket prêt : #397/);
+});
+
 test("followups : l'URL ntfy vient de l'environnement ou de service.env (AC-4)", () => {
   const file = join(root, "service.env");
   writeFileSync(file, 'AGENT_HOME=/home/x\nNTFY_TOPIC_URL="https://ntfy.example/agent"\nNTFY_ACCESS_TOKEN="tk_from_file"\n');

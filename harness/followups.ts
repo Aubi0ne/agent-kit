@@ -11,9 +11,11 @@
  *
  * Aucune dépendance, aucun import d'adapter : TypeScript effaçable uniquement.
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { forgeOf } from "./core.ts";
+import { forgeOf, parsePrProofFacts, uiFilesTouched } from "./core.ts";
+import type { BlastRisk, ProofLevel } from "./core.ts";
+import { ntfyHeaders, PRIORITY_LOW } from "./notify.ts";
 import { commandRunner, type CommandRunner } from "./tickets.ts";
 import {
   emptyFollowupState,
@@ -663,17 +665,260 @@ export const closeMergedIssue = async (
   return { closed };
 };
 
+export type MergeMode = "auto" | "human";
+export type MergeProofLevel = ProofLevel | "unknown";
+
 export interface MergeRecord {
   /** Horodatage du run (journal). */
   readonly at: string;
   readonly issue: string;
   readonly pr: string;
   readonly url: string;
+  /** Nom du Projet (table `## Projets`). */
+  readonly project?: string;
+  /** Titre de la PR ; `unknown` si illisible (PR ancienne). */
+  readonly title?: string;
+  /** `auto` seulement si la trace de la tâche `auto-merge` le prouve ; sinon `human`. */
+  readonly mode?: MergeMode;
+  readonly risk?: BlastRisk;
+  readonly proofLevel?: MergeProofLevel;
+  /** Changement visible au sens de `cliff.toml`. */
+  readonly visible?: boolean;
+  /** Le diff touche un chemin UI déclaré par le Projet (`shots.uiPaths`). */
+  readonly ui?: boolean;
+  /** Le corps de la PR porte un bloc `Non prouvé` non vide et non neutre. */
+  readonly unproven?: boolean;
   /** Date de merge rapportée par la forge, si lue. */
   readonly mergedAt?: string;
   readonly message: string;
   readonly channel: "ntfy" | "journal";
 }
+
+/** Ligne de journal produite par `after-merge` : tous les champs enrichis sont présents. */
+export interface EnrichedMergeRecord extends MergeRecord {
+  readonly project: string;
+  readonly title: string;
+  readonly mode: MergeMode;
+  readonly risk: BlastRisk;
+  readonly proofLevel: MergeProofLevel;
+  readonly visible: boolean;
+  readonly ui: boolean;
+  readonly unproven: boolean;
+}
+
+// ── Journal enrichi et notification d'après-merge ─────────────────────────────
+
+const CONVENTIONAL_HEADER = /^([A-Za-z]+)(?:\(([^)]*)\))?(!)?:\s*(.*)$/;
+const EXCLUDED_CHANGE_TYPES = new Set(["refactor", "docs", "test", "ci", "build", "style", "chore"]);
+const VISIBLE_CHANGE_TYPES = new Set(["feat", "fix", "perf", "revert"]);
+const VISIBLE_DESCRIPTION = /^(?:deprecate|déprécie|remove|drop|delete|supprime|retire)\b/i;
+const BREAKING_FOOTER = /(?:^|\n)BREAKING[ -]CHANGE:\s/i;
+const UNPROVEN_LINE = /^\s*(?:[-*]\s+)?\*{0,2}\s*Non prouvé\s*:\s*\*{0,2}\s*(.*)$/i;
+const NEUTRAL_UNPROVEN = /^(?:rien|aucun|aucune|néant|none|n\/a|-|—)\.?$/i;
+
+/**
+ * Changement visible au sens de `cliff.toml` : `feat`, `fix`, `perf`, `revert`, `security`, les
+ * mots-clés de suppression/dépréciation et tout commit breaking ; `docs`, `chore`, `test`,
+ * `refactor`, `ci`, `build`, `style` exclus sauf breaking.
+ */
+export const isVisibleChange = (title: string, body = ""): boolean => {
+  const raw = title.replace(/\r\n/g, "\n").trim();
+  if (raw === "") return false;
+  const firstLine = raw.split("\n")[0]?.trim() ?? "";
+  const match = CONVENTIONAL_HEADER.exec(firstLine);
+  if (match === null) return /^[Rr]evert\b/.test(firstLine);
+  const type = (match[1] ?? "").toLowerCase();
+  const scope = (match[2] ?? "").trim().toLowerCase();
+  const breaking =
+    match[3] !== undefined ||
+    BREAKING_FOOTER.test(raw) ||
+    BREAKING_FOOTER.test(body.replace(/\r\n/g, "\n"));
+  if (type === "chore" && scope === "release") return false;
+  if (breaking) return true;
+  if (EXCLUDED_CHANGE_TYPES.has(type)) return false;
+  if (scope === "security") return true;
+  if (VISIBLE_DESCRIPTION.test((match[4] ?? "").trim())) return true;
+  return VISIBLE_CHANGE_TYPES.has(type);
+};
+
+/** Bloc `Non prouvé` non vide et non neutre dans le corps de la PR (marqueurs `rien`/`aucun` exclus). */
+export const hasUnproven = (body: string | undefined): boolean => {
+  if (body === undefined || body.trim() === "") return false;
+  for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
+    const match = UNPROVEN_LINE.exec(line);
+    if (match === null) continue;
+    const value = (match[1] ?? "").replace(/^\*+|\*+$/g, "").trim();
+    if (value !== "" && !NEUTRAL_UNPROVEN.test(value)) return true;
+  }
+  return false;
+};
+
+export interface MergePrFacts {
+  readonly title: string;
+  readonly body: string;
+  readonly files: ReadonlyArray<string>;
+  readonly mergedAt?: string;
+}
+
+const emptyMergeFacts = (): MergePrFacts => ({ title: "", body: "", files: [] });
+
+const parseMergeFiles = (raw: unknown): ReadonlyArray<string> => {
+  if (!Array.isArray(raw)) return [];
+  const files: Array<string> = [];
+  for (const entry of raw) {
+    if (typeof entry === "string" && entry.trim() !== "") files.push(entry.trim());
+    else if (isRecord(entry) && typeof entry.path === "string" && entry.path.trim() !== "") {
+      files.push(entry.path.trim());
+    }
+  }
+  return files;
+};
+
+/**
+ * Faits de la PR mergée lus sur la forge (titre, corps, fichiers, date de merge). PR ancienne,
+ * réponse illisible ou forge non GitHub : faits vides, jamais une erreur qui ferait échouer le suivi.
+ */
+export const readMergeFacts = async (
+  repo: string,
+  remote: string,
+  url: string,
+  options: { readonly run?: CommandRunner } = {},
+): Promise<MergePrFacts> => {
+  const forge = forgeOf(remote);
+  const target = url.trim();
+  if (forge?.kind !== "github" || target === "") return emptyMergeFacts();
+  const run = options.run ?? commandRunner;
+  try {
+    const result = await run(
+      "gh",
+      ["pr", "view", target, "--json", "title,body,files,mergedAt"],
+      repo,
+    );
+    if (result.code !== 0) return emptyMergeFacts();
+    const raw: unknown = JSON.parse(result.stdout);
+    if (!isRecord(raw)) return emptyMergeFacts();
+    const title = typeof raw.title === "string" ? raw.title.trim() : "";
+    const body = typeof raw.body === "string" ? raw.body : "";
+    const files = parseMergeFiles(raw.files);
+    const mergedAt =
+      typeof raw.mergedAt === "string" && raw.mergedAt.trim() !== "" ? raw.mergedAt.trim() : undefined;
+    return { title, body, files, ...(mergedAt === undefined ? {} : { mergedAt }) };
+  } catch {
+    return emptyMergeFacts();
+  }
+};
+
+export interface MergeEnrichment {
+  readonly title: string;
+  readonly mode: MergeMode;
+  readonly risk: BlastRisk;
+  readonly proofLevel: MergeProofLevel;
+  readonly visible: boolean;
+  readonly ui: boolean;
+  readonly unproven: boolean;
+}
+
+/** Parse les faits de la PR en champs de journal ; tout champ absent ou illisible dégrade. */
+export const enrichMergeFacts = (
+  facts: MergePrFacts,
+  options: { readonly uiPaths?: ReadonlyArray<string>; readonly mode?: MergeMode } = {},
+): MergeEnrichment => {
+  const title = facts.title.trim() === "" ? "unknown" : facts.title.trim();
+  const proof = parsePrProofFacts(facts.body);
+  const uiPaths = options.uiPaths ?? [];
+  return {
+    title,
+    mode: options.mode ?? "human",
+    risk: proof.risk ?? "unknown",
+    proofLevel: proof.proofLevel ?? "unknown",
+    visible: facts.title.trim() !== "" && isVisibleChange(facts.title, facts.body),
+    ui: uiPaths.length > 0 && uiFilesTouched(facts.files, uiPaths).length > 0,
+    unproven: hasUnproven(facts.body),
+  };
+};
+
+/** Trace locale laissée par la tâche `auto-merge` pour un merge réussi (hors dépôt, append-only). */
+export const autoMergeTraceFile = (): string => join(stateDir(), "followups", "auto-merge.jsonl");
+
+export interface AutoMergeTrace {
+  readonly at: string;
+  readonly project: string;
+  readonly pr: string;
+  readonly url?: string;
+}
+
+export const recordAutoMergeTrace = (trace: AutoMergeTrace, file?: string): string => {
+  const target = file ?? autoMergeTraceFile();
+  mkdirSync(dirname(target), { recursive: true });
+  appendFileSync(target, `${JSON.stringify({ ...trace, mode: "auto" })}\n`);
+  return target;
+};
+
+/** Mode d'un merge : `auto` si la trace de `auto-merge` correspond au projet et à la PR, sinon `human`. */
+export const mergeModeOf = (
+  project: string,
+  pr: string,
+  options: { readonly url?: string; readonly file?: string } = {},
+): MergeMode => {
+  const target = options.file ?? autoMergeTraceFile();
+  if (!existsSync(target)) return "human";
+  try {
+    const wantedPr = prNumberFromUrl(pr) ?? pr.replace(/^#/, "").trim();
+    const wantedUrl = options.url?.trim() ?? "";
+    for (const line of readFileSync(target, "utf8").split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!isRecord(parsed) || parsed.mode !== "auto") continue;
+      const recProject = typeof parsed.project === "string" ? parsed.project.trim() : "";
+      if (recProject !== "" && recProject !== project) continue;
+      const rawPr = typeof parsed.pr === "string" || typeof parsed.pr === "number" ? String(parsed.pr) : "";
+      const recPr = prNumberFromUrl(rawPr) ?? rawPr.replace(/^#/, "").trim();
+      const recUrl = typeof parsed.url === "string" ? parsed.url.trim() : "";
+      if ((recPr !== "" && recPr === wantedPr) || (wantedUrl !== "" && recUrl !== "" && recUrl === wantedUrl)) {
+        return "auto";
+      }
+    }
+  } catch {
+    return "human";
+  }
+  return "human";
+};
+
+export interface MergeNotification {
+  readonly title: string;
+  readonly body: string;
+  readonly url?: string;
+  readonly tags: ReadonlyArray<string>;
+  readonly priority: number;
+}
+
+/** Notification informative d'après-merge : projet · titre · auto|humain · risque · lien + suite. */
+export const mergeNotification = (input: {
+  readonly project: string;
+  readonly title: string;
+  readonly mode: MergeMode;
+  readonly risk: BlastRisk;
+  readonly url: string;
+  readonly next?: string;
+}): MergeNotification => {
+  const project = input.project.trim() === "" ? "unknown" : input.project.trim();
+  const title = input.title.trim() === "" ? "unknown" : input.title.trim();
+  const modeLabel = input.mode === "auto" ? "auto" : "humain";
+  const summary = `${project} · ${title} · ${modeLabel} · ${input.risk}`;
+  const link = input.url.trim();
+  return {
+    title: summary,
+    body: [`${summary}${link === "" ? "" : ` · ${link}`}`, mergeMessage(input.next)].join("\n"),
+    ...(link === "" ? {} : { url: link }),
+    tags: ["white_check_mark"],
+    priority: PRIORITY_LOW,
+  };
+};
 
 /** Journal local des merges : toujours écrit, même sans notification (AC-4). */
 export const recordMerge = (record: MergeRecord, file?: string): string => {
@@ -681,6 +926,92 @@ export const recordMerge = (record: MergeRecord, file?: string): string => {
   mkdirSync(dirname(target), { recursive: true });
   appendFileSync(target, `${JSON.stringify(record)}\n`);
   return target;
+};
+
+export interface DeliverMergeInput {
+  readonly project: string;
+  readonly repo: string;
+  readonly remote: string;
+  readonly issue: string;
+  readonly pr: string;
+  readonly url: string;
+  readonly mergedAt?: string;
+  readonly next?: string;
+  readonly uiPaths?: ReadonlyArray<string>;
+  readonly at?: string;
+  readonly ntfyUrl?: string;
+  readonly ntfyToken?: string;
+  readonly fetch?: FetchLike;
+  readonly run?: CommandRunner;
+  readonly journalFile?: string;
+  readonly traceFile?: string;
+}
+
+export interface DeliveredMerge {
+  readonly record: EnrichedMergeRecord;
+  readonly notification: MergeNotification;
+  readonly channel: "ntfy" | "journal";
+  readonly journal: string;
+}
+
+/**
+ * Clôture la journalisation d'un merge : relit la PR sur la forge, dégrade sans échouer si la
+ * lecture manque, tente ntfy (priorité 2, lien cliquable) sans jamais bloquer le journal, puis
+ * ajoute la ligne enrichie en append-only.
+ */
+export const deliverMerge = async (input: DeliverMergeInput): Promise<DeliveredMerge> => {
+  const facts = await readMergeFacts(input.repo, input.remote, input.url, {
+    ...(input.run === undefined ? {} : { run: input.run }),
+  });
+  const mode = mergeModeOf(input.project, input.pr, {
+    url: input.url,
+    ...(input.traceFile === undefined ? {} : { file: input.traceFile }),
+  });
+  const enrichment = enrichMergeFacts(facts, {
+    mode,
+    ...(input.uiPaths === undefined ? {} : { uiPaths: input.uiPaths }),
+  });
+  const notification = mergeNotification({
+    project: input.project,
+    title: enrichment.title,
+    mode: enrichment.mode,
+    risk: enrichment.risk,
+    url: input.url,
+    ...(input.next === undefined ? {} : { next: input.next }),
+  });
+  let channel: "ntfy" | "journal" = "journal";
+  try {
+    channel = await publishNtfy(input.ntfyUrl, notification.body, {
+      ...(input.fetch === undefined ? {} : { fetch: input.fetch }),
+      ...(input.ntfyToken === undefined ? {} : { token: input.ntfyToken }),
+      title: notification.title,
+      ...(notification.url === undefined ? {} : { url: notification.url }),
+      tags: notification.tags,
+      priority: notification.priority,
+    });
+  } catch {
+    channel = "journal";
+  }
+  const mergedAt = input.mergedAt ?? facts.mergedAt;
+  const record: EnrichedMergeRecord = {
+    at: input.at ?? new Date().toISOString(),
+    issue: input.issue,
+    pr: input.pr,
+    url: input.url,
+    project: input.project,
+    title: enrichment.title,
+    mode: enrichment.mode,
+    risk: enrichment.risk,
+    proofLevel: enrichment.proofLevel,
+    visible: enrichment.visible,
+    ui: enrichment.ui,
+    unproven: enrichment.unproven,
+    ...(mergedAt === undefined ? {} : { mergedAt }),
+    message: notification.body,
+    channel,
+  };
+  const journal = recordMerge(record, input.journalFile);
+  return { record, notification, channel, journal };
 };
 
 /** Message d'alerte quand `link-ticket` échoue après l'ouverture de la PR (AC-2). */
@@ -704,6 +1035,12 @@ export interface PublishOptions {
   readonly fetch?: FetchLike;
   /** Jeton d'accès ntfy de l'hôte (`NTFY_ACCESS_TOKEN`) ; absent = aucun en-tête d'auth. */
   readonly token?: string;
+  /** En-tête ntfy `Title` (défaut `agent-kit`, encodé RFC 2047 si non ASCII). */
+  readonly title?: string;
+  /** Lien cliquable en en-tête `Click`. */
+  readonly url?: string;
+  readonly tags?: ReadonlyArray<string>;
+  readonly priority?: number;
 }
 
 /**
@@ -719,12 +1056,17 @@ export const publishNtfy = async (
   if (target === "") return "journal";
   const doFetch = options.fetch ?? fetch;
   const token = options.token?.trim() ?? "";
+  const click = options.url?.trim() ?? "";
+  const headers = ntfyHeaders({
+    title: options.title ?? "agent-kit",
+    ...(click === "" ? {} : { url: click }),
+    tags: options.tags ?? ["white_check_mark"],
+    priority: options.priority ?? PRIORITY_LOW,
+  });
   const response = await doFetch(target, {
     method: "POST",
     headers: {
-      Title: "agent-kit",
-      Tags: "white_check_mark",
-      Priority: "2",
+      ...headers,
       ...(token === "" ? {} : { Authorization: `Bearer ${token}` }),
     },
     body: message,

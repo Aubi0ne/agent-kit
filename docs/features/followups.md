@@ -5,6 +5,7 @@ globs:
   - harness/pr-link.ts
   - harness/notify.ts
   - scripts/pr-link.mjs
+  - .t3/workflows/after-merge.ts
   - .t3/workflows/dispatch.ts
   - .t3/workflows/ticket-to-pr.ts
   - .t3/workflows/lib/t3-cli.ts
@@ -28,8 +29,17 @@ courtes et idempotentes suivent une PR déjà ouverte :
   manuel. Clé `(PR, SHA de tête, SHA de pointe de base)`, un seul refresh à la fois par PR ; quand
   la base avance, la clé change et un nouveau refresh redevient lançable.
 - `after-merge` : la PR d'une issue `agent:pr-open` est mergée. Le run ferme l'issue si besoin,
-  retire `agent:pr-open`, journalise le merge et notifie le prochain ticket prêt (ntfy via
-  `NTFY_TOPIC_URL` ou `NTFY_URL` de `~/.t3/service.env`, sinon journal seul).
+  retire `agent:pr-open`, enrichit le journal du merge et notifie le prochain ticket prêt (ntfy via
+  `NTFY_TOPIC_URL` ou `NTFY_URL` de `~/.t3/service.env`, sinon journal seul). Chaque ligne de
+  `merges.jsonl` (append-only, hors dépôt) porte, en plus des champs existants, `project`, `title`,
+  `url`, `mode` (`auto`|`human`), `risk`, `proofLevel` et les signaux booléens `visible` (règle de
+  `cliff.toml`), `ui` (diff touchant `shots.uiPaths` du Projet) et `unproven` (`Non prouvé` non vide
+  et non neutre). Le mode `auto` vient de la trace locale append-only laissée par la tâche
+  `auto-merge` (`followups/auto-merge.jsonl`, via `recordAutoMergeTrace`), sinon `human` ; titre,
+  risque, preuve ou corps absents/illisibles dégradent en `unknown`/`false` sans faire échouer la
+  tâche. La notification ntfy reste en priorité 2 et porte `projet · titre · auto|humain · risque`
+  avec un lien cliquable (`Click`) et la mention « mergé, prochain ticket prêt : #N » ; un échec
+  d'envoi ntfy laisse le journal seul et ne bloque pas `after-merge`.
 
 `rework` ne rebase jamais, ne change jamais la base et ne force-pushe jamais ; un conflit est
 commenté (branche à rebaser) puis escaladé. `refresh` ne résout jamais un conflit non plus : la
@@ -90,7 +100,9 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | `pr-link` idempotent : deux exécutions → un seul edit, un seul commentaire ; clé `linked:<PR>` respecte retrait humain et escalade `ready-for-human` | `just check-core` | `pr-link : gh injecté, lien idempotent…`, `tickets github : linkPr est idempotent quand agent:pr-open est déjà présent…` |
 | Échec `link-ticket` : run abouti `ticketLinked: false`, retry court, alerte ntfy + journal `links.jsonl` nommant URL et `just pr-link <pr>` | `just check-core` | `followups : alerte d'échec link-ticket…`, `workflow ticket-to-pr : le générateur…` (cas `linkFails`) |
 | Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
-| Versions `rework@2`, `refresh@2`, `after-merge@2`, `ticket-to-pr@26`, `dispatch@16` alignées | `just check-workflows` | `ok` sur les workflows |
+| `after-merge` enrichi : forge factice → journal `project`/`title`/`url`/`mode`/`risk`/`proofLevel`/`visible`/`ui`/`unproven` en append-only ; champs absents → `unknown`/`false` ; mode `auto` depuis la trace `auto-merge`, sinon `human` | `just check-core` | `followups : after-merge enrichit le journal depuis une forge factice, append-only`, `followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide`, `followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés` |
+| Notification ntfy d'après-merge : priorité 2, `projet · titre · auto/humain · risque`, lien cliquable `Click` et prochain ticket prêt conservé ; échec ntfy → journal seul | `just check-core` | `followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé`, `followups : échec d'envoi ntfy non bloquant, journal seul écrit` |
+| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@27`, `dispatch@19` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre
