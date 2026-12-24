@@ -136,6 +136,7 @@ docs/agents/env.md#agent_home
 docs/agents/env.md#agent_home_projects_file
 docs/agents/env.md#xdg_state_home
 docs/agents/env.md#ntfy_topic_url--ntfy_url
+docs/agents/env.md#ntfy_access_token
 docs/agents/env.md#glance_t3_url
 docs/agents/env.md#xdg_runtime_dir
 docs/agents/env.md#gitlab_hosts
