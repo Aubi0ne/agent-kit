@@ -5066,6 +5066,137 @@ test("tickets : listInProgress expose les tickets en cours et leur date de pose,
   );
 });
 
+test("tickets : listWaitingHuman expose les issues agent:failed et ready-for-human datées, pour les notifications (#373)", async () => {
+  const { repo } = fixture("waiting-human-files");
+  writeFileSync(
+    join(repo, "docs/tickets/0002-echec.md"),
+    "# feat(e): échec\n\n**Status:** failed\n**Blocked by:** None\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0003-humain.md"),
+    "# feat(h): humain\n\n**Status:** ready-for-human\n**Blocked by:** None\n",
+  );
+  writeFileSync(
+    join(repo, "docs/tickets/0004-encours.md"),
+    "# feat(c): en cours\n\n**Status:** agent:in-progress\n**Blocked by:** None\n",
+  );
+  const failedAt = new Date("2026-12-12T08:00:00.000Z");
+  const humanAt = new Date("2026-12-12T08:10:00.000Z");
+  utimesSync(join(repo, "docs/tickets/0002-echec.md"), failedAt, failedAt);
+  utimesSync(join(repo, "docs/tickets/0003-humain.md"), humanAt, humanAt);
+  const filesPort = tickets.filesTicketPort(capabilities.DEFAULT_CAPABILITIES.tickets);
+  assert.deepEqual(
+    await filesPort.listWaitingHuman?.(repo),
+    [
+      {
+        ref: "docs/tickets/0002-echec.md",
+        title: "feat(e): échec",
+        state: "failed",
+        label: "failed",
+        labeledAt: "2026-12-12T08:00:00.000Z",
+      },
+      {
+        ref: "docs/tickets/0003-humain.md",
+        title: "feat(h): humain",
+        state: "ready-for-human",
+        label: "ready-for-human",
+        labeledAt: "2026-12-12T08:10:00.000Z",
+      },
+    ],
+    "files : seuls les statuts failed et ready-for-human, datés par l'écriture qui les pose",
+  );
+
+  const listCalls: Array<ReadonlyArray<string>> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      listCalls.push(args);
+      const label = String(args[args.indexOf("--label") + 1]);
+      if (label === "agent:failed") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify([
+            { number: 374, title: "échec", url: "https://github.com/o/r/issues/374", updatedAt: "2026-12-12T09:00:00.000Z" },
+            { number: 376, title: "sans timeline", url: "https://github.com/o/r/issues/376", updatedAt: "2026-12-12T07:30:00.000Z" },
+          ]),
+        };
+      }
+      if (label === "ready-for-human") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify([
+            { number: 375, title: "humain", url: "https://github.com/o/r/issues/375", updatedAt: "2026-12-12T09:00:00.000Z" },
+          ]),
+        };
+      }
+      return { code: 1, stderr: "label inattendu", stdout: "" };
+    }
+    if (args[0] === "api") {
+      const url = args[1] ?? "";
+      if (url.includes("/374/")) {
+        const events = [
+          { event: "labeled", label: { name: "agent:failed" }, created_at: "2026-12-12T08:00:00.000Z" },
+          { event: "labeled", label: { name: "ready-for-agent" }, created_at: "2026-12-12T08:05:00.000Z" },
+          { event: "labeled", label: { name: "agent:failed" }, created_at: "2026-12-12T08:30:00.000Z" },
+          { event: "unlabeled", label: { name: "agent:failed" }, created_at: "2026-12-12T08:40:00.000Z" },
+        ];
+        return { code: 0, stderr: "", stdout: JSON.stringify(events) };
+      }
+      if (url.includes("/375/")) {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify([{ event: "labeled", label: { name: "ready-for-human" }, created_at: "2026-12-12T08:20:00.000Z" }]),
+        };
+      }
+      return { code: 1, stderr: "panne timeline", stdout: "" };
+    }
+    return { code: 1, stderr: "inattendu", stdout: "" };
+  };
+  const githubPort = tickets.githubTicketPort(
+    { ...capabilities.DEFAULT_CAPABILITIES.tickets, kind: "github" as const },
+    { slug: "o/r", run },
+  );
+  assert.deepEqual(
+    await githubPort.listWaitingHuman?.("/repo"),
+    [
+      {
+        ref: "#374",
+        title: "échec",
+        url: "https://github.com/o/r/issues/374",
+        state: "failed",
+        label: "agent:failed",
+        labeledAt: "2026-12-12T08:30:00.000Z",
+      },
+      {
+        ref: "#375",
+        title: "humain",
+        url: "https://github.com/o/r/issues/375",
+        state: "ready-for-human",
+        label: "ready-for-human",
+        labeledAt: "2026-12-12T08:20:00.000Z",
+      },
+      {
+        ref: "#376",
+        title: "sans timeline",
+        url: "https://github.com/o/r/issues/376",
+        state: "failed",
+        label: "agent:failed",
+        labeledAt: "2026-12-12T07:30:00.000Z",
+      },
+    ],
+    "github : dernière pose du label (timeline), sinon updatedAt ; les deux labels lus ouverts",
+  );
+  assert.deepEqual(
+    listCalls.map((args) => [args[args.indexOf("--label") + 1], args[args.indexOf("--state") + 1]]),
+    [
+      ["agent:failed", "open"],
+      ["ready-for-human", "open"],
+    ],
+  );
+});
+
 test("tickets github : une issue prête dont la PR est ouverte n'est ni listée ni dispatchée (AC-1)", async () => {
   const run: tickets.CommandRunner = async (_command, args) => {
     if (args[0] === "issue" && args[1] === "list") {
@@ -14060,6 +14191,140 @@ test("notify : tick dispatch en erreur → une alerte dédoublonnée par (projet
   assert.equal(notify.computeNotifications(otherProject, sent).length, 1, "même raison, autre projet → nouvelle alerte");
 });
 
+test("dispatch : le tick notifie les issues agent:failed et ready-for-human lues par labels (#373)", async () => {
+  const { home, repo } = fixture("dispatch-notify-waiting");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8").replace(
+    "| app | `../app` | — | main | actif |",
+    "| app | `../app` | https://github.com/o/app.git | main | actif |",
+  );
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({ version: 1, tickets: { kind: "github" }, dispatch: { every: "1 minute", wip: 1 } }),
+  );
+  const bin = join(root, "dispatch-notify-waiting", "bin");
+  const log = join(root, "dispatch-notify-waiting", "calls.log");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${log}
+case "$1" in
+  issue)
+    if [ "$2" = "list" ]; then
+      case "$*" in
+        *"--label agent:failed"*) echo '[{"number":373,"title":"échec","url":"https://github.com/o/app/issues/373","updatedAt":"2026-12-12T09:00:00.000Z"}]' ;;
+        *"--label ready-for-human"*) echo '[{"number":374,"title":"humain","url":"https://github.com/o/app/issues/374","updatedAt":"2026-12-12T09:00:00.000Z"}]' ;;
+        *) echo '[]' ;;
+      esac
+    else
+      echo '{}'
+    fi ;;
+  api)
+    case "$2" in
+      */373/*) echo '[{"event":"labeled","label":{"name":"agent:failed"},"created_at":"2026-12-12T08:00:00.000Z"}]' ;;
+      */374/*) echo '[{"event":"labeled","label":{"name":"ready-for-human"},"created_at":"2026-12-12T08:10:00.000Z"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  pr) echo '[]' ;;
+  *) echo '[]' ;;
+esac
+`,
+  );
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow questions") echo '[]' ;;
+  *) echo '{}' ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  chmodSync(join(bin, "t3"), 0o755);
+
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  const previousTopic = process.env.NTFY_TOPIC_URL;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = join(root, "dispatch-notify-waiting-state");
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  delete process.env.NTFY_TOPIC_URL;
+
+  let imports = 0;
+  const captureNotifyStep = async (): Promise<{ try: () => Promise<Array<Record<string, unknown>>> }> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "notify") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?notify-waiting-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt: "2026-12-12T09:05:00.000Z" }).next();
+      assert.ok(captured !== undefined, "le step notify est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    const notifyStep = await captureNotifyStep();
+    const delivered = await notifyStep.try();
+    const waiting = delivered.filter((message) => String(message.key).startsWith("waiting:"));
+    assert.equal(waiting.length, 2, "les deux labels produisent une notification");
+    const failed = waiting.find((message) => String(message.key).includes(":failed:"));
+    const human = waiting.find((message) => String(message.key).includes(":ready-for-human:"));
+    assert.equal(failed?.key, "waiting:app:#373:failed:2026-12-12T08:00:00.000Z");
+    assert.equal(failed?.priority, 4);
+    assert.equal(failed?.url, "https://github.com/o/app/issues/373");
+    assert.match(String(failed?.body), /agent:failed/);
+    assert.equal(human?.key, "waiting:app:#374:ready-for-human:2026-12-12T08:10:00.000Z");
+    assert.equal(human?.priority, 4);
+    assert.equal(human?.url, "https://github.com/o/app/issues/374");
+    assert.match(String(human?.body), /ready-for-human/);
+
+    const calls = readFileSync(log, "utf8");
+    assert.match(calls, /issue list --repo o\/app --label agent:failed --state open/);
+    assert.match(calls, /issue list --repo o\/app --label ready-for-human --state open/);
+
+    const second = await captureNotifyStep();
+    assert.deepEqual(await second.try(), [], "second tick sur le même état → aucune notification");
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    if (previousTopic === undefined) delete process.env.NTFY_TOPIC_URL;
+    else process.env.NTFY_TOPIC_URL = previousTopic;
+  }
+});
+
 test("dispatch : contrat models.json invalide → 0 claim, 1 notification, rien au tick suivant ; valide → claim inchangé (AC-3)", async () => {
   const { home } = fixture("dispatch-models-ac3");
   const tick = async (check: models.ModelsCheck) => {
@@ -14103,6 +14368,81 @@ test("dispatch : contrat models.json invalide → 0 claim, 1 notification, rien 
   const valide = await tick(models.readModelsConfig(home));
   assert.deepEqual(valide.calls, ["claim:#1", "start:#1"], "contrat valide → claim puis start inchangés");
   assert.deepEqual(valide.failures, [], "contrat valide → aucun échec de tick à notifier");
+});
+
+test("notify : issue agent:failed ou ready-for-human → priorité 4, lien, clé stable par état, re-notifie après nouvel échec (AC-1, AC-2, AC-3)", () => {
+  const failed: notify.NotifyWaitingHuman = {
+    project: "agent-kit",
+    ref: "#373",
+    title: "feat(notify): couvrir les issues en attente",
+    url: "https://example.invalid/issues/373",
+    state: "failed",
+    label: "agent:failed",
+    labeledAt: "2026-12-12T08:00:00.000Z",
+  };
+  const observed = (
+    waitingHuman: ReadonlyArray<notify.NotifyWaitingHuman>,
+    now = "2026-12-12T08:05:00.000Z",
+  ): notify.NotifyObserved => ({ ...notifyBase(now), waitingHuman });
+
+  const failedMessages = notify.computeNotifications(observed([failed]), {});
+  assert.equal(failedMessages.length, 1, "issue en échec → une notification");
+  const failedMessage = failedMessages[0];
+  assert.equal(failedMessage?.priority, 4, "issue en échec bloquant un humain → priorité haute");
+  assert.equal(failedMessage?.url, failed.url, "lien vers l'issue");
+  assert.equal(
+    failedMessage?.key,
+    "waiting:agent-kit:#373:failed:2026-12-12T08:00:00.000Z",
+    "clé par (projet, issue, état) avec la date de pose",
+  );
+  assert.match(failedMessage?.title ?? "", /#373/);
+  assert.match(failedMessage?.body ?? "", /agent:failed/);
+  assert.match(failedMessage?.body ?? "", /feat\(notify\)/);
+
+  const sent: Record<string, string> = {
+    [String(failedMessage?.key)]: "2026-12-12T08:05:00.000Z",
+  };
+  assert.equal(
+    notify.computeNotifications(observed([failed]), sent).length,
+    0,
+    "second tick sur le même état → aucune notification",
+  );
+
+  const human: notify.NotifyWaitingHuman = {
+    ...failed,
+    state: "ready-for-human",
+    label: "ready-for-human",
+  };
+  const humanMessages = notify.computeNotifications(observed([human]), sent);
+  assert.equal(humanMessages.length, 1, "ready-for-human → une notification, même si agent:failed déjà notifié");
+  assert.equal(humanMessages[0]?.priority, 4);
+  assert.equal(humanMessages[0]?.url, human.url);
+  assert.equal(humanMessages[0]?.key, "waiting:agent-kit:#373:ready-for-human:2026-12-12T08:00:00.000Z");
+  assert.notEqual(humanMessages[0]?.key, failedMessage?.key, "clé distincte du label agent:failed");
+  assert.match(humanMessages[0]?.body ?? "", /ready-for-human/);
+  const humanSent: Record<string, string> = {
+    ...sent,
+    [String(humanMessages[0]?.key)]: "2026-12-12T08:05:00.000Z",
+  };
+  assert.equal(notify.computeNotifications(observed([human]), humanSent).length, 0, "même état au tick suivant → rien");
+
+  const refailed: notify.NotifyWaitingHuman = {
+    ...failed,
+    labeledAt: "2026-12-12T09:00:00.000Z",
+  };
+  const refailedMessages = notify.computeNotifications(observed([refailed]), humanSent);
+  assert.equal(refailedMessages.length, 1, "retour en file puis nouvel échec → re-notifie");
+  assert.equal(
+    refailedMessages[0]?.key,
+    "waiting:agent-kit:#373:failed:2026-12-12T09:00:00.000Z",
+    "la clé change avec l'état daté, jamais figée pour toujours",
+  );
+
+  assert.deepEqual(
+    notify.computeNotifications(observed([]), humanSent),
+    [],
+    "aucune issue concernée → aucune notification",
+  );
 });
 
 test("notify : journal local des clés envoyées, hors dépôt", () => {
