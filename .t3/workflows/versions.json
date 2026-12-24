@@ -3,7 +3,7 @@
   "dispatch": { "version": 19, "sha256": "49bea43cac77ed89" },
   "rework": { "version": 3, "sha256": "4f1f4754cbad77e0" },
   "refresh": { "version": 3, "sha256": "354d38be0a89283e" },
-  "after-merge": { "version": 2, "sha256": "0d0b215c93bd4d19" },
+  "after-merge": { "version": 3, "sha256": "87dee454f546f7ae" },
   "ratchet": { "version": 1, "sha256": "769fe931ba483874" },
   "weekly-retro": { "version": 5, "sha256": "9b981fe508dabd9f" }
 }
