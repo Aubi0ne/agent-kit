@@ -30,7 +30,7 @@ dans `docs/agents/runs.md`.
 | Choix `verify-ui` sur diff UI ou référence visuelle, `verify` inchangé sinon, modèle journalisé | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » |
 | Table `just models` : `design-review` et `verify-ui` avec repli réel sur `review` | `just check-core` | `ok` sur « rendu de la matrice : rôles optionnels design-review et verify-ui… » |
 | Modèle `verify-ui` nommé dans la PR quand il a servi | `just check-core` | `ok` sur « prBody et modèles : verify-ui nommé… » |
-| Workflow `ticket-to-pr@28` aligné | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
+| Workflow `ticket-to-pr@29` aligné | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre

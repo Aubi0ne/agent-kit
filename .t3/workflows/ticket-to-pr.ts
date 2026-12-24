@@ -249,7 +249,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 28, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 29, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -298,6 +298,9 @@ export default workflow(
     // review) ; un modèle absent échoue avant la boucle. La capacité multimodale relève du modèle
     // configuré par le Home.
     const designAgent = sandboxed && r.shots?.kind === "recipe" ? designReviewCageAgent(r.name) : undefined;
+    // #298 : verify-ui est un rôle de Cage routé par le Projet ; son agent est résolu au démarrage
+    // (repli review) pour refuser un provider sans agent Cage avant l'implémentation.
+    const verifyUiAgent = sandboxed ? verifyUiCageAgent(r.name) : undefined;
     // Ce que l'humain peut corriger à la main : le worktree local, ou le clone de la Cage.
     const humanWorkspace = sandboxed ? join(cwt!.cage.runDir, "clone") : wt.path;
     const humanFix = sandboxed
@@ -552,7 +555,7 @@ export default workflow(
         // Hors Cage, le rôle passe par l'agent T3 (`agentRetry`) : aucun agent Sandcastle à résoudre.
         const verifyAgent = sandboxed
           ? role === "verify-ui"
-            ? verifyUiCageAgent(r.name)
+            ? verifyUiAgent
             : cageAgents?.verify
           : undefined;
         // Dans la Cage, le vérificateur lit le journal machine pré-seedé dans /run/evidence ; les

@@ -3587,6 +3587,26 @@ test("t3-cli : un agent routé en Cage sans identifiants est refusé à resolve,
   route({ implement: opencode, verify: opencode, review: opencode, "design-review": claude });
   assert.equal((await probe(auth)).ok, true, "sans passe de design, son agent n'est pas exigé");
   assert.match((await probe(auth, true)).detail, /« design-review ».*Claude Code/);
+
+  // #298 R1-4 : verify-ui est un rôle de Cage routé par le Projet comme les autres ; sans
+  // identifiants ou avec un provider sans agent Cage, le run est refusé à resolve.
+  route({ implement: opencode, verify: opencode, review: opencode, "verify-ui": claude });
+  const noClaudeVerifyUi = await probe(auth);
+  assert.equal(noClaudeVerifyUi.ok, false, "verify-ui routé vers Claude exige ses identifiants à resolve");
+  assert.match(noClaudeVerifyUi.detail, /« verify-ui ».*Claude Code.*AGENT_KIT_SANDBOX_CLAUDE_ENV/);
+  assert.equal((await probe({ ...auth, ...claudeEnv })).ok, true);
+
+  route({
+    implement: opencode,
+    verify: opencode,
+    review: opencode,
+    "verify-ui": { provider: "antigravity", model: "gemini-pro-plan-neon" },
+  });
+  await assert.rejects(
+    () => probe(auth),
+    /verify-ui[\s\S]*antigravity/,
+    "verify-ui routé vers un provider sans agent Cage est refusé à resolve",
+  );
 });
 
 test("t3-cli : l'erreur d'un thread alimente la classification de quota (AC-1)", async () => {
@@ -13159,6 +13179,16 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       uiVisualLocalCall?.options?.model?.instanceId,
       "antigravity",
       "hors Cage, verify-ui n'exige pas un agent Sandcastle",
+    );
+
+    await assert.rejects(
+      () =>
+        runMode("cage", {
+          roles: { "verify-ui": { provider: "antigravity", model: "gemini-pro-plan-neon" } },
+          label: "-verifyui-nocage",
+        }),
+      /verify-ui[\s\S]*antigravity/,
+      "en Cage, verify-ui non lançable échoue au démarrage du run",
     );
 
     const plainVerify = await runMode("local", { design: { ui: false }, roles: verifyUiRoles, label: "-verifyplain" });

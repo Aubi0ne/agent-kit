@@ -47,7 +47,7 @@ import {
   type RawRunDetail,
 } from "../../../harness/runs.ts";
 import { executorAvailable } from "./executor.ts";
-import { cageAgent, designReviewCageAgent, type CageAgentKind, type CageAgentSpec } from "./models.ts";
+import { cageAgent, designReviewCageAgent, verifyUiCageAgent, type CageAgentKind, type CageAgentSpec } from "./models.ts";
 import { CAGE_ENV } from "../../../harness/cage.ts";
 import type { PausedFollowupRun } from "../../../harness/followups.ts";
 
@@ -665,6 +665,7 @@ export const sandboxReadyFor = async (
   const home = env.AGENT_HOME;
   const agents: ReadonlyArray<readonly [string, CageAgentSpec]> = [
     ...(["implement", "verify", "review"] as const).map((role) => [role, cageAgent(role, run.project, home)] as const),
+    ["verify-ui", verifyUiCageAgent(run.project, home)],
     ...(run.designReview ? [["design-review", designReviewCageAgent(run.project, home)] as const] : []),
   ];
   for (const [role, spec] of agents) {
