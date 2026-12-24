@@ -494,8 +494,17 @@ export const cageVerifyMachine = async (
   const command = [
     "export AGENT_KIT_CAGE=1",
     "export VERIFY_ARTIFACTS_DIR=/run/evidence",
+    // Même contrat que `core.runVerify` : la recette du Projet ne reçoit ni la base de gate de
+    // l'hôte ni une levée héritée (le dépôt jetable de `verify` a sa propre base `main`).
+    'export ALLOW_GUARD_CHANGES=""',
+    "unset AGENT_GUARD_BASE AGENT_GUARD_PROTECTED_EXTRA",
     "if just --summary 2>/dev/null | tr ' ' '\\n' | grep -qx verify; then",
     `  timeout -k 30 ${seconds} just verify > /run/evidence/${VERIFY_LOG} 2>&1`,
+    "  status=$?",
+    // Le dossier `scratch/` est le dépôt jetable du test du guard : jamais une preuve, et ses
+    // liens symboliques font refuser la récolte (les recettes antérieures au nettoyage le laissaient).
+    "  rm -rf /run/evidence/scratch",
+    "  exit $status",
     "else",
     `  echo '[runVerify] recette verify absente' > /run/evidence/${VERIFY_LOG}`,
     "  echo AGENT_KIT_VERIFY_ABSENT",
