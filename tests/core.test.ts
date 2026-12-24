@@ -3187,12 +3187,17 @@ test("cage : verify machine distingue env (69), interrompu (124), vert et recett
   const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
   const wt = await cage.createCageRun(r, "run_cage03b", cageConfig("cage-verify-outcomes"));
   const head = "c".repeat(40);
+  const commands: Array<string> = [];
   const withCode = (code: number): cage.CageExecutor => async (request) => {
     assert.equal(request.op, "exec");
+    commands.push(request.command ?? "");
     if (request.evidenceOut !== undefined) writeFileSync(join(request.evidenceOut, core.VERIFY_LOG), `code ${code}\n`);
     return { ok: true, head, exitCode: code, stdout: "", stderr: "" };
   };
   assert.equal((await cage.cageVerifyMachine(withCode(69), wt, core.proofDir(wt, "env"), "verify-machine-env")).outcome, "env");
+  assert.match(commands[0] ?? "", /unset AGENT_GUARD_BASE AGENT_GUARD_PROTECTED_EXTRA/, "la base de gate de l'hôte n'atteint pas la recette verify");
+  assert.match(commands[0] ?? "", /export ALLOW_GUARD_CHANGES=""/, "aucune levée héritée n'atteint la recette verify");
+  assert.match(commands[0] ?? "", /rm -rf \/run\/evidence\/scratch/, "le dépôt jetable du guard est retiré avant la récolte");
   assert.equal((await cage.cageVerifyMachine(withCode(124), wt, core.proofDir(wt, "interrupted"), "verify-machine-interrupted")).outcome, "interrupted");
   assert.equal((await cage.cageVerifyMachine(withCode(0), wt, core.proofDir(wt, "pass"), "verify-machine-pass")).outcome, "pass");
   const absent: cage.CageExecutor = async (request) => ({ ok: true, head, exitCode: 0, stdout: "AGENT_KIT_VERIFY_ABSENT", stderr: "" });
