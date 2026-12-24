@@ -198,6 +198,7 @@ docs/agents/models.md#catalogue-privé-du-home-provider-internezdr
 docs/agents/models.md#double-contrôle--checkout-et-snapshot-316
 docs/agents/models.md#résolution
 docs/agents/models.md#rôle-design-review-optionnel
+docs/agents/models.md#rôle-verify-ui-optionnel
 docs/agents/models.md#fallback-à-lexécution
 docs/agents/models.md#versions
 docs/agents/models.md#rendu
@@ -209,6 +210,7 @@ docs/agents/runs.md
 docs/agents/runs.md#home-servi--branche-upstream-et-arbre
 docs/agents/runs.md#étapes-et-questions
 docs/agents/runs.md#vérification-bloquée
+docs/agents/runs.md#vérification-ui-et-passes-opus
 docs/agents/runs.md#gate-pr
 docs/agents/runs.md#run-qui-naboutit-pas
 docs/agents/runs.md#disjoncteur-du-dispatch
@@ -366,6 +368,11 @@ docs/features/ui-rules.md#ce-que-ça-fait
 docs/features/ui-rules.md#preuves
 docs/features/ui-rules.md#hors-périmètre
 docs/features/ui-rules.md#risques-connus
+docs/features/verify-ui.md
+docs/features/verify-ui.md#ce-que-ça-fait
+docs/features/verify-ui.md#preuves
+docs/features/verify-ui.md#hors-périmètre
+docs/features/verify-ui.md#risques-connus
 docs/features/zod-schemas.md
 docs/features/zod-schemas.md#ce-que-ça-fait
 docs/features/zod-schemas.md#preuves

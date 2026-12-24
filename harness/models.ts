@@ -9,7 +9,8 @@
  *   4. `default`
  *   5. `undefined` (défaut du moteur)
  * Le fallback est la liste ordonnée de la spec qui fournit le principal : il n'est pas hérité d'un
- * niveau moins spécifique.
+ * niveau moins spécifique. Les rôles optionnels `design-review` et `verify-ui` replient sur `review`
+ * s'ils ne sont déclarés nulle part.
  *
  * La section `delegation` décrit la matrice humaine (catégories, pièges à quota, exploration
  * gratuite) ; les workflows ne la lisent pas. `renderModelsMarkdown` la rend en Markdown.
@@ -31,7 +32,7 @@ export const MODELS_VERSION = 2;
 export const SUPPORTED_MODELS_VERSIONS = [1, 2] as const;
 export type ModelsVersion = (typeof SUPPORTED_MODELS_VERSIONS)[number];
 
-export const WORKFLOW_ROLES = ["implement", "verify", "review", "design-review", "analyse"] as const;
+export const WORKFLOW_ROLES = ["implement", "verify", "verify-ui", "review", "design-review", "analyse"] as const;
 export type WorkflowRole = (typeof WORKFLOW_ROLES)[number];
 
 export type ModelOptionValue = string | boolean;
@@ -667,7 +668,7 @@ const assertModelsAllowed = (config: ModelsConfig | undefined): void => {
   if (errors.length > 0) throw new Error(errors.join("\n"));
 };
 
-const resolveRoleSpec = (
+const resolveStandardRoleSpec = (
   config: ModelsConfig | undefined,
   role: WorkflowRole,
   project?: string,
@@ -675,6 +676,25 @@ const resolveRoleSpec = (
   if (config === undefined) return undefined;
   const projectEntry = project === undefined ? undefined : config.projects?.[project];
   return projectEntry?.roles?.[role] ?? projectEntry?.default ?? config.roles?.[role] ?? config.default;
+};
+
+/** Rôles optionnels : un rôle explicite (projet puis global) prime, sinon repli sur `review`. */
+const OPTIONAL_ROLE_FALLBACKS: Readonly<Partial<Record<WorkflowRole, WorkflowRole>>> = {
+  "design-review": "review",
+  "verify-ui": "review",
+};
+
+const resolveRoleSpec = (
+  config: ModelsConfig | undefined,
+  role: WorkflowRole,
+  project?: string,
+): RoleModelSpec | undefined => {
+  if (config === undefined) return undefined;
+  const fallbackRole = OPTIONAL_ROLE_FALLBACKS[role];
+  if (fallbackRole === undefined) return resolveStandardRoleSpec(config, role, project);
+  const projectSpec = project === undefined ? undefined : config.projects?.[project]?.roles?.[role];
+  const explicit = projectSpec ?? config.roles?.[role];
+  return explicit ?? resolveStandardRoleSpec(config, fallbackRole, project);
 };
 
 const bareSpec = (spec: ModelSpec | undefined): ModelSpec | undefined => {
@@ -716,17 +736,15 @@ export const resolveModels = (
  * sinon repli automatique sur `review`. Les `models.json` existants restent valides (AC-3) : le
  * fallback du rôle retenu est celui de sa spec, jamais hérité d'un niveau moins spécifique.
  */
-export const resolveDesignReviewModels = (config: ModelsConfig | undefined, project?: string): ResolvedModels => {
-  assertModelsAllowed(config);
-  const projectSpec = project === undefined ? undefined : config?.projects?.[project]?.roles?.["design-review"];
-  const globalSpec = config?.roles?.["design-review"];
-  const spec = projectSpec ?? globalSpec;
-  if (spec === undefined) return resolveModels(config, "review", project);
-  return {
-    ...(bareSpec(spec) === undefined ? {} : { primary: bareSpec(spec) }),
-    fallback: spec.fallback ?? [],
-  };
-};
+export const resolveDesignReviewModels = (config: ModelsConfig | undefined, project?: string): ResolvedModels =>
+  resolveModels(config, "design-review", project);
+
+/**
+ * Résout le vérificateur UI : rôle `verify-ui` explicite (projet puis global) s'il existe, sinon
+ * repli automatique sur `review` (même résolution et même fallback que le rôle retenu).
+ */
+export const resolveVerifyUiModels = (config: ModelsConfig | undefined, project?: string): ResolvedModels =>
+  resolveModels(config, "verify-ui", project);
 
 const renderOptions = (options: Readonly<Record<string, ModelOptionValue>> | undefined): string | undefined => {
   if (options === undefined) return undefined;
@@ -760,6 +778,25 @@ const renderModelList = (
 const renderAllowlistModel = (spec: ModelSpec): string => {
   const options = renderOptions(spec.options);
   return `\`${spec.provider}\` / \`${spec.model}\`${options === undefined ? "" : ` (${options})`}`;
+};
+
+const OPTIONAL_ROLES = ["design-review", "verify-ui"] as const;
+
+const renderTableModel = (spec: ModelSpec | undefined): string => {
+  if (spec === undefined) return "—";
+  const options = renderOptions(spec.options);
+  return `\`${spec.provider}\` / \`${spec.model}\`${options === undefined ? "" : ` (${options})`}`;
+};
+
+const renderOptionalRoleRow = (
+  role: (typeof OPTIONAL_ROLES)[number],
+  primary: ModelSpec | undefined,
+  fallback: ReadonlyArray<ModelSpec>,
+  explicit: boolean,
+): string => {
+  const options = primary === undefined ? undefined : renderOptions(primary.options);
+  const fallbacks = fallback.length === 0 ? "—" : fallback.map(renderTableModel).join("<br>");
+  return `| ${role} | ${primary === undefined ? "—" : `\`${primary.provider}\``} | ${primary === undefined ? "—" : `\`${primary.model}\``} | ${options ?? "—"} | ${fallbacks} | ${explicit ? "explicite" : "repli `review`"} |`;
 };
 
 /**
@@ -798,6 +835,28 @@ export const renderModelsMarkdown = (config: ModelsConfig | undefined): string =
     lines.push(`- **Modèles autorisés (liste blanche)** : ${rendered}.`);
   }
   if (lines.at(-1) !== "") lines.push("");
+  if (config !== undefined) {
+    lines.push(
+      "### Rôles optionnels (repli `review`)",
+      "",
+      "| Rôle optionnel | Provider | Modèle | Options | Fallback | Origine |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- |",
+    );
+    for (const role of OPTIONAL_ROLES) {
+      const resolved = resolveModels(config, role);
+      const primary = resolved.primary;
+      const explicit = config.roles?.[role] !== undefined;
+      lines.push(
+        renderOptionalRoleRow(
+          role,
+          primary,
+          resolved.fallback,
+          explicit,
+        ),
+      );
+    }
+    lines.push("");
+  }
   lines.push(
     "Rôles des workflows et secours : `models.json` du Home, source unique. Cette section se régénère avec `just models`.",
   );

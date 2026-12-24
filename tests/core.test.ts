@@ -27,7 +27,7 @@ import * as sandbox from "../harness/sandbox.ts";
 import * as notify from "../harness/notify.ts";
 import * as glance from "../harness/glance.ts";
 import * as prLink from "../harness/pr-link.ts";
-import { agentFallbackModels, agentModel, agentModels, cageAgent, designReviewCageAgent, reportedModel, toCageAgent, toCageModel, toT3Model, toT3Models } from "../.t3/workflows/lib/models.ts";
+import { agentFallbackModels, agentModel, agentModels, cageAgent, designReviewCageAgent, reportedModel, toCageAgent, toCageModel, toT3Model, toT3Models, verifyUiCageAgent } from "../.t3/workflows/lib/models.ts";
 import * as t3cli from "../.t3/workflows/lib/t3-cli.ts";
 
 const root = mkdtempSync(join(tmpdir(), "core-test-"));
@@ -1186,8 +1186,9 @@ test("rétro : modèle résolu par rôle (`models.json`) pour journaliser le run
   assert.deepEqual(core.modelsByRole("app", home), {
     implement: { provider: "opencode", model: "impl", options: { variant: "max" } },
     verify: { provider: "claudeAgent", model: "ver" },
+    "verify-ui": { provider: "claudeAgent", model: "rev" },
     review: { provider: "claudeAgent", model: "rev" },
-  }, "seuls les rôles de ticket-to-pr sont journalisés");
+  }, "les rôles de ticket-to-pr sont journalisés, verify-ui par repli review (AC-3)");
   assert.deepEqual(core.modelsByRole("app", fixture("retro-no-models").home), {}, "sans models.json : aucune mesure de modèle");
 });
 
@@ -2939,11 +2940,35 @@ test("models : un rôle routé vers un provider sans agent Cage est refusé en n
   );
   assert.throws(() => cageAgent("review", "app", home), /review[\s\S]*antigravity/);
   assert.throws(() => designReviewCageAgent("app", home), /design-review[\s\S]*antigravity/);
+  assert.throws(() => verifyUiCageAgent("app", home), /verify-ui[\s\S]*antigravity/);
   assert.deepEqual(cageAgent("implement", "app", home), {
     agent: "opencode",
     provider: "opencode",
     model: "opencode-go/deepseek-v4.1-flash#max",
   });
+});
+
+test("models : verify-ui en Cage, explicite ou repli sur review (AC-1)", () => {
+  const { home } = fixture("cage-agent-verify-ui");
+  const route = (roles: Record<string, unknown>) =>
+    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, roles }));
+
+  route({ review: { provider: "claudeAgent", model: "claude-opus-review", options: { effort: "medium" } } });
+  assert.deepEqual(
+    verifyUiCageAgent("app", home),
+    { agent: "claudeCode", provider: "claudeAgent", model: "claude-opus-review", effort: "medium" },
+    "sans rôle verify-ui : repli sur review",
+  );
+
+  route({
+    review: { provider: "opencode", model: "opencode-go/review" },
+    "verify-ui": { provider: "claudeAgent", model: "claude-opus-ui", options: { effort: "high" } },
+  });
+  assert.deepEqual(
+    verifyUiCageAgent("app", home),
+    { agent: "claudeCode", provider: "claudeAgent", model: "claude-opus-ui", effort: "high" },
+    "rôle verify-ui explicite : modèle et effort dédiés",
+  );
 });
 
 test("cage : clone déterministe et SHA de base figé, aucun worktree de l'agent sur l'hôte", async () => {
@@ -10203,6 +10228,68 @@ test("models.json : rôle design-review optionnel, repli automatique sur review 
   );
 });
 
+test("models.json : rôle verify-ui optionnel, repli automatique sur review (AC-1)", () => {
+  const withRole = models.parseModelsConfig({
+    version: 2,
+    roles: {
+      review: { provider: "p", model: "review-model" },
+      "verify-ui": { provider: "claudeAgent", model: "opus-ui", fallback: [{ provider: "p", model: "ui-secours" }] },
+    },
+  });
+  assert.equal(withRole.ok, true, withRole.errors.join("\n"));
+  const dedicated = models.resolveVerifyUiModels(withRole.config);
+  assert.equal(dedicated.primary?.model, "opus-ui");
+  assert.deepEqual(dedicated.fallback.map((spec) => spec.model), ["ui-secours"]);
+  assert.equal(models.resolveModels(withRole.config, "verify-ui").primary?.model, "opus-ui", "resolveModels suit le repli du rôle optionnel");
+
+  const withoutRole = models.parseModelsConfig({ version: 2, roles: { review: { provider: "p", model: "vision" } } });
+  assert.equal(withoutRole.ok, true, "les models.json existants restent valides sans verify-ui");
+  assert.equal(models.resolveVerifyUiModels(withoutRole.config).primary?.model, "vision", "repli sur review");
+  assert.deepEqual(models.resolveVerifyUiModels(withoutRole.config).fallback, [], "le fallback vient de la spec gagnante");
+
+  const withFallback = models.parseModelsConfig({
+    version: 2,
+    roles: { review: { provider: "p", model: "vision", fallback: [{ provider: "p", model: "vision-secours" }] } },
+  });
+  assert.deepEqual(models.resolveVerifyUiModels(withFallback.config).fallback.map((spec) => spec.model), ["vision-secours"]);
+
+  const projectOverride = models.parseModelsConfig({
+    version: 2,
+    roles: { review: { provider: "p", model: "vision" } },
+    projects: { app: { roles: { "verify-ui": { provider: "p", model: "app-ui" } } } },
+  });
+  assert.equal(models.resolveVerifyUiModels(projectOverride.config, "app").primary?.model, "app-ui");
+
+  const defaultOnly = models.parseModelsConfig({ version: 2, default: { provider: "p", model: "defaut" } });
+  assert.equal(
+    models.resolveVerifyUiModels(defaultOnly.config).primary?.model,
+    "defaut",
+    "sans rôle verify-ui explicite, le repli suit la résolution de review (default compris)",
+  );
+
+  const denied = models.parseModelsConfig({
+    version: 2,
+    policy: "regulated",
+    allow: [{ provider: "p", model: "vision" }],
+    roles: {
+      review: { provider: "p", model: "vision" },
+      "verify-ui": { provider: "claudeAgent", model: "opus-ui" },
+    },
+  });
+  assert.equal(denied.ok, false);
+  assert.match(denied.errors.join("\n"), /roles\.verify-ui.*opus-ui.*allow/);
+});
+
+test("rôle verify-ui : choisi sur diff uiPaths ou référence visuelle, sinon verify (AC-2)", () => {
+  const visual = [{ card: "docs/features/checkout.md", reference: "docs/design/mockups/checkout-light.png", viewport: "390x844" }];
+  const recipe = { kind: "recipe" as const, run: "shots", publish: "none" as const, uiPaths: ["src/**/*.tsx"] };
+  assert.equal(core.verifyRole({ files: ["src/web/app.tsx"], shots: recipe, visuals: [] }), "verify-ui", "diff UI");
+  assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: recipe, visuals: [] }), "verify", "diff non UI inchangé");
+  assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: { kind: "none" }, visuals: visual }), "verify-ui", "carte à référence visuelle");
+  assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: recipe, visuals: [] }), "verify");
+  assert.equal(core.verifyRole({ files: [], shots: undefined, visuals: [] }), "verify");
+});
+
 test("models.json : validation stricte des fallbacks et de la délégation", () => {
   const errors = (raw: unknown): string => models.parseModelsConfig(raw).errors.join("\n");
   assert.match(
@@ -11428,6 +11515,32 @@ test("rendu de la matrice : catégories, secours, pièges et gratuits, sans la t
   assert.equal(models.resolveModels(cfg, "verify", "app").primary?.model, "m-app-verify", "surcharge projet : rôle");
 });
 
+test("rendu de la matrice : rôles optionnels design-review et verify-ui avec repli réel sur review (AC-4)", () => {
+  const cfg = models.parseModelsConfig({
+    version: 2,
+    default: { provider: "p-defaut", model: "m-defaut" },
+    roles: {
+      review: {
+        provider: "claudeAgent",
+        model: "claude-opus-5-5",
+        options: { effort: "medium" },
+        fallback: [{ provider: "antigravity", model: "gemini-pro-plan-neon" }],
+      },
+      "design-review": { provider: "claudeAgent", model: "claude-design-explicite" },
+    },
+  });
+  assert.equal(cfg.ok, true, cfg.errors.join("\n"));
+  const md = models.renderModelsMarkdown(cfg.config);
+  assert.match(md, /Rôles optionnels \(repli `review`\)/);
+  assert.match(md, /\| design-review \| `claudeAgent` \| `claude-design-explicite` \| — \| — \| explicite \|/);
+  assert.match(
+    md,
+    /\| verify-ui \| `claudeAgent` \| `claude-opus-5-5` \| `effort: medium` \| `antigravity` \/ `gemini-pro-plan-neon` \| repli `review` \|/,
+    "verify-ui absent affiche le modèle réellement résolu via review, pas le défaut",
+  );
+  assert.doesNotMatch(md, /`p-defaut` \/ `m-defaut`/, "le repli ne montre pas le default quand review est configuré");
+});
+
 test("rendu sans models.json : renvoi vers la source unique", () => {
   const md = models.renderModelsMarkdown(undefined);
   assert.match(md, /^# Déléguer : quel modèle pour quoi$/m);
@@ -11831,6 +11944,53 @@ test("prBody : la dernière ligne nomme les modèles du routage, provider seul s
     "chaque rôle porte le modèle du routage ; un rôle sans modèle affiche le provider seul",
   );
   assert.doesNotMatch(last, /inconnu|devine|guess/i, "aucun nom de modèle n'est inventé");
+});
+
+test("prBody et modèles : verify-ui nommé quand il a servi, fallback review, RUN_MODEL_ROLES l'inclut (AC-3, AC-1)", () => {
+  const { home } = fixture("verify-ui-models");
+  writeFileSync(
+    join(home, "models.json"),
+    JSON.stringify({
+      version: 2,
+      roles: {
+        review: { provider: "claudeAgent", model: "claude-opus-review" },
+        "verify-ui": { provider: "claudeAgent", model: "claude-opus-ui" },
+      },
+    }),
+  );
+  assert.ok((core.RUN_MODEL_ROLES as ReadonlyArray<string>).includes("verify-ui"));
+  assert.deepEqual(reportedModel("verify-ui", "app", home), { provider: "claudeAgent", model: "claude-opus-ui" });
+  assert.deepEqual(core.modelsByRole("app", home)["verify-ui"], { provider: "claudeAgent", model: "claude-opus-ui" });
+
+  const fallbackHome = join(root, "verify-ui-fallback-home");
+  mkdirSync(fallbackHome, { recursive: true });
+  writeFileSync(
+    join(fallbackHome, "models.json"),
+    JSON.stringify({ version: 2, roles: { review: { provider: "claudeAgent", model: "claude-opus-review" } } }),
+  );
+  assert.deepEqual(reportedModel("verify-ui", "app", fallbackHome), { provider: "claudeAgent", model: "claude-opus-review" });
+
+  const body = core.prBody({
+    summary: "ok",
+    ticket: "docs/tickets/x.md",
+    risk: "low",
+    proof: { verdict: "pass", passed: true, proofSummary: "ok", artifacts: [], problems: [], sha: "12345678" },
+    rounds: 0,
+    ledger: [],
+    allowGuardChanges: false,
+    runRef: "test",
+    models: {
+      implement: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash" },
+      "verify-ui": { provider: "claudeAgent", model: "claude-opus-ui" },
+      review: { provider: "claudeAgent", model: "claude-opus-review" },
+    },
+  });
+  const last = body.trimEnd().split("\n").at(-1) ?? "";
+  assert.equal(
+    last,
+    "Écrit par opencode-go/deepseek-v4.1-flash (opencode), vérifié (verify-ui) par claude-opus-ui (claudeAgent), relu par claude-opus-review (claudeAgent)",
+    "le corps nomme le rôle et le modèle verify-ui quand il a servi",
+  );
 });
 
 test("ticketProblem : le contexte du ticket, deux phrases au plus, sans markdown (AC-3)", () => {
@@ -12658,11 +12818,20 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       askChoice?: (name: string) => string | undefined;
       claimedFilesTicket?: boolean;
       linkFails?: boolean;
+      roles?: Record<string, unknown>;
+      visual?: boolean;
     } = {},
   ) => {
     const label = opts.label ?? "";
     const { home, repo } = fixture(`workflow-${mode}${label}`);
-    writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2, default: { provider: "opencode", model: "test" } }));
+    writeFileSync(
+      join(home, "models.json"),
+      JSON.stringify({
+        version: 2,
+        default: { provider: "opencode", model: "test" },
+        ...(opts.roles === undefined ? {} : { roles: opts.roles }),
+      }),
+    );
     if (opts.claimedFilesTicket === true) {
       // Ticket déjà claimé par le dispatch, contrat files : les sorties du run doivent le libérer (#313).
       writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, tickets: { kind: "files" } }));
@@ -12690,6 +12859,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const prUrl = `https://github.com/o/app/pull/${mode === "cage" ? 184 : 183}`;
     const steps: Array<string> = [];
     const agents: Array<string> = [];
+    const agentCalls: Array<{ name: string; options: any }> = [];
     const asks: Array<string> = [];
     const linkOptions: Array<unknown> = [];
     const records: Array<{ key: string; value: any }> = [];
@@ -12769,6 +12939,13 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         if (name === "harvest") return { head };
         if (name === "blast-radius") return "low";
         if (name === "design-tokens") return runEffect(effect, runtime);
+        if (name.startsWith("feature-cards/")) return opts.visual === true ? ["docs/features/checkout.md"] : [];
+        if (name.startsWith("feature-visuals/")) {
+          return opts.visual === true
+            ? [{ card: "docs/features/checkout.md", reference: "docs/design/mockups/checkout-light.png", viewport: "390x844" }]
+            : [];
+        }
+        if (name.startsWith("verify-files/")) return opts.design?.ui === true ? ["src/web/app.tsx"] : ["src/core/db.ts"];
         if (name.startsWith("design-files/")) return opts.design?.ui === true ? ["src/web/app.tsx"] : ["src/core/db.ts"];
         if (name.startsWith("design-plan/")) return runEffect(effect, runtime);
         if (name.startsWith("shots/")) {
@@ -12794,8 +12971,9 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         if (name.includes("quota-state")) return [];
         return undefined;
       },
-      agent: async (name: string) => {
+      agent: async (name: string, options: unknown) => {
         agents.push(name);
+        agentCalls.push({ name, options });
         if (name.startsWith("implement")) return { summary: "fait", prTitle: "feat: test" };
         if (name.startsWith("gate-fix/")) return { summary: "corrigé", prTitle: "feat: test" };
         if (name.startsWith("verify/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [] };
@@ -12850,7 +13028,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       // Un import distinct par mode : la définition capture les globals T3 au chargement.
       const definition: any = (await import(`${stepUrl}?${mode}${label}-${Date.now()}`)).default;
       const result = await drive(definition.body({ repoPath: "app", ticketPath: "docs/tickets/0001-hello.md" }, { id: `run_${mode}${label}` }), runtime);
-      return { result, steps, agents, asks, linkOptions, worktree: runtime.worktree, T3, runtime, records, repo, home };
+      return { result, steps, agents, agentCalls, asks, linkOptions, worktree: runtime.worktree, T3, runtime, records, repo, home };
     } finally {
       Object.assign(globalThis as any, previous);
       for (const [key, value] of Object.entries(previousEnv)) {
@@ -12937,6 +13115,58 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
     const noDocs = await runMode("cage", { design: { ui: true, missingDocs: true }, label: "-nodocs" });
     assert.equal(noDocs.steps.some((name) => name.startsWith("shots/")), false, "DESIGN.md absent : passe sautée");
     assert.ok(noDocs.steps.some((name) => name.startsWith("design-skip/")), "le saut est journalisé");
+
+    // #298 AC-2/AC-3 : un diff UI vérifie avec verify-ui (modèle nommé dans le journal du run),
+    // un diff non UI garde verify.
+    const verifyUiRoles = {
+      verify: { provider: "opencode", model: "text-verify" },
+      "verify-ui": { provider: "opencode", model: "ui-verify" },
+    };
+    const uiVerify = await runMode("local", { design: { ui: true }, roles: verifyUiRoles, label: "-verifyui" });
+    const uiVerifyCall = uiVerify.agentCalls.find((call) => call.name.startsWith("verify/"));
+    assert.equal(uiVerifyCall?.options?.model?.model, "ui-verify", "diff UI : l'agent verify-ui est appelé");
+    assert.equal(
+      uiVerify.agentCalls.filter((call) => call.name.startsWith("verify/")).length,
+      1,
+      "verify-ui remplace verify : une seule passe de vérification",
+    );
+    const uiVerifyRecord = uiVerify.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.deepEqual(uiVerifyRecord?.value.modelByRole["verify-ui"], { provider: "opencode", model: "ui-verify" });
+    assert.equal(uiVerifyRecord?.value.modelByRole.verify, undefined, "le rôle verify n'a pas servi sur ce diff UI");
+
+    const uiCageVerify = await runMode("cage", { design: { ui: true }, roles: verifyUiRoles, label: "-verifyui" });
+    assert.ok(uiCageVerify.steps.some((name) => name.startsWith("verify-files/")), "la Cage lit le diff pour choisir le rôle");
+    const uiCageVerifyRecord = uiCageVerify.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.deepEqual(uiCageVerifyRecord?.value.modelByRole["verify-ui"], { provider: "opencode", model: "ui-verify" });
+    assert.equal(uiCageVerifyRecord?.value.modelByRole.verify, undefined, "le rôle verify n'a pas servi en Cage sur ce diff UI");
+
+    const uiVisual = await runMode("local", { visual: true, roles: verifyUiRoles, label: "-verifyvisual" });
+    const uiVisualCall = uiVisual.agentCalls.find((call) => call.name.startsWith("verify/"));
+    assert.equal(uiVisualCall?.options?.model?.model, "ui-verify", "référence visuelle de carte : verify-ui choisi sans diff UI");
+    assert.match(String(uiVisualCall?.options?.brief), /docs\/design\/mockups\/checkout-light\.png/);
+    assert.match(String(uiVisualCall?.options?.brief), /390x844/, "le brief exige la capture au viewport de la référence");
+    const uiVisualRecord = uiVisual.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.deepEqual(uiVisualRecord?.value.modelByRole["verify-ui"], { provider: "opencode", model: "ui-verify" });
+    assert.equal(uiVisualRecord?.value.modelByRole.verify, undefined, "le rôle verify n'a pas servi sur la carte visuelle");
+
+    const uiVisualLocal = await runMode("local", {
+      visual: true,
+      roles: { "verify-ui": { provider: "antigravity", model: "gemini-pro-plan-neon" } },
+      label: "-verifyvisual-local",
+    });
+    const uiVisualLocalCall = uiVisualLocal.agentCalls.find((call) => call.name.startsWith("verify/"));
+    assert.equal(
+      uiVisualLocalCall?.options?.model?.instanceId,
+      "antigravity",
+      "hors Cage, verify-ui n'exige pas un agent Sandcastle",
+    );
+
+    const plainVerify = await runMode("local", { design: { ui: false }, roles: verifyUiRoles, label: "-verifyplain" });
+    const plainVerifyCall = plainVerify.agentCalls.find((call) => call.name.startsWith("verify/"));
+    assert.equal(plainVerifyCall?.options?.model?.model, "text-verify", "diff non UI : le rôle verify reste inchangé");
+    const plainVerifyRecord = plainVerify.records.find((entry) => entry.key.startsWith("review-findings/app/"));
+    assert.deepEqual(plainVerifyRecord?.value.modelByRole.verify, { provider: "opencode", model: "text-verify" });
+    assert.equal(plainVerifyRecord?.value.modelByRole["verify-ui"], undefined, "verify-ui n'a pas servi");
 
     // #335 AC-2 : un échec de link-ticket (après retry court) n'échoue pas le run ; ticketLinked
     // vaut false et une alerte best-effort (ntfy + journal `links.jsonl`) nomme l'URL et la commande.

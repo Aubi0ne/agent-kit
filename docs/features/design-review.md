@@ -22,6 +22,9 @@ Il ne reçoit jamais
 les findings de la review de code (pas d'ancrage) et n'écrit rien : ses findings `DR-n` entrent dans
 le registre avec l'axe `design`, un blocker empêche la PR, sa citation est vérifiée contre la ligne
 de la grille au SHA relu, et les corrections passent par `review-fix` puis une nouvelle capture.
+Sur une carte à référence visuelle, la preuve `/verify` utilise le rôle `verify-ui` (repli
+`review`) au lieu de `verify` ; le recouvrement borné avec
+`design-review` est décrit dans [Vérification UI](verify-ui.md) et `docs/agents/runs.md`.
 Sans `shots`, sans chemin UI touché, sans `DESIGN.md`/grille ou hors Cage, la passe est sautée avec
 une raison dans le journal. Avec `shots.publish: "pr-attach"`,
 les captures du commit livré sont jointes à la PR GitHub (`gh pr create --attach`) ou téléversées sur
@@ -45,6 +48,7 @@ la recette `shots` ni ne juge de captures. Le template `project-base` pointe en 
 | Brief `implement` avec/sans `DESIGN.md` (rappel tokens, `DR-4`, `UI-09` ; jamais `shots`), champ `hasDesign` conservé par le schéma | `just check-core` | `ok` sur « briefs : implement rappelle le contrat de design… » et « schéma T3 : Resolved conserve… » |
 | Pointeur design en une ligne du template (ts-web et retrofit seulement, sans fuite hors ts-web) | `./tests/ui-rules.test.sh` | `ok` sur « pointeur design… » |
 | Brief de design nourri comme les autres (commentaires bornés du ticket, `authorNote` au round 2) | `just check-core` | `ok` sur « designReview reçoit ticketForBrief » |
+| Recouvrement borné avec `verify-ui` sur un ticket UI | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » et « prBody et modèles : verify-ui nommé… » |
 | `--attach` GitHub, retombée texte, upload GitLab et repli | `just check-core` | `ok` sur les tests « forge GitHub : shots.publish pr-attach… » et « forge GitLab : shots.publish pr-attach… » |
 | Recette `shots` par l'Exécuteur, PNG récoltés | `just check-core` | `ok` sur « cage : shots et diff UI… » |
 | Squelette `DESIGN.md` et grille `DR-n` du template `ts-web` : budgets, IDs, pose en retrofit | `./tests/profiles.test.sh` | `ok` sur « contrat de design… » |
