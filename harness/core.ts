@@ -1166,6 +1166,12 @@ export interface MergeVisualProofFact {
   readonly shots?: boolean;
   readonly captures?: boolean;
   readonly designReview?: boolean | string;
+  /** SHA de tête sur lequel portent les preuves visuelles ; requis pour accepter un diff UI. */
+  readonly head?: string;
+  readonly sha?: string;
+  readonly shotsHead?: string;
+  readonly capturesHead?: string;
+  readonly designReviewHead?: string;
 }
 
 export interface MergeDecisionInput {
@@ -1209,6 +1215,10 @@ export interface MergeDecisionInput {
   readonly shotsCaptured?: boolean;
   readonly captures?: boolean;
   readonly visualProof?: boolean | MergeVisualProofFact;
+  readonly visualHead?: string;
+  readonly shotsHead?: string;
+  readonly capturesHead?: string;
+  readonly designReviewHead?: string;
   // Forme plate tolérée (appel direct avec l'état ou la PR).
   readonly gate?: string;
   readonly merge?: string;
@@ -1365,6 +1375,7 @@ export const mergeDecision = (
   const numberRaw = firstDefined(pr.number, state.number, facts.number);
   const number = numberRaw === undefined ? "" : String(numberRaw).replace(/^#/, "");
   const branch = looseString(firstDefined(pr.branch, pr.headRefName, state.branch, state.headRefName, facts.branch)) ?? "";
+  const head = looseString(firstDefined(pr.head, pr.headRefOid, state.head, state.headRefOid, facts.head)) ?? "";
   const bodyRaw = firstDefined(pr.body, state.body, state.prBody, facts.body);
   const body = typeof bodyRaw === "string" ? bodyRaw : "";
   const labels = [
@@ -1554,6 +1565,16 @@ export const mergeDecision = (
     } else if (uiPaths.length === 0) {
       reasons.push("diff UI sans shots.uiPaths configuré");
     }
+    const sameHead = (proofHead: unknown): boolean => {
+      const candidate = looseString(proofHead)?.toLowerCase();
+      const current = head.toLowerCase();
+      if (candidate === undefined || current === "") return false;
+      return (
+        candidate === current ||
+        (Math.min(candidate.length, current.length) >= 7 &&
+          (candidate.startsWith(current) || current.startsWith(candidate)))
+      );
+    };
     const visualRaw = firstDefined(state.visualProof, pr.visualProof, facts.visualProof);
     const visualRec = asLoose(visualRaw);
     const visualBool = typeof visualRaw === "boolean" ? visualRaw : undefined;
@@ -1572,8 +1593,22 @@ export const mergeDecision = (
       if (["fail", "failed", "missing", "incomplete", "absent", "red", "rouge", "no"].includes(text)) return false;
       return undefined;
     };
+    const visualHead = firstDefined(visualRec?.head, visualRec?.sha, state.visualHead, facts.visualHead);
+    const shotsHead = firstDefined(
+      visualRec?.capturesHead,
+      visualRec?.shotsHead,
+      state.capturesHead,
+      state.shotsHead,
+      visualHead,
+    );
+    const designHead = firstDefined(
+      visualRec?.designReviewHead,
+      state.designReviewHead,
+      visualHead,
+    );
     let designPass = parseDesign(designRaw);
     if (designPass === undefined && visualBool !== undefined) designPass = visualBool;
+    if (designPass === true) designPass = sameHead(designHead);
     if (designPass === undefined && checks.some((check) => /design/i.test(check.name))) {
       designPass = checks.filter((check) => /design/i.test(check.name)).every((check) => check.state === "pass");
     }
@@ -1586,12 +1621,9 @@ export const mergeDecision = (
       visualRec?.shots,
       visualRec?.captures,
     );
-    let shotsPass = looseBool(shotsFlagRaw);
-    if (shotsPass === undefined && visualBool !== undefined) shotsPass = visualBool;
-    const bodyCaptures = /^##\s+Captures\s*$/m.test(body);
-    if (shotsPass === undefined && bodyCaptures) shotsPass = true;
-    if (designPass === undefined && bodyCaptures) designPass = true;
-    if (shotsPass !== true) reasons.push("diff UI sans captures shots sur la tête");
+    const shotsFlag = looseBool(shotsFlagRaw) ?? visualBool;
+    const shotsPass = shotsFlag === true && sameHead(shotsHead);
+    if (!shotsPass) reasons.push("diff UI sans captures shots sur la tête");
     if (designPass !== true) reasons.push("diff UI sans revue de design verte sur la tête");
   }
 

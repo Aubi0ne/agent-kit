@@ -124,7 +124,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 21, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 22, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -345,7 +345,6 @@ export default workflow(
                   if (pr.merged || pr.closed) continue;
                   const risk =
                     (await core.mergeRiskAt(project.path, pr.base || project.base, pr.head)) ??
-                    core.parsePrProofFacts(pr.body).risk ??
                     "unknown";
                   const decision = followups.mergeDecisionForPr(pr, {
                     prCapabilities: baseCaps.pr,

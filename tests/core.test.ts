@@ -4241,22 +4241,65 @@ test("mergeDecision : matrice d'éligibilité, refus nommés et config shadow|au
     /revue de design/,
     "UI design-review rouge",
   );
-  const uiOk = core.mergeDecision(
+  const uiCaptionOnly = core.mergeDecision(
     withPr(
-      { files: ["src/ui/Button.tsx"], body: `${proofBody}\n\n## Captures\n![accueil](./01.png)` },
+      { files: ["src/ui/Button.tsx"], body: `${proofBody}\n\n## Captures\nPublication des captures en échec` },
       { shots: uiShots },
     ) as any,
   );
-  assert.equal(uiOk.decision, "merge", "UI avec captures et design-review vertes passe");
+  assert.equal(uiCaptionOnly.decision, "refuse", "un titre ## Captures seul ne prouve ni captures ni design-review");
+  assert.match(uiCaptionOnly.reasons.join(" ; "), /diff UI sans revue de design verte sur la tête/);
   const uiExplicit = core.mergeDecision(
     withPr({ files: ["src/ui/Button.tsx"] }, {
       shots: uiShots,
-      visualProof: { shots: true, designReview: "pass" },
+      visualProof: { shots: true, designReview: "pass", head: "aaaa1111" },
     }) as any,
   );
-  assert.equal(uiExplicit.decision, "merge", "preuve visuelle explicite verte acceptée");
+  assert.equal(uiExplicit.decision, "merge", "preuve visuelle explicite liée à la tête acceptée");
+  refuses(
+    withPr({ files: ["src/ui/Button.tsx"] }, {
+      shots: uiShots,
+      visualProof: { shots: true, designReview: "pass", head: "bbbb2222" },
+    }),
+    /captures shots sur la tête|revue de design verte sur la tête/,
+    "preuve visuelle d'une autre tête",
+  );
   const nonUi = core.mergeDecision(withPr({ files: ["docs/note.md"] }, { shots: { kind: "none" } }) as any);
   assert.equal(nonUi.decision, "merge", "un diff non UI n'exige pas shots");
+});
+
+test("mergeDecisionForPr : un titre ## Captures seul ne vaut pas revue de design verte sur la tête (R1-5)", () => {
+  const shots = { kind: "recipe" as const, run: "shots", publish: "pr-attach" as const, uiPaths: ["src/ui/**"] };
+  const proofBody = [
+    "## Risque & Preuves",
+    "- **Risque :** **low** — porte réversible.",
+    "- **Niveau de preuve : 4/5** — scénario AC-n observé · `/verify` `pass` (`aaaa1111`)",
+  ].join("\n");
+  const result = followups.mergeDecisionForPr(
+    {
+      issue: "#394",
+      number: "120",
+      url: "https://github.com/o/app/pull/120",
+      branch: "agent/issue-394-ui",
+      base: "main",
+      head: "aaaa1111",
+      merged: false,
+      closed: false,
+      mergeable: "mergeable",
+      checks: [{ name: "ci / test", state: "pass" }],
+      isDraft: false,
+      labels: [],
+      body: `${proofBody}\n\n## Captures\nPublication des captures en échec`,
+      files: ["src/ui/B.tsx"],
+    },
+    {
+      prCapabilities: { gate: "auto", merge: "shadow" },
+      shots,
+      risk: "low",
+    },
+  );
+  assert.equal(result.decision, "refuse");
+  assert.match(result.reasons.join(" ; "), /diff UI sans revue de design verte sur la tête/);
 });
 
 test("rayon d'impact lu par scripts/risk.mjs du projet ; script absent ou base invalide = inconnu", async () => {
@@ -7496,6 +7539,12 @@ esac
 
 test("dispatching : le step dispatch en mode shadow calcule, journalise would-merge sans tâche ni écriture forge (AC-4)", async () => {
   const { home, repo } = fixture("dispatch-shadow");
+  git(repo, "checkout", "-qb", "agent/issue-110-shadow");
+  writeFileSync(join(repo, "docs/note.md"), "# note\n");
+  git(repo, "add", "docs/note.md");
+  git(repo, "commit", "-qm", "docs: note pour shadow");
+  const shadowHead = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "main");
   const agents = readFileSync(join(home, "AGENTS.md"), "utf8").replace(
     "| app | `../app` | — | main | actif |",
     "| app | `../app` | https://github.com/o/app.git | main | actif |",
@@ -7527,7 +7576,7 @@ test("dispatching : le step dispatch en mode shadow calcule, journalise would-me
     number: 120,
     url: "https://github.com/o/app/pull/120",
     headRefName: "agent/issue-110-shadow",
-    headRefOid: "aaaa1111",
+    headRefOid: shadowHead,
     baseRefName: "main",
     state: "OPEN",
     mergedAt: null,
@@ -7538,15 +7587,23 @@ test("dispatching : le step dispatch en mode shadow calcule, journalise would-me
     files: [],
     closingIssuesReferences: [{ number: 110 }],
   };
+  const unknownHeadPr = {
+    ...pr,
+    number: 121,
+    url: "https://github.com/o/app/pull/121",
+    headRefName: "agent/issue-111-shadow",
+    headRefOid: "deadbeef",
+    closingIssuesReferences: [{ number: 111 }],
+  };
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> ${JSON.stringify(ghLog)}
 case "$*" in
   *"issue list"*"ready-for-agent"*) echo '[]' ;;
-  *"issue list"*"agent:pr-open"*) echo '[{"number":110}]' ;;
+  *"issue list"*"agent:pr-open"*) echo '[{"number":110},{"number":111}]' ;;
   *"pr list"*"closingIssuesReferences"*) cat <<'JSON'
-${JSON.stringify([pr])}
+${JSON.stringify([pr, unknownHeadPr])}
 JSON
     ;;
   *"pr checks"*) echo '[{"name":"ci / test","state":"SUCCESS","bucket":"pass"}]' ;;
@@ -7624,13 +7681,20 @@ esac
     const entries = followups
       .readShadowDecisions(journal)
       .map((entry) => ({ ...entry })) as Array<Record<string, unknown>>;
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0]?.project, "app");
-    assert.equal(entries[0]?.issue, "#110");
-    assert.equal(entries[0]?.pr, "120");
-    assert.equal(entries[0]?.decision, "would-merge");
-    assert.match(String((entries[0]?.reasons as Array<string>).join(" ")), /shadow/);
-    assert.match(String((entries[0]?.reasons as Array<string>).join(" ")), /low/);
+    assert.equal(entries.length, 2);
+    const known = entries.find((entry) => entry.pr === "120");
+    assert.ok(known);
+    assert.equal(known.project, "app");
+    assert.equal(known.issue, "#110");
+    assert.equal(known.decision, "would-merge", "tête locale et rayon low recalculé → would-merge");
+    assert.match(String((known.reasons as Array<string>).join(" ")), /shadow/);
+    assert.match(String((known.reasons as Array<string>).join(" ")), /low/);
+    const unknownRisk = entries.find((entry) => entry.pr === "121");
+    assert.ok(unknownRisk);
+    assert.equal(unknownRisk.issue, "#111");
+    assert.equal(unknownRisk.decision, "refuse", "tête absente en local : jamais le risque low du corps");
+    assert.match(String((unknownRisk.reasons as Array<string>).join(" ")), /rayon d'impact inconnu/);
+    assert.doesNotMatch(String((unknownRisk.reasons as Array<string>).join(" ")), /rayon d'impact low recalculé/);
 
     const ghCalls = readFileSync(ghLog, "utf8");
     assert.doesNotMatch(ghCalls, /issue edit|issue close|issue comment|pr merge|pr edit|pr close/, "aucune écriture forge en shadow");
