@@ -124,7 +124,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 19, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 20, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -527,6 +527,7 @@ export default workflow(
           const prs: Array<notify.NotifyPr> = [];
           const projects: Array<notify.NotifyProjectState> = [];
           const inProgress: Array<notify.NotifyInProgress> = [];
+          const waitingHuman: Array<notify.NotifyWaitingHuman> = [];
           const unlinkedPrs: Array<notify.NotifyUnlinkedPr> = [];
           const glanceProjects: Array<glance.GlanceProject> = [];
           const readyForHuman: Array<glance.GlanceTicket> = [];
@@ -566,24 +567,43 @@ export default workflow(
                   retainedReady = 0;
                 }
               }
-              // Tickets en cours (#315) : lus par le port du kind ; illisibles ou kind sans
-              // lecture (`recipe`), la détection d'orphelins n'en invente aucun ce tick-ci.
-              let queue: ReadonlyArray<glance.GlanceQueueTicket> | undefined;
-              if (contract.ok && contract.capabilities !== undefined) {
+              // Tickets en cours (#315) et issues qui attendent un humain (#373 : `agent:failed`
+              // et `ready-for-human`) : lus par le port du kind ; illisibles ou kind sans lecture
+              // (`recipe`), la détection n'en invente aucun ce tick-ci.
+              let queue: ReadonlyArray<glance.GlanceQueueTicket> | undefined;              if (contract.ok && contract.capabilities !== undefined) {
                 try {
                   const forge = core.forgeOf(project.remote);
                   const port = tickets.ticketPort(
                     contract.capabilities.tickets,
                     forge?.kind === "github" ? { slug: forge.slug } : {},
                   );
-                  for (const ticket of (await port.listInProgress?.(project.path)) ?? []) {
-                    inProgress.push({
-                      project: name,
-                      ref: ticket.ref,
-                      title: ticket.title,
-                      ...(ticket.url === undefined ? {} : { url: ticket.url }),
-                      ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
-                    });
+                  try {
+                    for (const ticket of (await port.listInProgress?.(project.path)) ?? []) {
+                      inProgress.push({
+                        project: name,
+                        ref: ticket.ref,
+                        title: ticket.title,
+                        ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                        ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
+                      });
+                    }
+                  } catch {
+                    // Tracker illisible : déjà signalé pour les PR ci-dessus, rien à ajouter ici.
+                  }
+                  try {
+                    for (const ticket of (await port.listWaitingHuman?.(project.path)) ?? []) {
+                      waitingHuman.push({
+                        project: name,
+                        ref: ticket.ref,
+                        title: ticket.title,
+                        ...(ticket.url === undefined ? {} : { url: ticket.url }),
+                        state: ticket.state,
+                        label: ticket.label,
+                        ...(ticket.labeledAt === undefined ? {} : { labeledAt: ticket.labeledAt }),
+                      });
+                    }
+                  } catch {
+                    // Tracker illisible : les notifications d'attente humaine ne sont pas alimentées.
                   }
                   // File du Glance (#372) : prêts débloqués vs bloqués ; absent si le port ne
                   // sait pas lire la file (jamais un zéro inventé).
@@ -627,7 +647,7 @@ export default workflow(
                     // Tracker illisible : aucun ticket escaladé inventé ce tick.
                   }
                 } catch {
-                  // Tracker illisible : déjà signalé pour les PR ci-dessus, rien à ajouter ici.
+                  // Port ou forge injoignable : rien d'inventé ce tick-ci.
                 }
               }
               // PR ouvertes qui ferment une issue sans label `agent:*` (#335) : alerte seule,
@@ -829,6 +849,7 @@ export default workflow(
                 runs,
                 questions,
                 inProgress,
+                waitingHuman,
                 unlinkedPrs,
                 known: knownWorkflows(),
                 now: tick.scheduledAt,
@@ -838,8 +859,7 @@ export default workflow(
               sent,
             ),
             ...(digest === undefined ? [] : [digest]),
-          ];
-          // Sans sujet, le rapport du tick est le seul canal : la clé y est livrée une fois, sinon
+          ];          // Sans sujet, le rapport du tick est le seul canal : la clé y est livrée une fois, sinon
           // chaque tick répéterait les mêmes notifications et ne serait plus jamais `skipped`.
           const topic = (process.env.NTFY_TOPIC_URL ?? "").trim();
           const token = (process.env.NTFY_ACCESS_TOKEN ?? "").trim() || undefined;

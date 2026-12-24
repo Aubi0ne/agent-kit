@@ -20,6 +20,9 @@
  * détection d'orphelins du dispatch : présente sur `files` (date d'écriture du statut) et
  * `github` (dernière pose du label en timeline, sinon `updatedAt`), absente sur `recipe` — la
  * détection n'y est pas alimentée plutôt que devinée.
+ * `listWaitingHuman` (#373, optionnelle) expose les tickets ouverts qui attendent un humain
+ * (`agent:failed` configuré et `ready-for-human`) avec la dernière date de pose du label/statut :
+ * même support que `listInProgress`, absente sur `recipe` (notifications non alimentées).
  *
  * Aucune dépendance, aucun import de moteur : TypeScript effaçable uniquement.
  */
@@ -77,6 +80,21 @@ export interface EscalatedTickets {
   readonly failed: ReadonlyArray<InProgressTicket>;
 }
 
+/** État d'un ticket qui attend un humain : run en échec (`agent:failed`) ou escalade (`ready-for-human`). */
+export type WaitingHumanState = "failed" | "ready-for-human";
+
+/** Ticket ouvert qui attend un humain (#373), lu sur le tracker pour les notifications du tick. */
+export interface WaitingHumanTicket {
+  readonly ref: string;
+  readonly title: string;
+  readonly url?: string;
+  readonly state: WaitingHumanState;
+  /** Label/statut réellement posé (`failed` configuré ou `ready-for-human`). */
+  readonly label: string;
+  /** Date de dernière pose du label/statut (ISO) ; absente = inconnue. */
+  readonly labeledAt?: string;
+}
+
 export interface TicketPort {
   readonly kind: TicketsCapabilities["kind"];
   listReady(repo: string): Promise<ReadonlyArray<TicketRef>>;
@@ -89,6 +107,11 @@ export interface TicketPort {
   readonly listQueue?: (repo: string) => Promise<ReadonlyArray<TicketRef>>;
   /** Tickets en attente d'un humain (`ready-for-human`, `failed`), pour le Glance (#372). */
   readonly listEscalated?: (repo: string) => Promise<EscalatedTickets>;
+  /**
+   * Tickets ouverts qui attendent un humain (#373 : `agent:failed` et `ready-for-human`) ;
+   * absent = kind sans lecture par labels, les notifications ne sont alors pas alimentées.
+   */
+  readonly listWaitingHuman?: (repo: string) => Promise<ReadonlyArray<WaitingHumanTicket>>;
   fetch(repo: string, ref: string): Promise<Ticket>;
   isDone(repo: string, ticket: Ticket): Promise<boolean>;
   claim(repo: string, ticket: Ticket): Promise<void>;
@@ -339,6 +362,32 @@ export const filesTicketPort = (capabilities: TicketsCapabilities): TicketPort =
           labeledAt: statSync(fileOf(ticket)).mtime.toISOString(),
         }));
     },
+    async listWaitingHuman(repo) {
+      const dir = join(repo, TICKETS_DIR);
+      if (!existsSync(dir)) return [];
+      const waiting: Array<WaitingHumanTicket> = [];
+      for (const name of readdirSync(dir)
+        .filter((entry) => entry.endsWith(".md"))
+        .sort()) {
+        const ticket = read(repo, join(TICKETS_DIR, name));
+        const state: WaitingHumanState | undefined =
+          ticket.status === FILES_FAILED_STATUS
+            ? "failed"
+            : ticket.status === READY_FOR_HUMAN_LABEL
+              ? "ready-for-human"
+              : undefined;
+        if (state === undefined) continue;
+        // Pas de journal de pose côté fichier : l'écriture du statut date la pose.
+        waiting.push({
+          ref: ticket.ref,
+          title: ticket.title,
+          state,
+          label: ticket.status,
+          labeledAt: statSync(fileOf(ticket)).mtime.toISOString(),
+        });
+      }
+      return waiting;
+    },
     async fetch(repo, ref) {
       return read(repo, ref);
     },
@@ -505,6 +554,39 @@ export const githubTicketPort = (
         };
       });
   };
+  /**
+   * Dernière pose d'un label sur l'issue (timeline, 100 premiers événements) ; timeline illisible
+   * ou absente : `fallback` (souvent `updatedAt`).
+   */
+  const lastLabeledAt = async (
+    repo: string,
+    issueNumber: number | string,
+    label: string,
+    fallback: string | undefined,
+  ): Promise<string | undefined> => {
+    let labeledAt = fallback;
+    try {
+      const events = JSON.parse(
+        await gh(repo, ["api", `repos/${options.slug}/issues/${String(issueNumber)}/timeline?per_page=100`]),
+      ) as unknown;
+      if (Array.isArray(events)) {
+        for (const event of events as ReadonlyArray<Record<string, unknown>>) {
+          const eventLabel = event.label as { readonly name?: unknown } | undefined;
+          if (
+            event.event === "labeled" &&
+            eventLabel?.name === label &&
+            typeof event.created_at === "string" &&
+            event.created_at !== ""
+          ) {
+            labeledAt = event.created_at;
+          }
+        }
+      }
+    } catch {
+      // Timeline illisible : `fallback` reste la date retenue.
+    }
+    return labeledAt;
+  };
   return {
     kind: "github",
     async listReady(repo) {
@@ -545,29 +627,16 @@ export const githubTicketPort = (
       const out: Array<InProgressTicket> = [];
       for (const issue of issues) {
         const number = issue.number;
-        // Date de pose = dernière événement `labeled` du label en timeline (100 premiers
-        // événements) ; illisible ou absente, `updatedAt` (le `claim` est une édition) fait foi.
-        let labeledAt = typeof issue.updatedAt === "string" && issue.updatedAt !== "" ? issue.updatedAt : undefined;
-        try {
-          const events = JSON.parse(
-            await gh(repo, ["api", `repos/${options.slug}/issues/${String(number)}/timeline?per_page=100`]),
-          ) as unknown;
-          if (Array.isArray(events)) {
-            for (const event of events as ReadonlyArray<Record<string, unknown>>) {
-              const label = event.label as { readonly name?: unknown } | undefined;
-              if (
-                event.event === "labeled" &&
-                label?.name === capabilities.labels.inProgress &&
-                typeof event.created_at === "string" &&
-                event.created_at !== ""
-              ) {
-                labeledAt = event.created_at;
-              }
-            }
-          }
-        } catch {
-          // Timeline illisible : `updatedAt` ci-dessus reste la date retenue.
-        }
+        // Date de pose = dernière événement `labeled` du label en timeline ; illisible ou
+        // absente, `updatedAt` (le `claim` est une édition) fait foi.
+        const fallback =
+          typeof issue.updatedAt === "string" && issue.updatedAt !== "" ? issue.updatedAt : undefined;
+        const labeledAt = await lastLabeledAt(
+          repo,
+          String(number),
+          capabilities.labels.inProgress,
+          fallback,
+        );
         const url = typeof issue.url === "string" && issue.url !== "" ? issue.url : undefined;
         out.push({
           ref: `#${String(number)}`,
@@ -577,6 +646,46 @@ export const githubTicketPort = (
         });
       }
       return out;
+    },
+    async listWaitingHuman(repo) {
+      const labels: ReadonlyArray<{ readonly state: WaitingHumanState; readonly label: string }> = [
+        { state: "failed", label: capabilities.labels.failed },
+        { state: "ready-for-human", label: READY_FOR_HUMAN_LABEL },
+      ];
+      const out: Array<WaitingHumanTicket> = [];
+      for (const { state, label } of labels) {
+        const raw = JSON.parse(
+          await gh(repo, [
+            "issue",
+            "list",
+            "--repo",
+            options.slug,
+            "--label",
+            label,
+            "--state",
+            "open",
+            "--json",
+            "number,title,url,updatedAt",
+          ]),
+        ) as ReadonlyArray<Record<string, unknown>>;
+        const issues = [...raw].sort((a, b) => Number(a.number) - Number(b.number));
+        for (const issue of issues) {
+          const number = issue.number;
+          const fallback =
+            typeof issue.updatedAt === "string" && issue.updatedAt !== "" ? issue.updatedAt : undefined;
+          const labeledAt = await lastLabeledAt(repo, String(number), label, fallback);
+          const url = typeof issue.url === "string" && issue.url !== "" ? issue.url : undefined;
+          out.push({
+            ref: `#${String(number)}`,
+            title: String(issue.title ?? ""),
+            ...(url === undefined ? {} : { url }),
+            state,
+            label,
+            ...(labeledAt === undefined ? {} : { labeledAt }),
+          });
+        }
+      }
+      return out.sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
     },
     async fetch(repo, ref) {
       const issue = await view(repo, ref, "number,title,body,url,state,comments");
