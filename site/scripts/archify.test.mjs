@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,6 +123,18 @@ test("archify reste dans l'image Docker du site, jamais dans just check-docs", (
   );
   assert.ok(checkDocs.length > 0);
   assert.doesNotMatch(checkDocs, /archify/i);
+});
+
+test("un ADR acte la dépendance archify : version épinglée, update check désactivé, image du site, hors check-docs", () => {
+  const adrDir = join(repo, "docs/adr");
+  const adrs = readdirSync(adrDir)
+    .filter((name) => /^\d{4}-.*\.md$/.test(name))
+    .map((name) => ({ name, content: readFileSync(join(adrDir, name), "utf8") }));
+  const adr = adrs.find(({ content }) => /archify@3\.3\.5/.test(content));
+  assert.ok(adr, "aucun ADR n'acte la dépendance archify@3.3.5");
+  assert.match(adr.content, /ARCHIFY_UPDATE_CHECK_DISABLED=1/);
+  assert.match(adr.content, /Dockerfile|image (de build )?Docker|build Docker/i);
+  assert.match(adr.content, /check-docs/);
 });
 
 test("la page Learn insère le schéma sans changer sa prose et le style suit clair/sombre/390 px", () => {
