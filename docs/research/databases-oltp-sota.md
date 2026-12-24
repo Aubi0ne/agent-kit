@@ -1,7 +1,7 @@
 # Recherche — bases de données applicatives (OLTP) : moteurs, modélisation, migrations, requêtes
 
-**Statut :** sources primaires consultées ; aucune mesure sur ce VPS (spike documentaire, ticket #304).
-**Date de consultation :** 2026-12-10.
+**Statut :** sources primaires consultées ; banc local synthétique du 2026-12-23 (§4.1) ; aucune mesure sur un projet réel (spike documentaire, ticket #304).
+**Date de consultation :** 2026-12-10 (ajout 2026-12-23 pour §4.1).
 **Périmètre :** bases applicatives OLTP pour les projets du kit : choix PostgreSQL/SQLite et couches
 d'accès typées des stacks (`ts`/`ts-effect`, `python`), modélisation et invariants, migrations
 zero-downtime, optimisation de requêtes, garde-fous agents. Hors périmètre : analytique/Big Data
@@ -272,6 +272,84 @@ expand complet — même discipline que les cartes `docs/features/`.
   [perf Drizzle](https://orm.drizzle.team/docs/perf-queries)) Dans les deux cas, la preuve du kit est
   le compteur de requêtes en test de contrat (STD-037), pas la relecture du code.
 
+### 4.1 Gros volumes : ingestion, lots et reprise (ajout 2026-12-23)
+
+Constats du radar data du 2026-12-23 et banc local synthétique ci-dessous. Toutes les briques socle
+existent en PostgreSQL 15 : `COPY`, `INSERT … ON CONFLICT`, `MERGE`, index partiels et couvrants,
+`REFRESH … CONCURRENTLY`, `pg_stat_statements`, `auto_explain`.
+
+- **Ingestion en une passe** : `COPY FROM STDIN` dans une table de staging `UNLOGGED` sans index,
+  puis une seule instruction ensembliste `INSERT … SELECT … FROM staging ON CONFLICT (clé) DO UPDATE`
+  par lot borné, et `ANALYZE` après le chargement. Créer les index après un chargement initial plutôt
+  que de les maintenir ligne à ligne. Dédupliquer le staging avant l'upsert : `ON CONFLICT DO UPDATE`
+  échoue si une même ligne cible est touchée deux fois par l'instruction. Une table `UNLOGGED` est
+  vidée après un crash : la reprise repart de la source, ou d'un staging journalisé si le staging doit
+  survivre. ([PG 15 §14.4](https://www.postgresql.org/docs/15/populate.html) : COPY plus rapide
+  qu'INSERT, index après chargement, ANALYZE ; [COPY](https://www.postgresql.org/docs/15/sql-copy.html) ;
+  [INSERT](https://www.postgresql.org/docs/15/sql-insert.html) ;
+  [CREATE TABLE](https://www.postgresql.org/docs/15/sql-createtable.html) ;
+  [psycopg 3 COPY](https://www.psycopg.org/psycopg3/docs/basic/copy.html))
+- **Lots bornés et idempotence** : checkpoint (`dernier_id`) validé dans la même transaction que le lot ;
+  clé métier `UNIQUE` + `ON CONFLICT` rend le rejeu sûr. `COPY` lit un flux ; ne jamais constituer une
+  liste Python de tout le jeu. `MERGE` combine insert/update/delete dans une instruction ; en 15 il
+  n'a pas de `RETURNING` et la doc renvoie vers `ON CONFLICT` sous inserts concurrents.
+  ([MERGE PG 15](https://www.postgresql.org/docs/15/sql-merge.html))
+- **Mises à jour massives sans OOM** : traiter par lots bornés par clé, une transaction courte par lot
+  (`UPDATE … FROM staging` ou `WHERE id > dernier ORDER BY id LIMIT n`). Côté Python, `COPY` en flux
+  ou curseur nommé / `AsyncServerCursor` ; SQLAlchemy `yield_per` et `stream_results`, jamais
+  d'hydratation de millions d'objets ORM ni `.all()` sur un gros résultat. Un trigger synchrone ou un
+  index sur une colonne modifiée coûte cher (HOT exige qu'aucune colonne indexée ne change).
+- **Vues matérialisées** : `REFRESH MATERIALIZED VIEW` recalcule toute la vue ; `CONCURRENTLY` évite
+  de bloquer les lectures mais exige un index `UNIQUE` sur colonnes pures sans `WHERE`, ne fait qu'un
+  refresh à la fois et ne gagne qu'avec peu de changements. Préférer des tables de synthèse
+  incrémentales (deltas par période ou clé) plutôt qu'un refresh complet. `pg_ivm` (PG 13-19) maintient
+  par triggers synchrones, plus lent à l'écriture et limité (pas de fenêtres, `HAVING`, `ORDER BY`,
+  tables partitionnées) : à éviter sous gros imports.
+  ([REFRESH MV](https://www.postgresql.org/docs/15/sql-refreshmaterializedview.html) ; [pg_ivm](https://github.com/sraoss/pg_ivm))
+- **Reprise et exécution hors requête HTTP** : pas de gros import dans `BackgroundTasks` ; job durable
+  ou table de jobs + `FOR UPDATE SKIP LOCKED`, voire `pgmq` (PG 15-18) ; outbox transactionnelle pour
+  les événements. Le consommateur reste idempotent. ([pgmq](https://github.com/pgmq/pgmq))
+- **Diagnostic** : `pg_stat_statements` pour classer les requêtes, `auto_explain` pour les plans réels,
+  `pg_stat_progress_copy` pour suivre un `COPY`. `pg_stat_io` n'existe qu'à partir de PG 16 : en 15,
+  utiliser `pg_statio_user_tables` et `EXPLAIN (ANALYZE, BUFFERS)`. Un trigger ou un index sur une
+  colonne modifiée est le premier suspect d'un upsert lent.
+- **PostgreSQL 15.18-15.20** : appliquer 15.19 (2026-08-13, correctifs de sécurité dont exécution de
+  code arbitraire) et 15.20 (2026-11-12, corruptions d'index : VACUUM GIN multi-passes, déduplication
+  btree `bpchar`, GiST `gist_trgm_ops`), puis `REINDEX` des index `btree` sur `bpchar` (colonnes sans
+  longueur imposée ; `CHAR(n)` non concerné) et GiST `gist_trgm_ops`, et des index GIN en cas de
+  soupçon ; la branche 15 est supportée jusqu'au 2027-11-11. Les mises à jour majeures
+  n'effacent ni les passes multiples, ni le N+1, ni le chargement en RAM : PG 17 ajoute
+  `COPY … ON_ERROR ignore` et `MERGE … RETURNING` ; PG 18 `REJECT_LIMIT`, l'I/O asynchrone, le skip
+  scan B-tree, `uuidv7()`, les colonnes générées virtuelles ; PG 19 `REPACK (CONCURRENTLY)`,
+  `pg_plan_advice` et `COPY` SIMD. ([15.19](https://www.postgresql.org/docs/15/release-15-19.html) ;
+  [15.20](https://www.postgresql.org/docs/15/release-15-20.html) ;
+  [versioning](https://www.postgresql.org/support/versioning/) ;
+  [PG 17](https://www.postgresql.org/docs/17/release-17.html) ;
+  [PG 18](https://www.postgresql.org/docs/18/release-18.html) ;
+  [PG 19](https://www.postgresql.org/docs/19/release-19.html))
+
+**Banc local synthétique du 2026-12-23 (PostgreSQL 15.20)** — 100 000 lignes dont 20 000 déjà
+présentes, 3 runs par variante, médiane ; table cible avec clé primaire et index `(status, updated_at)`,
+staging `UNLOGGED` sans index ; variante A : un `execute` Python par ligne dans une transaction ;
+variante B : `COPY` en flux vers staging puis `INSERT … ON CONFLICT` par lots de 50 000 avec checkpoint,
+`ANALYZE` à la fin ; client `psycopg 3.3.2` sur TCP loopback, image `postgres:15.20`.
+
+| Mesure | A : ligne par ligne | B : COPY + staging + lots |
+| :--- | ---: | ---: |
+| Durée totale | 43,477 s | 1,236 s |
+| Pic RSS Python | 37 708 Ko | 37 964 Ko |
+| WAL généré | 36 650 256 o | 36 632 864 o |
+| Instructions SQL | 100 001 | 9 |
+| Empreinte finale (`md5(string_agg(…) ORDER BY id)`) | `2c69f9a5d706dfc0fc6a0c54ad165f42` | identique |
+
+Rapport : **35,2×** plus rapide. Le WAL est quasi égal (mêmes lignes modifiées) : interprétation non
+isolée par ce banc, qui change plusieurs facteurs à la fois — le gain viendrait surtout des
+allers-retours et de l'exécution ligne par ligne, pas de la durabilité. Rejeu complet de B sur table déjà remplie :
+1,616 s, même empreinte. Une version de B qui stockait le lot de 50 000 lignes dans une liste Python
+avant `COPY` a plafonné à ~96 000 Ko de RSS contre ~38 000 Ko en écrivant le flux directement dans
+`COPY`. Limites : banc synthétique, pas les données d'un projet réel ; non testés : `kill -9`, volume
+doublé, triggers, vues matérialisées, pages filtrées.
+
 ## 5. Skills tiers pour agents (évaluation ADR 0003)
 
 Méthode : listings exhaustifs via l'API GitHub (`contents/`) le 2026-12-10 — un résultat négatif
@@ -384,12 +462,18 @@ vendoriser depuis trailofbits/getsentry/anthropics/mattpocock pour ce sujet au 2
 | [Testcontainers Postgres](https://testcontainers.com/modules/postgresql/) | consulté 2026-12-10 | Conteneur PG éphémère pour la recette N-1 proposée. |
 | Skill Drizzle officiel : [doc](https://orm.drizzle.team/docs/drizzle-kit-skills), [SKILL.md beta](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/skills/drizzle/SKILL.md) | consulté/vérifié 2026-12-10 (API GitHub : Apache-2.0, sha `9fed3ee7…`, tip beta 2026-12-04, dernier commit `SKILL.md` 2026-10-15) | Seul candidat tiers pertinent ; vendorisation à cadrer (ADR 0003). |
 | Listings API : [trailofbits/skills](https://github.com/trailofbits/skills), [getsentry/skills](https://github.com/getsentry/skills), [anthropics/skills](https://github.com/anthropics/skills), [mattpocock/skills](https://github.com/mattpocock/skills) | consulté 2026-12-10 | Résultat négatif vérifié : aucun skill PG/Drizzle/migration (licences : CC-BY-SA-4.0 / Apache-2.0 / non portée au niveau dépôt / MIT). |
+| [PG 15 §14.4 Populating](https://www.postgresql.org/docs/15/populate.html) ; [COPY](https://www.postgresql.org/docs/15/sql-copy.html) ; [INSERT](https://www.postgresql.org/docs/15/sql-insert.html) ; [MERGE](https://www.postgresql.org/docs/15/sql-merge.html) ; [CREATE TABLE](https://www.postgresql.org/docs/15/sql-createtable.html) ; [REFRESH MV](https://www.postgresql.org/docs/15/sql-refreshmaterializedview.html) | consulté 2026-12-23 | COPY plus rapide qu'INSERT, index après chargement, ANALYZE ; staging `UNLOGGED` ; upsert et limites de `MERGE` en 15 ; refresh complet et exigences de `CONCURRENTLY`. |
+| [Release 15.19](https://www.postgresql.org/docs/15/release-15-19.html) / [Release 15.20](https://www.postgresql.org/docs/15/release-15-20.html) / [versioning](https://www.postgresql.org/support/versioning/) | 2026-08-13 / 2026-11-12 / consulté 2026-12-23 | Correctifs de sécurité et corruptions d'index ; `REINDEX` ciblés ; 15.20 mineure courante, fin de support 2027-11-11. |
+| [PG 17](https://www.postgresql.org/docs/17/release-17.html) / [PG 18](https://www.postgresql.org/docs/18/release-18.html) / [PG 19](https://www.postgresql.org/docs/19/release-19.html) | consulté 2026-12-23 | `COPY … ON_ERROR ignore` et `MERGE … RETURNING` (17) ; `REJECT_LIMIT`, AIO, skip scan, `uuidv7()`, colonnes virtuelles (18) ; `REPACK (CONCURRENTLY)`, `pg_plan_advice`, `COPY` SIMD (19). |
+| [psycopg 3 COPY](https://www.psycopg.org/psycopg3/docs/basic/copy.html) ; [pg_ivm](https://github.com/sraoss/pg_ivm) ; [pgmq](https://github.com/pgmq/pgmq) ; [pg_stat_statements](https://www.postgresql.org/docs/15/pgstatstatements.html) ; [auto_explain](https://www.postgresql.org/docs/15/auto-explain.html) | consulté 2026-12-23 | `COPY` en flux ; maintenance incrémentale par triggers PG 13-19 et limitations ; pgmq PG 15-18 ; classement et capture des plans. |
 
 ## 8. Limites de ce spike
 
-- Aucune mesure de performance réalisée sur ce VPS : les affirmations de localité d'index
-  (`uuidv7` vs `bigint`) et d'équivalence `TEXT`/`varchar(n)` en volume restent **non vérifiées**
-  et ne doivent pas être citées comme établies.
+- Aucune mesure sur un projet réel : le banc local synthétique du 2026-12-23 (§4.1) ne couvre que
+  COPY/staging/upsert sur une table de test ; les affirmations de localité d'index (`uuidv7` vs
+  `bigint`) et d'équivalence `TEXT`/`varchar(n)` en volume restent **non vérifiées** et ne doivent
+  pas être citées comme établies. `kill -9`, les triggers et les vues matérialisées ne sont pas
+  couverts par ce banc.
 - Compatibilité haute de `pgvector` non confirmée verbatim (README : « Postgres 15+ ») ; nombre exact de règles squawk non vérifié à la source
   le 2026-12-10.
 - Expand & contract et le protocole N-1/CI (§3.1, §3.4) sont des propositions du kit dérivées de
