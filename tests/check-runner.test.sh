@@ -46,6 +46,23 @@ propagation env-cage 69 0 69
 propagation env-executor 0 69 69
 propagation fail-real 1 1 1
 
+# 1c. `just verify` dans une Cage : AGENT_GUARD_BASE est le SHA figé du clone (absent du dépôt
+#     jetable du guard) et VERIFY_ARTIFACTS_DIR est récolté par l'Exécuteur, qui refuse liens
+#     symboliques et quota. Le guard du template doit passer et le scratch rester hors preuves.
+verify_repo="$work/verify-repo"
+mkdir -p "$verify_repo"
+cp -a "$repo/templates" "$verify_repo/templates"
+(cd "$repo" && just --show verify) > "$verify_repo/justfile"
+verify_shim="$work/verify-shim"
+mkdir -p "$verify_shim"
+real_just=$(command -v just)
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = check ]; then echo "✓ check"; echo "RESULT: PASS" >&2; exit 0; fi\nexec %s "$@"\n' "$(printf '%q' "$real_just")" > "$verify_shim/just"
+chmod +x "$verify_shim/just"
+artifacts="$work/verify-artifacts"
+if (cd "$verify_repo" && PATH="$verify_shim:$PATH" AGENT_GUARD_BASE=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef VERIFY_ARTIFACTS_DIR="$artifacts" "$real_just" verify >"$work/verify-cage.out" 2>&1); then verify_cage=0; else verify_cage=$?; fi
+check "just verify passe dans l'environnement d'une Cage (AGENT_GUARD_BASE figé)" '[ "$verify_cage" = 0 ] && grep -qx "RESULT: PASS" "$work/verify-cage.out"'
+check "just verify ne laisse ni scratch ni lien symbolique dans les preuves" '[ ! -e "$artifacts/scratch" ] && [ -z "$(find "$artifacts" -type l -print -quit)" ] && [ -s "$artifacts/scratch-guard-1.log" ] && [ -s "$artifacts/scratch-guard-2.log" ]'
+
 # 2. Comportement du runner sur des recettes factices : silence si vert, complet si rouge, VERBOSE.
 cp "$repo/templates/project-base/scripts/check.sh" "$work/check.sh"
 chmod +x "$work/check.sh"
