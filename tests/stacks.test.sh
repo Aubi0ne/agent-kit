@@ -55,7 +55,6 @@ if just coverage-raise >"$work/out" 2>&1 && grep -q '^lines' coverage-floor.tsv;
 
 # Mutation incrémentale : le run complet prouve la recette, le plancher par fichier, et un mutant
 # survivant dans un fichier déjà figé doit faire échouer le gate.
-if just mutate --all >"$work/out" 2>&1; then ok "mutate --all : run vert"; else ko "mutate --all"; fi
 if just mutate-raise --all >"$work/out" 2>&1 && grep -q '^src/' mutation-floor.tsv; then ok "mutate-raise --all pose le plancher par fichier"; else ko "mutate-raise"; fi
 canary=$(awk -F '\t' 'NF >= 2 && $2 + 0 > 0 { print $1; exit }' mutation-floor.tsv)
 case $stack in

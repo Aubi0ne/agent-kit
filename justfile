@@ -500,6 +500,10 @@ verify:
     repo=$(pwd)
     dir="${VERIFY_ARTIFACTS_DIR:-/tmp/verify}"
     mkdir -p "$dir"
+    # Projet jetable hors du dossier de preuves : la récolte de la Cage refuse les liens symboliques
+    # du template et ne garde que les journaux réguliers.
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
     echo "verify: check..." >&2
     if ! CHECK_TEE="$dir/check-tests.log" just check >"$dir/check.log" 2>&1; then
       tail -n 80 "$dir/check.log" >&2
@@ -508,21 +512,20 @@ verify:
     fi
     tail -n 1 "$dir/check.log" >&2
     # Le guard du template mord sur un projet jetable, puis la levée humaine le laisse passer.
-    scratch="$dir/scratch"
-    rm -rf "$scratch"
-    mkdir -p "$scratch"
+    # `AGENT_GUARD_BASE` (SHA figé de la Cage) n'existe pas dans ce dépôt jetable : le guard y lit sa
+    # base locale `main`, comme sur l'hôte.
     (
       cd "$scratch"
       git init -q -b main
       git -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
       git checkout -qb work
       cp -a "$repo/templates/project-base/." .
-      if ./scripts/agent-guard.sh >"$dir/scratch-guard-1.log" 2>&1; then
+      if env -u AGENT_GUARD_BASE ./scripts/agent-guard.sh >"$dir/scratch-guard-1.log" 2>&1; then
         echo "verify: le guard du template n'a pas mordu" >&2
         echo "RESULT: FAIL (scratch-guard)" >&2
         exit 1
       fi
-      ALLOW_GUARD_CHANGES=1 ./scripts/agent-guard.sh >"$dir/scratch-guard-2.log" 2>&1
+      env -u AGENT_GUARD_BASE ALLOW_GUARD_CHANGES=1 ./scripts/agent-guard.sh >"$dir/scratch-guard-2.log" 2>&1
     )
     echo "✓ scratch-guard" >&2
     echo "RESULT: PASS" >&2
