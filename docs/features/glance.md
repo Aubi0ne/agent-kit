@@ -43,7 +43,7 @@ date de plus de 5 min, un bandeau le dit au lieu de prétendre un état frais. L
 | Projection pure ordonnée (action humaine, runs mourants, dispatch, file), bandeau absent/périmé, page HTML 1 fichier avec liens profonds, digest matinal conditionnel et journal d'envoi | `just check-core` | tests `glance : …` et `status : …` verts dans `tests/core.test.ts` |
 | Chaque tick `dispatch` écrit `status.json` atomiquement, `generatedAt` avance entre deux ticks | `just check-core` | `dispatch : chaque tick écrit status.json atomiquement avec generatedAt qui avance (AC-2)` |
 | `just status` texte et `--json` sur snapshot frais, vieilli puis absent | `just check-core` | `status : CLI texte, --json, bandeau absent/périmé et recette just (AC-3)` |
-| Version `dispatch@19` alignée et TypeScript des adapters valide | `just check-workflows` | `ok .t3/workflows/dispatch.ts (dispatch)` |
+| Version `dispatch@20` alignée et TypeScript des adapters valide | `just check-workflows` | `ok .t3/workflows/dispatch.ts (dispatch)` |
 | Cartes et navigation indexées | `just check-docs` | `docs-index : OK` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 

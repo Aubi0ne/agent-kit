@@ -233,7 +233,7 @@ place du pool. Classification, compartiments, refroidissement et reprise :
 `dispatch` signale sur ntfy ce qui attend un humain — le dispatch ne merge, ne ferme et ne relance
 jamais rien, l'humain agit. Décision pure dans `harness/notify.ts` (testée dans `tests/core.test.ts`
 sur des faux états), envoi dans l'adapter `.t3/workflows/dispatch.ts` (step `notify`,
-`dispatch@16`).
+`dispatch@20`).
 
 Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après un envoi réussi) :
 
@@ -254,6 +254,11 @@ Ce qui notifie (une clé de dédoublonnage par parenthèse, enregistrée après 
   `sans-date`, fermé par défaut) ; un run non terminé pour la référence (file, pause ou attente
   d'une question) couvre le ticket. Alertes seulement : le dispatch ne relance ni ne libère rien
   (voir [Détection des orphelins](#détection-des-orphelins)).
+- Issue ouverte qui attend un humain (`projet, issue, état, date de pose`), priorité haute et
+  lien vers l'issue : `agent:failed` (échec d'un run) et `ready-for-human` (escalade d'un suivi
+  ou arrêt sur décision humaine). Chaque label a son état et donc sa clé ; la date de dernière
+  pose du label fait partie de la clé, si bien qu'une issue qui repasse par la file puis ré-échoue
+  re-notifie. Alerte seule : le dispatch ne remet jamais le ticket en file.
 - Tick `dispatch` en erreur (`projet, raison`) : les échecs du rapport du tick qui vient de
   tourner (`report[*].failed` par projet — contrat `models.json` invalide relu en tête du step
   `dispatch`, auquel cas aucun ticket n'est claimé ce tick-là, `harness.json` invalide, erreur de
@@ -283,8 +288,8 @@ second (journal local des clés envoyées, hors dépôt, à côté de l'état du
 `~/.local/state/home-repo/dispatch/notify.json` ; le rappel PR 24 h y compare les dates).
 
 Priorités ntfy (canaux Android distincts possibles côté téléphone) : `4` pour ce qui bloque un
-humain (pause du dispatch, ticket orphelin, tick dispatch en erreur, run en pause, question ou
-étape figée), `5` pour un run sur une
+humain (pause du dispatch, ticket orphelin, tick dispatch en erreur, run en pause, question,
+étape figée, issue `agent:failed` ou `ready-for-human`), `5` pour un run sur une
 version sortante (infrastructure, à drainer), défaut pour une PR à merger, `2` pour l'info
 d'après-merge et le digest matinal. Aucun bouton de mutation depuis la notification : seul le lien
 (`Click`) mène à la PR ou au run, où l'humain décide avec le contexte.

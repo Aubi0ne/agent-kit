@@ -102,7 +102,7 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
 | `after-merge` enrichi : forge factice → journal `project`/`title`/`url`/`mode`/`risk`/`proofLevel`/`visible`/`ui`/`unproven` en append-only ; champs absents → `unknown`/`false` ; mode `auto` depuis la trace `auto-merge`, sinon `human` | `just check-core` | `followups : after-merge enrichit le journal depuis une forge factice, append-only`, `followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide`, `followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés` |
 | Notification ntfy d'après-merge : priorité 2, `projet · titre · auto/humain · risque`, lien cliquable `Click` et prochain ticket prêt conservé ; échec ntfy → journal seul | `just check-core` | `followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé`, `followups : échec d'envoi ntfy non bloquant, journal seul écrit` |
-| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@27`, `dispatch@19` alignées | `just check-workflows` | `ok` sur les workflows |
+| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@27`, `dispatch@20` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre

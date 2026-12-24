@@ -2,7 +2,8 @@
  * Notifications « ce qui attend un humain » : décision pure, sans dépendance ni import d'adapter.
  *
  * À partir d'un état observé (PR `agent` ouvertes, runs non terminés, questions ouvertes, étapes,
- * versions enregistrées, tickets prêts retenus par le WIP, tickets `inProgress` sans run, horloge)
+ * versions enregistrées, tickets prêts retenus par le WIP, tickets `inProgress` sans run, issues
+ * `agent:failed` ou `ready-for-human`, horloge)
  * et du journal des notifications
  * déjà envoyées, rend la liste des notifications à envoyer (titre, message, lien cliquable, clé de
  * dédoublonnage). L'adapter T3 lit l'état, appelle `computeNotifications`, POSTe sur ntfy et
@@ -80,6 +81,21 @@ export interface NotifyInProgress {
   readonly labeledAt?: string;
 }
 
+/** Issue ouverte portant un label qui attend un humain : `agent:failed` ou `ready-for-human` (#373). */
+export interface NotifyWaitingHuman {
+  /** Nom du projet (table `## Projets`). */
+  readonly project: string;
+  readonly ref: string;
+  readonly title?: string;
+  readonly url?: string;
+  /** État observé ; distinct pour chaque label afin de dédoublonner séparément. */
+  readonly state: "failed" | "ready-for-human";
+  /** Label/statut réellement posé (ex. `agent:failed` configuré, `ready-for-human`). */
+  readonly label?: string;
+  /** Date de dernière pose du label/statut (ISO) ; absente = clé `sans-date`. */
+  readonly labeledAt?: string;
+}
+
 /**
  * PR ouverte qui ferme une issue sans label `agent:*` (#335) : invisible au suivi automatique
  * (`agent:pr-open` n'est jamais inféré). Le tick alerte seulement, jamais ne rattache.
@@ -126,6 +142,8 @@ export interface NotifyObserved {
   readonly pause?: NotifyPause;
   /** Tickets en cours lus sur les forges ; absent = détection d'orphelins non alimentée ce tick. */
   readonly inProgress?: ReadonlyArray<NotifyInProgress>;
+  /** Issues ouvertes portant `agent:failed` ou `ready-for-human` ; absent = lecture non alimentée. */
+  readonly waitingHuman?: ReadonlyArray<NotifyWaitingHuman>;
   /** PR ouvertes fermant une issue sans `agent:*` ; absent = détection non alimentée ce tick. */
   readonly unlinkedPrs?: ReadonlyArray<NotifyUnlinkedPr>;
   /** Échecs du tick `dispatch` qui vient de tourner (`report[*].failed` par projet) ; absent = aucun. */
@@ -234,8 +252,8 @@ const wipFullWithRetained = (
 };
 
 /**
- * Notifications à envoyer, dans un ordre stable (PR, PR non rattachées, pauses, orphelins, erreurs
- * de tick dispatch, questions, étapes figées, sortants).
+ * Notifications à envoyer, dans un ordre stable (PR, PR non rattachées, pauses, orphelins, issues
+ * en attente d'un humain, erreurs de tick dispatch, questions, étapes figées, sortants).
  * Une clé déjà présente dans `sent` n'est rendue à nouveau que pour les rappels 24 h : PR (WIP
  * plein et tickets retenus) et runs en pause (inconditionnel, tant que le run reste en pause) ;
  * tous les autres rappels sont uniques.
@@ -361,6 +379,34 @@ export const computeNotifications = (
         "Action : vérifier les runs (t3 workflow list --json), puis relancer ou libérer le ticket à la main — le dispatch ne merge, ne ferme, ne relance ni ne libère rien de lui-même.",
       ].join("\n"),
       ...(ticket.url === undefined ? {} : { url: ticket.url }),
+      tags: ["warning"],
+      priority: PRIORITY_HIGH,
+    });
+  }
+
+  // Issues ouvertes qui attendent un humain (#373) : `agent:failed` et `ready-for-human` ne
+  // produisaient aucune notification push. Alerte seule (le dispatch ne remet jamais un ticket en
+  // file) ; la clé porte le label et sa date de pose pour re-notifier un nouvel échec.
+  for (const issue of observed.waitingHuman ?? []) {
+    const key = `waiting:${issue.project}:${issue.ref}:${issue.state}:${issue.labeledAt ?? "sans-date"}`;
+    if (sent[key] !== undefined) continue;
+    const label = issue.label ?? (issue.state === "failed" ? "agent:failed" : "ready-for-human");
+    const subject = `Issue ${issue.ref}${issue.title === undefined || issue.title.trim() === "" ? "" : ` « ${issue.title.trim()} »`} (${issue.project})`;
+    out.push({
+      key,
+      title:
+        issue.state === "failed"
+          ? `Ticket en échec — ${issue.project} ${issue.ref}`
+          : `Ticket à reprendre à la main — ${issue.project} ${issue.ref}`,
+      body: [
+        `${subject} porte le label \`${label}\`.`,
+        ...(issue.labeledAt === undefined ? [] : [`Label posé le ${issue.labeledAt}.`]),
+        issue.state === "failed"
+          ? "Un run n'a pas abouti : la branche ou le commentaire d'échec est sur l'issue."
+          : "Le ticket attend une décision ou une correction humaine.",
+        "Action : vérifier l'issue et le run, puis reprendre ou remettre en file à la main — le dispatch n'agit jamais seul.",
+      ].join("\n"),
+      ...(issue.url === undefined ? {} : { url: issue.url }),
       tags: ["warning"],
       priority: PRIORITY_HIGH,
     });
