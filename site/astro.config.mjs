@@ -33,6 +33,7 @@ export default defineConfig({
         root: { label: "Français", lang: "fr" },
       },
       sidebar,
+      customCss: ["./src/styles/archify.css"],
       components: {
         PageTitle: "./src/components/PageTitle.astro",
         MarkdownContent: "./src/components/MarkdownContent.astro",

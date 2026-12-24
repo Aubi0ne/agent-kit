@@ -1,0 +1,32 @@
+.archify-diagram {
+  margin: 1.5rem auto;
+  max-width: 26rem;
+}
+
+.archify-diagram img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.archify-diagram .archify-dark {
+  display: none;
+}
+
+:root[data-theme="dark"] .archify-diagram .archify-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .archify-diagram .archify-dark {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .archify-diagram .archify-light {
+    display: none;
+  }
+
+  :root:not([data-theme="light"]) .archify-diagram .archify-dark {
+    display: block;
+  }
+}

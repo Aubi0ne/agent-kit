@@ -19,6 +19,11 @@ arriver quand tu le décides.
 Le kit répond à ces trois besoins en séparant le travail en trois couches. Chaque couche est un
 dépôt git à part.
 
+<figure class="archify-diagram">
+  <img class="archify-light" src="/archify/les-3-couches-light.svg" alt="Les trois couches, de haut en bas : le Projet, le Home Repo et le Kit ; le Projet vit seul, le Home Repo utilise le Kit à un tag précis." />
+  <img class="archify-dark" src="/archify/les-3-couches-dark.svg" alt="Les trois couches, de haut en bas : le Projet, le Home Repo et le Kit ; le Projet vit seul, le Home Repo utilise le Kit à un tag précis." />
+</figure>
+
 ### Le Kit
 
 Le **Kit** est l'outillage commun. C'est ce dépôt, `agent-kit`.
