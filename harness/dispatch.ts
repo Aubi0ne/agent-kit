@@ -13,6 +13,8 @@ import type { DispatchCapabilities } from "./capabilities.ts";
 import type { ModelsCheck } from "./models.ts";
 import type { NotifyDispatchFailure } from "./notify.ts";
 import { planFollowups, type FollowupPlan, type FollowupPr, type FollowupState } from "./followups.ts";
+export { mergeDecision } from "./followups.ts";
+export type { MergeDecision, MergeDecisionResult } from "./core.ts";
 import { emptyRatchetState, planRatchet, type RatchetPlan, type RatchetTickInput } from "./ratchet.ts";
 import type { TicketRef } from "./tickets.ts";
 
