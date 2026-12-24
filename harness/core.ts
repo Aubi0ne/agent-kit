@@ -31,11 +31,11 @@
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAPABILITIES_FILE, DEFAULT_CAPABILITIES, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
+import { CAPABILITIES_FILE, DEFAULT_CAPABILITIES, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type PrMerge, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
 import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { checkModelsAgainstCatalogue, readHomeT3Catalogue, readT3Catalogue } from "./catalogue.ts";
@@ -1011,6 +1011,58 @@ export const blastRadius = async (wt: Worktree | string, base: string): Promise<
   }
 };
 
+/**
+ * Recalcule le rayon d'impact d'une PR sur la base courante et la tête exacte, avec le
+ * `scripts/risk.mjs` de la base : la tête doit être un commit local (sinon `undefined`, à traiter
+ * comme inconnu). Worktree détaché temporaire hors du checkout, supprimé sans condition.
+ */
+export const mergeRiskAt = async (repo: string, base: string, head: string): Promise<BlastRisk | undefined> => {
+  const headRef = head.trim();
+  const baseName = base.trim();
+  if (!/^[0-9a-f]{4,64}$/i.test(headRef) || baseName === "") return undefined;
+  if ((await exec("git", ["-C", repo, "cat-file", "-e", `${headRef}^{commit}`], { cwd: repo })).code !== 0) {
+    return undefined;
+  }
+  let baseRef: string | undefined;
+  let script: string | undefined;
+  const candidates = baseName.includes("/") ? [baseName] : [`origin/${baseName}`, baseName];
+  for (const candidate of candidates) {
+    const verify = await exec("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { cwd: repo });
+    if (verify.code !== 0) continue;
+    const shown = await exec("git", ["-C", repo, "show", `${candidate}:scripts/risk.mjs`], { cwd: repo, timeoutMs: 60_000 });
+    if (shown.code === 0) {
+      baseRef = candidate;
+      script = shown.stdout;
+      break;
+    }
+  }
+  if (baseRef === undefined || script === undefined) return undefined;
+  mkdirSync(stateDir(), { recursive: true });
+  const scratch = mkdtempSync(join(stateDir(), "merge-risk-"));
+  const wt = join(scratch, "wt");
+  const scriptFile = join(scratch, "risk.mjs");
+  writeFileSync(scriptFile, script);
+  try {
+    const add = await exec(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-C", repo, "worktree", "add", "--detach", "--quiet", wt, headRef],
+      { cwd: repo, timeoutMs: 60_000 },
+    );
+    if (add.code !== 0) return undefined;
+    const out = await exec("node", [scriptFile, baseRef, "--json"], { cwd: wt, timeoutMs: 60_000 });
+    if (out.code !== 0 && out.code !== 2) return undefined;
+    try {
+      const risk = (JSON.parse(out.stdout) as { risk?: unknown }).risk;
+      return risk === "low" || risk === "medium" || risk === "high" ? risk : "unknown";
+    } catch {
+      return undefined;
+    }
+  } finally {
+    await exec("git", ["-C", repo, "worktree", "remove", "--force", wt], { cwd: repo, timeoutMs: 60_000 });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+};
+
 /** Analyse dédiée du rayon d'impact : seulement pour `high` (les PRs low et medium n'en lancent pas). */
 export const needsBlastRadius = (risk: BlastRisk): boolean => risk === "high";
 
@@ -1065,6 +1117,532 @@ export const autoLiftsSoftGuard = (gate: PrGate | undefined): boolean => (gate ?
 /** En `pr.gate: auto`, un run qui n'aboutit pas ne pose plus de question : il sauvegarde et signale
  *  (commit de sauvegarde, branche poussée, issue commentée, `agent:failed` ; ADR 0020). */
 export const autoFailsRun = (gate: PrGate | undefined): boolean => (gate ?? "human") === "auto";
+
+// ── Décision pure d'auto-merge borné (T3) ─────────────────────────────────────
+
+export type MergeDecision = "refuse" | "would-merge" | "merge";
+
+export interface MergeDecisionResult {
+  readonly decision: MergeDecision;
+  readonly reasons: ReadonlyArray<string>;
+}
+
+export interface MergeCheckFact {
+  readonly name: string;
+  readonly state: string;
+}
+
+export interface MergeDecisionPr {
+  readonly issue?: string;
+  readonly number?: string | number;
+  readonly url?: string;
+  readonly branch?: string;
+  readonly base?: string;
+  readonly head?: string;
+  readonly isDraft?: boolean;
+  readonly draft?: boolean;
+  readonly merged?: boolean;
+  readonly closed?: boolean;
+  readonly body?: string;
+  readonly labels?: ReadonlyArray<string | { readonly name?: string }>;
+  readonly files?: ReadonlyArray<string | { readonly path?: string }>;
+  readonly mergeable?: string;
+  readonly behindBy?: number;
+  readonly checks?: ReadonlyArray<MergeCheckFact>;
+  readonly activeRework?: boolean;
+  readonly activeRefresh?: boolean;
+  readonly risk?: unknown;
+}
+
+export interface MergeProofFact {
+  readonly complete?: boolean;
+  readonly incomplete?: boolean;
+  readonly verdict?: string;
+  readonly proofLevel?: number;
+  readonly retried?: boolean;
+}
+
+export interface MergeVisualProofFact {
+  readonly shots?: boolean;
+  readonly captures?: boolean;
+  readonly designReview?: boolean | string;
+  /** SHA de tête sur lequel portent les preuves visuelles ; requis pour accepter un diff UI. */
+  readonly head?: string;
+  readonly sha?: string;
+  readonly shotsHead?: string;
+  readonly capturesHead?: string;
+  readonly designReviewHead?: string;
+}
+
+export interface MergeDecisionInput {
+  readonly config?: {
+    readonly gate?: string;
+    readonly merge?: string;
+    readonly shots?: ShotsCapabilities;
+    readonly pr?: { readonly gate?: string; readonly merge?: string };
+  };
+  readonly capabilities?: {
+    readonly pr?: { readonly gate?: string; readonly merge?: string };
+    readonly shots?: ShotsCapabilities;
+  };
+  readonly pr?: MergeDecisionPr;
+  readonly checks?: ReadonlyArray<MergeCheckFact>;
+  readonly risk?: BlastRisk | { readonly risk?: BlastRisk; readonly base?: BlastRisk; readonly head?: BlastRisk };
+  readonly baseRisk?: BlastRisk;
+  readonly headRisk?: BlastRisk;
+  readonly riskBase?: BlastRisk;
+  readonly riskHead?: BlastRisk;
+  readonly riskRecomputed?: boolean;
+  readonly shots?: ShotsCapabilities;
+  readonly uiPaths?: ReadonlyArray<string>;
+  readonly activeRework?: boolean;
+  readonly activeRefresh?: boolean;
+  readonly activeReworkPrs?: ReadonlyArray<string | number>;
+  readonly activeRefreshPrs?: ReadonlyArray<string | number>;
+  readonly reworkRequired?: boolean;
+  readonly refreshRequired?: boolean;
+  readonly followupActions?: ReadonlyArray<unknown>;
+  readonly openBlockers?: number;
+  readonly allowGuardChanges?: boolean;
+  readonly guardLabels?: ReadonlyArray<string>;
+  readonly allowGuardLabel?: string;
+  readonly vetoLabels?: ReadonlyArray<string>;
+  readonly verifyRetried?: boolean;
+  readonly proofIncomplete?: boolean;
+  readonly proofComplete?: boolean;
+  readonly proof?: boolean | MergeProofFact;
+  readonly designReview?: boolean | string;
+  readonly shotsCaptured?: boolean;
+  readonly captures?: boolean;
+  readonly visualProof?: boolean | MergeVisualProofFact;
+  readonly visualHead?: string;
+  readonly shotsHead?: string;
+  readonly capturesHead?: string;
+  readonly designReviewHead?: string;
+  // Forme plate tolérée (appel direct avec l'état ou la PR).
+  readonly gate?: string;
+  readonly merge?: string;
+  readonly issue?: string;
+  readonly number?: string | number;
+  readonly url?: string;
+  readonly branch?: string;
+  readonly base?: string;
+  readonly head?: string;
+  readonly isDraft?: boolean;
+  readonly draft?: boolean;
+  readonly merged?: boolean;
+  readonly closed?: boolean;
+  readonly body?: string;
+  readonly labels?: ReadonlyArray<string | { readonly name?: string }>;
+  readonly files?: ReadonlyArray<string | { readonly path?: string }>;
+  readonly mergeable?: string;
+  readonly behindBy?: number;
+  readonly facts?: Record<string, unknown>;
+}
+
+type LooseRecord = Record<string, unknown>;
+
+const asLoose = (value: unknown): LooseRecord | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as LooseRecord) : undefined;
+
+const firstDefined = (...values: ReadonlyArray<unknown>): unknown => {
+  for (const value of values) if (value !== undefined) return value;
+  return undefined;
+};
+
+const looseString = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+};
+
+const looseBool = (value: unknown): boolean | undefined =>
+  typeof value === "boolean" ? value : undefined;
+
+const looseNumber = (value: unknown): number | undefined => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
+const normalizeRisk = (value: unknown): BlastRisk =>
+  value === "low" || value === "medium" || value === "high" || value === "unknown" ? value : "unknown";
+
+const looseLabels = (value: unknown): ReadonlyArray<string> => {
+  if (!Array.isArray(value)) return [];
+  const out: Array<string> = [];
+  for (const entry of value) {
+    if (typeof entry === "string" && entry.trim() !== "") out.push(entry.trim());
+    else {
+      const rec = asLoose(entry);
+      const name = rec === undefined ? undefined : looseString(rec.name);
+      if (name !== undefined) out.push(name);
+    }
+  }
+  return out;
+};
+
+const looseFiles = (value: unknown): ReadonlyArray<string> => {
+  if (!Array.isArray(value)) return [];
+  const out: Array<string> = [];
+  for (const entry of value) {
+    if (typeof entry === "string" && entry.trim() !== "") out.push(entry.trim());
+    else {
+      const rec = asLoose(entry);
+      const path = rec === undefined ? undefined : looseString(rec.path);
+      if (path !== undefined) out.push(path);
+    }
+  }
+  return out;
+};
+
+const looseChecks = (value: unknown): ReadonlyArray<MergeCheckFact> => {
+  if (!Array.isArray(value)) return [];
+  const out: Array<MergeCheckFact> = [];
+  for (const entry of value) {
+    const rec = asLoose(entry);
+    if (rec === undefined) continue;
+    const name = looseString(rec.name);
+    if (name === undefined) continue;
+    const rawState = (looseString(firstDefined(rec.state, rec.conclusion, rec.bucket)) ?? "").toLowerCase();
+    const state =
+      rawState === "pass" || rawState === "success"
+        ? "pass"
+        : rawState === "skipping" || rawState === "skipped" || rawState === "neutral"
+          ? "skipping"
+          : rawState === "pending" || rawState === "queued" || rawState === "in_progress"
+            ? "pending"
+            : rawState === "fail" || rawState === "failure" || rawState === "error" || rawState === "cancelled"
+              ? "fail"
+              : rawState;
+    out.push({ name, state });
+  }
+  return out;
+};
+
+const blockerCountFromBody = (body: string): number => {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((line) => /^##\s+Blockers ouverts\b/i.test(line.trim()));
+  if (start < 0) return 0;
+  const heading = lines[start] ?? "";
+  const declared = Number(/\((\d+)\)/.exec(heading)?.[1] ?? Number.NaN);
+  let bullets = 0;
+  for (const line of lines.slice(start + 1)) {
+    if (/^##\s+/.test(line.trim())) break;
+    if (/^\s*[-*]\s+\S/.test(line)) bullets++;
+  }
+  return Math.max(Number.isFinite(declared) ? declared : 0, bullets);
+};
+
+const UI_PATH_HINT = /(^|\/)(web|ui|components|styles)\/|\.(?:css|scss|svg|png|jpe?g|webp|gif|ico)$/i;
+
+/**
+ * Décision pure d'éligibilité à l'auto-merge borné (T3) : rien n'est lu ni écrit ici, tout l'état
+ * observé est passé en entrée. `shadow` rend `would-merge` sans effet ; `auto` rend `merge` ; tout
+ * refus nomme ses raisons. Une PR n'est acceptée que liée à une issue `agent:pr-open`, non
+ * brouillon, sans `## À regarder` ni blocker, preuve `/verify` complète, rayon `low` recalculé,
+ * sans levée de guard ni veto, conflit, retard, rework/refresh actif, avec tous les checks requis
+ * en `pass` et, pour un diff UI, `shots` + revue de design vertes ; la config doit être
+ * `shadow|auto` avec `pr.gate: auto`.
+ */
+export const mergeDecision = (
+  input: MergeDecisionInput | LooseRecord,
+  other?: MergeDecisionInput | LooseRecord,
+): MergeDecisionResult => {
+  const left = asLoose(input) ?? {};
+  const right = asLoose(other) ?? {};
+  const state: LooseRecord = other === undefined ? left : { ...right, ...left };
+  const facts = asLoose(state.facts) ?? {};
+  const nestedPr = asLoose(state.pr) ?? asLoose(state.followupPr) ?? asLoose(state.followup) ?? {};
+  const pr: LooseRecord = Object.keys(nestedPr).length > 0 ? nestedPr : state;
+
+  const configCandidate =
+    asLoose(state.config) ??
+    asLoose(asLoose(state.contract)?.capabilities) ??
+    asLoose(state.contract) ??
+    asLoose(state.prCapabilities) ??
+    asLoose(state.capabilities) ??
+    {};
+  const configPr = asLoose(configCandidate.pr) ?? configCandidate;
+  const capabilities = asLoose(state.capabilities) ?? configCandidate;
+  const gate = (looseString(firstDefined(configPr.gate, state.gate, state.prGate, nestedPr.gate)) ?? "human").toLowerCase();
+  const mergeMode = (looseString(firstDefined(configPr.merge, state.merge, state.prMerge, nestedPr.merge)) ?? "human").toLowerCase();
+
+  const issue = looseString(firstDefined(pr.issue, pr.linkedIssue, pr.issueRef, state.issue, state.linkedIssue, facts.issue));
+  const numberRaw = firstDefined(pr.number, state.number, facts.number);
+  const number = numberRaw === undefined ? "" : String(numberRaw).replace(/^#/, "");
+  const branch = looseString(firstDefined(pr.branch, pr.headRefName, state.branch, state.headRefName, facts.branch)) ?? "";
+  const head = looseString(firstDefined(pr.head, pr.headRefOid, state.head, state.headRefOid, facts.head)) ?? "";
+  const bodyRaw = firstDefined(pr.body, state.body, state.prBody, facts.body);
+  const body = typeof bodyRaw === "string" ? bodyRaw : "";
+  const labels = [
+    ...looseLabels(firstDefined(pr.labels, state.labels, state.prLabels, facts.labels)),
+    ...looseLabels(firstDefined(pr.issueLabels, state.issueLabels, facts.issueLabels)),
+  ];
+  const loweredLabels = labels.map((label) => label.toLowerCase());
+  const files = looseFiles(firstDefined(pr.files, state.files, state.changedFiles, facts.files));
+  const checks = looseChecks(firstDefined(state.checks, state.requiredChecks, pr.checks, facts.checks));
+  const draft = looseBool(firstDefined(pr.isDraft, pr.draft, state.isDraft, state.draft, facts.isDraft, facts.draft)) === true;
+  const merged = looseBool(firstDefined(pr.merged, state.merged, facts.merged)) === true;
+  const closed = looseBool(firstDefined(pr.closed, state.closed, facts.closed)) === true;
+  const mergeable = looseString(firstDefined(pr.mergeable, state.mergeable, facts.mergeable))?.toLowerCase();
+  const behindBy = looseNumber(firstDefined(pr.behindBy, state.behindBy, facts.behindBy));
+
+  const shotsRaw = firstDefined(state.shots, configCandidate.shots, capabilities.shots, pr.shots, facts.shots);
+  const shots = shotsRaw === undefined ? undefined : (shotsRaw as ShotsCapabilities);
+  const uiPathsRaw = firstDefined(
+    state.uiPaths,
+    state.shotsUiPaths,
+    pr.uiPaths,
+    facts.uiPaths,
+    shots?.kind === "recipe" ? shots.uiPaths : undefined,
+  );
+  const uiPaths = Array.isArray(uiPathsRaw)
+    ? uiPathsRaw.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    : [];
+
+  const reasons: Array<string> = [];
+
+  // Config : human reste le défaut ; shadow/auto exigent pr.gate: auto.
+  if (mergeMode === "human") {
+    reasons.push("pr.merge : human (défaut, merge humain)");
+  } else if (mergeMode !== "shadow" && mergeMode !== "auto") {
+    reasons.push(`pr.merge : valeur inconnue « ${mergeMode} » (attendu human, shadow ou auto)`);
+  } else if (gate !== "auto") {
+    reasons.push(`pr.merge: ${mergeMode} exige pr.gate: auto (actuel : ${gate})`);
+  }
+
+  if (merged) reasons.push("PR déjà mergée");
+  if (closed) reasons.push("PR fermée");
+  if (issue === undefined) reasons.push("PR non rattachée à une issue agent:pr-open");
+  if (!branch.startsWith("agent/")) reasons.push(`branche « ${branch || "(vide)"} » hors agent/*`);
+  if (draft) reasons.push("PR en brouillon");
+
+  const bodyWatch = /^##\s+À regarder\s*$/m.test(body);
+  if (bodyWatch) reasons.push("section « À regarder » présente");
+
+  const explicitBlockers = looseNumber(firstDefined(state.openBlockers, state.blockersCount, pr.openBlockers)) ?? 0;
+  const blockersArray = firstDefined(state.blockers, pr.blockers);
+  const blockersList = Array.isArray(blockersArray) ? blockersArray.length : 0;
+  const openBlockers = Math.max(blockerCountFromBody(body), explicitBlockers, blockersList);
+  if (openBlockers > 0) reasons.push(`${openBlockers} blocker(s) ouvert(s)`);
+
+  const proofRaw = firstDefined(state.proof, pr.proof, facts.proof);
+  const proofRec = asLoose(proofRaw);
+  const parsedRisk = parsePrProofFacts(body);
+  const verifyMatch = /`\/verify`\s*`([A-Za-z_-]+)`/.exec(body);
+  const bodyVerdict = verifyMatch?.[1]?.toLowerCase();
+  const explicitComplete =
+    looseBool(firstDefined(state.proofComplete, proofRec?.complete, proofRec?.passed)) ??
+    (proofRaw === true ? true : proofRaw === false ? false : undefined);
+  const explicitIncomplete = looseBool(firstDefined(state.proofIncomplete, proofRec?.incomplete));
+  const proofVerdict = (looseString(firstDefined(state.verifyVerdict, proofRec?.verdict)) ?? bodyVerdict)?.toLowerCase();
+  const proofRetried =
+    looseBool(firstDefined(state.verifyRetried, proofRec?.retried)) === true ||
+    /\/verify`?\s+a échoué/i.test(body) ||
+    /\/verify a échoué/i.test(body);
+  const proofLevel = looseNumber(firstDefined(state.proofLevel, proofRec?.proofLevel, parsedRisk.proofLevel));
+  if (explicitComplete === false) reasons.push("preuve /verify incomplète");
+  if (explicitIncomplete === true) reasons.push("preuve /verify incomplète (verdict incomplete)");
+  if (proofRetried) reasons.push("/verify corrigé après échec");
+  if (explicitComplete !== true) {
+    if (proofVerdict === undefined) reasons.push("preuve /verify absente ou incomplète");
+    else if (proofVerdict !== "pass") reasons.push(`preuve /verify ${proofVerdict} : seule une preuve pass est complète`);
+    if (proofLevel !== undefined && proofLevel < 4) {
+      reasons.push(`preuve /verify incomplète : niveau ${proofLevel}/5 (niveau 4 minimum)`);
+    }
+  }
+
+  // Rayon recalculé sur la base et la tête : `low` uniquement.
+  const riskRaw = firstDefined(state.risk, state.riskFacts, pr.risk, facts.risk);
+  let risk: BlastRisk = "unknown";
+  const riskRec = asLoose(riskRaw);
+  if (riskRec !== undefined) {
+    if ("risk" in riskRec) risk = normalizeRisk(riskRec.risk);
+    else if ("base" in riskRec || "head" in riskRec) {
+      const baseRisk = normalizeRisk(riskRec.base);
+      const headRisk = normalizeRisk(riskRec.head);
+      risk = baseRisk === "low" && headRisk === "low" ? "low" : baseRisk !== "low" ? baseRisk : headRisk;
+    } else risk = "unknown";
+  } else {
+    const topBase = firstDefined(state.baseRisk, state.riskBase, facts.baseRisk, facts.riskBase, pr.baseRisk, pr.riskBase);
+    const topHead = firstDefined(state.headRisk, state.riskHead, facts.headRisk, facts.riskHead, pr.headRisk, pr.riskHead);
+    if (topBase !== undefined || topHead !== undefined) {
+      const baseRisk = normalizeRisk(topBase ?? topHead);
+      const headRisk = normalizeRisk(topHead ?? topBase);
+      risk = baseRisk === "low" && headRisk === "low" ? "low" : baseRisk !== "low" ? baseRisk : headRisk;
+    } else risk = normalizeRisk(riskRaw);
+  }
+  if (looseBool(firstDefined(state.riskRecomputed, facts.riskRecomputed)) === false) {
+    reasons.push("rayon d'impact non recalculé sur la base et la tête");
+  }
+  if (risk !== "low") {
+    reasons.push(
+      risk === "unknown"
+        ? "rayon d'impact inconnu : seul un rayon low recalculé sur la base et la tête est auto-mergable"
+        : `rayon d'impact ${risk} : seul un rayon low recalculé sur la base et la tête est auto-mergable`,
+    );
+  }
+
+  // Levée du guard et veto humain.
+  const customGuardLabel = looseString(
+    firstDefined(
+      state.allowGuardLabel,
+      configPr.allowGuardLabel,
+      asLoose(asLoose(configCandidate.tickets)?.labels)?.allowGuardChanges,
+    ),
+  );
+  const guardLabelSet = new Set(
+    [
+      "allow-guard-changes",
+      "allow-protected-changes",
+      ...(state.guardLabels === undefined ? [] : looseLabels(state.guardLabels)),
+      ...(customGuardLabel === undefined ? [] : [customGuardLabel]),
+    ].map((label) => label.toLowerCase()),
+  );
+  const guardHit = loweredLabels.find((label) => guardLabelSet.has(label));
+  const guardSection = /^##\s+Levée de guard\s*$/m.test(body);
+  const allowGuard = looseBool(firstDefined(state.allowGuardChanges, pr.allowGuardChanges, facts.allowGuardChanges)) === true;
+  if (allowGuard || guardHit !== undefined || guardSection) {
+    reasons.push(
+      guardHit !== undefined
+        ? `levée du guard (label ${guardHit})`
+        : "levée du guard (allowGuardChanges ou section « Levée de guard »)",
+    );
+  }
+  const vetoSet = new Set(
+    ["no-auto-merge", "ready-for-human", ...(state.vetoLabels === undefined ? [] : looseLabels(state.vetoLabels))]
+      .map((label) => label.toLowerCase()),
+  );
+  const vetoHit = loweredLabels.find((label) => vetoSet.has(label));
+  if (vetoHit !== undefined) reasons.push(`veto humain (${vetoHit})`);
+
+  // Conflit, retard, rework et refresh actifs ou requis.
+  if (mergeable === "conflicting") reasons.push("conflit avec la base");
+  else if (mergeable !== "mergeable") reasons.push("mergeabilité inconnue (conflit non exclu)");
+  if (behindBy !== undefined && behindBy > 0) reasons.push(`retard de ${behindBy} commit(s) sur la base`);
+  const containsNumber = (value: unknown): boolean =>
+    Array.isArray(value) && number !== "" && value.some((entry) => String(entry).replace(/^#/, "") === number);
+  const plannedFollowups = Array.isArray(state.followupActions) ? state.followupActions : [];
+  const planned = (type: string): boolean =>
+    plannedFollowups.some((entry) => {
+      const rec = asLoose(entry);
+      return rec?.type === type && String(asLoose(rec.pr)?.number ?? rec?.pr ?? "").replace(/^#/, "") === number;
+    });
+  const activeRework =
+    looseBool(firstDefined(state.activeRework, state.reworkActive, pr.activeRework, facts.activeRework)) === true ||
+    containsNumber(firstDefined(state.activeReworkPrs, facts.activeReworkPrs)) ||
+    looseBool(firstDefined(state.reworkRequired, state.reworkPlanned, pr.reworkRequired, facts.reworkRequired)) === true ||
+    planned("rework");
+  const activeRefresh =
+    looseBool(firstDefined(state.activeRefresh, state.refreshActive, pr.activeRefresh, facts.activeRefresh)) === true ||
+    containsNumber(firstDefined(state.activeRefreshPrs, facts.activeRefreshPrs)) ||
+    looseBool(firstDefined(state.refreshRequired, state.refreshPlanned, pr.refreshRequired, facts.refreshRequired)) === true ||
+    planned("refresh");
+  if (activeRework) reasons.push("rework actif ou requis sur la PR");
+  if (activeRefresh) reasons.push("refresh actif ou requis sur la PR");
+
+  // Checks requis : la lecture doit exposer la liste complète, non vide, et chaque check `pass`.
+  if (checks.length === 0) {
+    reasons.push("aucun check requis lu (liste vide : jamais vert par défaut)");
+  } else {
+    for (const check of checks) {
+      if (check.state !== "pass") {
+        reasons.push(`check requis « ${check.name} » en ${check.state || "état inconnu"} (attendu pass)`);
+      }
+    }
+  }
+
+  // Diff UI : shots configuré, captures et revue de design vertes sur la tête.
+  const uiFiles = files.filter((file) => uiPaths.some((glob) => matchesUiPath(file, glob)) || UI_PATH_HINT.test(file));
+  const uiTouched = uiFiles.length > 0;
+  if (uiTouched) {
+    if (shots === undefined || shots.kind !== "recipe") {
+      reasons.push("diff UI sans recette shots configurée");
+    } else if (uiPaths.length === 0) {
+      reasons.push("diff UI sans shots.uiPaths configuré");
+    }
+    const sameHead = (proofHead: unknown): boolean => {
+      const candidate = looseString(proofHead)?.toLowerCase();
+      const current = head.toLowerCase();
+      if (candidate === undefined || current === "") return false;
+      return (
+        candidate === current ||
+        (Math.min(candidate.length, current.length) >= 7 &&
+          (candidate.startsWith(current) || current.startsWith(candidate)))
+      );
+    };
+    const visualRaw = firstDefined(state.visualProof, pr.visualProof, facts.visualProof);
+    const visualRec = asLoose(visualRaw);
+    const visualBool = typeof visualRaw === "boolean" ? visualRaw : undefined;
+    const designRaw = firstDefined(
+      state.designReview,
+      state.designReviewPassed,
+      pr.designReview,
+      facts.designReview,
+      visualRec?.designReview,
+    );
+    const parseDesign = (raw: unknown): boolean | undefined => {
+      if (typeof raw === "boolean") return raw;
+      const text = looseString(raw)?.toLowerCase();
+      if (text === undefined) return undefined;
+      if (["pass", "passed", "green", "vert", "verte", "ok", "yes"].includes(text)) return true;
+      if (["fail", "failed", "missing", "incomplete", "absent", "red", "rouge", "no"].includes(text)) return false;
+      return undefined;
+    };
+    const visualHead = firstDefined(visualRec?.head, visualRec?.sha, state.visualHead, facts.visualHead);
+    const shotsHead = firstDefined(
+      visualRec?.capturesHead,
+      visualRec?.shotsHead,
+      state.capturesHead,
+      state.shotsHead,
+      visualHead,
+    );
+    const designHead = firstDefined(
+      visualRec?.designReviewHead,
+      state.designReviewHead,
+      visualHead,
+    );
+    let designPass = parseDesign(designRaw);
+    if (designPass === undefined && visualBool !== undefined) designPass = visualBool;
+    if (designPass === true) designPass = sameHead(designHead);
+    if (designPass === undefined && checks.some((check) => /design/i.test(check.name))) {
+      designPass = checks.filter((check) => /design/i.test(check.name)).every((check) => check.state === "pass");
+    }
+    const shotsFlagRaw = firstDefined(
+      state.shotsCaptured,
+      state.captures,
+      pr.shotsCaptured,
+      pr.captures,
+      facts.shotsCaptured,
+      visualRec?.shots,
+      visualRec?.captures,
+    );
+    const shotsFlag = looseBool(shotsFlagRaw) ?? visualBool;
+    const shotsPass = shotsFlag === true && sameHead(shotsHead);
+    if (!shotsPass) reasons.push("diff UI sans captures shots sur la tête");
+    if (designPass !== true) reasons.push("diff UI sans revue de design verte sur la tête");
+  }
+
+  if (reasons.length > 0) return { decision: "refuse", reasons };
+
+  const decision: MergeDecision = mergeMode === "shadow" ? "would-merge" : "merge";
+  const okReasons: Array<string> = [
+    `pr.merge: ${mergeMode}${mergeMode === "shadow" ? " (shadow, aucun effet)" : ""}`,
+    "PR liée à une issue agent:pr-open, non brouillon, sans À regarder ni blocker",
+    "preuve /verify complète",
+    "rayon d'impact low recalculé sur la base et la tête",
+    "sans levée de guard ni veto humain",
+    "sans conflit, retard, rework ni refresh actif",
+    `checks requis non vides et tous pass (${checks.length})`,
+    ...(uiTouched ? ["diff UI couvert par shots et revue de design vertes"] : []),
+    "pr.gate: auto",
+  ];
+  return { decision, reasons: okReasons };
+};
 
 /** Rattache la PR au ticket par le port du contrat (label prOpen, lien) ; sans harness.json, rien à faire. */
 export const linkTicketPr = async (r: Resolved, url: string): Promise<void> => {

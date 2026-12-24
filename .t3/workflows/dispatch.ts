@@ -124,7 +124,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 20, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 22, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
@@ -301,14 +301,16 @@ export default workflow(
                   ? await followups.readFollowups(project.path, project.remote, caps.tickets.labels.prOpen)
                   : [];
               const openPrs = await core.listOpenAgentPrs(project.path, project.remote);
+              const activeReworkPrs = await t3cli.activeReworkPrs(name);
+              const activeRefreshPrs = await t3cli.activeRefreshPrs(name);
               const projectTick = dispatch.planProjectTick({
                 dispatch: caps.dispatch,
                 candidates,
                 followups: {
                   facts,
                   state: followups.readFollowupState(name),
-                  activeReworkPrs: await t3cli.activeReworkPrs(name),
-                  activeRefreshPrs: await t3cli.activeRefreshPrs(name),
+                  activeReworkPrs,
+                  activeRefreshPrs,
                 },
                 // Ratchet quotidien (#233) : seulement si le Projet a opté (`ratchet.files`).
                 ...(caps.ratchet === undefined
@@ -334,6 +336,41 @@ export default workflow(
                   ...(maxRuns === undefined ? {} : { machine: { free: machineFree, limit: maxRuns } }),
                 },
               });
+              // Mode shadow (T3) : décision pure relue sur la base, journal local seulement — aucune
+              // tâche, aucun label, aucun ntfy, aucune écriture forge. Le défaut `human` reste inactif.
+              const baseContract = capabilities.readCapabilitiesAt(project.path, project.base);
+              if (baseContract.ok && baseContract.capabilities?.pr.merge === "shadow") {
+                const baseCaps = baseContract.capabilities;
+                for (const pr of facts) {
+                  if (pr.merged || pr.closed) continue;
+                  const risk =
+                    (await core.mergeRiskAt(project.path, pr.base || project.base, pr.head)) ??
+                    "unknown";
+                  const decision = followups.mergeDecisionForPr(pr, {
+                    prCapabilities: baseCaps.pr,
+                    shots: baseCaps.shots,
+                    risk,
+                    activeRework: activeReworkPrs.includes(pr.number),
+                    activeRefresh: activeRefreshPrs.includes(pr.number),
+                    reworkRequired: projectTick.followups.actions.some(
+                      (action) => (action.type === "rework" || action.type === "escalate") && action.pr.number === pr.number,
+                    ),
+                    refreshRequired: projectTick.followups.actions.some(
+                      (action) => action.type === "refresh" && action.pr.number === pr.number,
+                    ),
+                  });
+                  followups.recordShadowDecision({
+                    at: tick.scheduledAt,
+                    project: name,
+                    issue: pr.issue,
+                    pr: pr.number,
+                    ...(pr.url === "" ? {} : { url: pr.url }),
+                    ...(pr.head === "" ? {} : { head: pr.head }),
+                    decision: decision.decision,
+                    reasons: decision.reasons,
+                  });
+                }
+              }
               const started: Array<string> = [];
               const skipped: Array<string> = projectTick.followups.skipped.map(
                 (entry) => `${entry.issue}: ${entry.reason}`,

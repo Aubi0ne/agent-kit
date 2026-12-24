@@ -13,8 +13,9 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { forgeOf, parsePrProofFacts, uiFilesTouched } from "./core.ts";
-import type { BlastRisk, ProofLevel } from "./core.ts";
+import { forgeOf, mergeDecision, parsePrProofFacts, uiFilesTouched } from "./core.ts";
+import type { BlastRisk, MergeDecision, MergeDecisionInput, MergeDecisionResult, ProofLevel } from "./core.ts";
+import type { PrCapabilities, ShotsCapabilities } from "./capabilities.ts";
 import { ntfyHeaders, PRIORITY_LOW } from "./notify.ts";
 import { commandRunner, type CommandRunner } from "./tickets.ts";
 import {
@@ -31,6 +32,8 @@ import type { FollowupAttempt, FollowupState } from "./followup-state.ts";
 
 export { emptyFollowupState, isPrLinked, linkedKey, markPrLinked, prNumberFromUrl, readFollowupState, writeFollowupState };
 export type { FollowupAttempt, FollowupState };
+export { mergeDecision };
+export type { MergeDecision, MergeDecisionInput, MergeDecisionResult };
 
 export const CHECK_STATES = ["pass", "fail", "pending", "skipping"] as const;
 export type CheckState = (typeof CHECK_STATES)[number];
@@ -57,8 +60,16 @@ export interface FollowupPr {
   readonly mergedAt?: string;
   readonly closed: boolean;
   readonly mergeable: Mergeability;
-  /** Checks requis lus sur la tête ; seuls les `fail` déclenchent un rework. */
+  /** Checks requis lus sur la tête ; la liste complète est exposée (tous états). */
   readonly checks: ReadonlyArray<RequiredCheck>;
+  /** Brouillon de la forge (`isDraft`), si lu. */
+  readonly isDraft?: boolean;
+  /** Labels de la PR, si lus (veto, levée du guard). */
+  readonly labels?: ReadonlyArray<string>;
+  /** Corps brut de la PR, si lu (preuve, `## À regarder`, `## Levée de guard`, captures). */
+  readonly body?: string;
+  /** Fichiers du diff de la PR, si lus (déclenchement de la preuve visuelle UI). */
+  readonly files?: ReadonlyArray<string>;
   /** Commits de la base absents de la tête (compare de la forge) ; absent = inconnu, aucun refresh. */
   readonly behindBy?: number;
   /** SHA de pointe de la branche de base résolue par la compare ; entre dans la clé de refresh. */
@@ -345,12 +356,29 @@ export const readGithubFollowups = async (
         "--limit",
         "100",
         "--json",
-        "number,url,headRefName,headRefOid,baseRefName,state,mergedAt,mergeable,closingIssuesReferences",
+        "number,url,headRefName,headRefOid,baseRefName,state,mergedAt,mergeable,closingIssuesReferences,isDraft,labels,body,files",
       ]),
       "PR",
     ),
     "PR",
   );
+
+  const labelNames = (raw: unknown): ReadonlyArray<string> => {
+    if (!Array.isArray(raw)) return [];
+    const names: Array<string> = [];
+    for (const entry of raw) {
+      const name =
+        typeof entry === "string"
+          ? entry.trim()
+          : isRecord(entry) && typeof entry.name === "string"
+            ? entry.name.trim()
+            : "";
+      if (name !== "" && !names.includes(name)) names.push(name);
+    }
+    return names;
+  };
+  const filePaths = (raw: unknown): ReadonlyArray<string> =>
+    parseMergeFiles(raw);
 
   const facts: Array<FollowupPr> = [];
   for (const pr of prs) {
@@ -378,7 +406,7 @@ export const readGithubFollowups = async (
             state: checkState(check.bucket, check.state),
             ...(typeof check.link === "string" && check.link.trim() !== "" ? { link: check.link.trim() } : {}),
           }))
-          .filter((check) => check.name !== "" && check.state === "fail");
+          .filter((check) => check.name !== "");
       }
     }
     // Retard sur la base (ADR 0029) : compare de la branche de base (résolue à l'appel, jamais un
@@ -396,7 +424,7 @@ export const readGithubFollowups = async (
       !merged &&
       !closed &&
       mergeableValue !== "conflicting" &&
-      checks.length === 0 &&
+      !checks.some((check) => check.state === "fail") &&
       baseName !== "" &&
       headOid !== ""
     ) {
@@ -429,6 +457,10 @@ export const readGithubFollowups = async (
       closed,
       mergeable: mergeableValue,
       checks,
+      isDraft: pr.isDraft === true,
+      labels: labelNames(pr.labels),
+      body: typeof pr.body === "string" ? pr.body : "",
+      files: filePaths(pr.files),
       ...(behindBy === undefined ? {} : { behindBy }),
       ...(baseHead === undefined ? {} : { baseHead }),
     });
@@ -852,6 +884,91 @@ export const recordAutoMergeTrace = (trace: AutoMergeTrace, file?: string): stri
   mkdirSync(dirname(target), { recursive: true });
   appendFileSync(target, `${JSON.stringify({ ...trace, mode: "auto" })}\n`);
   return target;
+};
+
+// ── Décision d'auto-merge et mode shadow (T3) ────────────────────────────────
+
+export interface MergeDecisionForPrOptions {
+  readonly prCapabilities: Pick<PrCapabilities, "gate" | "merge">;
+  readonly shots?: ShotsCapabilities;
+  readonly risk: BlastRisk;
+  readonly activeRework?: boolean;
+  readonly activeRefresh?: boolean;
+  readonly reworkRequired?: boolean;
+  readonly refreshRequired?: boolean;
+  readonly followupActions?: ReadonlyArray<{ readonly type: string; readonly pr: FollowupPr }>;
+}
+
+/** Décision d'auto-merge pour une PR de suivi : même fonction pure que le tick et la tâche. */
+export const mergeDecisionForPr = (
+  pr: FollowupPr,
+  options: MergeDecisionForPrOptions,
+): MergeDecisionResult =>
+  mergeDecision({
+    config: { gate: options.prCapabilities.gate, merge: options.prCapabilities.merge },
+    ...(options.shots === undefined ? {} : { shots: options.shots }),
+    pr: {
+      issue: pr.issue,
+      number: pr.number,
+      url: pr.url,
+      branch: pr.branch,
+      base: pr.base,
+      head: pr.head,
+      isDraft: pr.isDraft,
+      merged: pr.merged,
+      closed: pr.closed,
+      mergeable: pr.mergeable,
+      ...(pr.behindBy === undefined ? {} : { behindBy: pr.behindBy }),
+      checks: pr.checks,
+      ...(pr.labels === undefined ? {} : { labels: pr.labels }),
+      ...(pr.body === undefined ? {} : { body: pr.body }),
+      ...(pr.files === undefined ? {} : { files: pr.files }),
+    },
+    risk: options.risk,
+    ...(options.activeRework === undefined ? {} : { activeRework: options.activeRework }),
+    ...(options.activeRefresh === undefined ? {} : { activeRefresh: options.activeRefresh }),
+    ...(options.reworkRequired === undefined ? {} : { reworkRequired: options.reworkRequired }),
+    ...(options.refreshRequired === undefined ? {} : { refreshRequired: options.refreshRequired }),
+    ...(options.followupActions === undefined ? {} : { followupActions: options.followupActions }),
+  });
+
+/** Journal local du mode `shadow` : décisions calculées sans aucun effet de forge. */
+export const shadowDecisionJournalFile = (): string => join(stateDir(), "followups", "shadow.jsonl");
+
+export interface ShadowDecisionRecord {
+  readonly at: string;
+  readonly project: string;
+  readonly issue: string;
+  readonly pr: string;
+  readonly url?: string;
+  readonly head?: string;
+  readonly decision: MergeDecision;
+  readonly reasons: ReadonlyArray<string>;
+}
+
+export const recordShadowDecision = (record: ShadowDecisionRecord, file?: string): string => {
+  const target = file ?? shadowDecisionJournalFile();
+  mkdirSync(dirname(target), { recursive: true });
+  appendFileSync(target, `${JSON.stringify(record)}\n`);
+  return target;
+};
+
+/** Relit le journal shadow (JSONL, append-only) ; fichier absent ou ligne illisible ignoré. */
+export const readShadowDecisions = (file?: string): ReadonlyArray<ShadowDecisionRecord> => {
+  const target = file ?? shadowDecisionJournalFile();
+  if (!existsSync(target)) return [];
+  const out: Array<ShadowDecisionRecord> = [];
+  for (const line of readFileSync(target, "utf8").split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    try {
+      const raw: unknown = JSON.parse(line);
+      if (!isRecord(raw) || typeof raw.decision !== "string") continue;
+      out.push(raw as unknown as ShadowDecisionRecord);
+    } catch {
+      // Ligne illisible ignorée : le journal reste lisible.
+    }
+  }
+  return out;
 };
 
 /** Mode d'un merge : `auto` si la trace de `auto-merge` correspond au projet et à la PR, sinon `human`. */

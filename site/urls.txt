@@ -71,6 +71,8 @@ docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#décision
 docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#conséquences
 docs/adr/0037-matrice-rendue-sans-routage-machine.md
 docs/adr/0038-suivis-d-un-projet-sandboxe.md
+docs/adr/0039-auto-merge-borne-et-veille-des-nouveautes.md
+docs/adr/0039-auto-merge-borne-et-veille-des-nouveautes.md#conséquences
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version
@@ -105,6 +107,7 @@ docs/agents/contract.md#cistatus
 docs/agents/contract.md#cilogs
 docs/agents/contract.md#pr
 docs/agents/contract.md#prgate
+docs/agents/contract.md#prmerge
 docs/agents/contract.md#sandbox
 docs/agents/contract.md#sandboxrequired
 docs/agents/contract.md#sandboxnetwork

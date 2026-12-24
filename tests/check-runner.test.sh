@@ -59,7 +59,7 @@ real_just=$(command -v just)
 printf '#!/usr/bin/env bash\nif [ "${1:-}" = check ]; then echo "✓ check"; echo "RESULT: PASS" >&2; exit 0; fi\nexec %s "$@"\n' "$(printf '%q' "$real_just")" > "$verify_shim/just"
 chmod +x "$verify_shim/just"
 artifacts="$work/verify-artifacts"
-if (cd "$verify_repo" && PATH="$verify_shim:$PATH" AGENT_GUARD_BASE=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef VERIFY_ARTIFACTS_DIR="$artifacts" "$real_just" verify >"$work/verify-cage.out" 2>&1); then verify_cage=0; else verify_cage=$?; fi
+if (cd "$verify_repo" && env -u ALLOW_GUARD_CHANGES PATH="$verify_shim:$PATH" AGENT_GUARD_BASE=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef VERIFY_ARTIFACTS_DIR="$artifacts" "$real_just" verify >"$work/verify-cage.out" 2>&1); then verify_cage=0; else verify_cage=$?; fi
 check "just verify passe dans l'environnement d'une Cage (AGENT_GUARD_BASE figé)" '[ "$verify_cage" = 0 ] && grep -qx "RESULT: PASS" "$work/verify-cage.out"'
 check "just verify ne laisse ni scratch ni lien symbolique dans les preuves" '[ ! -e "$artifacts/scratch" ] && [ -z "$(find "$artifacts" -type l -print -quit)" ] && [ -s "$artifacts/scratch-guard-1.log" ] && [ -s "$artifacts/scratch-guard-2.log" ]'
 

@@ -3963,15 +3963,90 @@ test("capacités : fichier absent → défauts, partiel → fusion, kind ou vers
   assert.equal(unknown.ok, false);
   assert.match(unknown.errors.join(" "), /tickets\.kind.*jira.*files, github, recipe/);
 
-  assert.deepEqual(partial.capabilities?.pr, { gate: "human" });
+  assert.deepEqual(partial.capabilities?.pr, { gate: "human", merge: "human" });
 
   writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
-  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.pr, { gate: "auto" });
+  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.pr, { gate: "auto", merge: "human" });
 
   writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "yolo" } }));
   const badGate = capabilities.readCapabilities(dir);
   assert.equal(badGate.ok, false);
   assert.match(badGate.errors.join(" "), /pr\.gate.*yolo.*human, auto/);
+});
+
+test("portée du contrat pr.merge : human par défaut, shadow|auto avec pr.gate auto, lu sur la base (AC-1, AC-5)", async () => {
+  const dir = join(root, "pr-merge-contract");
+  mkdirSync(dir, { recursive: true });
+  const write = (pr: unknown) => writeFileSync(join(dir, "harness.json"), JSON.stringify({ version: 1, pr }));
+
+  write(undefined);
+  assert.deepEqual(capabilities.readCapabilities(dir).capabilities?.pr, { gate: "human", merge: "human" });
+
+  for (const merge of ["human", "shadow", "auto"] as const) {
+    write({ gate: "auto", merge });
+    const read = capabilities.readCapabilities(dir);
+    assert.equal(read.ok, true, `pr.merge ${merge} avec gate auto accepté`);
+    assert.deepEqual(read.capabilities?.pr, { gate: "auto", merge });
+  }
+
+  for (const merge of ["shadow", "auto"] as const) {
+    write({ gate: "human", merge });
+    const read = capabilities.readCapabilities(dir);
+    assert.equal(read.ok, false, `pr.merge ${merge} avec gate human refusé`);
+    assert.match(read.errors.join(" "), new RegExp(`pr\\.merge.*${merge}.*pr\\.gate.*auto`));
+  }
+
+  write({ gate: "auto", merge: "yolo" });
+  const unknown = capabilities.readCapabilities(dir);
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.errors.join(" "), /pr\.merge.*yolo.*human, shadow, auto/);
+
+  write({ gate: "human", merge: "shadow" });
+  const cli = await core.exec(
+    "node",
+    [join(core.KIT_ROOT, "scripts/check-contract.mjs"), dir],
+    { cwd: core.KIT_ROOT },
+  );
+  assert.equal(cli.code, 1, "just check-contract refuse shadow + gate human");
+  assert.match(cli.stderr, /pr\.merge.*shadow.*pr\.gate.*auto/);
+  write({ gate: "auto", merge: "shadow" });
+  const accepted = await core.exec(
+    "node",
+    [join(core.KIT_ROOT, "scripts/check-contract.mjs"), dir],
+    { cwd: core.KIT_ROOT },
+  );
+  assert.equal(accepted.code, 0, accepted.stderr);
+
+  // Le réglage est lu sur la branche de base, jamais sur la branche PR.
+  const repo = join(root, "pr-merge-base");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto", merge: "shadow" } }));
+  commit(repo, "docs/note.md", "# base\n");
+  git(repo, "checkout", "-qb", "agent/issue-1");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "human", merge: "human" } }));
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "branche PR");
+
+  const fromBase = capabilities.readCapabilitiesAt(repo, "main");
+  assert.equal(fromBase.ok, true);
+  assert.deepEqual(fromBase.capabilities?.pr, { gate: "auto", merge: "shadow" });
+  assert.deepEqual(capabilities.readCapabilities(repo).capabilities?.pr, { gate: "human", merge: "human" });
+  assert.equal(capabilities.readCapabilitiesAt(repo, "absente").ok, false);
+
+  const noContract = join(root, "pr-merge-base-absente");
+  mkdirSync(noContract, { recursive: true });
+  git(noContract, "init", "-q", "-b", "main");
+  commit(noContract, "docs/note.md", "# base sans harness\n");
+  git(noContract, "checkout", "-qb", "agent/issue-1");
+  writeFileSync(join(noContract, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto", merge: "auto" } }));
+  git(noContract, "add", "-A");
+  git(noContract, "commit", "-qm", "branche PR avec merge auto");
+  assert.deepEqual(
+    capabilities.readCapabilitiesAt(noContract, "main").capabilities?.pr,
+    { gate: "human", merge: "human" },
+    "harness.json absent de la base = défaut humain, jamais celui de la branche PR",
+  );
 });
 
 test("gate PR : human demande toujours ; auto liste les raisons qui ouvrent en brouillon (blocker, levée du guard, /verify corrigé)", () => {
@@ -4053,6 +4128,180 @@ test("gate PR auto : seul un rayon d'impact low ouvre la PR prête (just risk)",
   assert.match(core.prGateReasons("auto", { ...clean, risk: "unknown" }).join(" "), /rayon d'impact inconnu/);
 });
 
+test("mergeDecision : matrice d'éligibilité, refus nommés et config shadow|auto + pr.gate auto (AC-2, AC-5)", () => {
+  const proofBody = [
+    "## Risque & Preuves",
+    "- **Risque :** **low** — porte réversible.",
+    "- **Niveau de preuve : 4/5** — scénario AC-n observé · `/verify` `pass` (`aaaa1111`)",
+  ].join("\n");
+  const clean = () => {
+    const base: any = {
+      config: { gate: "auto", merge: "auto" },
+      pr: {
+        issue: "#394",
+        number: "120",
+        url: "https://github.com/o/app/pull/120",
+        branch: "agent/issue-394-merge",
+        base: "main",
+        head: "aaaa1111",
+        isDraft: false,
+        merged: false,
+        closed: false,
+        mergeable: "mergeable",
+        behindBy: 0,
+        labels: [],
+        body: proofBody,
+        files: ["docs/note.md"],
+        checks: [{ name: "ci / test", state: "pass" }],
+      },
+      risk: "low",
+      shots: { kind: "none" },
+    };
+    return base;
+  };
+  const withPr = (over: Record<string, unknown>, rest: Record<string, unknown> = {}) => {
+    const base = clean();
+    return { ...base, ...rest, pr: { ...base.pr, ...over } };
+  };
+  const refuses = (input: Record<string, unknown>, pattern: RegExp, label: string) => {
+    const result = core.mergeDecision(input as any);
+    assert.equal(result.decision, "refuse", `${label} doit être refusé`);
+    assert.ok(result.reasons.length > 0, `${label} nomme au moins une raison`);
+    assert.match(result.reasons.join(" ; "), pattern, `${label} : ${result.reasons.join(" ; ")}`);
+    return result;
+  };
+
+  const auto = core.mergeDecision(clean());
+  assert.equal(auto.decision, "merge", "config auto éligible → merge");
+  assert.ok(auto.reasons.length > 0, "les raisons positives documentent la décision");
+  const shadow = core.mergeDecision({ ...clean(), config: { gate: "auto", merge: "shadow" } });
+  assert.equal(shadow.decision, "would-merge", "shadow éligible → would-merge sans effet");
+  assert.match(shadow.reasons.join(" "), /shadow/);
+  refuses({ ...clean(), config: { gate: "human", merge: "human" } }, /pr\.merge.*human/, "défaut humain");
+  refuses({ ...clean(), config: { gate: "auto" } }, /pr\.merge.*human/, "merge absent = human");
+  refuses({ ...clean(), config: { gate: "human", merge: "shadow" } }, /pr\.gate.*auto/, "shadow exige gate auto");
+  refuses({ ...clean(), config: { gate: "human", merge: "auto" } }, /pr\.gate.*auto/, "auto exige gate auto");
+
+  refuses(withPr({ issue: undefined }), /agent:pr-open/, "sans issue liée");
+  refuses(withPr({ branch: "feat/humaine" }), /agent\/\*/, "branche non agent/*");
+  refuses(withPr({ isDraft: true }), /brouillon/, "PR brouillon");
+  refuses(withPr({ body: `${proofBody}\n\n## À regarder\n- à relire` }), /À regarder/, "section À regarder");
+  refuses(withPr({ openBlockers: 1 }), /blocker/, "blocker explicite");
+  refuses(withPr({ body: `${proofBody}\n\n## Blockers ouverts (1)\n- \`R1\` blocker` }), /blocker/, "blocker dans le corps");
+  refuses(
+    withPr({ body: proofBody.replace("`/verify` `pass`", "`/verify` `incomplete`") }),
+    /preuve \/verify incomplete|preuve \/verify/,
+    "/verify incomplet",
+  );
+  refuses(
+    withPr({ body: proofBody.replace("4/5", "2/5") }),
+    /niveau 2\/5/,
+    "niveau de preuve insuffisant",
+  );
+  refuses(withPr({}, { verifyRetried: true }), /corrigé/, "/verify corrigé");
+  refuses(withPr({}, { proofIncomplete: true }), /incomplète/, "preuve incomplète");
+  refuses(withPr({ body: "" }), /preuve \/verify absente/, "preuve absente");
+  refuses(withPr({}, { risk: "medium" }), /rayon d'impact medium/, "risque medium");
+  refuses(withPr({}, { risk: "high" }), /rayon d'impact high/, "risque high");
+  refuses(withPr({}, { risk: "unknown" }), /rayon d'impact inconnu/, "risque inconnu");
+  refuses(withPr({}, { risk: { base: "low", head: "high" } }), /rayon d'impact high/, "risque tête high");
+  refuses(withPr({}, { risk: { base: "high", head: "low" } }), /rayon d'impact high/, "risque base high");
+  refuses(withPr({ labels: ["allow-guard-changes"] }), /levée du guard/, "label allow-guard-changes");
+  refuses(withPr({ labels: ["allow-protected-changes"] }), /levée du guard/, "label allow-protected-changes");
+  refuses(withPr({ body: `${proofBody}\n\n## Levée de guard\n\`ALLOW_GUARD_CHANGES=1\`` }), /levée du guard/, "section Levée de guard");
+  refuses(withPr({}, { allowGuardChanges: true }), /levée du guard/, "allowGuardChanges");
+  refuses(withPr({ labels: ["no-auto-merge"] }), /veto.*no-auto-merge/, "veto no-auto-merge");
+  refuses(withPr({ labels: ["ready-for-human"] }), /veto.*ready-for-human/, "veto ready-for-human");
+  refuses(withPr({ mergeable: "conflicting" }), /conflit/, "conflit");
+  refuses(withPr({ mergeable: "unknown" }), /mergeabilité inconnue/, "mergeabilité inconnue");
+  refuses(withPr({ behindBy: 2 }), /retard de 2/, "retard sur la base");
+  refuses(withPr({}, { activeRework: true }), /rework actif/, "rework actif");
+  refuses(withPr({}, { activeRefresh: true }), /refresh actif/, "refresh actif");
+  refuses(withPr({ number: "120" }, { activeReworkPrs: ["120"] }), /rework actif/, "rework actif par PR");
+  refuses(withPr({}, { followupActions: [{ type: "refresh", pr: { number: "120" } }] }), /refresh actif/, "refresh requis");
+  refuses(withPr({ checks: [] }), /liste vide/, "checks vides");
+  refuses(withPr({ checks: [{ name: "ci", state: "pending" }] }), /pending/, "check pending");
+  refuses(withPr({ checks: [{ name: "ci", state: "skipping" }] }), /skipping/, "check skipping");
+  refuses(withPr({ checks: [{ name: "ci", state: "fail" }] }), /fail/, "check fail");
+
+  // Diff UI : shots + revue de design vertes obligatoires sur la tête.
+  const uiShots = { kind: "recipe", run: "shots", publish: "pr-attach", uiPaths: ["src/ui/**"] };
+  refuses(withPr({ files: ["src/ui/Button.tsx"] }, { shots: { kind: "none" } }), /diff UI sans recette shots/, "UI sans shots");
+  refuses(withPr({ files: ["src/ui/Button.tsx"] }, { shots: uiShots }), /captures shots|revue de design/, "UI sans preuve visuelle");
+  refuses(
+    withPr({ files: ["src/ui/Button.tsx"] }, { shots: uiShots, shotsCaptured: true }),
+    /revue de design verte/,
+    "UI sans design-review",
+  );
+  refuses(
+    withPr(
+      { files: ["src/ui/Button.tsx"], body: `${proofBody}\n\n## Captures\n![accueil](./01.png)` },
+      { shots: uiShots, designReview: "fail" },
+    ),
+    /revue de design/,
+    "UI design-review rouge",
+  );
+  const uiCaptionOnly = core.mergeDecision(
+    withPr(
+      { files: ["src/ui/Button.tsx"], body: `${proofBody}\n\n## Captures\nPublication des captures en échec` },
+      { shots: uiShots },
+    ) as any,
+  );
+  assert.equal(uiCaptionOnly.decision, "refuse", "un titre ## Captures seul ne prouve ni captures ni design-review");
+  assert.match(uiCaptionOnly.reasons.join(" ; "), /diff UI sans revue de design verte sur la tête/);
+  const uiExplicit = core.mergeDecision(
+    withPr({ files: ["src/ui/Button.tsx"] }, {
+      shots: uiShots,
+      visualProof: { shots: true, designReview: "pass", head: "aaaa1111" },
+    }) as any,
+  );
+  assert.equal(uiExplicit.decision, "merge", "preuve visuelle explicite liée à la tête acceptée");
+  refuses(
+    withPr({ files: ["src/ui/Button.tsx"] }, {
+      shots: uiShots,
+      visualProof: { shots: true, designReview: "pass", head: "bbbb2222" },
+    }),
+    /captures shots sur la tête|revue de design verte sur la tête/,
+    "preuve visuelle d'une autre tête",
+  );
+  const nonUi = core.mergeDecision(withPr({ files: ["docs/note.md"] }, { shots: { kind: "none" } }) as any);
+  assert.equal(nonUi.decision, "merge", "un diff non UI n'exige pas shots");
+});
+
+test("mergeDecisionForPr : un titre ## Captures seul ne vaut pas revue de design verte sur la tête (R1-5)", () => {
+  const shots = { kind: "recipe" as const, run: "shots", publish: "pr-attach" as const, uiPaths: ["src/ui/**"] };
+  const proofBody = [
+    "## Risque & Preuves",
+    "- **Risque :** **low** — porte réversible.",
+    "- **Niveau de preuve : 4/5** — scénario AC-n observé · `/verify` `pass` (`aaaa1111`)",
+  ].join("\n");
+  const result = followups.mergeDecisionForPr(
+    {
+      issue: "#394",
+      number: "120",
+      url: "https://github.com/o/app/pull/120",
+      branch: "agent/issue-394-ui",
+      base: "main",
+      head: "aaaa1111",
+      merged: false,
+      closed: false,
+      mergeable: "mergeable",
+      checks: [{ name: "ci / test", state: "pass" }],
+      isDraft: false,
+      labels: [],
+      body: `${proofBody}\n\n## Captures\nPublication des captures en échec`,
+      files: ["src/ui/B.tsx"],
+    },
+    {
+      prCapabilities: { gate: "auto", merge: "shadow" },
+      shots,
+      risk: "low",
+    },
+  );
+  assert.equal(result.decision, "refuse");
+  assert.match(result.reasons.join(" ; "), /diff UI sans revue de design verte sur la tête/);
+});
+
 test("rayon d'impact lu par scripts/risk.mjs du projet ; script absent ou base invalide = inconnu", async () => {
   const { repo } = fixture("blast");
   const base = git(repo, "rev-parse", "HEAD");
@@ -4064,6 +4313,20 @@ test("rayon d'impact lu par scripts/risk.mjs du projet ; script absent ou base i
   assert.equal(await core.blastRadius(repo, "nope"), "unknown");
   rmSync(join(repo, "scripts/risk.mjs"));
   assert.equal(await core.blastRadius(repo, base), "unknown");
+});
+
+test("mergeRiskAt : rayon recalculé sur la base et la tête exacte avec le risk.mjs de la base (AC-2)", async () => {
+  const { repo } = fixture("merge-risk-at");
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-qb", "agent/issue-394-risk");
+  commit(repo, "docs/note.md", "# Note\n");
+  const lowHead = git(repo, "rev-parse", "HEAD");
+  assert.equal(await core.mergeRiskAt(repo, "main", lowHead), "low");
+  commit(repo, "migrations/0001.sql", "create table x;\n");
+  const highHead = git(repo, "rev-parse", "HEAD");
+  assert.equal(await core.mergeRiskAt(repo, "main", highHead), "high");
+  assert.equal(await core.mergeRiskAt(repo, "main", "deadbeef"), undefined, "tête absente = inconnu");
+  assert.equal(await core.mergeRiskAt(repo, base, lowHead), "low", "une base par SHA se résout");
 });
 
 test("blast-radius : seule une analyse de rayon high est déclenchée", () => {
@@ -7274,6 +7537,179 @@ esac
   }
 });
 
+test("dispatching : le step dispatch en mode shadow calcule, journalise would-merge sans tâche ni écriture forge (AC-4)", async () => {
+  const { home, repo } = fixture("dispatch-shadow");
+  git(repo, "checkout", "-qb", "agent/issue-110-shadow");
+  writeFileSync(join(repo, "docs/note.md"), "# note\n");
+  git(repo, "add", "docs/note.md");
+  git(repo, "commit", "-qm", "docs: note pour shadow");
+  const shadowHead = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "main");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8").replace(
+    "| app | `../app` | — | main | actif |",
+    "| app | `../app` | https://github.com/o/app.git | main | actif |",
+  );
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      pr: { gate: "auto", merge: "shadow" },
+      dispatch: { every: "1 minute", wip: 1 },
+      sandbox: { required: false, network: "open" },
+    }),
+  );
+  const dir = join(root, "dispatch-shadow");
+  const state = join(dir, "state");
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const ghLog = join(dir, "gh.log");
+  const t3Log = join(dir, "t3.log");
+  const proofBody = [
+    "## Risque & Preuves",
+    "- **Risque :** **low** — porte réversible.",
+    "- **Niveau de preuve : 4/5** — scénario AC-n observé · `/verify` `pass` (`aaaa1111`)",
+  ].join("\n");
+  const pr = {
+    number: 120,
+    url: "https://github.com/o/app/pull/120",
+    headRefName: "agent/issue-110-shadow",
+    headRefOid: shadowHead,
+    baseRefName: "main",
+    state: "OPEN",
+    mergedAt: null,
+    mergeable: "MERGEABLE",
+    isDraft: false,
+    labels: [],
+    body: proofBody,
+    files: [],
+    closingIssuesReferences: [{ number: 110 }],
+  };
+  const unknownHeadPr = {
+    ...pr,
+    number: 121,
+    url: "https://github.com/o/app/pull/121",
+    headRefName: "agent/issue-111-shadow",
+    headRefOid: "deadbeef",
+    closingIssuesReferences: [{ number: 111 }],
+  };
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(ghLog)}
+case "$*" in
+  *"issue list"*"ready-for-agent"*) echo '[]' ;;
+  *"issue list"*"agent:pr-open"*) echo '[{"number":110},{"number":111}]' ;;
+  *"pr list"*"closingIssuesReferences"*) cat <<'JSON'
+${JSON.stringify([pr, unknownHeadPr])}
+JSON
+    ;;
+  *"pr checks"*) echo '[{"name":"ci / test","state":"SUCCESS","bucket":"pass"}]' ;;
+  *"api repos/o/app/compare/"*) echo '{"behind_by":0,"base_commit":{"sha":"base0000"}}' ;;
+  *) echo '[]' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(t3Log)}
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow show") echo '{"steps":[]}' ;;
+  "workflow start") echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = state;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+  const captureDispatchStep = async (): Promise<{ try: () => Promise<Array<Record<string, unknown>>> }> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "dispatch") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?shadow-step-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt: "2026-12-24T10:00:00.000Z" }).next();
+      assert.ok(captured !== undefined, "le step dispatch est atteint");
+      return captured;
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+  try {
+    const step = await captureDispatchStep();
+    const report = await step.try();
+    assert.equal(report[0]?.project, "app");
+    assert.deepEqual(report[0]?.started, [], "shadow ne démarre aucune tâche");
+    assert.deepEqual(report[0]?.failed, [], "shadow ne produit aucun échec");
+
+    const journal = join(state, "home-repo", "followups", "shadow.jsonl");
+    assert.equal(existsSync(journal), true, "le journal shadow local est écrit");
+    const entries = followups
+      .readShadowDecisions(journal)
+      .map((entry) => ({ ...entry })) as Array<Record<string, unknown>>;
+    assert.equal(entries.length, 2);
+    const known = entries.find((entry) => entry.pr === "120");
+    assert.ok(known);
+    assert.equal(known.project, "app");
+    assert.equal(known.issue, "#110");
+    assert.equal(known.decision, "would-merge", "tête locale et rayon low recalculé → would-merge");
+    assert.match(String((known.reasons as Array<string>).join(" ")), /shadow/);
+    assert.match(String((known.reasons as Array<string>).join(" ")), /low/);
+    const unknownRisk = entries.find((entry) => entry.pr === "121");
+    assert.ok(unknownRisk);
+    assert.equal(unknownRisk.issue, "#111");
+    assert.equal(unknownRisk.decision, "refuse", "tête absente en local : jamais le risque low du corps");
+    assert.match(String((unknownRisk.reasons as Array<string>).join(" ")), /rayon d'impact inconnu/);
+    assert.doesNotMatch(String((unknownRisk.reasons as Array<string>).join(" ")), /rayon d'impact low recalculé/);
+
+    const ghCalls = readFileSync(ghLog, "utf8");
+    assert.doesNotMatch(ghCalls, /issue edit|issue close|issue comment|pr merge|pr edit|pr close/, "aucune écriture forge en shadow");
+    const t3Calls = readFileSync(t3Log, "utf8");
+    assert.doesNotMatch(t3Calls, /workflow start/, "aucune tâche T3 lancée en shadow");
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
+});
+
 test("dispatch : circuit-breaker — le tick pose la pause immédiate et ne démarre aucun ticket (AC-1, AC-3)", async () => {
   const { home, repo } = fixture("dispatch-breaker");
   const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
@@ -8017,10 +8453,146 @@ test("followups : lecture de la forge, issues agent:pr-open et checks requis (AC
   });
   assert.equal(facts.length, 1, "seule l'issue qui porte agent:pr-open est suivie");
   assert.equal(facts[0]?.issue, "#110");
-  assert.deepEqual(facts[0]?.checks, [{ name: "ci / test", state: "fail", link: "https://ci/1" }]);
+  assert.deepEqual(
+    facts[0]?.checks,
+    [
+      { name: "ci / test", state: "fail", link: "https://ci/1" },
+      { name: "lint", state: "pass" },
+    ],
+    "la lecture expose tous les checks requis (AC-3), pas seulement les échecs",
+  );
   assert.match(calls.join("\n"), /issue list --repo o\/r --state all --label agent:pr-open/);
   assert.match(calls.join("\n"), /pr checks https:\/\/github.com\/o\/r\/pull\/120 --required/);
   assert.doesNotMatch(calls.join("\n"), /pr checks https:\/\/github.com\/o\/r\/pull\/121/);
+});
+
+test("followups : lecture complète des checks requis, rework/refresh inchangés (AC-3)", async () => {
+  const calls: Array<string> = [];
+  const run: tickets.CommandRunner = async (_command, args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "issue" && args[1] === "list") {
+      return { code: 0, stdout: JSON.stringify([{ number: 110 }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          {
+            number: 120,
+            url: "https://github.com/o/r/pull/120",
+            headRefName: "agent/issue-110-fix",
+            headRefOid: "aaaa1111",
+            baseRefName: "main",
+            state: "OPEN",
+            isDraft: false,
+            labels: [{ name: "agent:pr-open" }],
+            body: "## Captures\n![accueil](./01.png)",
+            files: [{ path: "src/ui/Button.tsx" }],
+            mergeable: "MERGEABLE",
+            closingIssuesReferences: [{ number: 110 }],
+          },
+        ]),
+        stderr: "",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "checks") {
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          { name: "ci", state: "SUCCESS", bucket: "pass" },
+          { name: "lint", state: "PENDING", bucket: "pending" },
+          { name: "docs", state: "SKIPPED", bucket: "skipping" },
+        ]),
+        stderr: "",
+      };
+    }
+    if (args[0] === "api" && String(args[1]).includes("/compare/")) {
+      return {
+        code: 0,
+        stdout: JSON.stringify({ behind_by: 2, base_commit: { sha: "base9999" } }),
+        stderr: "",
+      };
+    }
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+
+  const facts = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run,
+  });
+  assert.deepEqual(
+    facts[0]?.checks,
+    [
+      { name: "ci", state: "pass" },
+      { name: "lint", state: "pending" },
+      { name: "docs", state: "skipping" },
+    ],
+    "tous les checks requis sont exposés, pas seulement les échecs",
+  );
+  assert.equal(facts[0]?.isDraft, false);
+  assert.deepEqual(facts[0]?.labels, ["agent:pr-open"]);
+  assert.match(facts[0]?.body ?? "", /## Captures/);
+  assert.deepEqual(facts[0]?.files, ["src/ui/Button.tsx"]);
+  assert.equal(facts[0]?.behindBy, 2, "le retard est encore lu quand aucun check n'échoue");
+  assert.deepEqual(
+    followups.planFollowups(facts, followups.emptyFollowupState).actions.map((action) => action.type),
+    ["refresh"],
+    "un check pending ne déclenche pas de rework ; le refresh reste inchangé",
+  );
+
+  // Un check en échec reste prioritaire et déclenche le rework comme avant ; la compare ne part pas.
+  calls.length = 0;
+  const failingRun: tickets.CommandRunner = async (_command, args) => {
+    if (args[0] === "issue" && args[1] === "list") {
+      return { code: 0, stdout: JSON.stringify([{ number: 110 }]), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          {
+            number: 120,
+            url: "https://github.com/o/r/pull/120",
+            headRefName: "agent/issue-110-fix",
+            headRefOid: "aaaa1111",
+            baseRefName: "main",
+            state: "OPEN",
+            mergeable: "MERGEABLE",
+            closingIssuesReferences: [{ number: 110 }],
+          },
+        ]),
+        stderr: "",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "checks") {
+      return {
+        code: 1,
+        stdout: JSON.stringify([
+          { name: "ci", state: "FAILURE", bucket: "fail" },
+          { name: "lint", state: "SUCCESS", bucket: "pass" },
+        ]),
+        stderr: "",
+      };
+    }
+    calls.push(args.join(" "));
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+  const failing = await followups.readGithubFollowups("/repo", {
+    slug: "o/r",
+    prOpenLabel: "agent:pr-open",
+    run: failingRun,
+  });
+  assert.deepEqual(failing[0]?.checks, [
+    { name: "ci", state: "fail" },
+    { name: "lint", state: "pass" },
+  ]);
+  assert.deepEqual(
+    followups.planFollowups(failing, followups.emptyFollowupState).actions.map((action) => action.type),
+    ["rework"],
+    "le rework sur check échoué reste inchangé",
+  );
+  assert.equal(calls.some((call) => call.includes("/compare/")), false, "compare inutile quand un check échoue");
 });
 
 test("followups : after-merge ferme l'issue, retire le label, journalise et notifie (AC-4)", async () => {
@@ -8260,6 +8832,38 @@ test("followups : mode auto reconnu depuis la trace auto-merge, human par défau
 
   writeFileSync(trace, "ligne illisible\n");
   assert.equal(followups.mergeModeOf("app", "396", { url, file: trace }), "human", "trace illisible : human sans échouer");
+});
+
+test("followups : journal shadow local append-only porte would-merge et raisons (AC-4)", () => {
+  const dir = join(root, "followups-shadow-journal");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "shadow.jsonl");
+  const record = {
+    at: "2026-12-24T10:00:00Z",
+    project: "app",
+    issue: "#394",
+    pr: "120",
+    url: "https://github.com/o/app/pull/120",
+    head: "aaaa1111",
+    decision: "would-merge" as const,
+    reasons: ["pr.merge: shadow (shadow, aucun effet)", "rayon d'impact low"],
+  };
+  followups.recordShadowDecision(record, file);
+  followups.recordShadowDecision(
+    { ...record, pr: "121", decision: "refuse", reasons: ["PR en brouillon"] },
+    file,
+  );
+  const lines = readFileSync(file, "utf8").trim().split("\n");
+  assert.equal(lines.length, 2, "append-only : une ligne par décision");
+  assert.deepEqual(JSON.parse(lines[0] ?? "{}"), record);
+  assert.deepEqual(
+    JSON.parse(lines[1] ?? "{}"),
+    { ...record, pr: "121", decision: "refuse", reasons: ["PR en brouillon"] },
+  );
+  assert.deepEqual(followups.readShadowDecisions(file), [
+    record,
+    { ...record, pr: "121", decision: "refuse", reasons: ["PR en brouillon"] },
+  ]);
 });
 
 test("followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé (AC-3)", async () => {
