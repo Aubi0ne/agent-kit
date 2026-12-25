@@ -22,8 +22,8 @@ skills vendorisés : aucun skill vendorisé n'est modifié (`grill-me`, `to-spec
 
 ## Hors périmètre
 
-Le rôle `verify-ui` qui compare le rendu à la référence (autre ticket). Modifier `grill-me`,
-`to-spec`, `to-tickets` ou `prototype` (vendorisés, ADR 0003).
+Modifier `grill-me`, `to-spec`, `to-tickets` ou `prototype` (vendorisés, ADR 0003). La vérification
+du rendu par le rôle `verify-ui` a sa propre carte ([Vérification UI](verify-ui.md)).
 
 ## Risques connus
 

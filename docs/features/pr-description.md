@@ -9,9 +9,9 @@ préservées), `## Changement` (diff-sketch ou résumé court) et `## Risque & P
 **unique** `Niveau de preuve` et un `Non prouvé` fusionné. Les journaux détaillés `/verify`, les
 noms d'artefacts (jamais de chemin local absolu), la review agentique non bloquante et
 `## Levée de guard` sont repliés dans `<details>`. Le corps se termine par l'attribution des
-modèles du run — écrit, vérifié, relu — lue au routage réel (`agentModel`) ; un rôle sans modèle
-affiche le provider T3 seul. Le titre, le corps et les commentaires d'échec masquent les secrets
-évidents avant publication.
+modèles du run — écrit, vérifié, relu, et `vérifié (verify-ui)` quand ce rôle a servi — lue au
+routage réel (`agentModel`) ; un rôle sans modèle affiche le provider T3 seul. Le titre, le corps
+et les commentaires d'échec masquent les secrets évidents avant publication.
 
 ## Preuves
 
@@ -20,6 +20,7 @@ affiche le provider T3 seul. Le titre, le corps et les commentaires d'échec mas
 | Problème d'abord, modèles en pied, harnais seul si le modèle est inconnu | `just check-core` | `ok` sur « prBody : la dernière ligne… », « ticketProblem… » et « prBody : le problème… » |
 | Briefing ≤ 40 lignes ouvertes, détails pliés, `Niveau de preuve` unique, aucun chemin local | `just check-core` | `ok` sur « prBody : briefing mobile… », « prBody : proofLevel unique… » et « ticketProblem : ne coupe pas… » |
 | Titre, corps et commentaire d'échec filtrés | `just check-core` | `ok` sur « openPullRequest : titre… » et « texte publié… » |
+| Modèle `verify-ui` nommé quand il a servi | `just check-core` | `ok` sur « prBody et modèles : verify-ui nommé… » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre

@@ -36,7 +36,7 @@ import * as cage from "../../harness/cage.ts";
 import * as followups from "../../harness/followups.ts";
 import * as quota from "../../harness/quota.ts";
 import { join } from "node:path";
-import { agentModels, cageAgent, designReviewCageAgent, reportedModel } from "./lib/models.ts";
+import { agentModels, cageAgent, designReviewCageAgent, reportedModel, verifyUiCageAgent } from "./lib/models.ts";
 import type { CageAgentSpec, T3Model } from "./lib/models.ts";
 import type { WorkflowRole } from "../../harness/models.ts";
 import * as t3cli from "./lib/t3-cli.ts";
@@ -249,7 +249,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 27, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 30, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -298,6 +298,9 @@ export default workflow(
     // review) ; un modèle absent échoue avant la boucle. La capacité multimodale relève du modèle
     // configuré par le Home.
     const designAgent = sandboxed && r.shots?.kind === "recipe" ? designReviewCageAgent(r.name) : undefined;
+    // #298 : verify-ui est un rôle de Cage routé par le Projet ; son agent est résolu au démarrage
+    // (repli review) pour refuser un provider sans agent Cage avant l'implémentation.
+    const verifyUiAgent = sandboxed ? verifyUiCageAgent(r.name) : undefined;
     // Ce que l'humain peut corriger à la main : le worktree local, ou le clone de la Cage.
     const humanWorkspace = sandboxed ? join(cwt!.cage.runDir, "clone") : wt.path;
     const humanFix = sandboxed
@@ -522,6 +525,7 @@ export default workflow(
     //    renvoie l'auteur corriger (1 fois), puis l'humain peut renvoyer à l'auteur (borné, #187) ou
     //    re-vérifier après un commit ; une preuve incomplète est re-vérifiée une fois, puis acceptée
     //    avec une raison de PR si `just verify` est vert.
+    const verifyRolesUsed = new Set<core.RunModelRole>();
     const proveOnce = (label: string, sha: string) =>
       Effect.gen(function* () {
         const dir = yield* step(`verify-dir/${label}`, { returns: Schema.String }, Effect.sync(() => core.proofDir(wt, label)));
@@ -539,6 +543,24 @@ export default workflow(
           { returns: Schema.Array(Schema.Struct({ card: Schema.String, reference: Schema.String, viewport: Schema.String })) },
           io(() => core.featureCardVisuals(wt.path, cards, wt.headRef ?? sha)),
         );
+        // AC-2 (#298) : le diff touche shots.uiPaths ou une carte ciblée porte une référence
+        // visuelle ⇒ vérificateur UI (multimodal, repli review) ; sinon le rôle verify inchangé.
+        const files = yield* step(`verify-files/${label}`, { returns: Schema.Array(Schema.String) }, io(() =>
+          sandboxed
+            ? cage.cageChangedFiles(execute!, cwt!, wt.baseSha, sha, `verify-files-${label}`)
+            : Promise.resolve(core.changedFiles(wt.path, wt.baseSha, sha)),
+        ));
+        const role = core.verifyRole({ files, shots: r.shots, visuals });
+        verifyRolesUsed.add(role);
+        // Le nom de l'étape porte le rôle servi : la projection `just run <id>` lit `stepRole` et
+        // affiche le modèle demandé de `verify-ui` (sans le confondre avec `verify`).
+        const verifyStep = role === "verify-ui" ? "verify-ui" : "verify";
+        // Hors Cage, le rôle passe par l'agent T3 (`agentRetry`) : aucun agent Sandcastle à résoudre.
+        const verifyAgent = sandboxed
+          ? role === "verify-ui"
+            ? verifyUiAgent
+            : cageAgents?.verify
+          : undefined;
         // Dans la Cage, le vérificateur lit le journal machine pré-seedé dans /run/evidence ; les
         // chemins d'artefacts qu'il rend sont traduits vers le dossier de preuves hôte.
         const restore = sandboxed
@@ -546,7 +568,7 @@ export default workflow(
           : undefined;
         const v = sandboxed
           ? yield* step(
-              `verify/${label}`,
+              `${verifyStep}/${label}`,
               { returns: CageProof },
               io(() =>
                 cage.cageVerify(execute!, cwt!, {
@@ -555,13 +577,13 @@ export default workflow(
                     brief.verify(r, "/run/evidence", machine.outcome === "absent" ? machine : { ...machine, log: "/run/evidence/verify.log" }, cards, visuals),
                     brief.CAGE_PROOF,
                   ),
-                  ...forRole(cageAgents!.verify, "verify"),
+                  ...forRole(verifyAgent!, role),
                   dir,
                   timeoutMs: 60 * 60_000,
                 }),
               ),
             )
-          : yield* agentRetry(`verify/${label}`, { role: "verify", project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine, cards, visuals), returns: Proof, timeout: "1 hour" });
+          : yield* agentRetry(`${verifyStep}/${label}`, { role, project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine, cards, visuals), returns: Proof, timeout: "1 hour" });
         const proofValue = sandboxed ? v : v.value;
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, proofValue, sha, r.ticket, machine.outcome, restore)));
       });
@@ -588,7 +610,7 @@ export default workflow(
             head = fixedHead;
             continue;
           }
-          if (autoGate) return yield* failRun("verify", `verify/${label}/${attempt}`, describeProof(v));
+          if (autoGate) return yield* failRun("verify", `${verifyStep}/${label}/${attempt}`, describeProof(v));
           // Bloqué : question humaine. « Renvoyer à l'auteur » est proposé sur un défaut, borné par le
           // cœur ; sur un défaut stable, « Re-vérifier » sans nouveau commit repose la question sans
           // relancer gate ni vérificateur (#187).
@@ -823,7 +845,14 @@ export default workflow(
       "record-findings",
       { returns: Schema.Void },
       Effect.suspend(() => {
-        const modelByRole = core.modelsByRole(r.name);
+        const usedRoles: Array<core.RunModelRole> = [
+          "implement",
+          ...core.RUN_MODEL_ROLES.filter(
+            (role) => (role === "verify" || role === "verify-ui") && verifyRolesUsed.has(role),
+          ),
+          "review",
+        ];
+        const modelByRole = core.modelsByRole(r.name, undefined, usedRoles);
         return store.entry(`review-findings/${r.name}/${run.id}`, ReviewRecord).set({
           repo: r.name,
           ticket: core.ticketRelative(r),
@@ -905,7 +934,8 @@ export default workflow(
       problem: core.ticketProblem(r.ticket),
       models: {
         implement: reportedModel("implement", r.name),
-        verify: reportedModel("verify", r.name),
+        ...(verifyRolesUsed.has("verify") ? { verify: reportedModel("verify", r.name) } : {}),
+        ...(verifyRolesUsed.has("verify-ui") ? { "verify-ui": reportedModel("verify-ui", r.name) } : {}),
         review: reportedModel("review", r.name),
       },
       ticket: core.ticketRelative(r),

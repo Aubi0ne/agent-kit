@@ -37,7 +37,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } f
 import { fileURLToPath } from "node:url";
 import { CAPABILITIES_FILE, DEFAULT_CAPABILITIES, isGitlabHost, matchesUiPath, parseRemote, readCapabilities, validateProjectContract, type PrGate, type SandboxCapabilities, type ShotsCapabilities, type ShotsPublish, type TicketsCapabilities } from "./capabilities.ts";
 import { VERIFY_ENV_EXIT_CODE } from "./exit-codes.ts";
-import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
+import { MODELS_FILE, readModelsConfig, resolveDesignReviewModels, resolveModels, resolveVerifyUiModels, type ModelSpec, type ResolvedModels, type WorkflowRole } from "./models.ts";
 import { checkModelsAgainstCatalogue, readHomeT3Catalogue, readT3Catalogue } from "./catalogue.ts";
 import { readMachineConfig, type MachineConfig } from "./machine.ts";
 import { localTicketPath, ticketPort, type CommandRunner, type Ticket, type TicketComment } from "./tickets.ts";
@@ -702,18 +702,32 @@ export const resolveWorkflowDesignReviewModels = (project?: string, home?: strin
   return resolveDesignReviewModels(check.config, project);
 };
 
+/** Vérificateur UI : rôle `verify-ui` explicite, sinon repli sur `review`. */
+export const resolveWorkflowVerifyUiModels = (project?: string, home?: string): ResolvedModels => {
+  const check = readModelsConfig(agentHome(home));
+  if (!check.ok) throw new Error(check.errors.join("\n"));
+  return resolveVerifyUiModels(check.config, project);
+};
+
 /** Rôles d'un run `ticket-to-pr` journalisés dans la rétro (le rôle `analyse` n'y intervient pas). */
-export const RUN_MODEL_ROLES = ["implement", "verify", "review"] as const;
+export const RUN_MODEL_ROLES = ["implement", "verify", "verify-ui", "review"] as const;
 export type RunModelRole = (typeof RUN_MODEL_ROLES)[number];
 
 /**
  * Modèle configuré par rôle pour un run, tel que `models.json` le résout au moment de
  * `record-findings` : la spec principale, pas le fallback effectivement utilisé sur quota.
+ * `roles` restreint aux rôles réellement servis (ex. `verify-ui` seulement sur un diff UI).
  */
-export const modelsByRole = (project?: string, home?: string): Partial<Record<RunModelRole, ModelSpec>> => {
+export const modelsByRole = (
+  project?: string,
+  home?: string,
+  roles: ReadonlyArray<RunModelRole> = RUN_MODEL_ROLES,
+): Partial<Record<RunModelRole, ModelSpec>> => {
+  const check = readModelsConfig(agentHome(home));
+  if (!check.ok) throw new Error(check.errors.join("\n"));
   const out: Partial<Record<RunModelRole, ModelSpec>> = {};
-  for (const role of RUN_MODEL_ROLES) {
-    const spec = resolveWorkflowModel(role, project, home);
+  for (const role of roles) {
+    const spec = resolveModels(check.config, role, project).primary;
     if (spec !== undefined) out[role] = spec;
   }
   return out;
@@ -2201,6 +2215,21 @@ export const featureCardVisuals = (repoPath: string, cards: ReadonlyArray<string
   return visuals;
 };
 
+/** Choix du rôle de vérification : `verify-ui` sur un diff UI ou une carte à référence visuelle. */
+export interface VerifyRoleInput {
+  readonly files: ReadonlyArray<string>;
+  readonly shots?: ShotsCapabilities;
+  readonly visuals: ReadonlyArray<FeatureCardVisual>;
+}
+
+export type VerifyRoleName = "verify" | "verify-ui";
+
+export const verifyRole = (input: VerifyRoleInput): VerifyRoleName => {
+  const globs = input.shots?.kind === "recipe" ? input.shots.uiPaths ?? [] : [];
+  if ((input.visuals ?? []).length > 0) return "verify-ui";
+  return uiFilesTouched(input.files ?? [], globs).length > 0 ? "verify-ui" : "verify";
+};
+
 /**
  * Cartes de feature dont un glob `globs:` matche un fichier du diff (`baseRef..headRef`, ou arbre de
  * travail si `headRef` est omis). Lecture seule et fermée par défaut : sans carte concernée, sans
@@ -2792,7 +2821,7 @@ export interface PrBodyInput {
   readonly draftReasons?: ReadonlyArray<string>;
   /** Fichiers protégés couverts par la levée du guard, et son origine. */
   readonly guardOverride?: GuardOverride;
-  /** Modèles du run par rôle, projetés du routage réel (`agentModel`) : dernière ligne (AC-1/AC-2). */
+  /** Modèles du run par rôle, projetés du routage réel (`agentModel`) : dernière ligne (AC-1/AC-2/AC-3). */
   readonly models?: PrModels;
   /** Captures `shots` du commit livré, publiées en pièces jointes quand `shots.publish` vaut `pr-attach`. */
   readonly captures?: ReadonlyArray<ShotCapture>;
@@ -2879,7 +2908,7 @@ export interface RoleModel {
   readonly provider: string;
   readonly model?: string;
 }
-/** Attribution par rôle d'un run (`implement`, `verify`, `review`), lue au routage `agentModel`. */
+/** Attribution par rôle d'un run (`implement`, `verify`/`verify-ui`, `review`), lue au routage `agentModel`. */
 export type PrModels = Partial<Record<RunModelRole, RoleModel>>;
 
 const roleModelLabel = (m: RoleModel | undefined): string => {
@@ -2889,10 +2918,17 @@ const roleModelLabel = (m: RoleModel | undefined): string => {
   return provider === "" ? model : `${model} (${provider})`;
 };
 
-/** Dernière ligne du corps de PR : les modèles du run, jamais un nom deviné (AC-1, AC-2). */
+/** Dernière ligne du corps de PR : les modèles du run, jamais un nom deviné (AC-1, AC-2, AC-3). */
 export const modelAttribution = (models: PrModels | undefined): string | undefined => {
   if (models === undefined) return undefined;
-  return `Écrit par ${roleModelLabel(models.implement)}, vérifié par ${roleModelLabel(models.verify)}, relu par ${roleModelLabel(models.review)}`;
+  const verifyUi = models["verify-ui"];
+  const verified =
+    verifyUi === undefined
+      ? `vérifié par ${roleModelLabel(models.verify)}`
+      : models.verify === undefined
+        ? `vérifié (verify-ui) par ${roleModelLabel(verifyUi)}`
+        : `vérifié par ${roleModelLabel(models.verify)}, vérifié (verify-ui) par ${roleModelLabel(verifyUi)}`;
+  return `Écrit par ${roleModelLabel(models.implement)}, ${verified}, relu par ${roleModelLabel(models.review)}`;
 };
 
 const INLINE_MARKDOWN: ReadonlyArray<readonly [RegExp, string]> = [
