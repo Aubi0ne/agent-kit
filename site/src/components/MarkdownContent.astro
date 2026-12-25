@@ -1,8 +1,12 @@
 ---
 import Default from "@astrojs/starlight/components/MarkdownContent.astro";
+import TicketLoop from "./TicketLoop.astro";
 
 const isArchive = Boolean(Astro.locals.starlightRoute.entry.data.archive);
+const isTicketLoopPage = Astro.url.pathname.replace(/\/+$/, "").endsWith("/learn/la-boucle-d-un-ticket");
 ---
+
+{isTicketLoopPage && <TicketLoop />}
 
 <div data-pagefind-weight={isArchive ? "0.3" : undefined}>
   <Default><slot /></Default>

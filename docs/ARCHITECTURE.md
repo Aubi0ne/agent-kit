@@ -48,7 +48,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-models-snapshot`, `check-skills`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
-| [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
+| [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) ; island de la boucle et schémas Learn archify rendus au build (`*.lifecycle.json` versionnés, table typée testée contre les constantes du code, ADR 0039) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
 
 ## 4. La boucle d'un ticket
@@ -180,6 +180,7 @@ Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`), `just check-t3-restart` |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; ajouter l'entrée dans [docs/nav.json](nav.json) puis `just docs-index` ; un contrat agent reste dans [docs/agents/](agents/) | `just check-docs` (manifeste, orphelines, synchro, liens) + revue |
+| un schéma Learn archify | source `site/src/archify/*.lifecycle.json` générée depuis la table typée (`node site/scripts/archify.mjs --write`), island côté `site/src/` ; archify n'est appelé que par le `Dockerfile` (ADR 0039) | `node --test site/tests/archify-ticket-loop.test.mjs` (table, bornes, source, ADR, build Docker) + build Docker |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
 
 Les chemins protégés sont définis par `just guard` et

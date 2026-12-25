@@ -71,6 +71,7 @@ docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#décision
 docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#conséquences
 docs/adr/0037-matrice-rendue-sans-routage-machine.md
 docs/adr/0038-suivis-d-un-projet-sandboxe.md
+docs/adr/0039-archify-au-build-du-site.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version
@@ -283,6 +284,11 @@ docs/features/glance.md#pilotage-et-pièges
 docs/features/glance.md#preuves
 docs/features/glance.md#hors-périmètre
 docs/features/glance.md#risques-connus
+docs/features/learn-boucle-island.md
+docs/features/learn-boucle-island.md#ce-que-ça-fait
+docs/features/learn-boucle-island.md#preuves
+docs/features/learn-boucle-island.md#hors-périmètre
+docs/features/learn-boucle-island.md#risques-connus
 docs/features/models-allowlist.md
 docs/features/models-allowlist.md#ce-que-ça-fait
 docs/features/models-allowlist.md#preuves

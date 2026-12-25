@@ -21,12 +21,16 @@ docker build -t agent-kit-docs .   # build complet : staging, npm ci, astro buil
 ```
 
 Le `Dockerfile` racine est multi-stage (`node:26-alpine` → `nginx:alpine`, Node `>= 22.23.4`
-requis par `astro@7.5.1`) : il stage les sources, installe les dépendances épinglées de `site/`
-(`npm ci`), build le site (`astro build`, validation `starlight-links-validator` incluse) et
-sert le `dist/` avec nginx. Le contexte reste la racine du dépôt pour Dokploy ; l'étape de build
-initialise un dépôt git éphémère dans la copie du contexte (inventaire filtré par `.gitignore`,
-fonctionne aussi depuis un worktree lié dont le pointeur `.git` serait invalide en conteneur),
-jamais dans l'image finale. Ne pas ajouter `.git` à un `.dockerignore`.
+requis par `astro@7.5.1`) : il installe archify épinglé (`archify@3.3.5`,
+`ARCHIFY_UPDATE_CHECK_DISABLED=1`), vérifie la source `*.lifecycle.json` synchronisée avec la
+table typée, lance `archify validate` puis `archify export-svg --theme both` dans
+`site/src/generated/archify/` (Node seul, hors réseau, sans Chrome), stage les sources, installe
+les dépendances épinglées de `site/` (`npm ci`), build le site (`astro build`, validation
+`starlight-links-validator` incluse) et sert le `dist/` avec nginx. `just check-docs` reste hors
+réseau et n'appelle jamais archify (ADR 0039). Le contexte reste la racine du dépôt pour Dokploy ;
+l'étape de build initialise un dépôt git éphémère dans la copie du contexte (inventaire filtré
+par `.gitignore`, fonctionne aussi depuis un worktree lié dont le pointeur `.git` serait invalide
+en conteneur), jamais dans l'image finale. Ne pas ajouter `.git` à un `.dockerignore`.
 
 Le site est **auto-hébergé** : plus de CDN au rendu (contrairement à docsify). Seul le build
 Docker a besoin du réseau (`npm ci`), hors Cage. Le contenu stagé, `site/node_modules/`,
