@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-12.
+vérification : 2026-12-24.
 
 ## 1. Objectif
 
@@ -87,7 +87,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)). Dans une Cage, c'est `just check` et
    le guard du template, sans Docker ; les contrôles Docker passent par `just verify-host` sur
    l'hôte ([executors.md](agents/executors.md#preuve-de-la-cage-et-contrôles-dhôte)). Un agent
-   `verify` frais rend un verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)).
+   `verify` frais — `verify-ui` (repli `review`) quand le diff touche `shots.uiPaths` ou
+   qu'une carte `docs/features/` ciblée porte une référence visuelle, sinon `verify` inchangé — rend
+   un verdict typé ([ADR 0021](adr/0021-verify-socle-machine-et-verdict-type.md)).
    Il lit en priorité les cartes `docs/features/` ciblées par les globs du diff
    (`core.matchFeatureCards`, repli fermé sur le README) et, pour une référence visuelle déclarée,
    exige une capture au même viewport et une comparaison explicite. Un défaut persistant
@@ -114,7 +116,8 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    brouillon `## À regarder` ([ADR 0012](adr/0012-gate-pr-reglable.md),
    [0016](adr/0016-rayon-impact-ferme-et-gate-pr.md),
    [0020](adr/0020-pr-d-abord-aucune-question-en-pr-gate-auto.md)).
-9. **PR** : corps (problème du ticket d'abord, modèles du run en pied, secrets évidents masqués),
+9. **PR** : corps (problème du ticket d'abord, modèles du run en pied — `verify-ui` nommé quand
+   il a servi —, secrets évidents masqués),
    captures jointes si `shots.publish: "pr-attach"` (GitHub `--attach`, GitLab uploads, repli texte),
    ouverture, puis label `agent:pr-open`
    ([runs.md](agents/runs.md#labels-du-cycle-de-vie)). Un échec de ce rattachement

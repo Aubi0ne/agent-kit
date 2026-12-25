@@ -22,8 +22,9 @@ Les règles transverses qui doivent aussi s'appliquer aux agents autonomes dans 
 (modèles autorisés, données interdites, conventions) vivent dans `global/AGENTS.md` — lié vers
 `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, etc. par `just setup`.
 Optionnel : `models.json` à la racine du home est l'unique source de la matrice de délégation et du
-routage des workflows (`implement`, `verify`, `review`, `analyse`) : fallbacks ordonnés, catégories
-humaines, pièges à quota, exploration gratuite et surcharges par projet. La section générée de
+routage des workflows (`implement`, `verify`, `verify-ui`, `review`, `design-review`, `analyse`) :
+fallbacks ordonnés, catégories humaines, pièges à quota, exploration gratuite et surcharges par
+projet. La section générée de
 `global/AGENTS.md` (marqueurs `<!-- models:start -->` / `<!-- models:end -->`) se régénère avec
 `just models` et se vérifie avec `just check-models`. `just check` refuse un modèle routé inconnu du
 catalogue T3 versionné du kit (ou du `t3-catalogue.json` privé du Home) ou listé dans
