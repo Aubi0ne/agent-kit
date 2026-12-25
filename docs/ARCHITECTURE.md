@@ -48,7 +48,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
 | [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-models-snapshot`, `check-skills`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
-| [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
+| [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, schémas archify validés/exportés au build Docker, jamais dans `just check-docs`, `Dockerfile` racine) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
 
 ## 4. La boucle d'un ticket
