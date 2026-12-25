@@ -180,7 +180,7 @@ Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`), `just check-t3-restart` |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; ajouter l'entrée dans [docs/nav.json](nav.json) puis `just docs-index` ; un contrat agent reste dans [docs/agents/](agents/) | `just check-docs` (manifeste, orphelines, synchro, liens) + revue |
-| un schéma Learn archify | source `site/src/archify/*.lifecycle.json` générée depuis la table typée (`node site/scripts/archify.mjs --write`), island côté `site/src/` ; archify n'est appelé que par le `Dockerfile` (ADR 0039) | `just check-docs` (table, bornes, source, ADR) + build Docker |
+| un schéma Learn archify | source `site/src/archify/*.lifecycle.json` générée depuis la table typée (`node site/scripts/archify.mjs --write`), island côté `site/src/` ; archify n'est appelé que par le `Dockerfile` (ADR 0039) | `node --test site/tests/archify-ticket-loop.test.mjs` (table, bornes, source, ADR, build Docker) + build Docker |
 | une décision | nouvel ADR `docs/adr/NNNN-*.md` (append-only, guard règle 6) | — |
 
 Les chemins protégés sont définis par `just guard` et

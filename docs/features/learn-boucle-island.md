@@ -28,10 +28,10 @@ jamais éditée à la main. Le build Docker du site valide puis exporte les SVG 
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Table typée, bornes comparées aux constantes du code, source archify générée et canary de désynchronisation | `just check-docs` | vert sur « la table typée de la boucle pilote les bornes et la source archify… (#326) » |
-| Island : six étapes, contrôles clavier, points d'étape, surlignage SVG et secours statique sans script | `just check-docs` | vert sur « l'island de la boucle expose six étapes… (#326) » |
-| Build Docker : archify épinglé, validate puis export-svg `--theme both`, jamais dans `just check-docs` | `just check-docs` | vert sur « le build Docker valide et exporte les sources archify… (#326) » |
-| ADR archify au build du site pour les deux schémas Learn | `just check-docs` | vert sur « un ADR acte archify au build du site… (#326) » |
+| Table typée, bornes comparées aux constantes du code, source archify générée et canary de désynchronisation | `./site/tests/archify-ticket-loop.test.mjs` | vert sur « la table typée de la boucle pilote les bornes et la source archify… (#326) » |
+| Island : six étapes, contrôles clavier, points d'étape, surlignage SVG et secours statique sans script | `./site/tests/archify-ticket-loop.test.mjs` | vert sur « l'island de la boucle expose six étapes… (#326) » |
+| Build Docker : archify épinglé, validate puis export-svg `--theme both`, jamais dans `just check-docs` | `./site/tests/archify-ticket-loop.test.mjs` | vert sur « le build Docker valide et exporte les sources archify… (#326) » |
+| ADR archify au build du site pour les deux schémas Learn | `./site/tests/archify-ticket-loop.test.mjs` | vert sur « un ADR acte archify au build du site… (#326) » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre

@@ -6,6 +6,7 @@ ENV ARCHIFY_UPDATE_CHECK_DISABLED=1
 RUN npm install -g archify@3.3.5 --no-audit --no-fund
 WORKDIR /repo
 COPY . .
+RUN node --test site/tests/archify-ticket-loop.test.mjs
 RUN node site/scripts/archify.mjs --check \
  && ARCHIFY_UPDATE_CHECK_DISABLED=1 archify validate site/src/archify/ticket-loop.lifecycle.json \
  && rm -rf site/src/generated/archify && mkdir -p site/src/generated/archify \

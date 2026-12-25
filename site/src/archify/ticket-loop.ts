@@ -1,8 +1,9 @@
 // Table typée de la boucle d'un ticket : source unique des six étapes de l'island et des libellés
 // de bornes du schéma archify (`ticket-loop.lifecycle.json`). Elle vit côté site pour qu'aucun
 // fichier de `harness/` ne dépende de T3 ni de l'outillage du site (INV-01).
-// Les valeurs des bornes sont comparées aux constantes du code par `tests/docs-index.test.mjs` :
-// toute dérive casse le test, puis `site/scripts/archify.mjs --write` régénère le JSON.
+// Les valeurs des bornes sont comparées aux constantes du code par
+// `site/tests/archify-ticket-loop.test.mjs` : toute dérive casse le test, puis
+// `site/scripts/archify.mjs --write` régénère le JSON.
 
 export type LoopBoundConstant = "MAX_GATE_FIXES" | "MAX_VERIFY_SENDS" | "MAX_REVIEW_ROUNDS";
 
