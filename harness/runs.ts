@@ -257,12 +257,14 @@ const sessionIdOf = (step: RawRunStep): string | undefined => {
 
 /**
  * Rôle de routage d'une étape d'agent, par son nom (`implement/try` → implement,
- * `verify/implement/1/try` → verify, `blast-radius-agent/try` → review). Autre chose = pas de rôle.
+ * `verify/implement/1/try` → verify, `verify-ui/implement/1/try` → verify-ui,
+ * `blast-radius-agent/try` → review). Autre chose = pas de rôle.
  */
 export const stepRole = (name: string | undefined): string | undefined => {
   const first = (name ?? "").split("/")[0];
   if (first === "implement") return "implement";
   if (first === "verify") return "verify";
+  if (first === "verify-ui") return "verify-ui";
   if (first === "review" || first === "blast-radius-agent") return "review";
   if (first === "design-review" || first === "design") return "design-review";
   return undefined;

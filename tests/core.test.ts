@@ -10437,7 +10437,11 @@ test("rôle verify-ui : choisi sur diff uiPaths ou référence visuelle, sinon v
   assert.equal(core.verifyRole({ files: ["src/web/app.tsx"], shots: recipe, visuals: [] }), "verify-ui", "diff UI");
   assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: recipe, visuals: [] }), "verify", "diff non UI inchangé");
   assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: { kind: "none" }, visuals: visual }), "verify-ui", "carte à référence visuelle");
-  assert.equal(core.verifyRole({ files: ["src/core/db.ts"], shots: recipe, visuals: [] }), "verify");
+  assert.equal(
+    core.verifyRole({ files: ["src/web/app.tsx"], shots: { kind: "recipe", run: "shots", publish: "none" }, visuals: [] }),
+    "verify",
+    "recette shots sans uiPaths : aucun glob UI, verify inchangé",
+  );
   assert.equal(core.verifyRole({ files: [], shots: undefined, visuals: [] }), "verify");
 });
 
@@ -13077,7 +13081,9 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         }
         if (name.startsWith("verify-machine/")) return { outcome: "pass", code: 0, log: join(runtime.dir ?? "", "verify.log"), tail: "", sha: head };
         if (name.startsWith("verify-check/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], problems: [], passed: true, sha: head, machine: "pass" };
-        if (name.startsWith("verify/") && mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
+        if (name.startsWith("verify/") || name.startsWith("verify-ui/")) {
+          if (mode === "cage") return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [], head };
+        }
         if (name.startsWith("review/") && mode === "cage") return { standardsIssues: [], specIssues: [], resolvedIds: [], head };
         if (name.startsWith("review-fix/") && mode === "cage") return { text: "corrigé", head, sessionId: "sess-1" };
         if (name.startsWith("citation-evidence/")) {
@@ -13127,7 +13133,9 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
         agentCalls.push({ name, options });
         if (name.startsWith("implement")) return { summary: "fait", prTitle: "feat: test" };
         if (name.startsWith("gate-fix/")) return { summary: "corrigé", prTitle: "feat: test" };
-        if (name.startsWith("verify/")) return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [] };
+        if (name.startsWith("verify/") || name.startsWith("verify-ui/")) {
+          return { verdict: "pass", proofSummary: "AC-1 observé", artifacts: [], unprovenIds: [] };
+        }
         if (name.startsWith("review/")) return { standardsIssues: [], specIssues: [], resolvedIds: [] };
         throw new Error(`agent inattendu : ${name}`);
       },
@@ -13274,10 +13282,11 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       "verify-ui": { provider: "opencode", model: "ui-verify" },
     };
     const uiVerify = await runMode("local", { design: { ui: true }, roles: verifyUiRoles, label: "-verifyui" });
-    const uiVerifyCall = uiVerify.agentCalls.find((call) => call.name.startsWith("verify/"));
+    const uiVerifyCall = uiVerify.agentCalls.find((call) => call.name.startsWith("verify-ui/"));
     assert.equal(uiVerifyCall?.options?.model?.model, "ui-verify", "diff UI : l'agent verify-ui est appelé");
+    assert.equal(uiVerifyCall?.name, "verify-ui/implement/1/try", "le nom de l'étape porte le rôle servi pour la projection");
     assert.equal(
-      uiVerify.agentCalls.filter((call) => call.name.startsWith("verify/")).length,
+      uiVerify.agentCalls.filter((call) => call.name.startsWith("verify/") || call.name.startsWith("verify-ui/")).length,
       1,
       "verify-ui remplace verify : une seule passe de vérification",
     );
@@ -13287,12 +13296,13 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
 
     const uiCageVerify = await runMode("cage", { design: { ui: true }, roles: verifyUiRoles, label: "-verifyui" });
     assert.ok(uiCageVerify.steps.some((name) => name.startsWith("verify-files/")), "la Cage lit le diff pour choisir le rôle");
+    assert.ok(uiCageVerify.steps.includes("verify-ui/implement/1"), "en Cage aussi, l'étape porte le rôle verify-ui");
     const uiCageVerifyRecord = uiCageVerify.records.find((entry) => entry.key.startsWith("review-findings/app/"));
     assert.deepEqual(uiCageVerifyRecord?.value.modelByRole["verify-ui"], { provider: "opencode", model: "ui-verify" });
     assert.equal(uiCageVerifyRecord?.value.modelByRole.verify, undefined, "le rôle verify n'a pas servi en Cage sur ce diff UI");
 
     const uiVisual = await runMode("local", { visual: true, roles: verifyUiRoles, label: "-verifyvisual" });
-    const uiVisualCall = uiVisual.agentCalls.find((call) => call.name.startsWith("verify/"));
+    const uiVisualCall = uiVisual.agentCalls.find((call) => call.name.startsWith("verify-ui/"));
     assert.equal(uiVisualCall?.options?.model?.model, "ui-verify", "référence visuelle de carte : verify-ui choisi sans diff UI");
     assert.match(String(uiVisualCall?.options?.brief), /docs\/design\/mockups\/checkout-light\.png/);
     assert.match(String(uiVisualCall?.options?.brief), /390x844/, "le brief exige la capture au viewport de la référence");
@@ -13305,7 +13315,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
       roles: { "verify-ui": { provider: "antigravity", model: "gemini-pro-plan-neon" } },
       label: "-verifyvisual-local",
     });
-    const uiVisualLocalCall = uiVisualLocal.agentCalls.find((call) => call.name.startsWith("verify/"));
+    const uiVisualLocalCall = uiVisualLocal.agentCalls.find((call) => call.name.startsWith("verify-ui/"));
     assert.equal(
       uiVisualLocalCall?.options?.model?.instanceId,
       "antigravity",
@@ -13324,6 +13334,7 @@ test("workflow ticket-to-pr : le générateur va jusqu'à la PR en Cage et hors 
 
     const plainVerify = await runMode("local", { design: { ui: false }, roles: verifyUiRoles, label: "-verifyplain" });
     const plainVerifyCall = plainVerify.agentCalls.find((call) => call.name.startsWith("verify/"));
+    assert.equal(plainVerifyCall?.name, "verify/implement/1/try", "diff non UI : l'étape garde le nom verify");
     assert.equal(plainVerifyCall?.options?.model?.model, "text-verify", "diff non UI : le rôle verify reste inchangé");
     const plainVerifyRecord = plainVerify.records.find((entry) => entry.key.startsWith("review-findings/app/"));
     assert.deepEqual(plainVerifyRecord?.value.modelByRole.verify, { provider: "opencode", model: "text-verify" });

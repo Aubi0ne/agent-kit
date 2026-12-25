@@ -249,7 +249,7 @@ const Payload = Schema.Struct({
 
 export default workflow(
   "ticket-to-pr",
-  { version: 29, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
+  { version: 30, payload: Payload, concurrency: POOL_CONCURRENCY, asks: { blocked: "Bloqué : décision humaine", gate: "PR à valider" } },
   Effect.fn(function* (input, run) {
     let allow = input.allowGuardChanges === true;
     let guardFiles: ReadonlyArray<string> = [];
@@ -552,6 +552,9 @@ export default workflow(
         ));
         const role = core.verifyRole({ files, shots: r.shots, visuals });
         verifyRolesUsed.add(role);
+        // Le nom de l'étape porte le rôle servi : la projection `just run <id>` lit `stepRole` et
+        // affiche le modèle demandé de `verify-ui` (sans le confondre avec `verify`).
+        const verifyStep = role === "verify-ui" ? "verify-ui" : "verify";
         // Hors Cage, le rôle passe par l'agent T3 (`agentRetry`) : aucun agent Sandcastle à résoudre.
         const verifyAgent = sandboxed
           ? role === "verify-ui"
@@ -565,7 +568,7 @@ export default workflow(
           : undefined;
         const v = sandboxed
           ? yield* step(
-              `verify/${label}`,
+              `${verifyStep}/${label}`,
               { returns: CageProof },
               io(() =>
                 cage.cageVerify(execute!, cwt!, {
@@ -580,7 +583,7 @@ export default workflow(
                 }),
               ),
             )
-          : yield* agentRetry(`verify/${label}`, { role, project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine, cards, visuals), returns: Proof, timeout: "1 hour" });
+          : yield* agentRetry(`${verifyStep}/${label}`, { role, project: r.name, where, worktree: wt }, { title: `verify · ${r.ticketTitle}`, brief: brief.verify(r, dir, machine, cards, visuals), returns: Proof, timeout: "1 hour" });
         const proofValue = sandboxed ? v : v.value;
         return yield* step(`verify-check/${label}`, { returns: Checked }, io(() => core.checkProof(wt, proofValue, sha, r.ticket, machine.outcome, restore)));
       });
@@ -607,7 +610,7 @@ export default workflow(
             head = fixedHead;
             continue;
           }
-          if (autoGate) return yield* failRun("verify", `verify/${label}/${attempt}`, describeProof(v));
+          if (autoGate) return yield* failRun("verify", `${verifyStep}/${label}/${attempt}`, describeProof(v));
           // Bloqué : question humaine. « Renvoyer à l'auteur » est proposé sur un défaut, borné par le
           // cœur ; sur un défaut stable, « Re-vérifier » sans nouveau commit repose la question sans
           // relancer gate ni vérificateur (#187).

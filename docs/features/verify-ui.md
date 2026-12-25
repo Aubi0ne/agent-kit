@@ -17,6 +17,8 @@ absent : les `models.json` existants restent valides. Sur un ticket dont le diff
 `ticket-to-pr` envoie la preuve `/verify` à `verify-ui` au lieu de `verify` ; sinon `verify` reste
 inchangé. Le brief exige une capture au viewport de la référence et une comparaison explicite ;
 quand `verify-ui` a servi, son modèle est journalisé avec les rôles du run et nommé en pied de PR.
+Le rôle servi nomme l'étape (`verify-ui/<label>`), donc `just run <id>` projette le modèle demandé
+de `verify-ui`.
 La table rendue par `just models` montre `design-review` et `verify-ui` avec leur repli réel sur
 `review`. Sur un ticket UI, `design-review` (passe de design, ≤ 3 tours) et `verify-ui` (créneau
 `verify`, jamais additif) peuvent tous deux router vers Opus ; ce recouvrement borné est documenté
@@ -30,7 +32,8 @@ dans `docs/agents/runs.md`.
 | Choix `verify-ui` sur diff UI ou référence visuelle, `verify` inchangé sinon, modèle journalisé | `just check-core` | `ok` sur « workflow ticket-to-pr : le générateur… » |
 | Table `just models` : `design-review` et `verify-ui` avec repli réel sur `review` | `just check-core` | `ok` sur « rendu de la matrice : rôles optionnels design-review et verify-ui… » |
 | Modèle `verify-ui` nommé dans la PR quand il a servi | `just check-core` | `ok` sur « prBody et modèles : verify-ui nommé… » |
-| Workflow `ticket-to-pr@29` aligné | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
+| Projection d'une étape `verify-ui` : rôle et modèle demandé | `just check-runs` | `ok` sur « projection : une étape verify-ui… » |
+| Workflow `ticket-to-pr@30` aligné | `just check-workflows` | `ok` sur `ticket-to-pr.ts` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre

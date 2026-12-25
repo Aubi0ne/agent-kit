@@ -782,12 +782,6 @@ const renderAllowlistModel = (spec: ModelSpec): string => {
 
 const OPTIONAL_ROLES = ["design-review", "verify-ui"] as const;
 
-const renderTableModel = (spec: ModelSpec | undefined): string => {
-  if (spec === undefined) return "—";
-  const options = renderOptions(spec.options);
-  return `\`${spec.provider}\` / \`${spec.model}\`${options === undefined ? "" : ` (${options})`}`;
-};
-
 const renderOptionalRoleRow = (
   role: (typeof OPTIONAL_ROLES)[number],
   primary: ModelSpec | undefined,
@@ -795,7 +789,7 @@ const renderOptionalRoleRow = (
   explicit: boolean,
 ): string => {
   const options = primary === undefined ? undefined : renderOptions(primary.options);
-  const fallbacks = fallback.length === 0 ? "—" : fallback.map(renderTableModel).join("<br>");
+  const fallbacks = fallback.length === 0 ? "—" : fallback.map(renderAllowlistModel).join("<br>");
   return `| ${role} | ${primary === undefined ? "—" : `\`${primary.provider}\``} | ${primary === undefined ? "—" : `\`${primary.model}\``} | ${options ?? "—"} | ${fallbacks} | ${explicit ? "explicite" : "repli `review`"} |`;
 };
 

@@ -47,7 +47,7 @@ t3 workflow cancel <runId>
 | `gate-blocked/<label>/guard` | en `pr.gate: human`, la gate ne refuse que des fichiers protégés (échec soft) : la levée est proposée tout de suite, sans `gate-fix`. | « Lever le guard » ou « Abandonner » |
 | `gate-lift/<label>/guard` | un fichier protégé nouveau apparaît après une levée déjà accordée ; la liste est recalculée à chaque gate. | « Lever le guard » ou « Abandonner » |
 | `mutate/<label>/<attempt>`, `mutate-blocked/<label>/<attempt>` | `just mutate` (optionnel, [ADR 0017](../adr/0017-mutation-testing-incremental.md)) échoue après 3 corrections. | « Re-tester » ou « Abandonner » |
-| `verify-machine/<label>`, `verify/<label>`, `verify-blocked/<label>/<blocked>` | preuve machine puis verdict d'un agent frais : `verify-ui` (repli `review`) sur diff UI ou carte à référence visuelle, sinon `verify` inchangé ; la question s'ouvre sur un défaut qui persiste. | « Renvoyer à l'auteur » (avec raison, borné à `core.MAX_VERIFY_SENDS` = 2), « Re-vérifier » ou « Abandonner » ; voir [Vérification bloquée](#vérification-bloquée) |
+| `verify-machine/<label>`, `verify/<label>`, `verify-ui/<label>`, `verify-blocked/<label>/<blocked>` | preuve machine puis verdict d'un agent frais : `verify-ui` (repli `review`) sur diff UI ou carte à référence visuelle, sinon `verify` inchangé ; l'étape de l'agent porte le rôle servi (`verify` ou `verify-ui`), donc `just run <id>` projette le modèle demandé de ce rôle ; la question s'ouvre sur un défaut qui persiste. | « Renvoyer à l'auteur » (avec raison, borné à `core.MAX_VERIFY_SENDS` = 2), « Re-vérifier » ou « Abandonner » ; voir [Vérification bloquée](#vérification-bloquée) |
 | `review/<round>`, `review-blocked` | les blockers restent ouverts après `MAX_REVIEW_ROUNDS` (3) tours. | « Abandonner » ou « Continuer vers le gate PR » |
 | `design-files/<round>`, `design-plan/<round>`, `design-skip/<round>` | déclenchement de la passe de design sur un diff UI (`shots.uiPaths`) ; `design-skip` journalise la raison d'un saut (non-UI, docs absentes, run non sandboxé). | aucune |
 | `shots/<round>`, `design-review/<round>`, `design-untouched/<round>` | recette `shots` dans la Cage, puis relecteur `design-review` frais (repli `review`) sur les PNG, `DESIGN.md`, les tokens et la grille `DR-n` ; lecture seule, restauration du clone ensuite. | aucune (blockers dans le registre `design`, corrigés par `review-fix`) |
@@ -87,14 +87,20 @@ deux rôles peuvent router vers Claude Opus : `design-review` relit les captures
 `shots` dans la passe de design, `verify-ui` vérifie la preuve visuelle pendant `/verify`. Le
 recouvrement est voulu mais borné :
 
-- `verify-ui` **remplace** `verify` : il n'ajoute pas une seconde passe de vérification et suit le
-  même créneau borné par `core.verifyRoute` (un correctif automatique, un seul re-vérifier sur
-  preuve incomplète, `core.MAX_VERIFY_SENDS` = 2 renvois humains) ; la preuve finale ne relance que
-  si le HEAD a changé après la review ;
+- `verify-ui` **remplace** `verify` : il n'ajoute pas une seconde passe de vérification. Sans
+  relance humaine, chaque phase de preuve (`proven`) enchaîne au plus 4 passes : la passe initiale,
+  un correctif automatique sur défaut, puis un re-vérifier automatique sur preuve incomplète —
+  `reverified` étant remis à zéro par le correctif, un second re-vérifier automatique reste possible
+  après lui. La preuve initiale et la preuve finale (si le HEAD a changé après la review) portent
+  chacune ce plafond, soit 8 passes automatiques au plus par ticket. Les relances humaines s'y
+  ajoutent : « Renvoyer à l'auteur » (`core.MAX_VERIFY_SENDS` = 2 par phase) et « Re-vérifier »,
+  sans plafond (un nouveau commit est requis sur défaut stable ; `env`, `interrupted` et
+  `incomplete` se rejouent sans commit) ;
 - `design-review` tourne au plus une fois par tour de review, plafonné à `MAX_REVIEW_ROUNDS` (3)
-  tours ;
-- aucune boucle automatique ne relance l'un ou l'autre indéfiniment ; seul un nouveau commit suivi
-  d'un « Re-vérifier » humain rouvre `verify-ui`.
+  tours, soit 3 passes au plus par run ;
+- aucune boucle automatique ne relance l'un ou l'autre indéfiniment ; après un blocage ou une
+  acceptation, seules les réponses humaines (`Renvoyer à l'auteur`, « Re-vérifier ») relancent
+  `verify-ui`.
 
 ## Gate PR
 
