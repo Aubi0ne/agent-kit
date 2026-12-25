@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -507,4 +507,129 @@ test("le manifeste du kit déclare les cinq sections et le placement attendu", (
     decisions.entries.map((entry) => entry.path),
     ["docs/adr/README.md"],
   );
+});
+
+test("la table typée de la boucle pilote les bornes et la source archify, sans dépendance harness (#326)", async () => {
+  const { TICKET_LOOP_STATES, TICKET_LOOP_STEPS, boundLabel, stepBoundLabel } = await import(
+    "../site/src/archify/ticket-loop.ts"
+  );
+  const { LIFECYCLE_SOURCE, checkLifecycleSource, renderLifecycleJson } = await import(
+    "../site/scripts/archify.mjs"
+  );
+
+  assert.equal(TICKET_LOOP_STEPS.length, 6, "la boucle doit exposer six étapes");
+  const stateIds = new Set(TICKET_LOOP_STATES.map((state) => state.id));
+  for (const step of TICKET_LOOP_STEPS) {
+    assert.ok(step.states.length > 0, `étape sans état SVG : ${step.id}`);
+    for (const state of step.states) {
+      assert.ok(stateIds.has(state), `état inconnu pour l'étape ${step.id} : ${state}`);
+    }
+  }
+
+  // AC-2 : les bornes de la table valent les constantes du code. Une borne modifiée d'un côté
+  // ou de l'autre rend ce test rouge (canary).
+  const constant = (file, name) => {
+    const source = readFileSync(join(kit, file), "utf8");
+    const match = source.match(new RegExp(`(?:export )?const ${name} = (\\d+);`));
+    assert.ok(match, `constante introuvable : ${name}`);
+    return Number(match[1]);
+  };
+  const bounds = TICKET_LOOP_STEPS.filter((step) => step.bound !== null).map((step) => ({
+    id: step.id,
+    constant: step.bound.constant,
+    max: step.bound.max,
+    label: boundLabel(step.bound),
+  }));
+  assert.deepEqual(bounds, [
+    {
+      id: "gate",
+      constant: "MAX_GATE_FIXES",
+      max: constant(".t3/workflows/ticket-to-pr.ts", "MAX_GATE_FIXES"),
+      label: `max ${constant(".t3/workflows/ticket-to-pr.ts", "MAX_GATE_FIXES")} corrections du gate`,
+    },
+    {
+      id: "verify",
+      constant: "MAX_VERIFY_SENDS",
+      max: constant("harness/core.ts", "MAX_VERIFY_SENDS"),
+      label: `max ${constant("harness/core.ts", "MAX_VERIFY_SENDS")} envois de verify`,
+    },
+    {
+      id: "review",
+      constant: "MAX_REVIEW_ROUNDS",
+      max: constant(".t3/workflows/ticket-to-pr.ts", "MAX_REVIEW_ROUNDS"),
+      label: `max ${constant(".t3/workflows/ticket-to-pr.ts", "MAX_REVIEW_ROUNDS")} tours de review`,
+    },
+  ]);
+
+  // AC-2/AC-4 : la source *.lifecycle.json est versionnée et toujours générée depuis la table,
+  // jamais éditée à la main (un libellé de borne divergent est détecté).
+  const committed = readFileSync(join(kit, LIFECYCLE_SOURCE), "utf8");
+  assert.equal(
+    committed,
+    renderLifecycleJson(),
+    `source archify désynchronisée de la table ; lancer node site/scripts/archify.mjs --write`,
+  );
+  const document = JSON.parse(committed);
+  for (const step of TICKET_LOOP_STEPS) {
+    const label = stepBoundLabel(step);
+    if (label === null) continue;
+    assert.ok(
+      document.nodes.some((node) => node.label.includes(label)),
+      `libellé de borne absent des nœuds archify : ${label}`,
+    );
+    assert.equal(document.steps.find((entry) => entry.id === step.id)?.boundLabel, label);
+  }
+
+  // Canary : modifier une borne dans la table change le libellé généré.
+  const changed = TICKET_LOOP_STEPS.map((step) =>
+    step.id === "gate"
+      ? { ...step, bound: { ...step.bound, max: step.bound.max + 1 } }
+      : step,
+  );
+  const regenerated = JSON.parse(renderLifecycleJson({ steps: changed }));
+  assert.match(
+    regenerated.nodes.find((node) => node.id === "gate").label,
+    new RegExp(`max ${bounds[0].max + 1} corrections du gate`),
+  );
+
+  // Canary : une source éditée à la main dans un arbre de fixtures est refusée par --check.
+  const root = mkdtempSync(join(tmpdir(), "archify-check-"));
+  try {
+    write(root, LIFECYCLE_SOURCE, `${committed.replace("corrections du gate", "corrections manuelles")}`);
+    const errors = checkLifecycleSource(root);
+    assert.match(errors.join("\n"), /désynchronisée/);
+    const result = spawnSync(process.execPath, [join(kit, "site/scripts/archify.mjs"), "--root", root], {
+      encoding: "utf8",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /désynchronisée/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // INV-01 : la table vit côté site et n'importe ni T3 ni le harness.
+  const tableSource = readFileSync(join(kit, "site/src/archify/ticket-loop.ts"), "utf8");
+  assert.doesNotMatch(tableSource, /from\s+["'](?:\.\.\/)*harness\//);
+  assert.doesNotMatch(tableSource, /from\s+["'](?:\.\.\/)*\.t3\//);
+});
+
+test("un ADR acte archify au build du site pour les deux schémas Learn (#326)", () => {
+  const adrFile = readdirSync(join(kit, "docs/adr")).find((file) => /archify/i.test(file) && file.endsWith(".md"));
+  assert.ok(adrFile, "ADR archify absente de docs/adr/");
+  const adr = readFileSync(join(kit, "docs/adr", adrFile), "utf8");
+  for (const token of [
+    "archify",
+    "build du site",
+    "#325",
+    "#326",
+    "3.3.5",
+    "ARCHIFY_UPDATE_CHECK_DISABLED=1",
+    "archify validate",
+    "archify export-svg --theme both",
+    "sens unique",
+  ]) {
+    assert.ok(adr.includes(token), `ADR archify : mention attendue absente : ${token}`);
+  }
+  const index = readFileSync(join(kit, "docs/adr/README.md"), "utf8");
+  assert.ok(index.includes(adrFile), "index des ADR sans l'ADR archify");
 });

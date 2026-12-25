@@ -1,7 +1,15 @@
 FROM node:26-alpine AS build
 RUN apk add --no-cache git
+# archify 3.3.5 : schémas Learn rendus au build du site (Node seul, hors réseau, sans Chrome ;
+# ADR 0039). La source `*.lifecycle.json` est versionnée et validée avant l'export SVG.
+ENV ARCHIFY_UPDATE_CHECK_DISABLED=1
+RUN npm install -g archify@3.3.5 --no-audit --no-fund
 WORKDIR /repo
 COPY . .
+RUN node site/scripts/archify.mjs --check \
+ && ARCHIFY_UPDATE_CHECK_DISABLED=1 archify validate site/src/archify/ticket-loop.lifecycle.json \
+ && rm -rf site/src/generated/archify && mkdir -p site/src/generated/archify \
+ && ARCHIFY_UPDATE_CHECK_DISABLED=1 archify export-svg --theme both site/src/archify/ticket-loop.lifecycle.json --out site/src/generated/archify
 RUN rm -rf .git && git init -q && git add -A \
  && node scripts/docs-site.mjs --out site/src/content/docs --sidebar site/sidebar.generated.json --nav-out site/nav.json --nginx-out site/nginx-redirects.generated.conf \
  && cd site && npm ci --no-audit --no-fund && npm run build
