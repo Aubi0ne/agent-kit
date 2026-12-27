@@ -163,14 +163,24 @@ Chaîne non vide, optionnelle en `recipe`. Recette `just` qui rend les journaux 
 
 ### pr
 
-Objet. Absent, le défaut est `{ gate: "human" }`. Porte la décision d'ouverture de PR
-([Gate PR](runs.md#gate-pr)).
+Objet. Absent, le défaut est `{ gate: "human", merge: "human" }`. Porte la décision d'ouverture de
+PR ([Gate PR](runs.md#gate-pr)) et la politique de merge borné.
 
 ### pr.gate
 
 `"human"` ou `"auto"`. Défaut : `"human"`. `human` pose toujours la question « Ouvrir la PR ? » ;
 `auto` n'en pose aucune, ouvre la PR prête sans raison, sinon en brouillon `## À regarder`
 (ADR 0020, [runs.md](runs.md#gate-pr)).
+
+### pr.merge
+
+`"human"`, `"shadow"` ou `"auto"`. Défaut : `"human"`. `human` garde le merge humain (comportement
+historique) ; `shadow` calcule la décision d'éligibilité et la journalise localement
+(`would-merge` + raisons) sans lancer de tâche, poser de label, notifier ni écrire sur la forge ;
+`auto` autorise le merge délégué par la tâche `auto-merge`. `shadow` et `auto` exigent
+`pr.gate: "auto"` : `just check-contract` refuse la combinaison avec `pr.gate: "human"`. Le réglage
+est lu sur la **branche de base** de la PR, jamais sur la branche PR (comme `pr.gate` et le rayon
+d'impact).
 
 ### sandbox
 

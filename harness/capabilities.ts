@@ -8,7 +8,7 @@
  *
  * Aucune dépendance, aucun import de moteur (ADR 0001) : TypeScript effaçable uniquement.
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, matchesGlob, relative, sep } from "node:path";
 
@@ -50,6 +50,7 @@ export const CAPABILITIES_KEYS = [
   "ci.logs",
   "pr",
   "pr.gate",
+  "pr.merge",
   "sandbox",
   "sandbox.required",
   "sandbox.network",
@@ -76,6 +77,10 @@ export type CiKind = (typeof CI_KINDS)[number];
 /** `human` : validation avant toute PR. `auto` : PR ouverte seule, l'humain garde le merge. */
 export const PR_GATES = ["human", "auto"] as const;
 export type PrGate = (typeof PR_GATES)[number];
+
+/** Politique de merge : `human` (défaut), `shadow` (journalise sans effet), `auto` (merge délégué). */
+export const PR_MERGES = ["human", "shadow", "auto"] as const;
+export type PrMerge = (typeof PR_MERGES)[number];
 
 /** Exigence d'isolation d'un run (ADR 0019) ; aucune frontière n'est construite par le harness. */
 export const SANDBOX_NETWORKS = ["open", "none", "allowlist"] as const;
@@ -163,6 +168,8 @@ export type CiCapabilities =
 
 export interface PrCapabilities {
   readonly gate: PrGate;
+  /** Défaut `human` ; `shadow` et `auto` exigent `pr.gate: auto`. */
+  readonly merge: PrMerge;
 }
 
 export interface DispatchCapabilities {
@@ -222,7 +229,7 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
   },
   shots: { kind: "none" },
   ci: { kind: "none" },
-  pr: { gate: "human" },
+  pr: { gate: "human", merge: "human" },
   sandbox: DEFAULT_SANDBOX,
 };
 
@@ -434,12 +441,26 @@ const parsePr = (value: unknown, errors: Array<string>): PrCapabilities => {
     errors.push('harness.json : "pr" doit être un objet');
     return DEFAULT_CAPABILITIES.pr;
   }
-  const gate = value.gate === undefined ? DEFAULT_CAPABILITIES.pr.gate : text(value.gate);
-  if (gate === undefined || !PR_GATES.includes(gate as PrGate)) {
+  const gateRaw = value.gate === undefined ? DEFAULT_CAPABILITIES.pr.gate : text(value.gate);
+  const mergeRaw = value.merge === undefined ? DEFAULT_CAPABILITIES.pr.merge : text(value.merge);
+  let valid = true;
+  if (gateRaw === undefined || !PR_GATES.includes(gateRaw as PrGate)) {
     errors.push(`harness.json : "pr.gate": "${String(value.gate)}" inconnu ; valeurs : ${PR_GATES.join(", ")}`);
-    return DEFAULT_CAPABILITIES.pr;
+    valid = false;
   }
-  return { gate: gate as PrGate };
+  if (mergeRaw === undefined || !PR_MERGES.includes(mergeRaw as PrMerge)) {
+    errors.push(`harness.json : "pr.merge": "${String(value.merge)}" inconnu ; valeurs : ${PR_MERGES.join(", ")}`);
+    valid = false;
+  }
+  if (!valid) return DEFAULT_CAPABILITIES.pr;
+  const gate = gateRaw as PrGate;
+  const merge = mergeRaw as PrMerge;
+  if (merge !== "human" && gate !== "auto") {
+    errors.push(
+      `harness.json : "pr.merge": "${merge}" exige "pr.gate": "auto" (sinon le merge reste humain) — passer "pr.gate" à "auto" ou "pr.merge" à "human"`,
+    );
+  }
+  return { gate, merge };
 };
 
 const parseSandbox = (
@@ -578,6 +599,9 @@ export const parseCapabilities = (raw: unknown, source = CAPABILITIES_FILE): Cap
     : { ok: false, source, errors, warnings: [] };
 };
 
+const DEFAULT_SANDBOX_WARNING =
+  'sandbox : harness.json absent → run non sandboxé (défaut required: false, network: "open") ; créer harness.json avec un bloc "sandbox" pour déclarer l\'exigence (ADR 0019)';
+
 /** Lit `harness.json` à la racine du dépôt ; absent = défauts, jamais une erreur. */
 export const readCapabilities = (repo: string): CapabilitiesCheck => {
   const file = join(repo, CAPABILITIES_FILE);
@@ -587,9 +611,7 @@ export const readCapabilities = (repo: string): CapabilitiesCheck => {
       source: "défauts",
       capabilities: DEFAULT_CAPABILITIES,
       errors: [],
-      warnings: [
-        'sandbox : harness.json absent → run non sandboxé (défaut required: false, network: "open") ; créer harness.json avec un bloc "sandbox" pour déclarer l\'exigence (ADR 0019)',
-      ],
+      warnings: [DEFAULT_SANDBOX_WARNING],
     };
   }
   let raw: unknown;
@@ -600,6 +622,53 @@ export const readCapabilities = (repo: string): CapabilitiesCheck => {
     return fail(file, `${CAPABILITIES_FILE} illisible : ${message}`);
   }
   return parseCapabilities(raw, file);
+};
+
+/**
+ * Lit le contrat tel qu'il est sur une référence git (ex. la branche de base d'une PR), jamais sur
+ * le checkout courant : `pr.gate` et `pr.merge` ne se choisissent pas depuis la branche de la PR.
+ * Fichier absent sur la référence = défauts ; référence introuvable ou JSON illisible = erreur.
+ */
+export const readCapabilitiesAt = (repo: string, ref: string): CapabilitiesCheck => {
+  const source = `${ref.trim() || "?"}:${CAPABILITIES_FILE}`;
+  const rev = ref.trim();
+  if (rev === "") return fail(source, `${CAPABILITIES_FILE}@${ref} : référence git vide`);
+  const git = (args: ReadonlyArray<string>): string | undefined => {
+    try {
+      return execFileSync("git", ["-C", repo, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      return undefined;
+    }
+  };
+  if (git(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]) === undefined) {
+    return fail(source, `référence git « ${rev} » introuvable dans ${repo} (impossible de lire ${CAPABILITIES_FILE})`);
+  }
+  const shown = git(["show", `${rev}:${CAPABILITIES_FILE}`]);
+  if (shown === undefined) {
+    // Fichier absent de la référence : si le checkout est exactement cette référence (base servie,
+    // fichier local non commité dans un dépôt de test), le lire ; sinon défauts, jamais la branche PR.
+    const head = git(["rev-parse", "HEAD"])?.trim();
+    const target = git(["rev-parse", `${rev}^{commit}`])?.trim();
+    if (head !== undefined && target !== undefined && head === target) return readCapabilities(repo);
+    return {
+      ok: true,
+      source: "défauts",
+      capabilities: DEFAULT_CAPABILITIES,
+      errors: [],
+      warnings: [DEFAULT_SANDBOX_WARNING],
+    };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(shown);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return fail(source, `${CAPABILITIES_FILE} illisible sur ${rev} : ${message}`);
+  }
+  return parseCapabilities(raw, source);
 };
 
 export interface ContractCommandResult {

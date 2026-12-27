@@ -45,3 +45,4 @@ La date vient de l'en-tête de l'ADR (`**Date :** AAAA-MM-JJ`, ou une ligne `Sta
 | 0037 | [La matrice rendue ne recopie plus le routage des workflows](0037-matrice-rendue-sans-routage-machine.md) | — | 2026-12-22 |
 | 0038 | [Les suivis d'un Projet sandboxé : rework en Cage, refresh sur l'hôte sans code du Projet](0038-suivis-d-un-projet-sandboxe.md) | — | 2026-12-22 |
 | 0039 | [archify pour les schémas du site, isolé dans l'image Docker](0039-archify-dans-l-image-du-site.md) | accepted | 2026-12-24 |
+| 0040 | [Auto-merge borné et veille des nouveautés](0040-auto-merge-borne-et-veille-des-nouveautes.md) | accepted | 2026-12-24 |
