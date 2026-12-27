@@ -1,9 +1,10 @@
 # Changer le modèle d'un rôle
 
-Changer le modèle d'un rôle (`implement`, `verify`, `review`, `design-review`, `analyse`) se fait
-dans le `models.json` du Home Repo, puis demande de régénérer la table de délégation et de valider
-le fichier. Le piège : un rôle ajouté au `models.json` mais inconnu du snapshot de workflows
-réellement déployé fait échouer tout run au préflight `resolve` — l'incident du 2026-12-10 a
+Changer le modèle d'un rôle (`implement`, `verify`, `verify-ui`, `review`, `design-review`,
+`analyse`) se fait dans le `models.json` du Home Repo, puis demande de régénérer la table de
+délégation et de valider le fichier. Les rôles optionnels `design-review` et `verify-ui` replient
+sur `review` s'ils sont absents. Le piège : un rôle ajouté au `models.json` mais inconnu du snapshot
+de workflows réellement déployé fait échouer tout run au préflight `resolve` — l'incident du 2026-12-10 a
 bloqué 15 tickets en `agent:in-progress`. Savoir où modifier, régénérer et vérifier évite de
 relire toute la référence des modèles.
 

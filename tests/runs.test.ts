@@ -17,6 +17,7 @@ import {
   renderRuns,
   renderRunTimeline,
   schemaGaps,
+  stepRole,
   ticketRefOf,
   type RawRunDetail,
 } from "../harness/runs.ts";
@@ -75,6 +76,29 @@ test("projection legacy : resolve.result sérialisé en chaîne reste lu (R1-1, 
   assert.equal(timeline.issueUrl, "https://github.com/octo/projet/issues/46");
   assert.equal(timeline.project, "projet");
   assert.equal(timeline.prUrl, "https://github.com/octo/projet/pull/99");
+});
+
+test("projection : une étape verify-ui résout son rôle et projette le modèle demandé verify-ui (R1-1)", () => {
+  const agentStep = complete.steps.find((step) => step.name === "implement/try");
+  assert.ok(agentStep, "fixture complète : étape implement/try présente");
+  const uiRun: RawRunDetail = {
+    run: complete.run,
+    steps: [
+      ...complete.steps,
+      { ...agentStep, name: "verify-ui/implement/1/try", result: null, threadId: null, modelActual: undefined },
+    ],
+  };
+  assert.equal(stepRole("verify-ui/implement/1/try"), "verify-ui");
+  const timeline = projectRunTimeline(uiRun, {
+    now: NOW,
+    modelsByRole: { verify: "fixture/text-verify", "verify-ui": "fixture/ui-verify" },
+  });
+  const step = timeline.steps.find((entry) => entry.name === "verify-ui/implement/1/try");
+  assert.equal(step?.modelRequested, "fixture/ui-verify", "verify-ui n'emprunte pas le modèle demandé de verify");
+  assert.match(
+    renderRunTimeline(timeline),
+    /verify-ui\/implement\/1\/try \[agent\][\s\S]*modèles : demandé=fixture\/ui-verify réel=unmeasured/,
+  );
 });
 
 test("projection échec : étape en échec, tentatives et détail visibles, aucune PR (AC-3)", () => {

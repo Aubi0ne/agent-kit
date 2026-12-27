@@ -1,4 +1,4 @@
-import { resolveWorkflowDesignReviewModels, resolveWorkflowModel, resolveWorkflowModels } from "../../../harness/core.ts";
+import { resolveWorkflowDesignReviewModels, resolveWorkflowModel, resolveWorkflowModels, resolveWorkflowVerifyUiModels } from "../../../harness/core.ts";
 import type { ModelSpec, WorkflowRole } from "../../../harness/models.ts";
 
 export interface T3ModelOption {
@@ -164,3 +164,14 @@ export const designReviewCageAgent = (project?: string, home?: string): CageAgen
 
 /** Modèle de Cage du relecteur de design : `design-review` explicite, sinon repli sur `review` (AC-3). */
 export const designReviewCageModel = (project?: string, home?: string): string => designReviewCageAgent(project, home).model;
+
+/** Agent de Cage du vérificateur UI : `verify-ui` explicite, sinon repli sur `review` (AC-1). */
+export const verifyUiCageAgent = (project?: string, home?: string): CageAgentSpec =>
+  cageAgentForRole(
+    "verify-ui",
+    resolveWorkflowVerifyUiModels(project, home).primary,
+    'models.json : aucun modèle pour le vérificateur UI (verify-ui, ni repli review) : définir roles.review ou roles["verify-ui"]',
+  );
+
+/** Modèle de Cage du vérificateur UI : `verify-ui` explicite, sinon repli sur `review` (AC-1). */
+export const verifyUiCageModel = (project?: string, home?: string): string => verifyUiCageAgent(project, home).model;

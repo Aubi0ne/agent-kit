@@ -3,6 +3,7 @@
 # Cage (check + guard, sans Docker) ; `just verify-host` ajoute les contrôles d'hôte Docker :
 # /verify observe une sortie bornée qui finit par RESULT: PASS au lieu d'un flux de 500 lignes.
 set -euo pipefail
+unset AGENT_GUARD_BASE ALLOW_GUARD_CHANGES AGENT_GUARD_PROTECTED_EXTRA CHANGED_FILES CHANGED_BASE
 export CHECK_QUEUE=0 # recettes factices hors de la file d'attente ; la section 3 la réactive sur son propre verrou
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

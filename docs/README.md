@@ -41,6 +41,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 ### Features
 - [Description de PR](features/pr-description.md)
 - [Revue de design](features/design-review.md)
+- [Vérification UI (verify-ui)](features/verify-ui.md)
 - [Outils retirés](features/retired-tools.md)
 - [Catalogue de modèles](features/models-catalogue.md)
 - [Allowlist de modèles](features/models-allowlist.md)

@@ -241,6 +241,28 @@ multimodal dédié. Un `default` seul ne compte pas comme un rôle déclaré : l
 API : `resolveWorkflowDesignReviewModels` (`harness/core.ts`), `designReviewCageModel`
 (`.t3/workflows/lib/models.ts`).
 
+Sur un ticket UI, `design-review` et `verify-ui` peuvent tous deux router vers Opus ; le
+recouvrement et ses bornes sont décrits dans
+[runs.md](runs.md#vérification-ui-et-passes-opus).
+
+### Rôle `verify-ui` (optionnel)
+
+La preuve `/verify` d'un changement UI lit un rôle **optionnel** `verify-ui` :
+`projects[<projet>].roles["verify-ui"]`, puis `roles["verify-ui"]`. S'il n'est déclaré nulle part,
+le harness **replie automatiquement sur `review`** (même principal, mêmes fallbacks) : les
+`models.json` existants restent valides, et un dépôt sans UI ne paie pas un modèle multimodal
+dédié. `ticket-to-pr` choisit `verify-ui` quand le diff touche `shots.uiPaths` ou qu'une carte
+`docs/features/` ciblée porte une référence visuelle ; sinon le rôle `verify` reste inchangé
+([runs.md](runs.md#vérification-ui-et-passes-opus)).
+
+```json
+{ "roles": { "verify-ui": { "provider": "claudeAgent", "model": "claude-opus-5-5", "options": { "effort": "medium" } } } }
+```
+
+API : `resolveWorkflowVerifyUiModels` (`harness/core.ts`), `verifyUiCageModel`
+(`.t3/workflows/lib/models.ts`). Quand il a servi, son modèle est journalisé dans `modelByRole` et
+nommé en pied de PR (`vérifié (verify-ui) par …`).
+
 ## Fallback à l'exécution
 
 `ticket-to-pr` consomme `agentModels` et ne se contente plus de relancer le même modèle. Un
@@ -297,9 +319,11 @@ node "$AGENT_KIT_DIR/scripts/render-models.mjs" "$AGENT_HOME" --check
 
 Le rendu contient ce qu'une session doit savoir pour déléguer : le titre et l'introduction, les
 catégories (principal, secours ordonnés, notes), les modèles à éviter avec leur raison et les modèles
-gratuits. Il affiche aussi la politique régulée et la liste blanche déclarée quand elles existent ;
-sans `allow` ni `policy`, le rendu reste inchangé. La table des rôles de workflow et les surcharges
-par projet n'y sont pas recopiées : elles vivent dans `models.json`, que le harness lit directement.
+gratuits. Il affiche aussi la politique régulée et la liste blanche déclarée quand elles existent,
+puis la table des rôles optionnels `design-review` et `verify-ui` : modèle résolu, options,
+fallback et origine (`explicite` ou `repli review`). Le reste de la table des rôles de workflow et
+les surcharges par projet ne sont pas recopiés : ils vivent dans `models.json`, que le harness lit
+directement.
 
 Migration depuis une prose écrite à la main : déplacer les marqueurs pour englober toute la section
 (titre, introduction, catégories, table) puis lancer `just models`. Le script ne remplace que le

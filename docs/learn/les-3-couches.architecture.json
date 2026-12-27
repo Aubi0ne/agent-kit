@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "title": "Les 3 couches",
+  "description": "Trois dépôts séparés : le Projet vit seul, le Home Repo utilise le Kit à un tag précis.",
+  "layout": "vertical",
+  "legend": [
+    { "id": "projet", "label": "Projet" },
+    { "id": "home-repo", "label": "Home Repo" },
+    { "id": "kit", "label": "Kit" }
+  ],
+  "nodes": [
+    {
+      "id": "projet",
+      "label": "Projet",
+      "detail": "Socle posé, autonome",
+      "pos": { "x": 0, "y": 0 },
+      "size": { "w": 260, "h": 96 }
+    },
+    {
+      "id": "home-repo",
+      "label": "Home Repo",
+      "detail": "Contexte privé, liste les Projets",
+      "pos": { "x": 0, "y": 160 },
+      "size": { "w": 260, "h": 96 }
+    },
+    {
+      "id": "kit",
+      "label": "Kit",
+      "detail": "Outillage commun, sans contexte",
+      "pos": { "x": 0, "y": 320 },
+      "size": { "w": 260, "h": 96 }
+    }
+  ],
+  "edges": [
+    { "from": "home-repo", "to": "kit" }
+  ]
+}
