@@ -48,6 +48,8 @@ export interface WhatsNewEntry {
 export interface WhatsNewCursor {
   readonly at: string;
   readonly id: string;
+  /** Identifiants déjà vus : un nouvel arrivant à date ancienne n'est jamais masqué par le curseur. */
+  readonly seen?: ReadonlyArray<string>;
 }
 
 export type JournalRead =
@@ -215,7 +217,10 @@ export const commitEntryFromCommit = (
   };
 };
 
-/** Un commit est déjà couvert par le journal s'il partage le titre normalisé ou la PR du Projet. */
+/**
+ * Un commit est déjà couvert par le journal s'il partage la PR du Projet ou, à défaut de PR
+ * contradictoire, le titre normalisé d'une ligne du même Projet (ou de Projet inconnu).
+ */
 export const isCommitJournaled = (
   subject: string,
   records: ReadonlyArray<Record<string, unknown>>,
@@ -224,13 +229,14 @@ export const isCommitJournaled = (
   const titleKey = normalizeTitle(subject);
   const pr = /\(#(\d+)\)\s*$/.exec(subject.trim())?.[1];
   for (const record of records) {
-    const recordTitle = stringField(record.title);
-    if (recordTitle !== undefined && normalizeTitle(recordTitle) === titleKey) return true;
-    if (pr === undefined) continue;
-    const recordPr = prRefOf(record);
-    if (recordPr === "" || recordPr !== pr) continue;
     const recordProject = stringField(record.project);
-    if (recordProject === undefined || recordProject === "unknown" || recordProject === project) return true;
+    if (recordProject !== undefined && recordProject !== "unknown" && recordProject !== project) continue;
+    const recordPr = prRefOf(record);
+    if (pr !== undefined && recordPr !== "" && recordPr === pr) return true;
+    const recordTitle = stringField(record.title);
+    if (recordTitle === undefined || normalizeTitle(recordTitle) !== titleKey) continue;
+    if (pr !== undefined && recordPr !== "" && recordPr !== pr) continue;
+    return true;
   }
   return false;
 };
@@ -335,7 +341,8 @@ export const readRepoCommits = (cwd: string): GitRead => {
   }
   let output: string;
   try {
-    output = git(["log", "--no-merges", "--format=%H%x1f%aI%x1f%s%x1f%b%x1e", range], root);
+    // Date de commit (`%cI`), jamais la date d'auteur : elle peut précéder un curseur déjà posé.
+    output = git(["log", "--no-merges", "--format=%H%x1f%cI%x1f%s%x1f%b%x1e", range], root);
   } catch (error) {
     return { status: "invalid", error: messageOf(error) };
   }
@@ -401,21 +408,44 @@ export const readCursor = (project: string, base?: string): CursorRead => {
     ) {
       throw new Error("format de curseur invalide");
     }
-    return { status: "ok", file, cursor: { at: parsed.at, id: parsed.id } };
+    if (
+      parsed.seen !== undefined &&
+      (!Array.isArray(parsed.seen) || !parsed.seen.every((value) => typeof value === "string"))
+    ) {
+      throw new Error("format de curseur invalide (seen)");
+    }
+    return {
+      status: "ok",
+      file,
+      cursor: {
+        at: parsed.at,
+        id: parsed.id,
+        ...(parsed.seen === undefined ? {} : { seen: [...(parsed.seen as ReadonlyArray<string>)] }),
+      },
+    };
   } catch (error) {
     return { status: "invalid", file, error: messageOf(error) };
   }
+};
+
+const normalizeInstant = (value: string): string => {
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
 };
 
 export const writeCursor = (project: string, cursor: WhatsNewCursor, base?: string): string => {
   const file = cursorFile(project, base);
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${String(process.pid)}-${String(Date.now())}-${Math.random().toString(16).slice(2)}`;
+  const payload = {
+    version: WHATS_NEW_SCHEMA_VERSION,
+    project,
+    at: normalizeInstant(cursor.at),
+    id: cursor.id,
+    ...(cursor.seen === undefined ? {} : { seen: [...cursor.seen].sort() }),
+  };
   try {
-    writeFileSync(
-      tmp,
-      `${JSON.stringify({ version: WHATS_NEW_SCHEMA_VERSION, project, at: cursor.at, id: cursor.id }, null, 2)}\n`,
-    );
+    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`);
     renameSync(tmp, file);
   } catch (error) {
     rmSync(tmp, { force: true });
@@ -427,11 +457,25 @@ export const writeCursor = (project: string, cursor: WhatsNewCursor, base?: stri
 // ── Sélection, rapport et rendu ──────────────────────────────────────────────
 
 export const compareCursorKey = (a: WhatsNewCursor, b: WhatsNewCursor): number => {
-  if (a.at < b.at) return -1;
-  if (a.at > b.at) return 1;
+  const aMs = Date.parse(a.at);
+  const bMs = Date.parse(b.at);
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) {
+    if (aMs < bMs) return -1;
+    if (aMs > bMs) return 1;
+  } else {
+    if (a.at < b.at) return -1;
+    if (a.at > b.at) return 1;
+  }
   if (a.id < b.id) return -1;
   if (a.id > b.id) return 1;
   return 0;
+};
+
+const sameCursor = (a: WhatsNewCursor, b: WhatsNewCursor): boolean => {
+  if (a.at !== b.at || a.id !== b.id) return false;
+  if (a.seen === undefined || b.seen === undefined) return a.seen === b.seen;
+  if (a.seen.length !== b.seen.length) return false;
+  return a.seen.every((value, index) => value === b.seen?.[index]);
 };
 
 export interface RunWhatsNewInput {
@@ -477,12 +521,14 @@ export const runWhatsNew = (input: RunWhatsNewInput): WhatsNewReport => {
     }
   }
 
+  const isSeen = (entry: WhatsNewEntry, cursor: WhatsNewCursor): boolean =>
+    cursor.seen !== undefined ? cursor.seen.includes(entry.id) : compareCursorKey(entry, cursor) <= 0;
   const selected = all_
     ? filtered
     : filtered.filter((entry) => {
         const read = cursorReads.get(entry.project);
         if (read === undefined || read.status === "absent") return true;
-        return read.status === "ok" && compareCursorKey(entry, read.cursor) > 0;
+        return read.status === "ok" && !isSeen(entry, read.cursor);
       });
   const entries = [...selected].sort((a, b) => compareCursorKey(b, a));
   const toTest = entries.filter((entry) => entry.toTest);
@@ -501,15 +547,28 @@ export const runWhatsNew = (input: RunWhatsNewInput): WhatsNewReport => {
 
   const acknowledged: Array<string> = [];
   if (input.ack === true && entries.length > 0) {
-    const latest = new Map<string, WhatsNewEntry>();
-    for (const entry of entries) {
-      const current = latest.get(entry.project);
-      if (current === undefined || compareCursorKey(entry, current) > 0) latest.set(entry.project, entry);
-    }
-    for (const [project, entry] of [...latest.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const next: WhatsNewCursor = { at: entry.at, id: entry.id };
+    const selectedProjects = [...new Set(entries.map((entry) => entry.project))].sort();
+    for (const project of selectedProjects) {
+      const projectEntries = filtered.filter((entry) => entry.project === project);
+      const selectedForProject = entries.filter((entry) => entry.project === project);
+      const latestSelected = selectedForProject.reduce((latest, entry) =>
+        compareCursorKey(entry, latest) > 0 ? entry : latest,
+      );
       const existingRead = cursorReads.get(project) ?? readCursor(project, input.cursorBase);
-      if (existingRead.status === "ok" && compareCursorKey(existingRead.cursor, next) >= 0) continue;
+      const existingCursor = existingRead.status === "ok" ? existingRead.cursor : undefined;
+      const baseKey: WhatsNewCursor = { at: normalizeInstant(latestSelected.at), id: latestSelected.id };
+      const nextKey =
+        existingCursor !== undefined && compareCursorKey(existingCursor, baseKey) > 0
+          ? { at: normalizeInstant(existingCursor.at), id: existingCursor.id }
+          : baseKey;
+      const seen = [
+        ...new Set([
+          ...(existingCursor?.seen ?? []),
+          ...projectEntries.map((entry) => entry.id),
+        ]),
+      ].sort();
+      const next: WhatsNewCursor = { ...nextKey, seen };
+      if (existingCursor !== undefined && sameCursor(existingCursor, next)) continue;
       writeCursor(project, next, input.cursorBase);
       acknowledged.push(project);
     }

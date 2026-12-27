@@ -181,6 +181,206 @@ test("whats-new : champs absents du journal dégradent sans valeur inventée (AC
   assert.equal(entry.toTest, false);
 });
 
+test("whats-new : le curseur compare les dates en instants UTC, offset local compris (AC-3)", () => {
+  const cursorBase = join(scratch, "cursor-utc");
+  const repoRoot = join(scratch, "utc", "app");
+  mkdirSync(repoRoot, { recursive: true });
+  const ack = whatsNew.runWhatsNew({
+    journal: { status: "ok", file: join(scratch, "utc-journal.jsonl"), records: [] },
+    commits: {
+      status: "ok",
+      root: repoRoot,
+      remote: "",
+      commits: [
+        { sha: "a".repeat(40), at: "2026-12-27T15:00:00+02:00", subject: "feat: commit avec offset", body: "" },
+      ],
+    },
+    cursorBase,
+    ack: true,
+  });
+  assert.equal(ack.state, "cursor-absent");
+  assert.deepEqual(ack.acknowledged, ["app"]);
+
+  const report = whatsNew.runWhatsNew({
+    journal: {
+      status: "ok",
+      file: join(scratch, "utc-journal.jsonl"),
+      records: [
+        {
+          at: "2026-12-27T14:00:00.000Z",
+          project: "app",
+          pr: "9",
+          url: "https://github.com/o/app/pull/9",
+          title: "fix: une heure après le commit",
+          mode: "human",
+          risk: "low",
+          visible: true,
+        },
+      ],
+    },
+    commits: { status: "not-repo" },
+    cursorBase,
+  });
+  assert.equal(report.state, "ok", "l'entrée du journal postérieure d'une heure reste visible");
+  assert.ok(report.entries.some((entry) => entry.title === "fix: une heure après le commit"));
+});
+
+test("whats-new : un nouveau commit ne disparaît pas derrière un curseur de date plus récent (AC-3)", () => {
+  const cursorBase = join(scratch, "cursor-author-date");
+  const repoRoot = join(scratch, "author-date", "app");
+  mkdirSync(repoRoot, { recursive: true });
+  const journal = {
+    status: "ok" as const,
+    file: join(scratch, "author-date-journal.jsonl"),
+    records: [
+      {
+        at: "2026-12-27T10:00:00.000Z",
+        project: "app",
+        pr: "10",
+        url: "https://github.com/o/app/pull/10",
+        title: "feat: déjà vu",
+        mode: "human",
+        risk: "low",
+        visible: true,
+      },
+    ],
+  };
+  const ack = whatsNew.runWhatsNew({
+    journal,
+    commits: { status: "not-repo" },
+    cursorBase,
+    ack: true,
+  });
+  assert.deepEqual(ack.acknowledged, ["app"]);
+
+  const report = whatsNew.runWhatsNew({
+    journal,
+    commits: {
+      status: "ok",
+      root: repoRoot,
+      remote: "",
+      commits: [
+        { sha: "b".repeat(40), at: "2026-12-26T10:00:00.000Z", subject: "fix: commit daté avant le curseur", body: "" },
+      ],
+    },
+    cursorBase,
+  });
+  assert.equal(report.state, "ok", "un commit jamais vu n'est pas masqué par une date antérieure au curseur");
+  assert.ok(report.entries.some((entry) => entry.title === "fix: commit daté avant le curseur"));
+});
+
+test("whats-new : un commit est lu avec sa date de commit, pas sa date d'auteur (AC-1)", () => {
+  const repo = join(scratch, "committer-date", "app");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "file.txt"), "x\n");
+  git(repo, "add", "-A");
+  execFileSync(
+    "git",
+    ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "fix: date de commit"],
+    {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-12-27T12:00:00Z" },
+    },
+  );
+  const read = whatsNew.readRepoCommits(repo);
+  assert.equal(read.status, "ok");
+  assert.equal(read.commits[0]?.at, "2026-12-27T12:00:00+00:00");
+});
+
+test("whats-new : un homonyme d'un autre Projet ne masque pas un commit visible (AC-1)", () => {
+  const repoRoot = join(scratch, "homonyme", "app");
+  mkdirSync(repoRoot, { recursive: true });
+  const report = whatsNew.runWhatsNew({
+    journal: {
+      status: "ok",
+      file: join(scratch, "homonyme-journal.jsonl"),
+      records: [
+        {
+          at: "2026-12-27T10:00:00Z",
+          project: "other",
+          pr: "5",
+          url: "https://github.com/o/other/pull/5",
+          title: "fix: corrige la CI",
+          mode: "human",
+          risk: "low",
+          visible: true,
+        },
+      ],
+    },
+    commits: {
+      status: "ok",
+      root: repoRoot,
+      remote: "https://github.com/o/app.git",
+      commits: [
+        { sha: "c".repeat(40), at: "2026-12-27T11:00:00Z", subject: "fix: corrige la CI (#77)", body: "" },
+      ],
+    },
+    cursorBase: join(scratch, "cursor-homonyme"),
+    all: true,
+    project: "app",
+  });
+  assert.equal(report.state, "ok");
+  assert.ok(
+    report.entries.some((entry) => entry.source === "commit" && entry.title === "fix: corrige la CI (#77)"),
+    "le commit du Projet app n'est pas journalisé par un merge homonyme d'un autre Projet",
+  );
+});
+
+test("whats-new : un même titre avec une PR différente du même Projet n'est pas masqué (AC-1)", () => {
+  const repoRoot = join(scratch, "pr-differente", "app");
+  mkdirSync(repoRoot, { recursive: true });
+  const report = whatsNew.runWhatsNew({
+    journal: {
+      status: "ok",
+      file: join(scratch, "pr-differente-journal.jsonl"),
+      records: [
+        {
+          at: "2026-12-27T10:00:00Z",
+          project: "app",
+          pr: "5",
+          url: "https://github.com/o/app/pull/5",
+          title: "fix: corrige la CI",
+          mode: "human",
+          risk: "low",
+          visible: true,
+        },
+        {
+          at: "2026-12-27T10:30:00Z",
+          project: "unknown",
+          pr: "6",
+          url: "https://github.com/o/app/pull/6",
+          title: "feat: même titre projet inconnu",
+          mode: "human",
+          risk: "low",
+          visible: true,
+        },
+      ],
+    },
+    commits: {
+      status: "ok",
+      root: repoRoot,
+      remote: "https://github.com/o/app.git",
+      commits: [
+        { sha: "d".repeat(40), at: "2026-12-27T11:00:00Z", subject: "fix: corrige la CI (#77)", body: "" },
+        { sha: "e".repeat(40), at: "2026-12-27T11:05:00Z", subject: "feat: même titre projet inconnu (#6)", body: "" },
+      ],
+    },
+    cursorBase: join(scratch, "cursor-pr-differente"),
+    all: true,
+    project: "app",
+  });
+  assert.ok(
+    report.entries.some((entry) => entry.source === "commit" && entry.title === "fix: corrige la CI (#77)"),
+    "PR 5 au journal et PR 77 au commit se contredisent : le commit reste visible",
+  );
+  assert.ok(
+    !report.entries.some((entry) => entry.source === "commit" && entry.title === "feat: même titre projet inconnu (#6)"),
+    "un Projet inconnu au journal avec la même PR déduplique toujours le commit",
+  );
+});
+
 test("whats-new : source illisible (journal ou curseur) est une erreur explicite distincte (AC-4)", () => {
   const badJournal = join(scratch, "bad-journal.jsonl");
   writeFileSync(badJournal, "ceci n'est pas du json\n");
