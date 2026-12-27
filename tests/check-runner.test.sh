@@ -114,4 +114,258 @@ JUST
   kill "$(cat "$work/daemon.pid")" 2>/dev/null || true
 fi
 
+# 4. Scheduler borné : parité séquentiel/parallèle, isolation, concurrence bornée par fixture.
+sched="$work/sched"
+mkdir -p "$sched/tmp" "$sched/scripts" "$sched/state/started" "$sched/state/release"
+cp "$repo/templates/project-base/scripts/check.sh" "$sched/check.sh"
+chmod +x "$sched/check.sh"
+cat > "$sched/scripts/changed-files.sh" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --base) printf '%s\n' base1234567890 ;;
+  *) printf 'src/a.js\nsrc/b.js\n' ;;
+esac
+SH
+chmod +x "$sched/scripts/changed-files.sh"
+cat > "$sched/state/job.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+name=$1
+cd "$(dirname "$0")"
+touch "started/$name"
+{
+  flock 9
+  n=$(cat active 2>/dev/null || echo 0)
+  n=$((n + 1))
+  printf '%s\n' "$n" > active
+  m=$(cat max 2>/dev/null || echo 0)
+  if [ "$n" -gt "$m" ]; then printf '%s\n' "$n" > max; fi
+} 9>lock
+while [ ! -e "release/$name" ]; do sleep 0.02; done
+{
+  flock 9
+  n=$(cat active)
+  n=$((n - 1))
+  printf '%s\n' "$n" > active
+} 9>lock
+echo "job:$name"
+SH
+chmod +x "$sched/state/job.sh"
+cat > "$sched/justfile" <<'JUST'
+foo:
+    @echo "out:foo"; echo "err:foo" >&2; printf 'env=%s queue=%s tee=%s\n' "${PARITY_VAR:-absent}" "${CHECK_QUEUE:-unset}" "${CHECK_TEE:-absent}"
+bar:
+    @echo "out:bar"; echo "err:bar" >&2
+slowfirst:
+    @sleep 0.3; echo "out:slowfirst"; echo "err:slowfirst" >&2
+fastsecond:
+    @echo "out:fastsecond"; echo "err:fastsecond" >&2
+changed:
+    @echo "base=${CHANGED_BASE:-unset}"; printf 'files=%s\n' "$(printf '%s' "${CHANGED_FILES:-}" | tr '\n' ',')"
+tmpa:
+    @echo "tmpdir=${TMPDIR:-unset}"
+tmpb:
+    @echo "tmpdir=${TMPDIR:-unset}"
+fail1:
+    @echo "out:fail1"; echo "err:fail1" >&2; touch fail1-seen; i=0; while [ ! -e fail2-seen ] && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.02; done; exit 1
+fail2:
+    @echo "out:fail2"; echo "err:fail2" >&2; touch fail2-seen; exit 2
+afterfail:
+    @i=0; while [ ! -e fail1-seen ] && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.02; done; touch afterfail-done; echo "out:afterfail-done"
+r1:
+    @bash state/job.sh r1
+r2:
+    @bash state/job.sh r2
+r3:
+    @bash state/job.sh r3
+r4:
+    @bash state/job.sh r4
+r5:
+    @bash state/job.sh r5
+r6:
+    @bash state/job.sh r6
+JUST
+norm_timing() { sed -E 's/\([0-9]+s\)/(Ns)/' "$1"; }
+run_mode() { # <dir> <jobs> <out> <tee> [args…]
+  local dir=$1 jobs=$2 out=$3 tee=$4 rc=0
+  shift 4
+  (cd "$dir" && env CHECK_QUEUE=0 CHECK_JOBS="$jobs" TMPDIR="$dir/tmp" CHECK_TEE="$tee" PARITY_VAR=hello ./check.sh "$@") >"$out" 2>&1 || rc=$?
+  printf '%s\n' "$rc" > "$out.rc"
+}
+reset_sched() {
+  rm -rf "$sched/tmp"
+  mkdir -p "$sched/tmp"
+  rm -f "$sched/fail1-seen" "$sched/fail2-seen" "$sched/afterfail-done"
+}
+
+# 4a. Parité succès : ordre des arguments, ?absente, CHECK_TEE, variables.
+reset_sched
+run_mode "$sched" 1 "$sched/seq-ok.out" "$sched/seq-ok.tee" foo ?absente bar
+run_mode "$sched" 4 "$sched/par-ok.out" "$sched/par-ok.tee" foo ?absente bar
+check "scheduler : parité succès, ?absente, CHECK_TEE et variables" \
+  '[ "$(cat "$sched/seq-ok.out.rc")" = 0 ] && [ "$(cat "$sched/par-ok.out.rc")" = 0 ] && diff -u <(norm_timing "$sched/seq-ok.out") <(norm_timing "$sched/par-ok.out") >/dev/null && cmp -s "$sched/seq-ok.tee" "$sched/par-ok.tee" && grep -q "env=hello queue=0 tee=absent" "$sched/par-ok.tee"'
+# 4b. Logs restitués dans l'ordre des arguments même si le second finit avant le premier.
+reset_sched
+run_mode "$sched" 1 "$sched/seq-order.out" "$sched/seq-order.tee" slowfirst fastsecond
+run_mode "$sched" 4 "$sched/par-order.out" "$sched/par-order.tee" slowfirst fastsecond
+check "scheduler : journaux et ✓ restitués dans l'ordre des arguments" \
+  'diff -u <(norm_timing "$sched/seq-order.out") <(norm_timing "$sched/par-order.out") >/dev/null && cmp -s "$sched/seq-order.tee" "$sched/par-order.tee" && [ "$(grep -n "out:slowfirst" "$sched/par-order.tee" | cut -d: -f1)" -lt "$(grep -n "out:fastsecond" "$sched/par-order.tee" | cut -d: -f1)" ]'
+# 4c. --changed : CHANGED_BASE et CHANGED_FILES identiques en séquentiel et parallèle.
+reset_sched
+run_mode "$sched" 1 "$sched/seq-changed.out" "$sched/seq-changed.tee" --changed changed foo
+run_mode "$sched" 4 "$sched/par-changed.out" "$sched/par-changed.tee" --changed changed foo
+check "scheduler : parité --changed (CHANGED_BASE, CHANGED_FILES)" \
+  '[ "$(cat "$sched/seq-changed.out.rc")" = 0 ] && [ "$(cat "$sched/par-changed.out.rc")" = 0 ] && diff -u <(norm_timing "$sched/seq-changed.out") <(norm_timing "$sched/par-changed.out") >/dev/null && cmp -s "$sched/seq-changed.tee" "$sched/par-changed.tee" && grep -q "base=base1234567890" "$sched/par-changed.tee" && grep -q "files=src/a.js,src/b.js$" "$sched/par-changed.tee"'
+# 4d. Échec : premier échec dans l'ordre demandé, sortie/code/CHECK_TEE identiques.
+reset_sched
+run_mode "$sched" 1 "$sched/seq-fail.out" "$sched/seq-fail.tee" foo fail1 fail2
+reset_sched
+run_mode "$sched" 4 "$sched/par-fail.out" "$sched/par-fail.tee" foo fail1 fail2
+check "scheduler : parité échec (premier dans l'ordre, code 1, CHECK_TEE)" \
+  '[ "$(cat "$sched/seq-fail.out.rc")" = 1 ] && [ "$(cat "$sched/par-fail.out.rc")" = 1 ] && diff -u <(norm_timing "$sched/seq-fail.out") <(norm_timing "$sched/par-fail.out") >/dev/null && cmp -s "$sched/seq-fail.tee" "$sched/par-fail.tee" && grep -qx "RESULT: FAIL (fail1)" "$sched/par-fail.out"'
+# 4e. Un échec laisse les autres travaux finir avant de restituer le verdict.
+reset_sched
+run_mode "$sched" 4 "$sched/par-after.out" "$sched/par-after.tee" fail1 afterfail fail2
+check "scheduler : un échec laisse les autres travaux finir" \
+  '[ "$(cat "$sched/par-after.out.rc")" = 1 ] && grep -qx "RESULT: FAIL (fail1)" "$sched/par-after.out" && [ -e "$sched/afterfail-done" ]'
+# 4f. Chaque travail a un répertoire temporaire isolé, nettoyé en fin de contrôle.
+reset_sched
+run_mode "$sched" 4 "$sched/par-iso.out" "$sched/par-iso.tee" tmpa tmpb
+ta=$(sed -n 's/^tmpdir=//p' "$sched/par-iso.tee" | sed -n 1p)
+tb=$(sed -n 's/^tmpdir=//p' "$sched/par-iso.tee" | sed -n 2p)
+check "scheduler : répertoire temporaire isolé par travail et nettoyé" \
+  '[ -n "$ta" ] && [ -n "$tb" ] && [ "$ta" != "$tb" ] && [ -z "$(ls -A "$sched/tmp")" ]'
+
+reset_bound() {
+  rm -rf "$sched/tmp" "$sched/state/started" "$sched/state/release"
+  mkdir -p "$sched/tmp" "$sched/state/started" "$sched/state/release"
+  rm -f "$sched/state/active" "$sched/state/max" "$sched/state/lock"
+}
+started_count() { find "$sched/state/started" -mindepth 1 -maxdepth 1 -type f | wc -l; }
+wait_started() { # <n> : attend que n travaux aient démarré (timeout large, sans hypothèse de durée)
+  local i=0 n
+  while [ "$i" -lt 200 ]; do
+    n=$(started_count)
+    [ "$n" -ge "$1" ] && return 0
+    i=$((i + 1)); sleep 0.05
+  done
+  return 1
+}
+wait_marker() { # <fichier>
+  local i=0
+  while [ "$i" -lt 200 ]; do
+    [ -e "$1" ] && return 0
+    i=$((i + 1)); sleep 0.05
+  done
+  return 1
+}
+# 4g. CHECK_JOBS=4 : quatre travaux simultanés au plus, les suivants attendent un créneau.
+reset_bound
+(cd "$sched" && env CHECK_QUEUE=0 CHECK_JOBS=4 TMPDIR="$sched/tmp" ./check.sh r1 r2 r3 r4 r5 r6 >"$sched/bound.out" 2>&1) &
+bound_pid=$!
+parallel_ok=0; bound_rc=0
+if wait_started 4; then
+  initial=$(started_count)
+  if [ "$initial" = 4 ] && [ ! -e "$sched/state/started/r5" ] && [ ! -e "$sched/state/started/r6" ]; then
+    parallel_ok=1
+    : > "$sched/state/release/r1"
+    wait_marker "$sched/state/started/r5" || parallel_ok=0
+    [ ! -e "$sched/state/started/r6" ] || parallel_ok=0
+    : > "$sched/state/release/r2"
+    wait_marker "$sched/state/started/r6" || parallel_ok=0
+  fi
+fi
+for n in r1 r2 r3 r4 r5 r6; do : > "$sched/state/release/$n"; done
+wait "$bound_pid" || bound_rc=$?
+check "scheduler : CHECK_JOBS=4 borne la concurrence et parallélise (fixture sans temps)" \
+  '[ "$parallel_ok" = 1 ] && [ "$bound_rc" = 0 ] && [ "$(cat "$sched/state/max")" = 4 ] && grep -qx "RESULT: PASS" "$sched/bound.out"'
+# 4h. CHECK_JOBS=1 : mode séquentiel de secours, un seul travail à la fois.
+reset_bound
+(cd "$sched" && env CHECK_QUEUE=0 CHECK_JOBS=1 TMPDIR="$sched/tmp" ./check.sh r1 r2 >"$sched/seq-bound.out" 2>&1) &
+seq_pid=$!
+seq_ok=0; seq_rc=0
+if wait_marker "$sched/state/started/r1"; then
+  if [ ! -e "$sched/state/started/r2" ]; then
+    seq_ok=1
+    : > "$sched/state/release/r1"
+    wait_marker "$sched/state/started/r2" || seq_ok=0
+  fi
+fi
+for n in r1 r2; do : > "$sched/state/release/$n"; done
+wait "$seq_pid" || seq_rc=$?
+check "scheduler : CHECK_JOBS=1 reste séquentiel (un travail à la fois)" \
+  '[ "$seq_ok" = 1 ] && [ "$seq_rc" = 0 ] && [ "$(cat "$sched/state/max")" = 1 ] && grep -qx "RESULT: PASS" "$sched/seq-bound.out"'
+
+# 5. `just check-templates` : cinq suites en parallèle borné, isolées, sortie agrégée inchangée.
+tpl="$work/tpl"
+mkdir -p "$tpl/templates/project-base/scripts" "$tpl/templates/project-base/.githooks" \
+  "$tpl/templates/stacks/ts/canaries" "$tpl/scripts" "$tpl/.agents/skills/prune-context" "$tpl/tests"
+for f in templates/project-base/scripts/agent-guard.sh templates/project-base/scripts/other.sh \
+  templates/project-base/.githooks/pre-commit templates/stacks/ts/canaries/_setup.sh \
+  scripts/compose.sh scripts/link-skills.sh scripts/link-global-rules.sh .agents/skills/prune-context/usage.sh; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tpl/$f"
+  chmod +x "$tpl/$f"
+done
+for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs \
+  scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs \
+  templates/project-base/scripts/other.mjs; do
+  printf 'export {};\n' > "$tpl/$f"
+  chmod +x "$tpl/$f"
+done
+for name in agent-guard template delivery profiles corporate; do
+  cat > "$tpl/tests/$name.test.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+name=$(basename "$0" .test.sh)
+state=${TPL_STATE:?}
+if [ "${TPL_WAIT:-0}" = 1 ]; then
+  : > "$state/started/$name"
+  while [ ! -e "$state/release/$name" ]; do sleep 0.02; done
+  printf 'tmpdir=%s cwd=%s\n' "${TMPDIR:-unset}" "$PWD"
+fi
+echo "out:$name"
+SH
+done
+tpl_body=$(cd "$repo" && just --show check-templates | sed -n '/^check-templates:/,$p' | sed '1d; s/^    //')
+reset_tpl() {
+  rm -rf "$tpl/outbase" "$tpl/state"
+  mkdir -p "$tpl/outbase" "$tpl/state/started" "$tpl/state/release"
+}
+tpl_count() { find "$tpl/state/started" -mindepth 1 -maxdepth 1 -type f | wc -l; }
+tpl_wait_count() {
+  local i=0 n
+  while [ "$i" -lt 200 ]; do
+    n=$(tpl_count)
+    [ "$n" -ge "$1" ] && return 0
+    i=$((i + 1)); sleep 0.05
+  done
+  return 1
+}
+reset_tpl
+(cd "$tpl" && env TPL_STATE="$tpl/state" TPL_WAIT=1 TMPDIR="$tpl/outbase" CHECK_JOBS=4 bash -c "$tpl_body") >"$tpl/par.out" 2>&1 &
+tpl_pid=$!
+tpl_parallel=0; tpl_rc=0
+if tpl_wait_count 4; then
+  if [ "$(tpl_count)" = 4 ] && [ ! -e "$tpl/state/started/corporate" ]; then
+    tpl_parallel=1
+    : > "$tpl/state/release/agent-guard"
+    tpl_wait_count 5 || tpl_parallel=0
+  fi
+fi
+for name in agent-guard template delivery profiles corporate; do : > "$tpl/state/release/$name"; done
+wait "$tpl_pid" || tpl_rc=$?
+tpl_order=$(grep '^out:' "$tpl/par.out" | paste -sd ' ' -)
+tpl_tmpdirs=$(grep -o 'tmpdir=[^ ]*' "$tpl/par.out" | sort -u | wc -l)
+tpl_cwds=$(grep -o 'cwd=.*' "$tpl/par.out" | sort -u | wc -l)
+check "check-templates : cinq suites en parallèle borné, isolées, ordre agrégé inchangé" \
+  '[ "$tpl_parallel" = 1 ] && [ "$tpl_rc" = 0 ] && [ "$tpl_order" = "out:agent-guard out:template out:delivery out:profiles out:corporate" ] && [ "$tpl_tmpdirs" = 5 ] && [ "$tpl_cwds" = 5 ] && [ -z "$(ls -A "$tpl/outbase")" ]'
+reset_tpl
+tpl_seq_rc=0
+(cd "$tpl" && env CHECK_JOBS=1 TPL_STATE="$tpl/state" TPL_WAIT=0 TMPDIR="$tpl/outbase" bash -c "$tpl_body") >"$tpl/seq.out" 2>&1 || tpl_seq_rc=$?
+reset_tpl
+tpl_def_rc=0
+(cd "$tpl" && env -u CHECK_JOBS TPL_STATE="$tpl/state" TPL_WAIT=0 TMPDIR="$tpl/outbase" bash -c "$tpl_body") >"$tpl/def.out" 2>&1 || tpl_def_rc=$?
+check "check-templates : sortie agrégée inchangée entre CHECK_JOBS=1 et défaut 4" \
+  '[ "$tpl_seq_rc" = 0 ] && [ "$tpl_def_rc" = 0 ] && cmp -s "$tpl/seq.out" "$tpl/def.out" && [ "$(grep -c "^out:" "$tpl/def.out")" = 5 ]'
+
 [ "$failures" -eq 0 ] && echo "check-runner : tous les cas passent" || { echo "check-runner : $failures cas en échec" >&2; exit 1; }

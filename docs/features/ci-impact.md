@@ -15,6 +15,14 @@ Les deux workflows répondent aussi à `merge_group` (ADR 0027) : la file exige 
 `pr-title`, donc les contrôles légers rapportent eux aussi un check sur le groupe, et la levée du
 guard relit les labels de la PR dont la ref de file porte le numéro.
 
+Le runner `check` (`templates/project-base/scripts/check.sh`) exécute les recettes demandées en
+travaux bornés par `CHECK_JOBS` : le Kit et sa CI posent `4` par défaut, un Projet dérivé reste
+séquentiel (`1`) tant qu'il ne l'active pas ; `CHECK_JOBS=1` reste le mode de secours. Chaque travail
+a son répertoire temporaire et son journal ; sortie, `CHECK_TEE`, `RESULT`, `?recette`, `--changed`
+et variables d'environnement sont restitués dans l'ordre des arguments comme en séquentiel. Les cinq
+suites de `check-templates` (`agent-guard`, `template`, `delivery`, `profiles`, `corporate`) tournent
+aussi en parallèle borné, chacune dans son répertoire isolé, avec la même sortie agrégée.
+
 Le job `guard` distingue deux labels de levée (#276) : `allow-protected-changes` pose la levée
 bornée (`ALLOW_GUARD_CHANGES=protected`, fichiers protégés seuls — la voie par défaut quand seuls
 des fichiers protégés changent) et `allow-guard-changes` la levée complète (`=1`). Si les deux
@@ -55,6 +63,8 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
 | Double label de levée prioritaire (`1` avant `protected`, PR, file de merge, templates GitHub/GitLab) | `node --test tests/guardrails.test.mjs` | 56 lignes `✔`, `ℹ pass 56` |
 | Bump SHA pur accepté sans levée ; bump + autre ligne, changement d'action et tag mobile refusés ; `dependabot.yml` protégé | `bash tests/agent-guard.test.sh` | lignes `ok   bump SHA pur…`, `ok   plusieurs bumps SHA purs…`, `ok   dependabot.yml protégé…`, « tous les cas passent » |
+| Scheduler `check.sh` borné : parité séquentiel/parallèle (succès, échec, `?recette` absente, `--changed`, `CHECK_TEE`, variables), journaux en ordre, répertoire isolé, borne de concurrence par fixture ; même preuve pour les cinq suites `check-templates` | `just check-kit` | `ok   check-runner : scheduler : …`, `ok   check-runner : check-templates : …`, `check-runner : tous les cas passent` |
+| Cinq suites `check-templates` en parallèle borné (`CHECK_JOBS=4` par défaut, `CHECK_JOBS=1` séquentiel), répertoires isolés, sortie agrégée et verdict inchangés | `just check-templates` | `agent-guard: tous les cas passent`, `template: tous les cas passent`, `delivery: tous les cas passent`, `profils : tous les cas passent`, `corporate: tous les cas passent` |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
 
 ## Hors périmètre
