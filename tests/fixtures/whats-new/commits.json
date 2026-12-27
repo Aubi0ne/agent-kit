@@ -1,0 +1,13 @@
+[
+  { "subject": "feat(ui): nouvel écran (#202)", "body": "", "file": "ui.ts" },
+  { "subject": "fix: démarrage fiable", "body": "", "file": "fix.ts" },
+  { "subject": "perf: cache local", "body": "", "file": "perf.ts" },
+  { "subject": "revert: revenir en arrière", "body": "", "file": "revert.ts" },
+  { "subject": "docs: guide interne", "body": "", "file": "docs.md" },
+  { "subject": "chore: ménage", "body": "", "file": "chore.md" },
+  { "subject": "test: couverture", "body": "", "file": "test.ts" },
+  { "subject": "refactor: renommer", "body": "", "file": "refactor.ts" },
+  { "subject": "docs!: casser l'API", "body": "", "file": "breaking.md" },
+  { "subject": "feat(ui): bouton de validation (#101)", "body": "", "file": "dup.ts" },
+  { "subject": "fix: correctif avec note", "body": "BREAKING CHANGE: contrat changé", "file": "breaking-fix.ts" }
+]
