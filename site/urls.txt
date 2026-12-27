@@ -71,6 +71,7 @@ docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#décision
 docs/adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md#conséquences
 docs/adr/0037-matrice-rendue-sans-routage-machine.md
 docs/adr/0038-suivis-d-un-projet-sandboxe.md
+docs/adr/0039-archify-dans-l-image-du-site.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version

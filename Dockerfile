@@ -1,5 +1,11 @@
 FROM node:26-alpine AS build
-RUN apk add --no-cache git
+# archify (tt-a1i/archify) sert uniquement au build du site (validation + export SVG clair/sombre).
+# Version épinglée, mise à jour désactivée ; jamais dans `just check-docs` (hors réseau, sans npm).
+# Le prebuild `site/scripts/archify.mjs` lance `archify validate` puis
+# `archify export-svg --theme both` avant `astro build`.
+ENV ARCHIFY_UPDATE_CHECK_DISABLED=1
+RUN apk add --no-cache git \
+ && npm install -g --no-audit --no-fund archify@3.3.5
 WORKDIR /repo
 COPY . .
 RUN rm -rf .git && git init -q && git add -A \
