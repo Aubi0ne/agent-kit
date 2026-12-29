@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "type": "lifecycle",
+  "id": "la-boucle-d-un-ticket",
+  "title": "La boucle d'un ticket",
+  "description": "Du ticket prêt à la PR ou à la branche sauvée, en six étapes bornées.",
+  "nodes": [
+    {
+      "id": "ticket",
+      "label": "Ticket prêt",
+      "kind": "start"
+    },
+    {
+      "id": "implement",
+      "label": "Implement",
+      "kind": "step"
+    },
+    {
+      "id": "gate",
+      "label": "Gate · max 3 corrections du gate",
+      "kind": "step"
+    },
+    {
+      "id": "gate-fix",
+      "label": "Correction gate",
+      "kind": "step"
+    },
+    {
+      "id": "verify",
+      "label": "Verify · max 2 envois de verify",
+      "kind": "step"
+    },
+    {
+      "id": "review",
+      "label": "Review · max 3 tours de review",
+      "kind": "step"
+    },
+    {
+      "id": "pr",
+      "label": "PR prête ou brouillon",
+      "kind": "step"
+    },
+    {
+      "id": "saved",
+      "label": "Branche sauvée",
+      "kind": "end"
+    }
+  ],
+  "edges": [
+    {
+      "from": "ticket",
+      "to": "implement",
+      "label": "dispatch"
+    },
+    {
+      "from": "implement",
+      "to": "gate",
+      "label": "code prêt"
+    },
+    {
+      "from": "gate",
+      "to": "gate-fix",
+      "label": "rouge"
+    },
+    {
+      "from": "gate-fix",
+      "to": "gate",
+      "label": "rejoue"
+    },
+    {
+      "from": "gate",
+      "to": "verify",
+      "label": "vert"
+    },
+    {
+      "from": "verify",
+      "to": "review",
+      "label": "verdict accepté"
+    },
+    {
+      "from": "review",
+      "to": "pr",
+      "label": "aucun blocker"
+    },
+    {
+      "from": "gate-fix",
+      "to": "saved",
+      "label": "borne atteinte"
+    },
+    {
+      "from": "verify",
+      "to": "saved",
+      "label": "défaut persistant"
+    },
+    {
+      "from": "review",
+      "to": "saved",
+      "label": "borne atteinte"
+    }
+  ],
+  "steps": [
+    {
+      "id": "ticket",
+      "title": "Ticket prêt : implement + gate",
+      "summary": "Le dispatch prend un ticket prêt ; l'agent code en TDD sur une copie isolée, puis passe le gate.",
+      "states": [
+        "ticket",
+        "implement",
+        "gate"
+      ],
+      "boundLabel": null
+    },
+    {
+      "id": "gate",
+      "title": "La boucle du gate",
+      "summary": "Si le gate rougit, l'agent corrige et le gate rejoue entièrement jusqu'à ce qu'il passe.",
+      "states": [
+        "gate",
+        "gate-fix"
+      ],
+      "boundLabel": "max 3 corrections du gate"
+    },
+    {
+      "id": "verify",
+      "title": "Verify",
+      "summary": "La machine lance la preuve sur le commit exact ; un agent frais lit le journal et rend un verdict.",
+      "states": [
+        "verify"
+      ],
+      "boundLabel": "max 2 envois de verify"
+    },
+    {
+      "id": "review",
+      "title": "Review",
+      "summary": "Un autre agent frais relit le diff et ne bloque que sur un problème prouvé.",
+      "states": [
+        "review"
+      ],
+      "boundLabel": "max 3 tours de review"
+    },
+    {
+      "id": "pr",
+      "title": "PR prête ou brouillon",
+      "summary": "Quand la preuve est acceptée et qu'aucun blocker ne reste, le run ouvre la PR, prête ou brouillon.",
+      "states": [
+        "pr"
+      ],
+      "boundLabel": null
+    },
+    {
+      "id": "saved",
+      "title": "Borne atteinte : branche sauvée",
+      "summary": "Quand une borne est atteinte, la branche est sauvée et le ticket attend une reprise humaine.",
+      "states": [
+        "saved"
+      ],
+      "boundLabel": null
+    }
+  ]
+}

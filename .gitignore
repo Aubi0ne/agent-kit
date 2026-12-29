@@ -6,4 +6,5 @@ site/src/content/docs/
 site/sidebar.generated.json
 site/nav.json
 site/nginx-redirects.generated.conf
+site/src/generated/
 site/public/archify/

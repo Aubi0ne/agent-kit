@@ -275,7 +275,7 @@ check-contract path *args:
 project-status target *args:
     @node "{{ justfile_directory() }}/scripts/project-status.mjs" "$@"
 
-# Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé.
+# Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé (cinq suites bornées).
 check-templates:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -283,7 +283,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs scripts/whats-new.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
@@ -292,11 +292,61 @@ check-templates:
       node --check "$f"
     done
     sh -n templates/project-base/scripts/agent-guard.sh
-    bash tests/agent-guard.test.sh
-    bash tests/template.test.sh
-    bash tests/delivery.test.sh
-    bash tests/profiles.test.sh
-    bash tests/corporate.test.sh
+    jobs=${CHECK_JOBS:-4}
+    case "$jobs" in
+      '' | *[!0-9]* | 0) jobs=1 ;;
+    esac
+    repo=$(pwd)
+    names=(agent-guard template delivery profiles corporate)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    run_test() {
+      local idx=$1 name=${names[$1]} dir="$work/$1" rc=0
+      mkdir -p "$dir/tmp" "$dir/cwd"
+      (cd "$dir/cwd" && env -u CHECK_JOBS TMPDIR="$dir/tmp" TMP="$dir/tmp" TEMP="$dir/tmp" \
+        bash "$repo/tests/$name.test.sh") >"$dir/log" 2>&1 || rc=$?
+      printf '%s\n' "$rc" >"$dir/rc"
+      : >"$dir/done"
+    }
+    pids=()
+    idxs=()
+    rcs=()
+    n=${#names[@]}
+    next=0
+    while [ "$next" -lt "$n" ] || [ "${#pids[@]}" -gt 0 ]; do
+      while [ "$next" -lt "$n" ] && [ "${#pids[@]}" -lt "$jobs" ]; do
+        dir="$work/$next"
+        mkdir -p "$dir"
+        run_test "$next" &
+        pids+=("$!")
+        idxs+=("$next")
+        next=$((next + 1))
+      done
+      completed=0
+      npids=()
+      nidxs=()
+      for j in "${!pids[@]}"; do
+        pid=${pids[$j]}
+        idx=${idxs[$j]}
+        if [ -e "$work/$idx/done" ]; then
+          wait "$pid" 2>/dev/null || true
+          rcs[$idx]=$(cat "$work/$idx/rc")
+          completed=1
+        else
+          npids+=("$pid")
+          nidxs+=("$idx")
+        fi
+      done
+      pids=()
+      [ "${#npids[@]}" -eq 0 ] || pids=("${npids[@]}")
+      idxs=()
+      [ "${#nidxs[@]}" -eq 0 ] || idxs=("${nidxs[@]}")
+      if [ "$completed" = 0 ] && [ "${#pids[@]}" -gt 0 ]; then sleep 0.05; fi
+    done
+    for ((i = 0; i < n; i++)); do
+      cat "$work/$i/log"
+      if [ "${rcs[$i]:-1}" != 0 ]; then exit "${rcs[$i]}"; fi
+    done
 
 # Profils de stack prouvés de bout en bout, projet neuf et retrofit legacy (réseau ; uv et pnpm requis).
 # Hors Cage, jamais dans `just check` : /verify le lance sur l'hôte uniquement pour les stacks que
@@ -476,6 +526,12 @@ run id *args:
 status *args:
     node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" status "$@"
 
+# Veille des nouveautés (#397) : journal local + commits visibles du dépôt, sans LLM ni écriture.
+[no-cd]
+[positional-arguments]
+whats-new *args:
+    node "{{ justfile_directory() }}/scripts/whats-new.mjs" "$@"
+
 # Page HTML statique du Glance (#372), écrite atomiquement pour un timer indépendant de T3.
 [no-cd]
 [positional-arguments]
@@ -486,9 +542,13 @@ status-page out *args:
 check-runs:
     node --test tests/runs.test.ts
 
+# Veille des nouveautés (#397) : fixtures journal/commits, curseur, --ack/--all/--json, sans réseau.
+check-whats-new:
+    node --test tests/whats-new.test.ts
+
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
+    @CHECK_JOBS="${CHECK_JOBS:-4}" ./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-whats-new
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut
