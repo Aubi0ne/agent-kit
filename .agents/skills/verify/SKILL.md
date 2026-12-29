@@ -39,9 +39,11 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
 5. **Stacks hors Cage, uniquement si le diff les impacte** : la source unique du périmètre est
    `scripts/ci-plan.mjs` (celle du job `plan` de la CI) — `templates/stacks/<stack>/**` (un diff
    `ts` réveille `ts`, `ts-web`, `ts-effect`), les dépendances partagées `templates/project-base/**`,
-   `scripts/compose.sh`, `tests/stacks.test.sh`, `tests/retrofit.test.sh`, `justfile` (et les autres
-   entrées `SHARED` du fichier). Calcule les stacks impactés sur l'hôte, sans recopier la liste :
-   `git diff --name-only <base> HEAD | node scripts/ci-plan.mjs > "$VERIFY_ARTIFACTS_DIR/ci-plan.json"`.
+   `scripts/compose.sh`, `tests/stacks.test.sh`, `tests/retrofit.test.sh` (et les autres entrées
+   `SHARED` du fichier), plus les recettes partagées du `justfile` (`check-stacks` pour les stacks,
+   `check-forges` pour la forge ; une recette purement Kit ne réveille rien). Calcule les stacks
+   impactés sur l'hôte, sans recopier la liste :
+   `git diff --name-only <base> HEAD | node scripts/ci-plan.mjs --base <base> > "$VERIFY_ARTIFACTS_DIR/ci-plan.json"`.
    Pour chaque stack de `stacks`, lance **hors Cage** — `just verify` ne l'inclut jamais, réseau
    requis — `just check-stacks <stack> > "$VERIFY_ARTIFACTS_DIR/check-stacks-<stack>.log" 2>&1`,
    attends sa fin et lis le log (`stack <stack> : tous les cas passent` et le verdict `retrofit`).
