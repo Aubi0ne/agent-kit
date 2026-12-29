@@ -397,12 +397,23 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
   `ready-for-human` et commentaire qui nomme le check et les deux essais (SHA de tête de chacun).
 - Une gate ou un `/verify` rouge après la correction escalade aussi à `ready-for-human`, sans push.
 
-`refresh` (branche en retard sur sa base, aucun check requis en échec — ADR 0029) :
+`refresh` (branche en retard sur sa base, aucun check requis en échec — ADR 0029 amendée par
+[ADR 0036](../adr/0036-refresh-paresseux-candidat-unique.md)) :
 
+- Refresh paresseux : au plus **un** candidat par tick et par Projet. Le candidat est une PR
+  `agent:pr-open` ouverte en retard (`behindBy > 0`), sans conflit, sans check requis en échec,
+  sans refresh ni rework actif sur elle. Priorité au label humain `merge-next` (plusieurs PR
+  labelées → la plus ancienne, plus petit numéro), sinon à la plus ancienne PR prête (non
+  brouillon) ; un brouillon n'est candidat que s'il porte `merge-next`. Un état illisible
+  (brouillon, labels, mergeabilité, retard ou pointe de base inconnus, checks illisibles) ne
+  déclenche aucun refresh. Les autres PR en retard restent en retard jusqu'à leur tour ; une PR
+  sans place au pool attend le tick suivant. Le label `merge-next` est posé et retiré à la main
+  par l'humain.
 - Clé `(PR, SHA de tête, SHA de pointe de base)`, un seul run par clé et un seul refresh à la fois
   par PR ; un rework actif bloque aussi le refresh. Dans le WIP du Projet, il passe avant un
   nouveau `ticket-to-pr` comme le rework. Un check rouge reste prioritaire : le rework change la
-  tête, le refresh repartira au tick suivant si le retard persiste.
+  tête, le refresh repartira au tick suivant si le retard persiste ; `after-merge`, `rework` et
+  conflit gardent leur ordre.
 - Sans agent : le run fusionne mécaniquement la base courante dans la branche
   (`core.mergeBase`, `git merge --no-edit`) et pousse le commit de merge en fast-forward, avec les
   credentials locaux du harness — la CI de la PR repart donc sur la tête à jour. Il tourne sur
@@ -540,6 +551,8 @@ Preuves : `tests/core.test.ts` (`glance : …`, `status : …`, `status-page : �
   ou `/verify` rouge après correction) ; `agent:pr-open` est retiré pour ne pas boucler. Un run
   `ticket-to-pr` abandonné sur une décision humaine (gate, PR refusée, review non convergente)
   passe aussi son ticket en `ready-for-human` avant de s'arrêter (#313).
+- `merge-next` : label humain posé sur la PR pour désigner la prochaine PR à rafraîchir en priorité
+  (plusieurs labelées → la plus ancienne) ; jamais posé ni retiré par le harness (ADR 0036).
 - `allow-guard-changes` : levée humaine complète du guard (`ALLOW_GUARD_CHANGES=1`), lue au dispatch sur l'issue et par la CI sur la PR/MR (voir [Levée du guard](#levée-du-guard)).
 - `allow-protected-changes` : levée bornée du guard (`ALLOW_GUARD_CHANGES=protected`, fichiers protégés seuls), lue par la CI sur la PR/MR ; si `allow-guard-changes` est aussi présent, la levée complète l'emporte.
 

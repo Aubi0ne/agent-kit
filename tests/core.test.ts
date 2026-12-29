@@ -7755,6 +7755,209 @@ esac
   }
 });
 
+test("followups : tick sur faux gh/t3 — un seul refresh, lecture draft/labels, clé et arguments inchangés, suivante après merge", async () => {
+  const { home, repo } = fixture("dispatch-lazy-refresh");
+  const agents = readFileSync(join(home, "AGENTS.md"), "utf8").replace(
+    "| app | `../app` | — | main | actif |",
+    "| app | `../app` | https://github.com/o/app.git | main | actif |",
+  );
+  writeFileSync(join(home, "AGENTS.md"), `${agents}\n## Dispatch\n\n| Nom |\n| :--- |\n| app |\n`);
+  writeFileSync(join(home, "models.json"), JSON.stringify({ version: 2 }));
+  writeFileSync(
+    join(repo, "harness.json"),
+    JSON.stringify({
+      version: 1,
+      tickets: { kind: "github" },
+      dispatch: { every: "1 minute", wip: 1 },
+      sandbox: { required: false, network: "open" },
+    }),
+  );
+  const dir = join(root, "dispatch-lazy-refresh");
+  const state = join(dir, "state");
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const ghLog = join(dir, "gh.log");
+  const t3Log = join(dir, "t3.log");
+  const prsFile = join(dir, "prs.json");
+  const pr = (over: Record<string, unknown>) => ({
+    number: 120,
+    url: "https://github.com/o/app/pull/120",
+    headRefName: "agent/issue-110-x",
+    headRefOid: "head120",
+    baseRefName: "main",
+    state: "OPEN",
+    mergedAt: null,
+    mergeable: "MERGEABLE",
+    isDraft: false,
+    labels: [],
+    body: "",
+    files: [],
+    closingIssuesReferences: [{ number: 110 }],
+    ...over,
+  });
+  const ready120 = pr({});
+  const ready121 = pr({
+    number: 121,
+    url: "https://github.com/o/app/pull/121",
+    headRefName: "agent/issue-111-x",
+    headRefOid: "head121",
+    labels: [{ name: "merge-next" }],
+    closingIssuesReferences: [{ number: 111 }],
+  });
+  const draft122 = pr({
+    number: 122,
+    url: "https://github.com/o/app/pull/122",
+    headRefName: "agent/issue-112-x",
+    headRefOid: "head122",
+    isDraft: true,
+    labels: [{ name: "agent:pr-open" }],
+    closingIssuesReferences: [{ number: 112 }],
+  });
+  writeFileSync(prsFile, JSON.stringify([ready120, ready121, draft122]));
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(ghLog)}
+case "$*" in
+  *"issue list"*"ready-for-agent"*) echo '[]' ;;
+  *"issue list"*"agent:pr-open"*) echo '[{"number":110},{"number":111},{"number":112}]' ;;
+  *"pr list"*"closingIssuesReferences"*) cat ${JSON.stringify(prsFile)} ;;
+  *"pr list"*) echo '[]' ;;
+  *"pr checks"*) echo '[{"name":"ci","state":"SUCCESS","bucket":"pass"}]' ;;
+  *"api repos/o/app/compare/"*) echo '{"behind_by":1,"base_commit":{"sha":"base9999"}}' ;;
+  *) echo '[]' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, "t3"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(t3Log)}
+case "$1 $2" in
+  "workflow list") echo '[]' ;;
+  "workflow show") echo '{"steps":[]}' ;;
+  "workflow start") echo '{"run":{"runId":"fresh","status":"waiting"},"steps":[]}' ;;
+  *) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const previousHome = process.env.AGENT_HOME;
+  const previousState = process.env.XDG_STATE_HOME;
+  const previousPath = process.env.PATH;
+  process.env.AGENT_HOME = home;
+  process.env.XDG_STATE_HOME = state;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  let imports = 0;
+  const runDispatchTick = async (
+    scheduledAt: string,
+  ): Promise<Array<Record<string, unknown>>> => {
+    const stub = () => ({});
+    const complete = (value?: unknown) => (function* () { return value; })();
+    const slots = globalThis as Record<string, unknown>;
+    const saved = { T3: slots.T3, Schema: slots.Schema, Effect: slots.Effect, Schedule: slots.Schedule };
+    let captured: { try: () => Promise<Array<Record<string, unknown>>> } | undefined;
+    const capture = async (): Promise<Array<Record<string, unknown>>> => {
+      imports++;
+      const definition = (await import(`../.t3/workflows/dispatch.ts?lazy-refresh-step-test=${String(imports)}`)).default as {
+        body: (tick: { scheduledAt: string }) => Generator;
+      };
+      definition.body({ scheduledAt }).next();
+      assert.ok(captured !== undefined, "le step dispatch est atteint");
+      return captured.try();
+    };
+    slots.Schema = { Struct: stub, String: stub, Number: stub, Boolean: stub, Array: stub, Literals: stub, optional: stub, Void: stub, Union: stub, Record: stub, Any: stub };
+    slots.Effect = { fn: (f: unknown) => f, gen: (f: unknown) => f, tryPromise: (o: unknown) => o, sync: (f: unknown) => f };
+    slots.Schedule = { exponential: stub };
+    slots.T3 = {
+      workflow: (name: string, options: unknown, body: unknown) => ({ name, options, body }),
+      step: (name: string, _options: unknown, effect: { try: () => Promise<Array<Record<string, unknown>>> }) => {
+        if (name === "dispatch") captured = effect;
+        return complete([]);
+      },
+      title: () => complete(),
+      tags: () => complete(),
+      skip: () => complete(),
+      every: stub,
+      Tick: stub(),
+    };
+    try {
+      return await capture();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete slots[key];
+        else slots[key] = value;
+      }
+    }
+  };
+
+  try {
+    const first = await runDispatchTick("2026-12-24T10:00:00.000Z");
+    assert.equal(first[0]?.project, "app");
+    assert.deepEqual(first[0]?.started, ["refresh #111"], "une seule PR rafraîchie par tick : le merge-next #121");
+    assert.deepEqual(first[0]?.failed, []);
+    const ghCalls = readFileSync(ghLog, "utf8");
+    assert.match(
+      ghCalls,
+      /pr list --repo o\/app --state all --limit 100 --json [^\n]*isDraft,labels/,
+      "la lecture demande explicitement isDraft et labels",
+    );
+    assert.match(
+      String((first[0]?.skipped as Array<string>).join("\n")),
+      /#112: brouillon sans label merge-next/,
+      "le brouillon sans merge-next est lu depuis la forge et écarté",
+    );
+    const firstT3 = readFileSync(t3Log, "utf8");
+    const refreshStarts = firstT3.split("\n").filter((line) => line.startsWith("workflow start refresh"));
+    assert.equal(refreshStarts.length, 1, "un seul workflow refresh démarré par tick");
+    assert.match(
+      refreshStarts[0] ?? "",
+      /workflow start refresh --key app\/refresh:121:head121:base9999 --json --input /,
+      "la clé d'idempotence reste (projet, PR, tête, pointe de base)",
+    );
+    assert.match(refreshStarts[0] ?? "", /"pr":"121"/);
+    assert.match(refreshStarts[0] ?? "", /"issue":"#111"/);
+    assert.match(refreshStarts[0] ?? "", /"branch":"agent\/issue-111-x"/);
+    assert.match(refreshStarts[0] ?? "", /"head":"head121"/);
+    assert.match(refreshStarts[0] ?? "", /"base":"main"/);
+    assert.match(refreshStarts[0] ?? "", /"behindBy":1/);
+    assert.match(refreshStarts[0] ?? "", /"baseHead":"base9999"/);
+    assert.doesNotMatch(firstT3, /workflow start refresh --key app\/refresh:120:/);
+    assert.doesNotMatch(firstT3, /workflow start refresh --key app\/refresh:122:/);
+
+    // Après le merge de #121, le tick suivant traite son after-merge et rafraîchit la suivante.
+    writeFileSync(
+      prsFile,
+      JSON.stringify([
+        ready120,
+        { ...ready121, state: "MERGED", mergedAt: "2026-12-24T10:01:00.000Z" },
+        draft122,
+      ]),
+    );
+    writeFileSync(t3Log, "");
+    const second = await runDispatchTick("2026-12-24T10:02:00.000Z");
+    assert.deepEqual(
+      second[0]?.started,
+      ["after-merge #111", "refresh #110"],
+      "#121 mergée → after-merge puis un seul refresh, la suivante #120",
+    );
+    const secondT3 = readFileSync(t3Log, "utf8");
+    assert.match(secondT3, /workflow start refresh --key app\/refresh:120:head120:base9999/);
+    assert.equal(
+      secondT3.split("\n").filter((line) => line.startsWith("workflow start refresh")).length,
+      1,
+    );
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENT_HOME;
+    else process.env.AGENT_HOME = previousHome;
+    if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousState;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
+});
+
 test("dispatch : circuit-breaker — le tick pose la pause immédiate et ne démarre aucun ticket (AC-1, AC-3)", async () => {
   const { home, repo } = fixture("dispatch-breaker");
   const agents = readFileSync(join(home, "AGENTS.md"), "utf8");
@@ -8063,6 +8266,8 @@ const followupPr = (
   closed: false,
   mergeable: "mergeable",
   checks: [{ name: "ci / test", state: "fail" }],
+  isDraft: false,
+  labels: [],
   ...overrides,
 });
 
@@ -8248,6 +8453,158 @@ test("followups : refresh bloqué par un run actif sur la PR ou sans place au po
   const noSlot = followups.planFollowups([pr], followups.emptyFollowupState, { slots: 0 });
   assert.deepEqual(noSlot.actions, [], "sans place au pool, le refresh attend le tick suivant");
   assert.match(noSlot.skipped[0]?.reason ?? "", /aucune place/);
+});
+
+test("followups : refresh paresseux — N PR en retard → un seul refresh, plus ancienne prête, puis la suivante après merge", () => {
+  const behind = (number: string): followups.FollowupPr =>
+    followupPr({
+      issue: `#${String(Number(number) - 10)}`,
+      number,
+      head: `head${number}`,
+      checks: [],
+      behindBy: 1,
+      baseHead: "base9999",
+      isDraft: false,
+      labels: [],
+    });
+  const pr120 = behind("120");
+  const pr121 = behind("121");
+  const pr122 = behind("122");
+
+  const first = followups.planFollowups([pr122, pr121, pr120], followups.emptyFollowupState);
+  assert.deepEqual(
+    first.actions.map((action) => action.type),
+    ["refresh"],
+    "au plus une action refresh par tick et par Projet, même avec plusieurs PR en retard",
+  );
+  const chosen = first.actions[0];
+  assert.equal(chosen?.pr.number, "120", "sans label, la plus ancienne PR prête est choisie");
+  assert.equal(chosen?.key, "refresh:120:head120:base9999", "la clé d'idempotence reste (PR, tête, base)");
+  assert.match(
+    first.skipped.find((skip) => skip.pr === "121")?.reason ?? "",
+    /refresh/,
+    "les autres PR en retard sont écartées et visibles dans les skipped",
+  );
+
+  const next = followups.planFollowups(
+    [{ ...pr120, merged: true }, pr121, pr122],
+    first.state,
+  );
+  assert.deepEqual(
+    next.actions.map((action) => action.type),
+    ["after-merge", "refresh"],
+    "après le merge de la première, le tick suivant traite le merge et ne rafraîchit qu'une PR",
+  );
+  assert.equal(next.actions[1]?.pr.number, "121", "la suivante par ancienneté prend le relais");
+});
+
+test("followups : refresh paresseux — merge-next prioritaire, plus ancien numéro, brouillon seulement labelé", () => {
+  const behind = (
+    number: string,
+    overrides: Partial<followups.FollowupPr> = {},
+  ): followups.FollowupPr =>
+    followupPr({
+      issue: `#${String(Number(number) - 10)}`,
+      number,
+      head: `head${number}`,
+      checks: [],
+      behindBy: 1,
+      baseHead: "base9999",
+      isDraft: false,
+      labels: [],
+      ...overrides,
+    });
+
+  const labeled = followups.planFollowups(
+    [
+      behind("120"),
+      behind("122", { labels: ["merge-next"] }),
+      behind("121", { labels: ["merge-next"] }),
+    ],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(labeled.actions.map((action) => action.type), ["refresh"]);
+  assert.equal(
+    labeled.actions[0]?.pr.number,
+    "121",
+    "merge-next passe devant une PR prête plus ancienne ; plusieurs labelés → le plus ancien numéro",
+  );
+
+  const draftLabeled = followups.planFollowups(
+    [behind("120"), behind("121", { isDraft: true, labels: ["merge-next"] })],
+    followups.emptyFollowupState,
+  );
+  assert.equal(
+    draftLabeled.actions[0]?.pr.number,
+    "121",
+    "un brouillon portant merge-next reste candidat et passe devant une PR prête sans label",
+  );
+
+  const draftUnlabeled = followups.planFollowups(
+    [behind("120", { isDraft: true, labels: ["agent:pr-open"] })],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(draftUnlabeled.actions, [], "un brouillon sans merge-next n'est jamais candidat");
+  assert.match(draftUnlabeled.skipped[0]?.reason ?? "", /brouillon/);
+
+  const draftOnly = followups.planFollowups(
+    [behind("120", { isDraft: true, labels: ["merge-next"] })],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(draftOnly.actions.map((action) => action.type), ["refresh"]);
+});
+
+test("followups : refresh paresseux — état illisible, conflit, check rouge ou run actif → aucun refresh", () => {
+  const behind = (
+    number: string,
+    overrides: Partial<followups.FollowupPr> = {},
+  ): followups.FollowupPr =>
+    followupPr({
+      issue: `#${String(Number(number) - 10)}`,
+      number,
+      head: `head${number}`,
+      checks: [],
+      behindBy: 1,
+      baseHead: "base9999",
+      isDraft: false,
+      labels: [],
+      ...overrides,
+    });
+
+  for (const [label, pr] of [
+    ["isDraft illisible", behind("120", { isDraft: undefined })],
+    ["labels illisibles", behind("120", { labels: undefined })],
+    ["mergeabilité inconnue", behind("120", { mergeable: "unknown" })],
+    ["retard inconnu", behind("120", { behindBy: undefined })],
+    ["pointe de base absente", behind("120", { baseHead: "" })],
+  ] as const) {
+    const plan = followups.planFollowups([pr], followups.emptyFollowupState);
+    assert.deepEqual(plan.actions, [], `${label} : aucun refresh`);
+  }
+
+  const conflict = followups.planFollowups(
+    [behind("120", { mergeable: "conflicting" })],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(conflict.actions.map((action) => action.type), ["conflict"], "un conflit ne déclenche aucun refresh");
+
+  const red = followups.planFollowups(
+    [behind("120", { checks: [{ name: "ci / test", state: "fail" }] })],
+    followups.emptyFollowupState,
+  );
+  assert.deepEqual(red.actions.map((action) => action.type), ["rework"], "un check rouge déclenche un rework, pas un refresh");
+
+  const activeRefresh = followups.planFollowups([behind("120")], followups.emptyFollowupState, {
+    activeRefreshPrs: ["120"],
+  });
+  assert.deepEqual(activeRefresh.actions, [], "un refresh actif bloque le refresh de cette PR");
+  assert.match(activeRefresh.skipped[0]?.reason ?? "", /refresh déjà en cours/);
+
+  const activeRework = followups.planFollowups([behind("120")], followups.emptyFollowupState, {
+    activeReworkPrs: ["120"],
+  });
+  assert.deepEqual(activeRework.actions, [], "un rework actif bloque le refresh de cette PR");
+  assert.match(activeRework.skipped[0]?.reason ?? "", /rework déjà en cours/);
 });
 
 test("followups : planReapFollowups annule les suivis paused en échec sur PR close, hors grâce, plafonnés", () => {
@@ -8638,6 +8995,82 @@ test("followups : lecture complète des checks requis, rework/refresh inchangés
     "le rework sur check échoué reste inchangé",
   );
   assert.equal(calls.some((call) => call.includes("/compare/")), false, "compare inutile quand un check échoue");
+});
+
+test("followups : lecture de la forge — isDraft/labels lus, états illisibles → aucun refresh", async () => {
+  const reader = (
+    pr: Record<string, unknown>,
+    checks: { readonly code: number; readonly stdout: string },
+  ): Promise<ReadonlyArray<followups.FollowupPr>> => {
+    const run: tickets.CommandRunner = async (_command, args) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        return { code: 0, stdout: JSON.stringify([{ number: 110 }]), stderr: "" };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            {
+              number: 120,
+              url: "https://github.com/o/r/pull/120",
+              headRefName: "agent/issue-110-fix",
+              headRefOid: "head120",
+              baseRefName: "main",
+              state: "OPEN",
+              mergeable: "MERGEABLE",
+              closingIssuesReferences: [{ number: 110 }],
+              ...pr,
+            },
+          ]),
+          stderr: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return { code: checks.code, stdout: checks.stdout, stderr: "" };
+      }
+      if (args[0] === "api" && String(args[1]).includes("/compare/")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ behind_by: 2, base_commit: { sha: "base9999" } }),
+          stderr: "",
+        };
+      }
+      return { code: 0, stdout: "[]", stderr: "" };
+    };
+    return followups.readGithubFollowups("/repo", { slug: "o/r", prOpenLabel: "agent:pr-open", run });
+  };
+
+  const labeled = await reader(
+    { isDraft: true, labels: [{ name: "merge-next" }] },
+    { code: 0, stdout: JSON.stringify([{ name: "ci", state: "SUCCESS", bucket: "pass" }]) },
+  );
+  assert.equal(labeled[0]?.isDraft, true);
+  assert.deepEqual(labeled[0]?.labels, ["merge-next"]);
+  assert.deepEqual(
+    followups.planFollowups(labeled, followups.emptyFollowupState).actions.map((action) => action.type),
+    ["refresh"],
+    "un brouillon merge-next lu sur la forge reste candidat",
+  );
+
+  const missing = await reader({}, { code: 0, stdout: "[]" });
+  assert.equal(missing[0]?.isDraft, undefined, "isDraft absent n'est pas inventé prêt");
+  assert.equal(missing[0]?.labels, undefined, "labels absents ne sont pas inventés vides");
+  assert.deepEqual(
+    followups.planFollowups(missing, followups.emptyFollowupState).actions,
+    [],
+    "un état de PR illisible ne déclenche aucun refresh",
+  );
+
+  const unreadableChecks = await reader(
+    { isDraft: false, labels: [] },
+    { code: 1, stdout: "" },
+  );
+  assert.equal(unreadableChecks[0]?.behindBy, undefined, "checks illisibles : le retard n'est pas calculé");
+  assert.deepEqual(
+    followups.planFollowups(unreadableChecks, followups.emptyFollowupState).actions,
+    [],
+    "des checks illisibles ne masquent jamais un refresh",
+  );
 });
 
 test("followups : after-merge ferme l'issue, retire le label, journalise et notifie (AC-4)", async () => {

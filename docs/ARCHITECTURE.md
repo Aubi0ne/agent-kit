@@ -69,8 +69,9 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
 2. **Dispatch** : au tick de 1 minute, le contrat `models.json` du Home est relu en tête de step :
    invalide, le tick rend un rapport en échec par projet, ne claim rien, et l'erreur est notifiée
    (dédoublonnée par projet et raison, #314). Puis chaque Projet relit d'abord l'état de la forge et lance les
-   suivis dus — `rework` (check requis en échec), `refresh` (branche en retard sur sa base, fusion
-   mécanique sans agent, ADR 0029) puis `after-merge` (PR mergée) — avant tout nouveau
+   suivis dus — `rework` (check requis en échec), au plus un `refresh` par tick et par Projet
+   (branche en retard sur sa base, fusion mécanique sans agent, candidat unique avec priorité
+   `merge-next`, ADR 0029 et 0036) puis `after-merge` (PR mergée) — avant tout nouveau
    ticket (ADR 0025). Puis le ratchet du jour s'il a opté (`ratchet.files`) : une entrée de dette
    résorbée par jour au plus, jamais sur une entrée déjà en PR (ADR 0032,
    [runs.md](agents/runs.md#tâche-ratchet-quotidienne)). Il applique ensuite son `dispatch.every` et son WIP, bornés par le Home
@@ -130,11 +131,14 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
    `ready-for-human` ([runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)).
 10. **Merge** : toujours humain. Le tick suivant déclenche `after-merge` : fermeture de l'issue,
     retrait de `agent:pr-open`, journal et notification du prochain ticket prêt ; un check requis en
-    échec déclenche `rework` sur la tête de la PR, et une branche en retard sur sa base déclenche
-    `refresh`, qui fusionne la base dans la branche et pousse — la PR redevient mergeable dès que sa CI
-    est verte sur la nouvelle tête. Aucune des trois tâches ne merge, n'active l'auto-merge
+    échec déclenche `rework` sur la tête de la PR, et une branche en retard sur sa base déclenche au
+    plus un `refresh` par tick et par Projet (priorité au label humain `merge-next`, sinon la plus
+    ancienne PR prête, un brouillon seulement avec `merge-next`), qui fusionne la base dans la
+    branche et pousse — la PR redevient mergeable dès que sa CI est verte sur la nouvelle tête.
+    Aucune des trois tâches ne merge, n'active l'auto-merge
     ou ne ferme une PR ([ADR 0025](adr/0025-un-run-n-attend-jamais-l-humain.md),
     [ADR 0029](adr/0029-refresh-mecanique-des-branches-en-retard.md),
+    [ADR 0036](adr/0036-refresh-paresseux-candidat-unique.md),
     [runs.md](agents/runs.md#tâches-de-suivi-rework-refresh-et-after-merge)). En `auto`, un run qui
     n'aboutit pas sauvegarde sa branche, commente l'issue et pose `agent:failed`
     ([runs.md](agents/runs.md#run-qui-naboutit-pas)) ; en `human`, il pose la question. Dans les

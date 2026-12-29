@@ -23,7 +23,12 @@ courtes et idempotentes suivent une PR déjà ouverte :
   normal. Clé `(PR, SHA de tête, check)`, un seul rework à la fois par PR. Au 3e échec du même
   check, aucun run : `ready-for-human` et commentaire nommant le check et les deux essais.
 - `refresh` : la branche d'une PR `agent:pr-open` est en retard sur sa base et aucun check requis
-  n'est rouge (un rework reste prioritaire). Sans agent : le run fusionne mécaniquement la base
+  n'est rouge (un rework reste prioritaire). Refresh paresseux : au plus **un** candidat par tick
+  et par Projet (ADR 0036). Le candidat est une PR en retard (`behindBy > 0`), sans conflit, sans
+  check requis en échec, sans refresh/rework actif ; un brouillon n'est candidat que s'il porte le
+  label humain `merge-next`. Priorité au label `merge-next` (plusieurs → plus ancien numéro), sinon
+  la plus ancienne PR prête (non brouillon) ; un état illisible ne déclenche aucun refresh et les
+  autres PR en retard attendent leur tour. Sans agent : le run fusionne mécaniquement la base
   courante dans la branche (`git merge --no-edit`, jamais de rebase) et pousse le commit de merge
   en fast-forward — la CI repart sur une tête à jour et le merge redevient possible sans geste
   manuel. Clé `(PR, SHA de tête, SHA de pointe de base)`, un seul refresh à la fois par PR ; quand
@@ -48,6 +53,7 @@ Aucune des trois tâches ne merge, n'active l'auto-merge ni ne ferme une PR. Un 
 en attente passe avant un nouveau `ticket-to-pr` dans le WIP.
 Décisions : [ADR 0025](../adr/0025-un-run-n-attend-jamais-l-humain.md),
 [ADR 0029](../adr/0029-refresh-mecanique-des-branches-en-retard.md),
+[ADR 0036](../adr/0036-refresh-paresseux-candidat-unique.md),
 [ADR 0038](../adr/0038-suivis-d-un-projet-sandboxe.md).
 
 ## Frontière PR interactive / boucle automatique
@@ -94,6 +100,7 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Check rouge → un rework par clé, deux ticks sur le même état n'en lancent qu'un ; 3e échec → `ready-for-human` sans run ; merge → un `after-merge` ; conflit → commentaire sans rebase | `just check-core` | `followups : …` verts dans `tests/core.test.ts` |
 | Worktree sur la branche de la PR, push normal : un non-fast-forward échoue, aucun force | `just check-core` | `rework : worktree sur la branche de la PR, push normal sans force` |
 | Retard sur la base sans check rouge → un refresh par clé (PR, tête, base), check rouge prioritaire, run actif ou place manquante → attente ; retard lu par compare, en best-effort | `just check-core` | `followups : PR en retard…`, `followups : check rouge prioritaire…`, `followups : refresh bloqué…`, `followups : lecture de la forge, retard…` |
+| Refresh paresseux : N PR en retard → un seul refresh par tick et par Projet ; `merge-next` prioritaire, plus ancienne prête par défaut, brouillon seulement labelé ; conflit, check rouge, run actif ou état illisible → aucun refresh ; suivante après merge ; lecture `isDraft`/labels, clé et arguments inchangés | `just check-core` | `followups : refresh paresseux — N PR en retard…`, `followups : refresh paresseux — merge-next prioritaire…`, `followups : refresh paresseux — état illisible…`, `followups : lecture de la forge — isDraft/labels lus…`, `followups : tick sur faux gh/t3 — un seul refresh…` |
 | Fusion mécanique : base fusionnée puis branche à jour ; conflit avorté, arbre propre, tête inchangée ; échec sans conflit distinct ; aucun `ci-setup` payé pour rien | `just check-core` | `refresh : mergeBase fusionne la base à jour…`, `refresh : mergeBase en conflit avorte…`, `refresh : mergeBase sans identité git rend une erreur distincte du conflit`, `refresh : createBranchWorktree sans setup ne lance pas ci-setup` |
 | Un rework ou un refresh en attente passe avant un nouveau ticket | `just check-core` | `followups : un rework en attente passe avant un nouveau ticket`, `followups : un refresh en attente passe avant un nouveau ticket et consomme la place` |
 | `pr-link` : résolution PR → issue (corps + lien officiel, jamais commentaires), refus fork / PR fermée ou mergée / 0 ou N issues / issue fermée / auteur hors allowlist | `just check-core` | `pr-link : résolution pure PR → issue…`, `pr-link : refus explicites gh injecté…` |
@@ -102,7 +109,7 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
 | `after-merge` enrichi : forge factice → journal `project`/`title`/`url`/`mode`/`risk`/`proofLevel`/`visible`/`ui`/`unproven` en append-only ; champs absents → `unknown`/`false` ; mode `auto` depuis la trace `auto-merge`, sinon `human` | `just check-core` | `followups : after-merge enrichit le journal depuis une forge factice, append-only`, `followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide`, `followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés` |
 | Notification ntfy d'après-merge : priorité 2, `projet · titre · auto/humain · risque`, lien cliquable `Click` et prochain ticket prêt conservé ; échec ntfy → journal seul | `just check-core` | `followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé`, `followups : échec d'envoi ntfy non bloquant, journal seul écrit` |
-| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@27`, `dispatch@20` alignées | `just check-workflows` | `ok` sur les workflows |
+| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@30`, `dispatch@23` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre
@@ -119,7 +126,8 @@ de fork (`isCrossRepository`, refusées) et le mode « spec » (branche d'intég
   ni `after-merge` — la mise à jour d'une branche en retard y reste manuelle.
 - Sur un Projet `sandbox.required: true`, `rework` ne lit que les journaux de GitHub Actions ; pour
   un autre service de CI, l'agent doit reproduire l'échec sans son journal.
-- Chaque merge relance un refresh et une CI complète sur chaque PR en retard : coût assumé, il
-  remplace le geste manuel de mise à jour.
+- Chaque tick ne rafraîchit qu'une PR candidate par Projet (label `merge-next` prioritaire, sinon
+  la plus ancienne prête) : les autres PR en retard attendent leur tour, et chaque refresh relance
+  une CI complète sur sa tête.
 - La mémoire locale des tentatives vit dans `stateDir()` ; sa perte relance au plus deux reworks
   avant l'escalade, jamais deux runs sur la même clé.
