@@ -62,6 +62,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Redémarrage T3](features/t3-restart.md)
 - [Runs observables](features/runs.md)
 - [Glance](features/glance.md)
+- [Nouveautés (whats-new)](features/whats-new.md)
 - [Scan de secrets](features/secret-scan.md)
 - [Outcomes post-merge](features/outcomes.md)
 - [Tickets orphelins](features/orphans.md)

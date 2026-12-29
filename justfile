@@ -283,7 +283,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs scripts/whats-new.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
@@ -476,6 +476,12 @@ run id *args:
 status *args:
     node "{{ justfile_directory() }}/.t3/workflows/lib/t3-cli.ts" status "$@"
 
+# Veille des nouveautés (#397) : journal local + commits visibles du dépôt, sans LLM ni écriture.
+[no-cd]
+[positional-arguments]
+whats-new *args:
+    node "{{ justfile_directory() }}/scripts/whats-new.mjs" "$@"
+
 # Page HTML statique du Glance (#372), écrite atomiquement pour un timer indépendant de T3.
 [no-cd]
 [positional-arguments]
@@ -486,9 +492,13 @@ status-page out *args:
 check-runs:
     node --test tests/runs.test.ts
 
+# Veille des nouveautés (#397) : fixtures journal/commits, curseur, --ack/--all/--json, sans réseau.
+check-whats-new:
+    node --test tests/whats-new.test.ts
+
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs
+    @./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-whats-new
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut
