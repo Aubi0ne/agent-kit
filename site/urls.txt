@@ -74,6 +74,7 @@ docs/adr/0038-suivis-d-un-projet-sandboxe.md
 docs/adr/0039-archify-dans-l-image-du-site.md
 docs/adr/0040-auto-merge-borne-et-veille-des-nouveautes.md
 docs/adr/0040-auto-merge-borne-et-veille-des-nouveautes.md#conséquences
+docs/adr/0041-archify-au-build-du-site.md
 docs/adr/README.md
 docs/agents/contract.md
 docs/agents/contract.md#version
@@ -287,6 +288,11 @@ docs/features/glance.md#pilotage-et-pièges
 docs/features/glance.md#preuves
 docs/features/glance.md#hors-périmètre
 docs/features/glance.md#risques-connus
+docs/features/learn-boucle-island.md
+docs/features/learn-boucle-island.md#ce-que-ça-fait
+docs/features/learn-boucle-island.md#preuves
+docs/features/learn-boucle-island.md#hors-périmètre
+docs/features/learn-boucle-island.md#risques-connus
 docs/features/models-allowlist.md
 docs/features/models-allowlist.md#ce-que-ça-fait
 docs/features/models-allowlist.md#preuves
@@ -378,6 +384,12 @@ docs/features/verify-ui.md#ce-que-ça-fait
 docs/features/verify-ui.md#preuves
 docs/features/verify-ui.md#hors-périmètre
 docs/features/verify-ui.md#risques-connus
+docs/features/whats-new.md
+docs/features/whats-new.md#ce-que-ça-fait
+docs/features/whats-new.md#pilotage-et-pièges
+docs/features/whats-new.md#preuves
+docs/features/whats-new.md#hors-périmètre
+docs/features/whats-new.md#risques-connus
 docs/features/zod-schemas.md
 docs/features/zod-schemas.md#ce-que-ça-fait
 docs/features/zod-schemas.md#preuves
