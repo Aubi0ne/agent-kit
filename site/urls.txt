@@ -384,6 +384,12 @@ docs/features/verify-ui.md#ce-que-ça-fait
 docs/features/verify-ui.md#preuves
 docs/features/verify-ui.md#hors-périmètre
 docs/features/verify-ui.md#risques-connus
+docs/features/whats-new.md
+docs/features/whats-new.md#ce-que-ça-fait
+docs/features/whats-new.md#pilotage-et-pièges
+docs/features/whats-new.md#preuves
+docs/features/whats-new.md#hors-périmètre
+docs/features/whats-new.md#risques-connus
 docs/features/zod-schemas.md
 docs/features/zod-schemas.md#ce-que-ça-fait
 docs/features/zod-schemas.md#preuves
