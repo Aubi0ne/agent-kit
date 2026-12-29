@@ -286,7 +286,7 @@ test("whats-new : un commit est lu avec sa date de commit, pas sa date d'auteur 
   );
   const read = whatsNew.readRepoCommits(repo);
   assert.equal(read.status, "ok");
-  assert.equal(read.commits[0]?.at, "2026-12-27T12:00:00+00:00");
+  assert.equal(read.commits[0]?.at, "2026-12-27T12:00:00.000Z");
 });
 
 test("whats-new : un homonyme d'un autre Projet ne masque pas un commit visible (AC-1)", () => {

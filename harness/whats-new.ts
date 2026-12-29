@@ -102,6 +102,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+const normalizeInstant = (value: string): string => {
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
+};
+
 const stringField = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
@@ -352,7 +357,12 @@ export const readRepoCommits = (cwd: string): GitRead => {
     if (record.trim() === "") continue;
     const [sha = "", at = "", subject = "", ...rest] = record.split("\x1f");
     if (sha.trim() === "" || subject.trim() === "") continue;
-    commits.push({ sha: sha.trim(), at: at.trim(), subject: subject.trim(), body: rest.join("\x1f").trim() });
+    commits.push({
+      sha: sha.trim(),
+      at: normalizeInstant(at.trim()),
+      subject: subject.trim(),
+      body: rest.join("\x1f").trim(),
+    });
   }
   return { status: "ok", root, remote, commits };
 };
@@ -426,11 +436,6 @@ export const readCursor = (project: string, base?: string): CursorRead => {
   } catch (error) {
     return { status: "invalid", file, error: messageOf(error) };
   }
-};
-
-const normalizeInstant = (value: string): string => {
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
 };
 
 export const writeCursor = (project: string, cursor: WhatsNewCursor, base?: string): string => {
