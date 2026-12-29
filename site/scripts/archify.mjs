@@ -1,15 +1,97 @@
 #!/usr/bin/env node
-// Valide et exporte les schémas archify du site au build (thèmes clair et sombre).
-// archify n'est appelé que par le build du site (Docker) ; jamais par `just check-docs`.
+// Génère et vérifie la source archify versionnée de la boucle d'un ticket depuis la table typée
+// (`site/src/archify/ticket-loop.ts`) et valide/exporte les schémas archify du site au build
+// (thèmes clair et sombre). archify n'est appelé que par le build du site (Docker) ; jamais par
+// `just check-docs`.
+// Usage : node site/scripts/archify.mjs [--root <racine>] [--write | --check]
+//                                     [--out <dir>] [--bin <archify>]
+//   sans --write ni --check : vérifie la source lifecycle puis exporte le schéma des 3 couches.
+//   --check : vérifie seulement la source lifecycle (code 1 sinon).
+//   --write : écrit `site/src/archify/ticket-loop.lifecycle.json` depuis la table.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  TICKET_LOOP_STATES,
+  TICKET_LOOP_STEPS,
+  TICKET_LOOP_TRANSITIONS,
+  boundLabel,
+} from "../src/archify/ticket-loop.ts";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const siteDir = resolve(scriptDir, "..");
 const repoDir = resolve(siteDir, "..");
+
+export const LIFECYCLE_SOURCE = "site/src/archify/ticket-loop.lifecycle.json";
+
+const boundByState = (steps) => {
+  const bounds = new Map();
+  for (const step of steps) {
+    if (step.bound !== null && step.states.length > 0) bounds.set(step.states[0], step.bound);
+  }
+  return bounds;
+};
+
+/** Document archify déterministe : mêmes entrées → même JSON, sans date ni ordre implicite. */
+export const renderLifecycleSource = ({
+  steps = TICKET_LOOP_STEPS,
+  states = TICKET_LOOP_STATES,
+  transitions = TICKET_LOOP_TRANSITIONS,
+} = {}) => {
+  const bounds = boundByState(steps);
+  return {
+    schemaVersion: 1,
+    type: "lifecycle",
+    id: "la-boucle-d-un-ticket",
+    title: "La boucle d'un ticket",
+    description: "Du ticket prêt à la PR ou à la branche sauvée, en six étapes bornées.",
+    nodes: states.map((state) => {
+      const bound = bounds.get(state.id);
+      const label = bound === undefined ? state.label : `${state.label} · ${boundLabel(bound)}`;
+      return { id: state.id, label, kind: state.id === "ticket" ? "start" : state.id === "saved" ? "end" : "step" };
+    }),
+    edges: transitions.map((transition) => ({
+      from: transition.from,
+      to: transition.to,
+      label: transition.label,
+    })),
+    steps: steps.map((step) => ({
+      id: step.id,
+      title: step.title,
+      summary: step.summary,
+      states: [...step.states],
+      boundLabel: step.bound === null ? null : boundLabel(step.bound),
+    })),
+  };
+};
+
+export const renderLifecycleJson = (options) => `${JSON.stringify(renderLifecycleSource(options), null, 2)}\n`;
+
+/** Erreurs de synchronisation entre la source versionnée et la table typée (vide = à jour). */
+export const checkLifecycleSource = (root) => {
+  const target = join(root, LIFECYCLE_SOURCE);
+  if (!existsSync(target)) return [`source archify absente : ${LIFECYCLE_SOURCE}`];
+  const actual = readFileSync(target, "utf8");
+  const expected = renderLifecycleJson();
+  if (actual !== expected) {
+    return [
+      `source archify désynchronisée de la table : ${LIFECYCLE_SOURCE} (lancer node site/scripts/archify.mjs --write)`,
+    ];
+  }
+  return [];
+};
 
 export const DIAGRAMS = [{ id: "les-3-couches", source: "docs/learn/les-3-couches.architecture.json" }];
 
@@ -70,7 +152,7 @@ const validateDiagram = ({ bin, root, sourceRel, env }) => {
   });
 };
 
-const exportDiagram = ({ bin, root, sourceRel, outDir, env }) => {
+const exportDiagram = ({ bin, root, sourceRel, id, outDir, env }) => {
   const sourceAbs = join(root, sourceRel);
   const work = mkdtempSync(join(tmpdir(), "archify-export-"));
   try {
@@ -95,7 +177,6 @@ const exportDiagram = ({ bin, root, sourceRel, outDir, env }) => {
       );
     }
     mkdirSync(outDir, { recursive: true });
-    const id = basename(sourceRel, ".architecture.json");
     const lightName = `${id}-light.svg`;
     const darkName = `${id}-dark.svg`;
     writeFileSync(join(outDir, lightName), readFileSync(light));
@@ -117,7 +198,14 @@ export const exportArchifyDiagrams = ({
   mkdirSync(outDir, { recursive: true });
   for (const diagram of DIAGRAMS) validateDiagram({ bin: archifyBin, root, sourceRel: diagram.source, env });
   const exported = DIAGRAMS.map((diagram) =>
-    exportDiagram({ bin: archifyBin, root, sourceRel: diagram.source, outDir, env }),
+    exportDiagram({
+      bin: archifyBin,
+      root,
+      sourceRel: diagram.source,
+      id: diagram.id,
+      outDir,
+      env,
+    }),
   );
   return { diagrams: exported };
 };
@@ -128,21 +216,44 @@ const parseArgs = (argv) => {
     if (argv[i] === "--root") options.root = resolve(argv[++i]);
     else if (argv[i] === "--out") options.outDir = resolve(argv[++i]);
     else if (argv[i] === "--bin") options.archifyBin = argv[++i];
+    else if (argv[i] === "--write") options.write = true;
+    else if (argv[i] === "--check") options.check = true;
     else throw new Error(`option inconnue : ${argv[i]}`);
   }
   return options;
 };
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const main = () => {
   try {
     const options = parseArgs(process.argv.slice(2));
     const root = options.root ?? repoDir;
+    if (options.write) {
+      const target = join(root, LIFECYCLE_SOURCE);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, renderLifecycleJson());
+      console.log(`archify : ${LIFECYCLE_SOURCE} écrit depuis la table`);
+      return;
+    }
+    const errors = checkLifecycleSource(root);
+    if (errors.length > 0) {
+      for (const error of errors) console.error(`archify : ${error}`);
+      process.exit(1);
+    }
+    console.log(`archify : ${LIFECYCLE_SOURCE} synchronisé avec la table`);
+    if (options.check) return;
     const outDir = options.outDir ?? resolve(root, "site/public/archify");
-    const { diagrams } = exportArchifyDiagrams({ ...options, root, outDir });
+    const { diagrams } = exportArchifyDiagrams({
+      root,
+      outDir,
+      archifyBin: options.archifyBin,
+      env: {},
+    });
     const where = relative(root, outDir) || outDir;
     console.log(`archify : ${diagrams.length} schéma(s) validé(s) et exporté(s) (${where})`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-}
+};
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

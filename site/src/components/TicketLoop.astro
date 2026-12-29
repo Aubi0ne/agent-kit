@@ -1,0 +1,304 @@
+---
+// Island de la page Learn « La boucle d'un ticket » : six étapes construites depuis la table typée
+// (`site/src/archify/ticket-loop.ts`). Le SVG vient de l'export archify du build Docker
+// (`site/src/generated/archify/`, thème clair et sombre) ; à défaut, un SVG statique déterministe
+// issu de la même table garde la page lisible sans JavaScript.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { TICKET_LOOP_STATES, TICKET_LOOP_STEPS, stepBoundLabel } from "../archify/ticket-loop.ts";
+import { decorateArchifySvg, renderFallbackSvg } from "../archify/svg.ts";
+
+const svgDir = fileURLToPath(new URL("../generated/archify/", import.meta.url));
+const stateIds = TICKET_LOOP_STATES.map((state) => state.id);
+const files = existsSync(svgDir) ? readdirSync(svgDir).filter((file) => file.endsWith(".svg")).sort() : [];
+
+let lightSvg: string;
+let darkSvg: string;
+if (files.length === 0) {
+  lightSvg = renderFallbackSvg(TICKET_LOOP_STEPS);
+  darkSvg = lightSvg;
+} else {
+  const read = (file: string) => decorateArchifySvg(readFileSync(join(svgDir, file), "utf8"), stateIds);
+  const darkFile = files.find((file) => /dark|sombre/i.test(file));
+  const lightFile = files.find((file) => !/dark|sombre/i.test(file)) ?? darkFile ?? files[0];
+  lightSvg = read(lightFile);
+  darkSvg = darkFile === undefined ? lightSvg : read(darkFile);
+}
+
+const steps = TICKET_LOOP_STEPS.map((step, index) => ({
+  ...step,
+  index,
+  boundLabel: stepBoundLabel(step),
+}));
+---
+
+<section
+  class="ticket-loop"
+  data-ticket-loop
+  data-step-count={steps.length}
+  tabindex="0"
+  aria-label="La boucle d'un ticket, étape par étape"
+>
+  <div
+    class="ticket-loop__diagram"
+    data-loop-diagram
+    data-dual={darkSvg !== lightSvg ? "true" : undefined}
+  >
+    <span class="ticket-loop__svg ticket-loop__svg--light" set:html={lightSvg} />
+    {darkSvg !== lightSvg && <span class="ticket-loop__svg ticket-loop__svg--dark" set:html={darkSvg} />}
+  </div>
+
+  <div class="ticket-loop__controls">
+    <button type="button" class="ticket-loop__control" data-loop-prev aria-label="Étape précédente" disabled>
+      Précédent
+    </button>
+    <div class="ticket-loop__dots" role="tablist" aria-label="Points d'étape">
+      {steps.map((step) => (
+        <button
+          type="button"
+          role="tab"
+          class="ticket-loop__dot-button"
+          id={`ticket-loop-dot-${step.id}`}
+          data-loop-dot
+          data-step-index={step.index}
+          aria-controls={`ticket-loop-panel-${step.id}`}
+          aria-selected={step.index === 0 ? "true" : "false"}
+          aria-current={step.index === 0 ? "step" : undefined}
+          aria-label={`Étape ${step.index + 1} : ${step.title}`}
+          tabindex={step.index === 0 ? 0 : -1}
+        >
+          <span class="ticket-loop__dot" aria-hidden="true"></span>
+          <span class="ticket-loop__dot-label">{step.title}</span>
+        </button>
+      ))}
+    </div>
+    <button type="button" class="ticket-loop__control" data-loop-next aria-label="Étape suivante">Suivant</button>
+  </div>
+
+  <p class="ticket-loop__status" aria-live="polite">
+    Étape <span data-loop-current>1</span> sur {steps.length} — <span data-loop-title>{steps[0].title}</span>
+  </p>
+
+  <ol class="ticket-loop__panels">
+    {steps.map((step) => (
+      <li
+        id={`ticket-loop-panel-${step.id}`}
+        class="ticket-loop__panel"
+        data-loop-panel
+        data-step-index={step.index}
+        data-step-id={step.id}
+        data-step-title={step.title}
+        data-states={step.states.join(" ")}
+        data-active={step.index === 0 ? "true" : "false"}
+        role="tabpanel"
+        aria-labelledby={`ticket-loop-dot-${step.id}`}
+      >
+        <h3 class="ticket-loop__panel-title">{step.title}</h3>
+        <p>{step.summary}</p>
+        {step.boundLabel !== null && <p class="ticket-loop__bound">{step.boundLabel}</p>}
+      </li>
+    ))}
+  </ol>
+</section>
+
+<script>
+  const setupTicketLoop = (root) => {
+    const panels = [...root.querySelectorAll("[data-loop-panel]")];
+    const dots = [...root.querySelectorAll("[data-loop-dot]")];
+    const previous = root.querySelector("[data-loop-prev]");
+    const next = root.querySelector("[data-loop-next]");
+    const current = root.querySelector("[data-loop-current]");
+    const title = root.querySelector("[data-loop-title]");
+    const states = [...root.querySelectorAll(".ticket-loop__diagram [data-loop-state]")];
+    let active = 0;
+
+    const show = (index) => {
+      active = Math.max(0, Math.min(panels.length - 1, index));
+      root.dataset.enhanced = "true";
+      panels.forEach((panel, i) => {
+        panel.hidden = i !== active;
+        panel.dataset.active = i === active ? "true" : "false";
+      });
+      dots.forEach((dot, i) => {
+        dot.setAttribute("aria-selected", i === active ? "true" : "false");
+        if (i === active) dot.setAttribute("aria-current", "step");
+        else dot.removeAttribute("aria-current");
+        dot.tabIndex = i === active ? 0 : -1;
+      });
+      const highlighted = new Set((panels[active].dataset.states ?? "").split(/\s+/).filter(Boolean));
+      for (const node of states) {
+        const on = highlighted.has(node.dataset.loopState ?? "");
+        node.toggleAttribute("data-loop-highlight", on);
+        node.classList.toggle("ticket-loop__state--active", on);
+      }
+      if (previous) previous.disabled = active === 0;
+      if (next) next.disabled = active === panels.length - 1;
+      if (current) current.textContent = String(active + 1);
+      if (title) title.textContent = panels[active].dataset.stepTitle ?? "";
+    };
+
+    previous?.addEventListener("click", () => show(active - 1));
+    next?.addEventListener("click", () => show(active + 1));
+    dots.forEach((dot, index) => dot.addEventListener("click", () => show(index)));
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        show(active + 1);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        show(active - 1);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        show(0);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        show(panels.length - 1);
+      }
+    });
+    show(0);
+  };
+
+  for (const root of document.querySelectorAll("[data-ticket-loop]")) setupTicketLoop(root);
+</script>
+
+<style>
+  .ticket-loop {
+    margin-block: 1.5rem;
+    padding: 1rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg-nav);
+    color: var(--sl-color-text);
+  }
+  .ticket-loop:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 2px;
+  }
+  .ticket-loop__diagram {
+    overflow-x: auto;
+  }
+  .ticket-loop__diagram svg {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+  }
+  .ticket-loop__diagram[data-dual="true"] .ticket-loop__svg--dark {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .ticket-loop__diagram[data-dual="true"] .ticket-loop__svg--light {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .ticket-loop__diagram[data-dual="true"] .ticket-loop__svg--dark {
+    display: block;
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .ticket-loop__diagram[data-dual="true"] .ticket-loop__svg--light {
+      display: none;
+    }
+    :global(:root:not([data-theme="light"])) .ticket-loop__diagram[data-dual="true"] .ticket-loop__svg--dark {
+      display: block;
+    }
+  }
+  .ticket-loop[data-enhanced="true"] .ticket-loop__diagram :global([data-loop-state]) {
+    opacity: 0.35;
+    transition: opacity 0.15s ease;
+  }
+  .ticket-loop[data-enhanced="true"] .ticket-loop__diagram :global([data-loop-state][data-loop-highlight]) {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px var(--sl-color-accent));
+  }
+  .ticket-loop__controls {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5rem;
+    margin-block-start: 0.75rem;
+  }
+  .ticket-loop__control,
+  .ticket-loop__dot-button {
+    min-height: 44px;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--sl-color-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .ticket-loop__control {
+    padding: 0.5rem 0.75rem;
+    white-space: nowrap;
+  }
+  .ticket-loop__control:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
+  .ticket-loop__dots {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.25rem;
+  }
+  .ticket-loop__dot-button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    font-size: 0.72rem;
+    line-height: 1.15;
+  }
+  .ticket-loop__dot-button[aria-selected="true"] {
+    border-color: var(--sl-color-accent);
+    color: var(--sl-color-text-accent, var(--sl-color-accent));
+  }
+  .ticket-loop__dot {
+    display: block;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 999px;
+    background: var(--sl-color-gray-4, #6b7280);
+  }
+  .ticket-loop__dot-button[aria-selected="true"] .ticket-loop__dot {
+    background: var(--sl-color-accent);
+  }
+  .ticket-loop__status {
+    margin-block: 0.5rem 0.25rem;
+    font-size: 0.85rem;
+  }
+  .ticket-loop__panels {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ticket-loop__panel {
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+  .ticket-loop__panel-title {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+  .ticket-loop__bound {
+    margin: 0.25rem 0 0;
+    font-weight: 600;
+  }
+  @media (max-width: 520px) {
+    .ticket-loop__controls {
+      flex-wrap: wrap;
+    }
+    .ticket-loop__dots {
+      grid-template-columns: 1fr;
+      order: -1;
+      flex-basis: 100%;
+    }
+    .ticket-loop__dot-button {
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: 0.5rem;
+      padding: 0.5rem;
+      text-align: left;
+    }
+  }
+</style>
