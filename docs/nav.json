@@ -55,6 +55,7 @@
             { "label": "Description de PR", "path": "docs/features/pr-description.md" },
             { "label": "Revue de design", "path": "docs/features/design-review.md" },
             { "label": "Vérification UI (verify-ui)", "path": "docs/features/verify-ui.md" },
+            { "label": "Learn : island de la boucle et archify", "path": "docs/features/learn-boucle-island.md" },
             { "label": "Outils retirés", "path": "docs/features/retired-tools.md" },
             { "label": "Catalogue de modèles", "path": "docs/features/models-catalogue.md" },
             { "label": "Allowlist de modèles", "path": "docs/features/models-allowlist.md" },
