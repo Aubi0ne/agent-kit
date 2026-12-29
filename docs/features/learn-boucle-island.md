@@ -22,7 +22,7 @@ compare ses bornes aux constantes du code (`MAX_GATE_FIXES`, `MAX_VERIFY_SENDS`,
 `MAX_REVIEW_ROUNDS`) et refuse une source `*.lifecycle.json` qui divergerait de la table, donc
 jamais éditée à la main. Le build Docker du site valide puis exporte les SVG avec archify 3.3.5
 (`ARCHIFY_UPDATE_CHECK_DISABLED=1`, hors réseau, sans Chrome), sans que `just check-docs` ni
-`harness/` ne dépendent d'archify (ADR 0039).
+`harness/` ne dépendent d'archify (ADR 0041, avec l'ADR 0039 pour le build Docker).
 
 ## Preuves
 
@@ -37,7 +37,7 @@ jamais éditée à la main. Le build Docker du site valide puis exporte les SVG 
 ## Hors périmètre
 
 La prose de la page (#256), le player Story, la vidéo et le SVG animé d'archify. Le schéma
-archify des trois couches (#325) suit le même ADR dans son propre ticket.
+archify des trois couches (#325) est livré par l'ADR 0039.
 
 ## Risques connus
 

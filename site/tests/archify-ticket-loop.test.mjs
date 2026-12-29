@@ -128,10 +128,7 @@ test("la table typée de la boucle pilote les bornes et la source archify, sans 
 });
 
 test("un ADR acte archify au build du site pour les deux schémas Learn (#326)", () => {
-  const adrFile = readdirSync(join(kit, "docs/adr")).find((file) => /archify/i.test(file) && file.endsWith(".md"));
-  assert.ok(adrFile, "ADR archify absente de docs/adr/");
-  const adr = readFileSync(join(kit, "docs/adr", adrFile), "utf8");
-  for (const token of [
+  const tokens = [
     "archify",
     "build du site",
     "#325",
@@ -141,11 +138,14 @@ test("un ADR acte archify au build du site pour les deux schémas Learn (#326)",
     "archify validate",
     "archify export-svg --theme both",
     "sens unique",
-  ]) {
-    assert.ok(adr.includes(token), `ADR archify : mention attendue absente : ${token}`);
-  }
+  ];
+  const adrs = readdirSync(join(kit, "docs/adr"))
+    .filter((file) => /archify/i.test(file) && file.endsWith(".md"))
+    .map((file) => ({ file, content: readFileSync(join(kit, "docs/adr", file), "utf8") }));
+  const adr = adrs.find(({ content }) => tokens.every((token) => content.includes(token)));
+  assert.ok(adr, "aucun ADR archify ne couvre les deux schémas Learn");
   const index = readFileSync(join(kit, "docs/adr/README.md"), "utf8");
-  assert.ok(index.includes(adrFile), "index des ADR sans l'ADR archify");
+  assert.ok(index.includes(adr.file), "index des ADR sans l'ADR archify");
 });
 
 test("l'island de la boucle expose six étapes, les contrôles clavier et le surlignage SVG (#326)", async () => {

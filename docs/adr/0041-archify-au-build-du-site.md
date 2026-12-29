@@ -2,9 +2,12 @@
 
 **Date :** 2026-12-25
 **Statut :** accepted
+**Complète :** l'[ADR 0039](0039-archify-dans-l-image-du-site.md) (même dépendance archify dans
+l'image Docker du site, avec la source lifecycle générée depuis la table typée et l'island de la
+boucle).
 
 Les schémas Learn des deux pages qui portent une structure ou un processus — les couches (`#325`) et
-la boucle d'un ticket (`#326`) — sont écrits en JSON archify versionné (`*.lifecycle.json`) et
+la boucle d'un ticket (`#326`) — sont écrits en JSON archify versionné (`*.architecture.json`, `*.lifecycle.json`) et
 rendus en SVG au build de l'image du site. Le build lance `archify validate` puis
 `archify export-svg --theme both` (Node seul, hors réseau, sans Chrome, sortie déterministe) ;
 l'outillage vit côté site (`site/`, `Dockerfile`), jamais dans `just check-docs` ni dans `harness/`.
