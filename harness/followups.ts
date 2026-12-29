@@ -7,7 +7,8 @@
  * Un run n'attend jamais un humain (ADR 0025) : chaque tick relit l'état de la forge et ne relance
  * que ce qu'un changement d'état justifie. L'idempotence de `rework` est la clé (PR, SHA de tête,
  * check) ; celle de `refresh` est (PR, SHA de tête, SHA de base comparée) ; celle d'`after-merge`
- * est le retrait du label `agent:pr-open`, doublé d'un journal local.
+ * est le retrait du label `agent:pr-open` (ou `ready-for-human` après une escalade), doublé d'un
+ * journal local.
  *
  * Aucune dépendance, aucun import d'adapter : TypeScript effaçable uniquement.
  */
@@ -59,6 +60,10 @@ export interface FollowupPr {
   /** Date de merge rapportée par la forge (`mergedAt`), quand elle existe. */
   readonly mergedAt?: string;
   readonly closed: boolean;
+  /** Issue passée de `agent:pr-open` à `ready-for-human` : seul l'`after-merge` la suit encore. */
+  readonly escalated?: boolean;
+  /** Issue fermée sur la forge ; seule condition où un `after-merge` manqué se rejoue sans risque. */
+  readonly issueClosed?: boolean;
   readonly mergeable: Mergeability;
   /** Checks requis lus sur la tête ; la liste complète est exposée (tous états). */
   readonly checks: ReadonlyArray<RequiredCheck>;
@@ -111,12 +116,33 @@ export interface FollowupPlanOptions {
   readonly activeRefreshPrs?: ReadonlyArray<string>;
   /** Deux corrections automatiques ; le 3e échec du même check passe à un humain (AC-2). */
   readonly maxAttempts?: number;
+  /** Horloge du plan ; borne le rejeu et le rattrapage des `after-merge`. */
+  readonly now?: Date;
 }
 
 export const reworkKey = (pr: FollowupPr, check: RequiredCheck): string =>
   `rework:${pr.number}:${pr.head}:${check.name}`;
 
 export const afterMergeKey = (pr: FollowupPr): string => `after-merge:${pr.number}`;
+
+/** Unique rejeu d'un `after-merge` dont le run n'a pas abouti. */
+export const afterMergeRetryKey = (pr: FollowupPr): string => `${afterMergeKey(pr)}:retry`;
+
+const HOUR_MS = 3_600_000;
+/** Délai laissé au premier `after-merge` avant de conclure qu'il n'a pas abouti. */
+const AFTER_MERGE_RETRY_MS = HOUR_MS;
+/** Au-delà, un merge manqué n'est plus rattrapé : l'historique ancien ne se rejoue pas. */
+const AFTER_MERGE_CATCH_UP_MS = 14 * 24 * HOUR_MS;
+
+/** Millisecondes depuis le merge ; date absente ou illisible = `undefined`. */
+const mergeAge = (mergedAt: string | undefined, now: Date): number | undefined => {
+  const at = Date.parse(mergedAt ?? "");
+  return Number.isNaN(at) ? undefined : now.getTime() - at;
+};
+
+/** Merge de plus de 24 h : son `after-merge` écrit le journal sans envoyer de notification. */
+export const isLateMerge = (mergedAt: string | undefined, now: Date = new Date()): boolean =>
+  (mergeAge(mergedAt, now) ?? 0) > 24 * HOUR_MS;
 
 export const refreshKey = (pr: FollowupPr): string =>
   `refresh:${pr.number}:${pr.head}:${pr.baseHead ?? ""}`;
@@ -147,11 +173,22 @@ export const planFollowups = (
   const activeReworkPrs = options.activeReworkPrs ?? [];
   const activeRefreshPrs = options.activeRefreshPrs ?? [];
   const maxAttempts = options.maxAttempts ?? 2;
+  const now = options.now ?? new Date();
   let started = 0;
 
   for (const pr of [...prs].sort((a, b) => prNumber(a) - prNumber(b))) {
     if (pr.merged) {
-      const key = afterMergeKey(pr);
+      const age = mergeAge(pr.mergedAt, now);
+      const recent = age !== undefined && age <= AFTER_MERGE_CATCH_UP_MS;
+      if (pr.escalated === true && !recent) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "merge escaladé trop ancien pour être rattrapé" });
+        continue;
+      }
+      // Un `after-merge` abouti retire le label : une issue fermée encore suivie une heure après le
+      // merge prouve un run manqué. Une issue rouverte n'est jamais rejouée, elle serait refermée.
+      const missed =
+        handled.has(afterMergeKey(pr)) && pr.issueClosed === true && recent && age >= AFTER_MERGE_RETRY_MS;
+      const key = missed ? afterMergeRetryKey(pr) : afterMergeKey(pr);
       if (handled.has(key)) {
         skipped.push({ issue: pr.issue, pr: pr.number, reason: "merge déjà journalisé" });
         continue;
@@ -309,8 +346,13 @@ const mergeability = (raw: unknown): Mergeability => {
   return "unknown";
 };
 
+/** Label posé par `reportHuman` à la place de `agent:pr-open`. */
+const ESCALATED_LABEL = "ready-for-human";
+
 /**
  * Lit les PR des issues qui portent `agent:pr-open` : état, tête, mergeabilité et checks requis.
+ * Une issue fermée qui porte `ready-for-human` ne rend que sa PR mergée : l'escalade retire
+ * `agent:pr-open`, mais le merge humain qui suit doit encore déclencher `after-merge`.
  * `gh pr checks` sort non zéro quand un check échoue mais écrit quand même son JSON : on le lit.
  */
 export const readGithubFollowups = async (
@@ -337,13 +379,40 @@ export const readGithubFollowups = async (
         "--label",
         label,
         "--json",
-        "number",
+        "number,state",
       ]),
       "issues",
     ),
     "issues",
   );
   const labeled = new Set(issues.map((issue) => String(issue.number)));
+  const closedIssues = new Set(
+    issues.filter((issue) => String(issue.state ?? "").toUpperCase() === "CLOSED").map((issue) => String(issue.number)),
+  );
+  const escalatedIssues = new Set(
+    records(
+      json(
+        await gh([
+          "issue",
+          "list",
+          "--repo",
+          options.slug,
+          "--state",
+          "closed",
+          "--label",
+          ESCALATED_LABEL,
+          "--limit",
+          "100",
+          "--json",
+          "number",
+        ]),
+        "issues escaladées",
+      ),
+      "issues escaladées",
+    )
+      .map((issue) => String(issue.number))
+      .filter((number) => !labeled.has(number)),
+  );
   const prs = records(
     json(
       await gh([
@@ -383,13 +452,14 @@ export const readGithubFollowups = async (
   const facts: Array<FollowupPr> = [];
   for (const pr of prs) {
     const refs = Array.isArray(pr.closingIssuesReferences) ? pr.closingIssuesReferences : [];
-    const issue = refs
-      .filter(isRecord)
-      .map((ref) => String(ref.number ?? ""))
-      .find((number) => labeled.has(number));
-    if (issue === undefined) continue;
     const state = String(pr.state ?? "").toUpperCase();
     const merged = state === "MERGED" || String(pr.mergedAt ?? "") !== "";
+    const numbers = refs.filter(isRecord).map((ref) => String(ref.number ?? ""));
+    const issue =
+      numbers.find((number) => labeled.has(number)) ??
+      (merged ? numbers.find((number) => escalatedIssues.has(number)) : undefined);
+    if (issue === undefined) continue;
+    const escalated = escalatedIssues.has(issue);
     const closed = state === "CLOSED";
     let checks: ReadonlyArray<RequiredCheck> = [];
     if (!merged && !closed) {
@@ -455,6 +525,8 @@ export const readGithubFollowups = async (
       merged,
       ...(typeof pr.mergedAt === "string" && pr.mergedAt.trim() !== "" ? { mergedAt: pr.mergedAt } : {}),
       closed,
+      ...(escalated ? { escalated } : {}),
+      issueClosed: escalated || closedIssues.has(issue),
       mergeable: mergeableValue,
       checks,
       isDraft: pr.isDraft === true,
@@ -683,17 +755,19 @@ export const closeMergedIssue = async (
   if (forge?.kind !== "github") return { closed: false };
   const run = options.run ?? commandRunner;
   const number = issueNumber(issue);
-  const view = await run("gh", ["issue", "view", number, "--repo", forge.slug, "--json", "state"], repo);
-  const state =
-    view.code === 0
-      ? String((JSON.parse(view.stdout) as { state?: unknown }).state ?? "").toUpperCase()
-      : "";
+  const view = await run("gh", ["issue", "view", number, "--repo", forge.slug, "--json", "state,labels"], repo);
+  const facts = view.code === 0 ? (JSON.parse(view.stdout) as { state?: unknown; labels?: unknown }) : {};
+  const state = String(facts.state ?? "").toUpperCase();
+  // `gh` refuse de retirer un label absent du dépôt : `ready-for-human` ne part que s'il est porté.
+  const escalated =
+    Array.isArray(facts.labels) && facts.labels.some((label) => isRecord(label) && label.name === ESCALATED_LABEL);
   let closed = false;
   if (state === "OPEN") {
     await ghWrite(repo, ["issue", "close", number, "--repo", forge.slug, "--reason", "completed"], run);
     closed = true;
   }
-  await ghWrite(repo, ["issue", "edit", number, "--repo", forge.slug, "--remove-label", prOpenLabel], run);
+  const labels = escalated ? `${prOpenLabel},${ESCALATED_LABEL}` : prOpenLabel;
+  await ghWrite(repo, ["issue", "edit", number, "--repo", forge.slug, "--remove-label", labels], run);
   return { closed };
 };
 
