@@ -56,7 +56,7 @@ plan 'templates/stacks/ts/tsconfig.json' '{"stacks":["ts","ts-web","ts-effect"],
 plan 'templates/project-base/justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff project-base : les quatre stacks'
 plan 'scripts/compose.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff compose.sh : les quatre stacks'
 plan 'tests/retrofit.test.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff retrofit.test.sh : les quatre stacks'
-plan 'justfile' '{"stacks":[],"forges":false}' 'diff justfile seul : défaut fermé, aucun stack'
+plan 'justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff justfile : les quatre stacks'
 plan 'docs/ARCHITECTURE.md' '{"stacks":[],"forges":false}' 'diff docs-only : aucun stack'
 
 # /verify : la consigne hors Cage conditionnée au diff est dans le skill, source unique ci-plan.

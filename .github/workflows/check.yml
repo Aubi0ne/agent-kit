@@ -9,9 +9,6 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
-  schedule:
-    # Passage nocturne (03:17 UTC) : dérive des stacks et de la forge, toujours en --all (#403).
-    - cron: "17 3 * * *"
   # File de merge (ADR 0027) : le groupe est construit sur le main courant, d'où plus besoin de
   # mettre la branche à jour ni d'un `strict_required_status_checks_policy`.
   merge_group:
@@ -28,10 +25,9 @@ permissions:
   contents: read
 
 jobs:
-  # Calcule ce qui doit tourner via scripts/ci-plan.mjs, sans action tierce. Le filtrage est
+  # Calcule ce qui doit tourner avec `git diff --name-only`, sans action tierce. Le filtrage est
   # appliqué au niveau des jobs (`if:`), jamais en `paths:` : les checks requis de main gardent leur
-  # nom et un job sauté vaut succès. Push main : diff before..HEAD (repli --all si base absente,
-  # nulle ou introuvable) ; schedule : --all pour la dérive.
+  # nom et un job sauté vaut succès. Sur push main, tout tourne.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -45,13 +41,16 @@ jobs:
         id: paths
         env:
           # PR : la base de la PR ; file de merge : la pointe de `main` sur laquelle le groupe est
-          # reconstruit (les deux donnent le diff propre à la PR) ; push : le commit `before` pour
-          # differ before..HEAD (absent, nul ou introuvable → --all).
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: node scripts/ci-plan.mjs --event "$GITHUB_EVENT_NAME" --base "$BASE_SHA" --github-output "$GITHUB_OUTPUT"
+          # reconstruit (les deux donnent le diff propre à la PR).
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            node scripts/ci-plan.mjs --all --github-output "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
+          fi
 
-  # Socle : toujours, quel que soit le diff (docs-only, push main, schedule compris). Le guard vit
-  # dans pr-meta.yml.
+  # Socle : toujours, quel que soit le diff (docs-only compris). Le guard vit dans pr-meta.yml.
   check:
     runs-on: ubuntu-latest
     steps:
