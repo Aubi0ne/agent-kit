@@ -40,6 +40,11 @@ courtes et idempotentes suivent une PR déjà ouverte :
   tâche. La notification ntfy reste en priorité 2 et porte `projet · titre · auto|humain · risque`
   avec un lien cliquable (`Click`) et la mention « mergé, prochain ticket prêt : #N » ; un échec
   d'envoi ntfy laisse le journal seul et ne bloque pas `after-merge`.
+  Une escalade remplace `agent:pr-open` par `ready-for-human` : l'issue fermée par le merge humain
+  reste suivie pour `after-merge` seulement, qui retire alors les deux labels. Un run qui n'a pas
+  abouti (label encore là une heure après le merge) est rejoué une fois, uniquement si l'issue est
+  fermée. Rejeu et rattrapage s'arrêtent à 14 jours ; un merge de plus de 24 h ne remplit que le
+  journal. Sans agent ni code du Projet, la tâche tourne sur l'hôte même si `sandbox.required: true`.
 
 `rework` ne rebase jamais, ne change jamais la base et ne force-pushe jamais ; un conflit est
 commenté (branche à rebaser) puis escaladé. `refresh` ne résout jamais un conflit non plus : la
@@ -102,7 +107,8 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
 | `after-merge` enrichi : forge factice → journal `project`/`title`/`url`/`mode`/`risk`/`proofLevel`/`visible`/`ui`/`unproven` en append-only ; champs absents → `unknown`/`false` ; mode `auto` depuis la trace `auto-merge`, sinon `human` | `just check-core` | `followups : after-merge enrichit le journal depuis une forge factice, append-only`, `followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide`, `followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés` |
 | Notification ntfy d'après-merge : priorité 2, `projet · titre · auto/humain · risque`, lien cliquable `Click` et prochain ticket prêt conservé ; échec ntfy → journal seul | `just check-core` | `followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé`, `followups : échec d'envoi ntfy non bloquant, journal seul écrit` |
-| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@27`, `dispatch@20` alignées | `just check-workflows` | `ok` sur les workflows |
+| `after-merge` d'un Projet sandboxé, d'une issue escaladée ou manqué : lancé sans Cage, rejoué une fois, jamais sur une issue rouverte ni après 14 jours | `just check-core` | `followups : after-merge manqué…`, `followups : issue escaladée puis mergée…`, `workflow after-merge : …` |
+| Versions `rework@3`, `refresh@3`, `after-merge@4`, `ticket-to-pr@27`, `dispatch@20` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre
