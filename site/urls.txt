@@ -325,6 +325,12 @@ docs/features/pr-description.md#ce-que-ça-fait
 docs/features/pr-description.md#preuves
 docs/features/pr-description.md#hors-périmètre
 docs/features/pr-description.md#risques-connus
+docs/features/prune-worktrees.md
+docs/features/prune-worktrees.md#ce-que-ça-fait
+docs/features/prune-worktrees.md#pilotage-et-pièges
+docs/features/prune-worktrees.md#preuves
+docs/features/prune-worktrees.md#hors-périmètre
+docs/features/prune-worktrees.md#risques-connus
 docs/features/pydantic-schemas.md
 docs/features/pydantic-schemas.md#ce-que-ça-fait
 docs/features/pydantic-schemas.md#preuves

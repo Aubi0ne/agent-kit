@@ -275,6 +275,12 @@ check-contract path *args:
 project-status target *args:
     @node "{{ justfile_directory() }}/scripts/project-status.mjs" "$@"
 
+# Liste les worktrees terminés (dry-run par défaut) ; --apply les retire sans forcer (#429).
+[no-cd]
+[positional-arguments]
+prune-worktrees *args:
+    @node "{{ justfile_directory() }}/scripts/prune-worktrees.mjs" "$@"
+
 # Scripts du socle et du kit : exécutables, syntaxe valide, comportement prouvé (cinq suites bornées).
 check-templates:
     #!/usr/bin/env bash
@@ -283,7 +289,7 @@ check-templates:
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       bash -n "$f"
     done
-    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs scripts/whats-new.mjs; do
+    for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs scripts/whats-new.mjs scripts/prune-worktrees.mjs; do
       test -x "$f" || { echo "$f n'est pas exécutable" >&2; exit 1; }
       node --check "$f"
     done
@@ -497,6 +503,10 @@ check-secrets:
 check-t3-restart:
     bash tests/t3-restart.test.sh
 
+# Rétention des worktrees terminés (#429) : fixtures git, dry-run, --apply, refus et branches conservées.
+check-prune-worktrees:
+    node --test tests/prune-worktrees.test.mjs
+
 # Modèle kit / home : contrat vérifié de bout en bout.
 check-kit:
     bash tests/home-template.test.sh
@@ -548,7 +558,7 @@ check-whats-new:
 
 # Runner silencieux du template : affiche « ✓ recette » puis RESULT: PASS, et la sortie complète en échec.
 check:
-    @CHECK_JOBS="${CHECK_JOBS:-4}" ./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-whats-new
+    @CHECK_JOBS="${CHECK_JOBS:-4}" ./templates/project-base/scripts/check.sh check-secrets check-templates check-core check-egress check-sync-workflows check-drain-workflows check-t3-restart check-prune-worktrees check-workflows check-ci-plan check-stacks-unit check-executor-unit check-skills check-docs check-kit check-recipes check-retired-tools check-guardrails check-runs check-whats-new
 
 # Preuve /verify du kit exécutable DANS une Cage (ticket-to-pr sandboxé) : check complet (journal
 # détaillé) et guard du template (rouge puis levé), écrits dans VERIFY_ARTIFACTS_DIR (défaut

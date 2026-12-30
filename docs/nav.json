@@ -73,6 +73,7 @@
             { "label": "Commentaires de ticket", "path": "docs/features/ticket-comments.md" },
             { "label": "CI par impact", "path": "docs/features/ci-impact.md" },
             { "label": "Redémarrage T3", "path": "docs/features/t3-restart.md" },
+            { "label": "Rétention des worktrees", "path": "docs/features/prune-worktrees.md" },
             { "label": "Runs observables", "path": "docs/features/runs.md" },
             { "label": "Glance", "path": "docs/features/glance.md" },
             { "label": "Nouveautés (whats-new)", "path": "docs/features/whats-new.md" },
