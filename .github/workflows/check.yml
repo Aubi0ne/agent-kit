@@ -54,9 +54,11 @@ jobs:
   # Socle : toujours, quel que soit le diff, sans filtre `paths:` ni job requis sauté. Un diff
   # docs-only (liste blanche fermée de scripts/ci-plan.mjs) ne lance que le sous-ensemble
   # documenté dans ce même job ; tout autre chemin, mixte ou inconnu, lance le check complet.
-  # Le guard vit dans pr-meta.yml.
+  # `if: !cancelled()` : même si `plan` échoue, le job requis tourne et `docs_only` vide retombe
+  # sur le check complet. Le guard vit dans pr-meta.yml.
   check:
     needs: plan
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

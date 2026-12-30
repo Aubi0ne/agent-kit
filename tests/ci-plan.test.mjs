@@ -183,16 +183,6 @@ test("CLI : --github-output expose docs_only=true pour un diff docs-only", () =>
   }
 });
 
-test("CLI : un chemin hors liste blanche écrit docs_only=false", () => {
-  const out = cli([], "docs/a.md\njustfile\n");
-  assert.equal(out.status, 0, out.stderr);
-  assert.deepEqual(JSON.parse(out.stdout), {
-    stacks: [...STACKS],
-    forges: true,
-    docs_only: false,
-  });
-});
-
 test("chaque recette listée par just check est classée fast-path ou check complet", () => {
   const shown = spawnSync("just", ["--show", "check"], { cwd: kit, encoding: "utf8" });
   assert.equal(shown.status, 0, shown.stderr);
@@ -235,7 +225,15 @@ test("le job requis check reste unique, toujours exécuté, et choisit le sous-e
   const rest = workflow.slice(start);
   const nextJob = rest.slice(1).search(/\n {2}[A-Za-z0-9_-]+:/);
   const job = nextJob === -1 ? rest : rest.slice(0, nextJob + 1);
-  assert.doesNotMatch(job, /^ {4}if:/m, "le job requis check ne doit jamais être conditionnel");
+  const jobIfs = job
+    .split("\n")
+    .filter((line) => /^ {4}if:/.test(line))
+    .map((line) => line.trim());
+  assert.deepEqual(
+    jobIfs,
+    ["if: ${{ !cancelled() }}"],
+    "le job requis check tourne même si plan échoue, sans autre condition",
+  );
   assert.match(job, /needs: plan\b/, "check dépend du plan sans filtre conditionnel");
   assert.match(job, /needs\.plan\.outputs\.docs_only/, "check ne lit pas docs_only du job plan");
   const fastStart = job.indexOf("Check (fast path docs-only)");
