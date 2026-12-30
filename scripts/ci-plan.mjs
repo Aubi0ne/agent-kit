@@ -39,6 +39,7 @@ export const FULL_CHECK_RECIPES = [
   "check-sync-workflows",
   "check-drain-workflows",
   "check-t3-restart",
+  "check-prune-worktrees",
   "check-workflows",
   "check-ci-plan",
   "check-stacks-unit",
