@@ -39,6 +39,9 @@ export type { MergeDecision, MergeDecisionInput, MergeDecisionResult };
 export const CHECK_STATES = ["pass", "fail", "pending", "skipping"] as const;
 export type CheckState = (typeof CHECK_STATES)[number];
 
+/** Label humain qui désigne la prochaine PR à rafraîchir (ADR 0036). */
+export const MERGE_NEXT_LABEL = "merge-next";
+
 /** Check requis d'une PR, tel que la forge le rapporte sur la tête. */
 export interface RequiredCheck {
   readonly name: string;
@@ -175,6 +178,7 @@ export const planFollowups = (
   const maxAttempts = options.maxAttempts ?? 2;
   const now = options.now ?? new Date();
   let started = 0;
+  const refreshCandidates: Array<{ readonly pr: FollowupPr; readonly key: string; readonly mergeNext: boolean }> = [];
 
   for (const pr of [...prs].sort((a, b) => prNumber(a) - prNumber(b))) {
     if (pr.merged) {
@@ -230,13 +234,22 @@ export const planFollowups = (
         skipped.push({ issue: pr.issue, pr: pr.number, reason: "refresh déjà tenté pour cette tête et cette base" });
         continue;
       }
-      if (started >= slots) {
-        skipped.push({ issue: pr.issue, pr: pr.number, reason: "aucune place pour un refresh" });
+      const labels = pr.labels;
+      if (
+        typeof pr.isDraft !== "boolean" ||
+        !Array.isArray(labels) ||
+        !labels.every((label) => typeof label === "string") ||
+        pr.mergeable !== "mergeable"
+      ) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "état de PR illisible : aucun refresh" });
         continue;
       }
-      actions.push({ type: "refresh", pr, key });
-      handled.add(key);
-      started++;
+      const mergeNext = labels.includes(MERGE_NEXT_LABEL);
+      if (pr.isDraft && !mergeNext) {
+        skipped.push({ issue: pr.issue, pr: pr.number, reason: "brouillon sans label merge-next" });
+        continue;
+      }
+      refreshCandidates.push({ pr, key, mergeNext });
       continue;
     }
     if (activeRefreshPrs.includes(pr.number)) {
@@ -271,6 +284,27 @@ export const planFollowups = (
     handled.add(key);
     attempts.push({ key, pr: pr.number, check: check.name, head: pr.head });
     started++;
+  }
+  const orderedCandidates = [...refreshCandidates].sort((a, b) => {
+    if (a.mergeNext !== b.mergeNext) return a.mergeNext ? -1 : 1;
+    return prNumber(a.pr) - prNumber(b.pr);
+  });
+  const candidate = orderedCandidates[0];
+  if (candidate !== undefined) {
+    if (started >= slots) {
+      skipped.push({ issue: candidate.pr.issue, pr: candidate.pr.number, reason: "aucune place pour un refresh" });
+    } else {
+      actions.push({ type: "refresh", pr: candidate.pr, key: candidate.key });
+      handled.add(candidate.key);
+      started++;
+    }
+    for (const other of orderedCandidates.slice(1)) {
+      skipped.push({
+        issue: other.pr.issue,
+        pr: other.pr.number,
+        reason: "refresh unique par tick : une autre PR est prioritaire",
+      });
+    }
   }
   return { actions, skipped, state: { attempts, handled: [...handled] } };
 };
@@ -462,6 +496,7 @@ export const readGithubFollowups = async (
     const escalated = escalatedIssues.has(issue);
     const closed = state === "CLOSED";
     let checks: ReadonlyArray<RequiredCheck> = [];
+    let checksReadable = true;
     if (!merged && !closed) {
       const result = await run(
         "gh",
@@ -477,6 +512,9 @@ export const readGithubFollowups = async (
             ...(typeof check.link === "string" && check.link.trim() !== "" ? { link: check.link.trim() } : {}),
           }))
           .filter((check) => check.name !== "");
+      } else {
+        // Sans check, `gh` sort en code 1, stdout vide et ce message : liste vide, pas une erreur.
+        checksReadable = /^no (required )?checks reported\b/m.test(result.stderr);
       }
     }
     // Retard sur la base (ADR 0029) : compare de la branche de base (résolue à l'appel, jamais un
@@ -493,7 +531,8 @@ export const readGithubFollowups = async (
     if (
       !merged &&
       !closed &&
-      mergeableValue !== "conflicting" &&
+      checksReadable &&
+      mergeableValue === "mergeable" &&
       !checks.some((check) => check.state === "fail") &&
       baseName !== "" &&
       headOid !== ""
@@ -529,8 +568,8 @@ export const readGithubFollowups = async (
       issueClosed: escalated || closedIssues.has(issue),
       mergeable: mergeableValue,
       checks,
-      isDraft: pr.isDraft === true,
-      labels: labelNames(pr.labels),
+      ...(typeof pr.isDraft === "boolean" ? { isDraft: pr.isDraft } : {}),
+      ...(Array.isArray(pr.labels) ? { labels: labelNames(pr.labels) } : {}),
       body: typeof pr.body === "string" ? pr.body : "",
       files: filePaths(pr.files),
       ...(behindBy === undefined ? {} : { behindBy }),

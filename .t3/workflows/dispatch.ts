@@ -20,8 +20,9 @@
  * tickets claimés puis morts à `resolve` en ~100 ms.
  *
  * Avant tout nouveau ticket, le tick relit l'état de la forge et lance les suivis dus (`rework` sur
- * un check requis en échec, `refresh` sur une branche en retard sur sa base, `after-merge` sur une
- * PR mergée) sous une clé idempotente (ADR 0025, 0029). Après les suivis, le ratchet quotidien
+ * un check requis en échec, un seul `refresh` par tick et par Projet choisi parmi les branches en
+ * retard (priorité `merge-next`, sinon la plus ancienne prête), `after-merge` sur une PR mergée)
+ * sous une clé idempotente (ADR 0025, 0029, 0036). Après les suivis, le ratchet quotidien
  * (opt-in `ratchet.files`, #233) peut lancer un run qui résorbe une entrée de dette du Projet : au
  * plus un par jour, jamais sur une entrée déjà en PR.
  *
@@ -124,7 +125,7 @@ const postNtfy = async (
 
 export default workflow(
   "dispatch",
-  { version: 22, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
+  { version: 23, payload: Tick, concurrency: 1, triggers: [every("1 minute")] },
   Effect.fn(function* (tick) {
     // Pause posée (drainage, maintenance, disjoncteur) : aucun run ne démarre, mais les
     // notifications humaines continuent (#247, AC-2) : une pause prolongée est elle-même une
