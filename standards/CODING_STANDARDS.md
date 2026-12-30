@@ -37,7 +37,12 @@ passe de revue de design sur captures (`DR-n`), jamais à un goût personnel.
 
 ## Gestion d'erreurs
 - **STD-010** ⛔ — Aucune erreur avalée : chaque `catch` traite, enrichit et relance, ou convertit
-  en résultat typé. Logger puis continuer dans un état incohérent est un blocker.
+  en résultat typé. Logger puis continuer dans un état incohérent est un blocker. Une lecture en
+  échec (CLI, API, fichier, git) ne se convertit jamais en valeur vide qu'un consommateur ne
+  distingue pas d'un résultat vide légitime (`[]`, `false`, `undefined`, date de secours). La
+  fonction rend un résultat typé (`ok` / `absent` / `error`) ou remonte une raison dans le rapport
+  du step. Une décision (alerte, claim, reaper, verdict de check) ne se prend jamais sur une lecture
+  en échec. Le relecteur vérifie chaque nouveau consommateur d'une lecture existante.
 - **STD-011** ⛔ — Toute entrée externe (HTTP, CLI, fichier, env, file de messages, sortie de LLM)
   est validée par un schéma au point d'entrée ; à l'intérieur, on fait confiance aux types. Tout
   payload sérialisé ou polymorphe relu depuis le stockage (colonne JSON, cache, file) est validé

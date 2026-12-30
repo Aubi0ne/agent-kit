@@ -51,13 +51,13 @@ plan() {
   out=$(printf '%s\n' "$input" | node "$repo/scripts/ci-plan.mjs")
   check "$label" '[ "$out" = "$expected" ]'
 }
-plan 'templates/stacks/ts-web/index.html' '{"stacks":["ts-web"],"forges":false}' 'diff ts-web seul : ts-web seul'
-plan 'templates/stacks/ts/tsconfig.json' '{"stacks":["ts","ts-web","ts-effect"],"forges":false}' 'diff ts : ts et ses héritiers'
-plan 'templates/project-base/justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff project-base : les quatre stacks'
-plan 'scripts/compose.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff compose.sh : les quatre stacks'
-plan 'tests/retrofit.test.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff retrofit.test.sh : les quatre stacks'
-plan 'justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true}' 'diff justfile : les quatre stacks'
-plan 'docs/ARCHITECTURE.md' '{"stacks":[],"forges":false}' 'diff docs-only : aucun stack'
+plan 'templates/stacks/ts-web/index.html' '{"stacks":["ts-web"],"forges":false,"docs_only":false}' 'diff ts-web seul : ts-web seul'
+plan 'templates/stacks/ts/tsconfig.json' '{"stacks":["ts","ts-web","ts-effect"],"forges":false,"docs_only":false}' 'diff ts : ts et ses héritiers'
+plan 'templates/project-base/justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true,"docs_only":false}' 'diff project-base : les quatre stacks'
+plan 'scripts/compose.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true,"docs_only":false}' 'diff compose.sh : les quatre stacks'
+plan 'tests/retrofit.test.sh' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true,"docs_only":false}' 'diff retrofit.test.sh : les quatre stacks'
+plan 'justfile' '{"stacks":["python","ts","ts-web","ts-effect"],"forges":true,"docs_only":false}' 'diff justfile : les quatre stacks'
+plan 'docs/ARCHITECTURE.md' '{"stacks":[],"forges":false,"docs_only":true}' 'diff docs-only : aucun stack'
 
 # /verify : la consigne hors Cage conditionnée au diff est dans le skill, source unique ci-plan.
 check '/verify exige check-stacks hors Cage via ci-plan' 'grep -q "just check-stacks" "$repo/.agents/skills/verify/SKILL.md" && grep -q "ci-plan" "$repo/.agents/skills/verify/SKILL.md" && grep -qi "hors Cage" "$repo/.agents/skills/verify/SKILL.md"'
