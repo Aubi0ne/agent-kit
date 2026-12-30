@@ -45,6 +45,11 @@ courtes et idempotentes suivent une PR déjà ouverte :
   tâche. La notification ntfy reste en priorité 2 et porte `projet · titre · auto|humain · risque`
   avec un lien cliquable (`Click`) et la mention « mergé, prochain ticket prêt : #N » ; un échec
   d'envoi ntfy laisse le journal seul et ne bloque pas `after-merge`.
+  Une escalade remplace `agent:pr-open` par `ready-for-human` : l'issue fermée par le merge humain
+  reste suivie pour `after-merge` seulement, qui retire alors les deux labels. Un run qui n'a pas
+  abouti (label encore là une heure après le merge) est rejoué une fois, uniquement si l'issue est
+  fermée. Rejeu et rattrapage s'arrêtent à 14 jours ; un merge de plus de 24 h ne remplit que le
+  journal. Sans agent ni code du Projet, la tâche tourne sur l'hôte même si `sandbox.required: true`.
 
 `rework` ne rebase jamais, ne change jamais la base et ne force-pushe jamais ; un conflit est
 commenté (branche à rebaser) puis escaladé. `refresh` ne résout jamais un conflit non plus : la
@@ -100,7 +105,7 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Check rouge → un rework par clé, deux ticks sur le même état n'en lancent qu'un ; 3e échec → `ready-for-human` sans run ; merge → un `after-merge` ; conflit → commentaire sans rebase | `just check-core` | `followups : …` verts dans `tests/core.test.ts` |
 | Worktree sur la branche de la PR, push normal : un non-fast-forward échoue, aucun force | `just check-core` | `rework : worktree sur la branche de la PR, push normal sans force` |
 | Retard sur la base sans check rouge → un refresh par clé (PR, tête, base), check rouge prioritaire, run actif ou place manquante → attente ; retard lu par compare, en best-effort | `just check-core` | `followups : PR en retard…`, `followups : check rouge prioritaire…`, `followups : refresh bloqué…`, `followups : lecture de la forge, retard…` |
-| Refresh paresseux : N PR en retard → un seul refresh par tick et par Projet ; `merge-next` prioritaire, plus ancienne prête par défaut, brouillon seulement labelé ; conflit, check rouge, run actif ou état illisible → aucun refresh ; suivante après merge ; lecture `isDraft`/labels, clé et arguments inchangés | `just check-core` | `followups : refresh paresseux — N PR en retard…`, `followups : refresh paresseux — merge-next prioritaire…`, `followups : refresh paresseux — état illisible…`, `followups : lecture de la forge — isDraft/labels lus…`, `followups : tick sur faux gh/t3 — un seul refresh…` |
+| Refresh paresseux : N PR en retard → un seul refresh par tick et par Projet ; `merge-next` prioritaire, plus ancienne prête par défaut, brouillon seulement labelé ; conflit, check rouge, run actif ou état illisible → PR écartée, la suivante éligible prend la place ; aucun check requis → liste vide lisible ; suivante après merge ; lecture `isDraft`/labels, clé et arguments inchangés | `just check-core` | `followups : refresh paresseux — N PR en retard…`, `followups : refresh paresseux — merge-next prioritaire…`, `followups : refresh paresseux — état illisible…`, `followups : lecture de la forge — isDraft/labels lus…`, `followups : tick sur faux gh/t3 — un seul refresh…` |
 | Fusion mécanique : base fusionnée puis branche à jour ; conflit avorté, arbre propre, tête inchangée ; échec sans conflit distinct ; aucun `ci-setup` payé pour rien | `just check-core` | `refresh : mergeBase fusionne la base à jour…`, `refresh : mergeBase en conflit avorte…`, `refresh : mergeBase sans identité git rend une erreur distincte du conflit`, `refresh : createBranchWorktree sans setup ne lance pas ci-setup` |
 | Un rework ou un refresh en attente passe avant un nouveau ticket | `just check-core` | `followups : un rework en attente passe avant un nouveau ticket`, `followups : un refresh en attente passe avant un nouveau ticket et consomme la place` |
 | `pr-link` : résolution PR → issue (corps + lien officiel, jamais commentaires), refus fork / PR fermée ou mergée / 0 ou N issues / issue fermée / auteur hors allowlist | `just check-core` | `pr-link : résolution pure PR → issue…`, `pr-link : refus explicites gh injecté…` |
@@ -109,7 +114,8 @@ rattachement automatique : le tick ne pose ni ne retire de label.
 | Tick : PR ouverte fermant une issue sans `agent:*` → alerte seule dédoublonnée par `(PR, tête, date)`, aucune mutation | `just check-core` | `pr-link : lecture des PR ouvertes non rattachées…`, `notify : PR ouverte fermant une issue sans label agent:*…` |
 | `after-merge` enrichi : forge factice → journal `project`/`title`/`url`/`mode`/`risk`/`proofLevel`/`visible`/`ui`/`unproven` en append-only ; champs absents → `unknown`/`false` ; mode `auto` depuis la trace `auto-merge`, sinon `human` | `just check-core` | `followups : after-merge enrichit le journal depuis une forge factice, append-only`, `followups : signaux à tester — visibilité cliff.toml, diff UI et Non prouvé non vide`, `followups : mode auto reconnu depuis la trace auto-merge, human par défaut et champs absents dégradés` |
 | Notification ntfy d'après-merge : priorité 2, `projet · titre · auto/humain · risque`, lien cliquable `Click` et prochain ticket prêt conservé ; échec ntfy → journal seul | `just check-core` | `followups : notification ntfy after-merge priorité 2, lisible, cliquable, prochain ticket conservé`, `followups : échec d'envoi ntfy non bloquant, journal seul écrit` |
-| Versions `rework@3`, `refresh@3`, `after-merge@3`, `ticket-to-pr@30`, `dispatch@23` alignées | `just check-workflows` | `ok` sur les workflows |
+| `after-merge` d'un Projet sandboxé, d'une issue escaladée ou manqué : lancé sans Cage, rejoué une fois, jamais sur une issue rouverte ni après 14 jours | `just check-core` | `followups : after-merge manqué…`, `followups : issue escaladée puis mergée…`, `workflow after-merge : …` |
+| Versions `rework@3`, `refresh@3`, `after-merge@4`, `ticket-to-pr@30`, `dispatch@23` alignées | `just check-workflows` | `ok` sur les workflows |
 | Cartes et ADR indexées, liens valides | `just check-docs` | `docs-index : OK` |
 
 ## Hors périmètre

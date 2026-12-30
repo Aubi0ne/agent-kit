@@ -3,7 +3,8 @@
  * `agent:pr-open` et que sa PR est mergée : ferme l'issue si elle est ouverte, retire le label,
  * enrichit le journal du merge (projet, titre, mode, risque, preuve, signaux à tester) et notifie
  * le prochain ticket prêt (ntfy priorité 2 avec lien cliquable si l'hôte fournit l'URL du sujet,
- * sinon journal seul). Retirer `agent:pr-open` rend la tâche idempotente (ADR 0025).
+ * sinon journal seul). Retirer `agent:pr-open` rend la tâche idempotente (ADR 0025). Un merge de
+ * plus de 24 h (rattrapage) n'écrit que le journal.
  *
  * Ne merge jamais, n'active jamais l'auto-merge et ne ferme jamais la PR (AC-6).
  */
@@ -32,11 +33,14 @@ const Delivered = Schema.Struct({
   message: Schema.String,
 });
 
+/** Ni agent ni code du Projet : forge et journal seulement. Un Projet sandboxé n'exige pas d'Exécuteur ici. */
+const noCageNeeded: core.ExecutorProbe = async () => ({ ok: true, detail: "after-merge : forge et journal, sans code du Projet" });
+
 export default workflow(
   "after-merge",
-  { version: 3, payload: Payload, concurrency: 1 },
+  { version: 4, payload: Payload, concurrency: 1 },
   Effect.fn(function* (input) {
-    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue)));
+    const resolved = yield* step.try("resolve", { returns: Resolved }, io(() => core.resolveTicket(input.repoPath, input.issue, undefined, undefined, noCageNeeded)));
     if (resolved.outcome === "failed") return yield* stop(`contrat du projet non rempli : ${resolved.reason}`);
     const r = resolved.value;
     yield* title(`after-merge ${r.name} · ${input.issue}`);
@@ -74,7 +78,7 @@ export default workflow(
         ...(input.mergedAt === undefined ? {} : { mergedAt: input.mergedAt }),
         ...(next === undefined ? {} : { next }),
         ...(uiPaths === undefined ? {} : { uiPaths }),
-        ntfyUrl: ntfyTopicUrl(),
+        ntfyUrl: followups.isLateMerge(input.mergedAt) ? undefined : ntfyTopicUrl(),
         ...(token === undefined ? {} : { ntfyToken: token }),
       });
       return { channel: result.channel, journal: result.journal, message: result.notification.body };

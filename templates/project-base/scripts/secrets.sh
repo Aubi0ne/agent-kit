@@ -21,6 +21,7 @@ set -euo pipefail
 version=8.30.1
 tmp_dl=
 tmp_scan=
+tmp_list=
 
 fail() { printf 'secrets: %s\n' "$*" >&2; exit 1; }
 env_fail() {
@@ -28,7 +29,7 @@ env_fail() {
   printf "secrets: panne d'environnement (code 69, ADR 0023) — installe gitleaks %s ou pose GITLEAKS_BIN, puis relance « just secrets ».\n" "$version" >&2
   exit 69
 }
-cleanup() { [ -z "$tmp_dl" ] || rm -rf "$tmp_dl"; [ -z "$tmp_scan" ] || rm -rf "$tmp_scan"; }
+cleanup() { [ -z "$tmp_dl" ] || rm -rf "$tmp_dl"; [ -z "$tmp_scan" ] || rm -rf "$tmp_scan"; [ -z "$tmp_list" ] || rm -f "$tmp_list"; }
 trap cleanup EXIT
 version_of() { "$1" version 2>/dev/null | head -n 1 | tr -d '[:space:]' | sed 's/^v//'; }
 pinned_sha() {
@@ -120,11 +121,15 @@ scan_red() {
 scan_target=.
 if [ -n "$root_git" ]; then
   tmp_scan=$(mktemp -d)
+  tmp_list=$(mktemp)
   git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    mkdir -p "$tmp_scan/$(dirname -- "$f")" || exit 1
-    cp -- "$f" "$tmp_scan/$f" || exit 1
-  done || fail "copie des fichiers versionnables impossible : relance « just secrets » depuis la racine du dépôt."
+    printf '%s\0' "$f"
+  done >"$tmp_list" || fail "copie des fichiers versionnables impossible : relance « just secrets » depuis la racine du dépôt."
+  if [ -s "$tmp_list" ]; then
+    tar --null -T "$tmp_list" -cf - | tar -xf - -C "$tmp_scan" \
+      || fail "copie des fichiers versionnables impossible : relance « just secrets » depuis la racine du dépôt."
+  fi
   scan_target=$tmp_scan
 fi
 # Scan lancé depuis la cible : chemins relatifs dans les findings et les allowlists ancrées.

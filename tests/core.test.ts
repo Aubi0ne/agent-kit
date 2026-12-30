@@ -1,7 +1,7 @@
 // Tests du cœur indépendant du moteur (`just check-core`) : vrais git et just, dépôts jetables, aucun réseau.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -8338,6 +8338,88 @@ test("followups : PR mergée → un after-merge, puis rien au tick suivant (AC-4
   assert.equal(followups.mergeMessage(undefined), "mergé, rien de prêt");
 });
 
+test("followups : after-merge manqué → un seul rejeu, jamais sur une issue rouverte ni après 14 jours", () => {
+  const state = { attempts: [], handled: ["after-merge:120"] };
+  const mergedAt = "2026-12-24T10:00:00Z";
+  const plan = (now: string, overrides: Partial<followups.FollowupPr> = {}, from: followups.FollowupState = state) =>
+    followups.planFollowups([followupPr({ merged: true, checks: [], issueClosed: true, mergedAt, ...overrides })], from, {
+      now: new Date(now),
+    });
+  assert.deepEqual(plan("2026-12-24T10:59:00Z").actions, [], "le premier run a une heure pour aboutir");
+  const retry = plan("2026-12-24T11:00:00Z");
+  assert.deepEqual(
+    retry.actions.map((action) => [action.type, action.key]),
+    [["after-merge", "after-merge:120:retry"]],
+    "nouvelle clé : T3 rendrait le run arrêté sous l'ancienne",
+  );
+  assert.deepEqual(plan("2026-12-24T12:00:00Z", {}, retry.state).actions, [], "un seul rejeu");
+  assert.deepEqual(plan("2026-12-24T12:00:00Z", { issueClosed: false }).actions, [], "une issue rouverte n'est jamais refermée");
+  assert.deepEqual(plan("2027-01-08T10:00:00Z").actions, [], "au-delà de 14 jours, plus de rejeu");
+  assert.deepEqual(plan("2026-12-24T12:00:00Z", { mergedAt: undefined }).actions, [], "date inconnue : aucun rejeu");
+});
+
+test("followups : issue escaladée puis mergée → after-merge, PR ouverte et vieux merge ignorés", async () => {
+  const pr = (number: number, issue: number, extra: Record<string, unknown>) => ({
+    number,
+    url: `https://github.com/o/r/pull/${number}`,
+    headRefName: `agent/issue-${issue}`,
+    headRefOid: `head${number}`,
+    baseRefName: "main",
+    mergeable: "UNKNOWN",
+    closingIssuesReferences: [{ number: issue }],
+    ...extra,
+  });
+  const run: tickets.CommandRunner = async (_command, args) => {
+    const call = args.join(" ");
+    if (call.startsWith("issue list")) {
+      const escalated = call.includes("--state closed --label ready-for-human");
+      return { code: 0, stdout: JSON.stringify(escalated ? [{ number: 1 }, { number: 2 }, { number: 3 }] : []), stderr: "" };
+    }
+    if (call.startsWith("pr list")) {
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          pr(11, 1, { state: "MERGED", mergedAt: "2026-12-29T10:00:00Z" }),
+          pr(12, 2, { state: "OPEN" }),
+          pr(13, 3, { state: "MERGED", mergedAt: "2026-12-10T10:00:00Z" }),
+        ]),
+        stderr: "",
+      };
+    }
+    throw new Error(`appel inattendu : ${call}`);
+  };
+  const facts = await followups.readGithubFollowups("/repo", { slug: "o/r", run });
+  assert.deepEqual(facts.map((fact) => fact.number), ["11", "13"], "une PR escaladée encore ouverte reste à l'humain");
+  const plan = followups.planFollowups(facts, followups.emptyFollowupState, { now: new Date("2026-12-29T10:05:00Z") });
+  assert.deepEqual(plan.actions.map((action) => action.key), ["after-merge:11"]);
+  assert.match(plan.skipped[0]?.reason ?? "", /trop ancien/);
+});
+
+test("followups : closeMergedIssue retire ready-for-human seulement si l'issue le porte", async () => {
+  const edits: Array<string> = [];
+  const close = (labels: ReadonlyArray<string>) =>
+    followups.closeMergedIssue("/repo", "https://github.com/o/r.git", "#110", "agent:pr-open", {
+      run: async (_command, args) => {
+        if (args[1] === "edit") edits.push(args.join(" "));
+        const view = { state: "CLOSED", labels: labels.map((name) => ({ name })) };
+        return { code: 0, stdout: args[1] === "view" ? JSON.stringify(view) : "", stderr: "" };
+      },
+    });
+  assert.equal((await close(["ready-for-human"])).closed, false);
+  await close(["enhancement"]);
+  assert.deepEqual(edits, [
+    "issue edit 110 --repo o/r --remove-label agent:pr-open,ready-for-human",
+    "issue edit 110 --repo o/r --remove-label agent:pr-open",
+  ]);
+});
+
+test("followups : un merge de plus de 24 h est tardif, une date absente ne l'est pas", () => {
+  const now = new Date("2026-12-29T10:00:00Z");
+  assert.equal(followups.isLateMerge("2026-12-28T09:59:59Z", now), true);
+  assert.equal(followups.isLateMerge("2026-12-28T10:00:00Z", now), false);
+  assert.equal(followups.isLateMerge(undefined, now), false);
+});
+
 test("followups : conflit avec la base → commentaire de rebase, aucun run (AC-3)", () => {
   const conflicting = followupPr({ mergeable: "conflicting" });
   const plan = followups.planFollowups([conflicting], followups.emptyFollowupState);
@@ -8554,7 +8636,7 @@ test("followups : refresh paresseux — merge-next prioritaire, plus ancien num�
   assert.deepEqual(draftOnly.actions.map((action) => action.type), ["refresh"]);
 });
 
-test("followups : refresh paresseux — état illisible, conflit, check rouge ou run actif → aucun refresh", () => {
+test("followups : refresh paresseux — état illisible → aucun refresh, PR écartée → la suivante", () => {
   const behind = (
     number: string,
     overrides: Partial<followups.FollowupPr> = {},
@@ -8582,29 +8664,24 @@ test("followups : refresh paresseux — état illisible, conflit, check rouge ou
     assert.deepEqual(plan.actions, [], `${label} : aucun refresh`);
   }
 
-  const conflict = followups.planFollowups(
-    [behind("120", { mergeable: "conflicting" })],
+  const mixed = followups.planFollowups(
+    [
+      behind("120", { mergeable: "conflicting", labels: ["merge-next"] }),
+      behind("121", { checks: [{ name: "ci / test", state: "fail" }], labels: ["merge-next"] }),
+      behind("122"),
+      behind("123"),
+      behind("124", { labels: undefined }),
+      behind("125"),
+      behind("126"),
+    ],
     followups.emptyFollowupState,
+    { activeRefreshPrs: ["122"], activeReworkPrs: ["123"] },
   );
-  assert.deepEqual(conflict.actions.map((action) => action.type), ["conflict"], "un conflit ne déclenche aucun refresh");
-
-  const red = followups.planFollowups(
-    [behind("120", { checks: [{ name: "ci / test", state: "fail" }] })],
-    followups.emptyFollowupState,
+  assert.deepEqual(
+    mixed.actions.map((action) => `${action.type}:${action.pr.number}`),
+    ["conflict:120", "rework:121", "refresh:125"],
+    "une PR écartée, même merge-next, laisse sa place à la suivante éligible",
   );
-  assert.deepEqual(red.actions.map((action) => action.type), ["rework"], "un check rouge déclenche un rework, pas un refresh");
-
-  const activeRefresh = followups.planFollowups([behind("120")], followups.emptyFollowupState, {
-    activeRefreshPrs: ["120"],
-  });
-  assert.deepEqual(activeRefresh.actions, [], "un refresh actif bloque le refresh de cette PR");
-  assert.match(activeRefresh.skipped[0]?.reason ?? "", /refresh déjà en cours/);
-
-  const activeRework = followups.planFollowups([behind("120")], followups.emptyFollowupState, {
-    activeReworkPrs: ["120"],
-  });
-  assert.deepEqual(activeRework.actions, [], "un rework actif bloque le refresh de cette PR");
-  assert.match(activeRework.skipped[0]?.reason ?? "", /rework déjà en cours/);
 });
 
 test("followups : planReapFollowups annule les suivis paused en échec sur PR close, hors grâce, plafonnés", () => {
@@ -9000,7 +9077,7 @@ test("followups : lecture complète des checks requis, rework/refresh inchangés
 test("followups : lecture de la forge — isDraft/labels lus, états illisibles → aucun refresh", async () => {
   const reader = (
     pr: Record<string, unknown>,
-    checks: { readonly code: number; readonly stdout: string },
+    checks: { readonly code: number; readonly stdout: string; readonly stderr?: string },
   ): Promise<ReadonlyArray<followups.FollowupPr>> => {
     const run: tickets.CommandRunner = async (_command, args) => {
       if (args[0] === "issue" && args[1] === "list") {
@@ -9026,7 +9103,7 @@ test("followups : lecture de la forge — isDraft/labels lus, états illisibles 
         };
       }
       if (args[0] === "pr" && args[1] === "checks") {
-        return { code: checks.code, stdout: checks.stdout, stderr: "" };
+        return { code: checks.code, stdout: checks.stdout, stderr: checks.stderr ?? "" };
       }
       if (args[0] === "api" && String(args[1]).includes("/compare/")) {
         return {
@@ -9063,14 +9140,26 @@ test("followups : lecture de la forge — isDraft/labels lus, états illisibles 
 
   const unreadableChecks = await reader(
     { isDraft: false, labels: [] },
-    { code: 1, stdout: "" },
+    { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway" },
   );
   assert.equal(unreadableChecks[0]?.behindBy, undefined, "checks illisibles : le retard n'est pas calculé");
   assert.deepEqual(
     followups.planFollowups(unreadableChecks, followups.emptyFollowupState).actions,
     [],
-    "des checks illisibles ne masquent jamais un refresh",
+    "des checks illisibles ne déclenchent aucun refresh",
   );
+
+  for (const stderr of [
+    "no required checks reported on the 'agent/issue-110-fix' branch",
+    "no checks reported on the 'agent/issue-110-fix' branch",
+  ]) {
+    const noChecks = await reader({ isDraft: false, labels: [] }, { code: 1, stdout: "", stderr });
+    assert.deepEqual(
+      followups.planFollowups(noChecks, followups.emptyFollowupState).actions.map((action) => action.type),
+      ["refresh"],
+      `« ${stderr} » est une liste vide lisible, pas une erreur de lecture`,
+    );
+  }
 });
 
 test("followups : after-merge ferme l'issue, retire le label, journalise et notifie (AC-4)", async () => {
@@ -9446,14 +9535,15 @@ test("followups : échec d'envoi ntfy non bloquant, journal seul écrit (AC-4)",
 });
 
 test("workflow after-merge : forge factice, trace auto, journal enrichi et notification cliquable (AC-1, AC-3)", async () => {
-  const { repo } = fixture("after-merge-workflow");
+  const { home, repo } = fixture("after-merge-workflow");
+  appendFileSync(join(repo, "justfile"), "shots:\n    true\n");
   writeFileSync(
     join(repo, "harness.json"),
     JSON.stringify({
       version: 1,
       tickets: { kind: "files" },
       shots: { kind: "recipe", run: "just shots", publish: "none", uiPaths: ["src/ui/**"] },
-      sandbox: { required: false, network: "open" },
+      sandbox: { required: true, network: "allowlist" },
     }),
   );
   const dir = join(root, "after-merge-workflow");
@@ -9487,6 +9577,7 @@ exit 1
   const posts: Array<{ headers: Record<string, string>; body: string }> = [];
   const originalFetch = globalThis.fetch;
   const env = {
+    AGENT_HOME: home,
     XDG_STATE_HOME: state,
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     NTFY_TOPIC_URL: "https://ntfy.example/app",
@@ -9506,6 +9597,7 @@ exit 1
     ticketTitle: "feat(merge): journal enrichi",
   };
   const steps: Array<string> = [];
+  let resolution = "";
   const step = Object.assign(
     function* (name: string, _options: unknown, effect: { readonly try: () => Promise<unknown> }): Generator<Promise<unknown>, unknown, unknown> {
       steps.push(name);
@@ -9516,7 +9608,16 @@ exit 1
     {
       try: function* (name: string, _options: unknown, effect: { readonly try: () => Promise<unknown> }): Generator<Promise<unknown>, unknown, unknown> {
         steps.push(name);
-        if (name === "resolve") return { outcome: "done", value: resolved };
+        if (name === "resolve") {
+          // Vraie résolution du Projet sandboxé, sans Exécuteur installé : elle doit passer le préflight.
+          resolution = String(
+            yield effect.try().then(
+              () => "résolu",
+              (error: unknown) => String(error),
+            ),
+          );
+          return { outcome: "done", value: resolved };
+        }
         return yield effect.try().then(
           (value) => ({ outcome: "done", value }),
           (error: unknown) => ({ outcome: "failed", reason: String(error) }),
@@ -9548,7 +9649,7 @@ exit 1
     };
     const imported = await import(`../.t3/workflows/after-merge.ts?workflow-test=${String(Date.now())}`);
     const definition = imported.default as { body: (input: unknown, run: unknown) => Generator<Promise<unknown>, unknown, unknown> };
-    const body = definition.body({ repoPath: "app", issue: "#395", pr: "396", url }, { id: "run-after-merge" });
+    const body = definition.body({ repoPath: "app", issue: "docs/tickets/0001-hello.md", pr: "396", url }, { id: "run-after-merge" });
     let next = body.next();
     while (next.done !== true) next = body.next(await next.value);
     result = next.value as Record<string, unknown>;
@@ -9563,6 +9664,7 @@ exit 1
       }
     }
   }
+  assert.equal(resolution, "résolu", "un Projet sandboxé n'exige pas d'Exécuteur pour after-merge");
   assert.deepEqual(steps, ["resolve", "close-issue", "next-ready", "deliver"]);
   assert.equal(result.channel, "ntfy");
   assert.equal(result.next, "#397");

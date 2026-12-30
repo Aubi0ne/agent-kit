@@ -16,7 +16,8 @@ seule la règle « toutes les PR en retard » change.
   retard sur sa base (`behindBy > 0`), sans conflit, sans check requis en échec, sans `refresh` ni
   `rework` actif sur elle. Un brouillon n'est candidat que s'il porte le label humain `merge-next`.
   Un état illisible (brouillon, labels, mergeabilité, retard ou pointe de base inconnus, lecture
-  des checks impossible) ne déclenche aucun refresh : le défaut est fermé.
+  des checks impossible) ne déclenche aucun refresh : le défaut est fermé. Une PR sans aucun check
+  requis reste lisible : sa liste de checks est vide.
 - **Sélection.** Priorité au label humain `merge-next` porté par la PR (plusieurs PR labelées →
   la plus ancienne, plus petit numéro) ; sans label, la plus ancienne PR prête (non brouillon).
   Le label est posé et retiré à la main par l'humain, jamais par le harness.
@@ -33,9 +34,11 @@ seule la règle « toutes les PR en retard » change.
   L'activation de `pr.merge: "auto"` reste hors de ce ticket (décision humaine séparée).
 
 Conséquences : `dispatch` passe en v23 (`versions.json`), `docs/features/followups.md` et
-`docs/agents/runs.md` documentent le candidat unique et le label `merge-next`. Chaque merge ne
-déclenche plus qu'un refresh au prochain tick, puis le suivant après le merge de sa PR ; la file
-d'attente implicite est l'ordre des numéros, modifiable ponctuellement par `merge-next`.
+`docs/agents/runs.md` documentent le candidat unique et le label `merge-next`. Les
+refreshs s'étalent, un par tick et par Projet : la borne ne porte que sur le tick. Sans nouveau
+merge, la PR suivante part dès le tick d'après, sans attendre la CI ni le merge de la précédente ;
+N PR en retard relancent donc leur CI en N ticks. La file d'attente implicite est l'ordre des
+numéros, modifiable ponctuellement par `merge-next`.
 
 Status: accepted
 

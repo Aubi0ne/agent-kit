@@ -427,6 +427,11 @@ des trois ne merge, n'active l'auto-merge ni ne ferme une PR.
 - Ferme l'issue si elle est encore ouverte, retire `agent:pr-open`, journalise le merge et notifie
   « mergé, prochain ticket prêt : #N » ou « mergé, rien de prêt ». Le retrait du label rend la tâche
   idempotente : le tick suivant ne la revoit plus.
+- Suit aussi une issue escaladée (`ready-for-human` à la place de `agent:pr-open`) dès que le merge
+  humain l'a fermée, et retire ce label.
+- Run manqué : label encore présent une heure après le merge et issue fermée → un seul rejeu.
+  Rattrapage borné à 14 jours ; au-delà de 24 h, journal seul, sans notification.
+- Tourne sur l'hôte même pour un Projet `sandbox.required: true` : aucun agent, aucun code du Projet.
 - La notification part sur ntfy quand l'hôte fournit l'URL du sujet (`NTFY_TOPIC_URL` ou `NTFY_URL`
   dans `~/.t3/service.env`, ou l'environnement du serveur) ; sinon elle ne part que dans le journal
   local (`~/.local/state/home-repo/followups/merges.jsonl`).
