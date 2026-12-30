@@ -9,12 +9,46 @@
 // Usage : git diff --name-only <base> HEAD | node scripts/ci-plan.mjs [--github-output <fichier>]
 //         node scripts/ci-plan.mjs --all
 //   --all             tout réveiller (push sur main)
-//   --github-output   écrire `stacks=<json>` et `forges=<bool>` dans le fichier ($GITHUB_OUTPUT)
-// Défaut : JSON `{"stacks":[...],"forges":true|false}` sur stdout.
+//   --github-output   écrire `stacks=<json>`, `forges=<bool>` et `docs_only=<bool>` dans le fichier
+//                     ($GITHUB_OUTPUT)
+// Défaut : JSON `{"stacks":[...],"forges":true|false,"docs_only":true|false}` sur stdout.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const STACKS = ["python", "ts", "ts-web", "ts-effect"];
+
+// Fast path docs-only : liste blanche fermée. Tout chemin hors de ces motifs (templates/**,
+// .agents/**, standards/**, scripts/**, harness/**, .github/**, justfile, chemin inconnu) garde
+// le check complet ; un diff vide ou mixte aussi.
+const DOCS_ONLY_PATHS = [/^docs\//, /^README\.md$/, /^site\/urls\.txt$/];
+
+// Classification exhaustive des recettes listées par la recette `check` du justfile : le test de
+// garde de `just check-ci-plan` échoue si une recette n'est dans aucune des deux listes ou est
+// classée dans les deux. Le sous-ensemble docs-only reste dans le même job requis `check`.
+export const DOCS_ONLY_RECIPES = [
+  "check-secrets",
+  "check-docs",
+  "check-retired-tools",
+  "check-guardrails",
+];
+
+export const FULL_CHECK_RECIPES = [
+  "check-templates",
+  "check-core",
+  "check-egress",
+  "check-sync-workflows",
+  "check-drain-workflows",
+  "check-t3-restart",
+  "check-workflows",
+  "check-ci-plan",
+  "check-stacks-unit",
+  "check-executor-unit",
+  "check-skills",
+  "check-kit",
+  "check-recipes",
+  "check-runs",
+  "check-whats-new",
+];
 
 // Dépendances partagées par tous les stacks ET la forge : socle commun, composition, tests de
 // stack, forge (le retrofit compose chaque stack avec `--forge gitlab`) et CI. Une modification ici
@@ -58,13 +92,19 @@ const STACK_HEIRS = {
 
 const normalize = (path) => path.trim().replace(/^\.\//, "");
 
-/** Plan d'impact : profils de stack concernés (ordre canonique) et forge oui/non. */
+/** Plan d'impact : profils de stack concernés (ordre canonique), forge et fast path docs-only. */
 export const planPaths = (paths) => {
   const stacks = new Set();
   let forges = false;
+  let docsOnly = true;
+  let hasPath = false;
   for (const raw of paths) {
     const path = normalize(raw);
     if (path === "") continue;
+    hasPath = true;
+    const whitelisted =
+      !path.split("/").includes("..") && DOCS_ONLY_PATHS.some((pattern) => pattern.test(path));
+    if (!whitelisted) docsOnly = false;
     if (SHARED.some((pattern) => pattern.test(path))) {
       for (const stack of STACKS) stacks.add(stack);
       forges = true;
@@ -79,12 +119,16 @@ export const planPaths = (paths) => {
     // Fichier directement sous `templates/stacks/` (README, nouveau profil…) : tout est concerné.
     for (const stack of known ? STACK_HEIRS[known] : STACKS) stacks.add(stack);
   }
-  return { stacks: STACKS.filter((stack) => stacks.has(stack)), forges };
+  const docs_only = hasPath && docsOnly;
+  return { stacks: STACKS.filter((stack) => stacks.has(stack)), forges, docs_only };
 };
 
 const emit = (plan, output) => {
   if (output) {
-    appendFileSync(output, `stacks=${JSON.stringify(plan.stacks)}\nforges=${plan.forges}\n`);
+    appendFileSync(
+      output,
+      `stacks=${JSON.stringify(plan.stacks)}\nforges=${plan.forges}\ndocs_only=${plan.docs_only}\n`,
+    );
     return;
   }
   process.stdout.write(`${JSON.stringify(plan)}\n`);
@@ -110,7 +154,7 @@ const main = () => {
     }
   }
   if (all) {
-    emit({ stacks: [...STACKS], forges: true }, output);
+    emit({ stacks: [...STACKS], forges: true, docs_only: false }, output);
     return;
   }
   emit(planPaths(readFileSync(0, "utf8").split("\n")), output);
