@@ -64,9 +64,11 @@ process.stdout.write(JSON.stringify(prs.filter((pr) => head === undefined || pr.
 
 const createWorld = () => {
   const work = mkdtempSync(join(tmpdir(), "prune-worktrees-"));
-  const home = join(work, "home");
-  const repo = join(home, "workspace", "app");
+  const userHome = join(work, "user");
+  const home = join(userHome, "workspace", "home-perso");
+  const repo = join(userHome, "workspace", "app");
   const bin = join(work, "bin");
+  mkdirSync(home, { recursive: true });
   mkdirSync(repo, { recursive: true });
   mkdirSync(bin, { recursive: true });
   copyFileSync(join(KIT_ROOT, "templates/home/justfile"), join(home, "justfile"));
@@ -84,12 +86,13 @@ const createWorld = () => {
   writeFileSync(prsFile, "[]\n");
   const world = {
     work,
+    userHome,
     home,
     repo,
     bin,
     prsFile,
     prs: [],
-    worktreesRoot: join(home, "workspace", ".worktrees", "app"),
+    worktreesRoot: join(userHome, "workspace", ".worktrees", "app"),
   };
   return world;
 };
@@ -125,7 +128,7 @@ const addWorktree = (world, {
 
 const envFor = (world, extra = {}) => ({
   ...process.env,
-  HOME: world.home,
+  HOME: world.userHome,
   AGENT_KIT_DIR: KIT_ROOT,
   PATH: `${world.bin}:${process.env.PATH ?? ""}`,
   FAKE_GH_PRS: world.prsFile,
@@ -178,12 +181,12 @@ test("worktree retention : dry-run exhaustif, --apply supprime seul le candidat 
     const activeCmd = addWorktree(world, { name: "active-cmd" });
     const t3 = addWorktree(world, {
       name: "t3-run",
-      path: join(world.home, ".t3", "worktrees", "app", "t3-run"),
+      path: join(world.userHome, ".t3", "worktrees", "app", "t3-run"),
     });
     const outside = addWorktree(world, { name: "outside", path: join(world.work, "outside", "wt") });
     const stale = addWorktree(world, { name: "stale" });
     rmSync(stale.path, { recursive: true, force: true });
-    const ghost = join(world.home, "workspace", ".worktrees", "ghost", "old-run");
+    const ghost = join(world.userHome, "workspace", ".worktrees", "ghost", "old-run");
     mkdirSync(ghost, { recursive: true });
     writeFileSync(join(ghost, ".git"), "gitdir: /absent\n");
 

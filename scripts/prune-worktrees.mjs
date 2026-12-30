@@ -209,7 +209,7 @@ const listWorktrees = (repo) => {
 };
 
 /** Découvre aussi les dossiers de worktrees hors listing git (projet inconnu, T3, non enregistré). */
-const discoverLoose = (home, projects, seen) => {
+const discoverLoose = (userHome, projects, seen) => {
   const loose = [];
   const add = (entry) => {
     const key = resolve(entry.path);
@@ -217,7 +217,7 @@ const discoverLoose = (home, projects, seen) => {
     seen.add(key);
     loose.push(entry);
   };
-  const workspaceRoot = join(home, "workspace", ".worktrees");
+  const workspaceRoot = join(userHome, "workspace", ".worktrees");
   const known = new Map(projects.map((project) => [project.name, project]));
   if (existsSync(workspaceRoot)) {
     let names = [];
@@ -246,7 +246,7 @@ const discoverLoose = (home, projects, seen) => {
       }
     }
   }
-  const t3Root = join(home, ".t3", "worktrees");
+  const t3Root = join(userHome, ".t3", "worktrees");
   const scanT3 = (dir, depth) => {
     if (depth > 2 || !existsSync(dir)) return;
     if (isGitWorktreeDir(dir) && !samePath(dir, t3Root)) {
@@ -335,19 +335,19 @@ const activeProcessReason = (path) => {
 };
 
 const evaluate = (entry, context) => {
-  const { home, nowMs } = context;
+  const { userHome, nowMs } = context;
   const path = resolve(entry.path);
   const sizeBytes = sizeOf(path);
   const refuse = (reason) => ({ path, project: entry.project, sizeBytes, status: "refused", reason });
   if (entry.reason !== undefined) return refuse(entry.reason);
 
-  const t3Root = join(home, ".t3", "worktrees");
+  const t3Root = join(userHome, ".t3", "worktrees");
   if (samePath(path, t3Root) || isWithin(t3Root, path)) {
     return refuse("hors périmètre T3 (~/.t3/worktrees/)");
   }
   const project = entry.project;
   if (project === undefined) return refuse("projet absent de ## Projets");
-  const expectedBase = join(home, "workspace", ".worktrees", project.name);
+  const expectedBase = join(userHome, "workspace", ".worktrees", project.name);
   if (!isWithin(expectedBase, path)) {
     return refuse(`chemin hors ~/workspace/.worktrees/${project.name}/`);
   }
@@ -449,10 +449,11 @@ const main = () => {
       raw.push({ ...entry, project, projectName: project.name });
     }
   }
-  raw.push(...discoverLoose(home, projects, seen));
+  const userHome = homedir();
+  raw.push(...discoverLoose(userHome, projects, seen));
 
   const nowMs = Date.now();
-  const context = { home, nowMs, projects };
+  const context = { userHome, nowMs };
   const items = raw
     .map((entry) => evaluate(entry, context))
     .sort((a, b) => a.path.localeCompare(b.path));
