@@ -27,12 +27,13 @@ permissions:
 jobs:
   # Calcule ce qui doit tourner avec `git diff --name-only`, sans action tierce. Le filtrage est
   # appliqué au niveau des jobs (`if:`), jamais en `paths:` : les checks requis de main gardent leur
-  # nom et un job sauté vaut succès. Sur push main, tout tourne.
+  # nom et un job sauté vaut succès. Sur push main, tout tourne (`--all`, docs_only=false).
   plan:
     runs-on: ubuntu-latest
     outputs:
       stacks: ${{ steps.paths.outputs.stacks }}
       forges: ${{ steps.paths.outputs.forges }}
+      docs_only: ${{ steps.paths.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,11 +48,17 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             node scripts/ci-plan.mjs --all --github-output "$GITHUB_OUTPUT"
           else
-            git diff --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
+            git diff --no-renames --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
           fi
 
-  # Socle : toujours, quel que soit le diff (docs-only compris). Le guard vit dans pr-meta.yml.
+  # Socle : toujours, quel que soit le diff, sans filtre `paths:` ni job requis sauté. Un diff
+  # docs-only (liste blanche fermée de scripts/ci-plan.mjs) ne lance que le sous-ensemble
+  # documenté dans ce même job ; tout autre chemin, mixte ou inconnu, lance le check complet.
+  # `if: !cancelled()` : même si `plan` échoue, le job requis tourne et `docs_only` vide retombe
+  # sur le check complet. Le guard vit dans pr-meta.yml.
   check:
+    needs: plan
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +71,14 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --tag 1.59.0 --to "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: just check
+      - name: Check (fast path docs-only)
+        if: needs.plan.outputs.docs_only == 'true'
+        run: |
+          CHECK_JOBS="${CHECK_JOBS:-4}" ./templates/project-base/scripts/check.sh \
+            check-secrets check-docs check-retired-tools check-guardrails
+      - name: Check (complet)
+        if: needs.plan.outputs.docs_only != 'true'
+        run: just check
 
   # Chaque profil de stack est un job nommé comme le check requis (`stacks (<profil>)`) : sur un diff
   # docs-only les quatre jobs existent et sont sautés (succès pour la protection de branche), et un

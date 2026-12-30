@@ -46,6 +46,20 @@ ce fichier est aussi celui que rejoue `/verify` : hors Cage, sur l'hôte, il lan
 vide (#275). `just check-stacks` sans argument (ou `all`) prouve les quatre profils ; un nom
 inconnu est refusé avant tout lancement. Ces preuves réseau ne rejoignent ni `just check` ni la Cage.
 
+Le job `plan` expose aussi `docs_only` : vrai seulement si tous les chemins modifiés sont dans la
+liste blanche **fermée** `docs/**`, `README.md`, `site/urls.txt`. Un diff vide, mixte docs + code,
+ou contenant un autre chemin (`templates/**`, `.agents/**`, `standards/**`, `scripts/**`,
+`harness/**`, `.github/**`, `justfile`, chemin inconnu) rend `docs_only=false` et
+`just check-ci-plan` couvre ces cas. Le job requis `check` reste unique et toujours exécuté, sans
+filtre `paths:` et sous `if: !cancelled()` : si `plan` échoue, `docs_only` est vide et le job
+retombe sur le check complet. Quand `docs_only=true`, il lance dans le même job le sous-ensemble
+documenté (`check-secrets`, `check-docs`, `check-retired-tools`, `check-guardrails`) via
+`templates/project-base/scripts/check.sh` ; sinon il lance le check complet (`just check`). Chaque
+recette listée par la recette `check` du `justfile` est classée explicitement dans le fast path
+docs-only ou dans le check complet dans `scripts/ci-plan.mjs` ; une recette non classée fait
+échouer `just check-ci-plan`. La commande de preuve locale est `just check-ci-plan` ; le log du
+job `check` d'une PR docs-only réelle est consigné après merge.
+
 Le filtrage est fait par les `if:` des quatre jobs `stacks (<profil>)`
 (`contains(fromJSON(needs.plan.outputs.stacks), '<profil>')`) et du job `forges`, jamais par
 `paths:` au niveau du workflow : les checks requis de `main` gardent leur nom, et un job sauté vaut
@@ -58,7 +72,7 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` | `just check-ci-plan` | 12 lignes `✔`, `ℹ pass 12` |
+| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` ; `docs_only` liste blanche fermée, mixte/hors liste → check complet, classification exhaustive des recettes de `just check` et job requis `check` toujours présent même si `plan` échoue | `just check-ci-plan` | 20 lignes `✔`, `ℹ pass 20` |
 | `check-stacks` : stack inconnu refusé, un stack et `all` dispatchés vers `stacks` + `retrofit` (stubs), stacks impactés sur fixtures de diffs, consigne `/verify` hors Cage, absent de `just check` | `just check-stacks-unit` | `check-stacks : tous les cas passent` |
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
 | Double label de levée prioritaire (`1` avant `protected`, PR, file de merge, templates GitHub/GitLab) | `node --test tests/guardrails.test.mjs` | 56 lignes `✔`, `ℹ pass 56` |
