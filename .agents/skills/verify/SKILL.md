@@ -47,6 +47,16 @@ Preuves dans `VERIFY_ARTIFACTS_DIR` (défaut `/tmp/verify`), jamais dans le dép
    attends sa fin et lis le log (`stack <stack> : tous les cas passent` et le verdict `retrofit`).
    `stacks` vide (PR hors périmètre, docs-only…) : ne lance rien et dis-le dans `proofSummary`.
    Périmètre touché mais `check-stacks` non lancé : l'AC concerné est `incomplete`, jamais `pass`.
+6. **Chaque test neuf mord (le kit n'a pas de `just mutate`, le step mutate est vert à vide)**. Pour
+   chaque fichier de `tests/` ajouté ou modifié par le diff, crée un worktree jetable sur HEAD :
+   `git worktree add "$VERIFY_ARTIFACTS_DIR/base-impl" HEAD`. Dans ce worktree, remets le code non-test à
+   la base : `git -C "$VERIFY_ARTIFACTS_DIR/base-impl" checkout <base> -- harness .t3 scripts templates`.
+   Garde les tests du diff. Lance chaque fichier de test touché :
+   `{ node --test <fichier>; echo "exit=$?"; } > "$VERIFY_ARTIFACTS_DIR/bite-<fichier>.log" 2>&1`.
+   Chaque test cité comme preuve d'un AC-n doit échouer à cet endroit. Un test d'AC qui passe sur
+   l'implémentation de base ne prouve rien (STD-038) : verdict `defect` sur cet AC-n, avec le log
+   en artefact. Un ticket purement test ou refactor sans changement de comportement est exempté :
+   le dire dans `proofSummary`. Supprime le worktree à la fin (`git worktree remove --force`).
 
 ## Après merge
 Un ticket qui change le workflow qui l'exécute (gate PR, dispatch, questions de `ticket-to-pr`) ne peut
