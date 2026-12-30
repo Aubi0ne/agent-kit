@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -253,6 +253,48 @@ test("le job requis check reste unique, toujours exécuté, et choisit le sous-e
     .filter(Boolean);
   assert.deepEqual(fastRecipes, DOCS_ONLY_RECIPES, "sous-ensemble docs-only divergent");
   assert.match(job, /\bjust check\b/, "le check complet doit rester le repli par défaut");
+});
+
+test("un renommage code vers docs reste un check complet", () => {
+  const workflow = readFileSync(join(kit, ".github/workflows/check.yml"), "utf8");
+  const line = workflow
+    .split("\n")
+    .find((candidate) => candidate.includes("git diff") && candidate.includes("ci-plan.mjs"));
+  assert.ok(line, "commande git diff du job plan introuvable");
+  const diffCommand = line.split("|")[0].trim();
+  const dir = mkdtempSync(join(tmpdir(), "ci-plan-rename-"));
+  try {
+    const git = (...args) =>
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git("init", "-q", "-b", "main").status, 0);
+    mkdirSync(join(dir, "harness"), { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "harness/check-cage.ts"), "export const cage = true;\n");
+    assert.equal(git("add", "-A").status, 0);
+    assert.equal(git("commit", "-qm", "base", "--no-gpg-sign").status, 0);
+    const base = git("rev-parse", "HEAD").stdout.trim();
+    assert.equal(git("mv", "harness/check-cage.ts", "docs/check-cage.md").status, 0);
+    assert.equal(git("add", "-A").status, 0);
+    assert.equal(git("commit", "-qm", "renommage", "--no-gpg-sign").status, 0);
+    const diff = spawnSync("bash", ["-c", diffCommand], {
+      cwd: dir,
+      env: { ...process.env, BASE_SHA: base },
+      encoding: "utf8",
+    });
+    assert.equal(diff.status, 0, diff.stderr);
+    const plan = spawnSync(process.execPath, [script], {
+      cwd: kit,
+      input: diff.stdout,
+      encoding: "utf8",
+    });
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.equal(JSON.parse(plan.stdout).docs_only, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI : une option inconnue échoue sans deviner", () => {

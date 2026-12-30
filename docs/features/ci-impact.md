@@ -71,7 +71,7 @@ succès. `actionlint` tourne une seule fois dans `pr-meta`, plus quatre fois dan
 
 | Critère | Commande | Preuve attendue |
 | --- | --- | --- |
-| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` ; `docs_only` liste blanche fermée, mixte/hors liste → check complet, classification exhaustive des recettes de `just check` et job requis `check` toujours présent | `just check-ci-plan` | 20 lignes `✔`, `ℹ pass 20` |
+| Routage : docs-only → 0 stack, `ts-web` seul → `ts-web`, `project-base` ou `forges` → 4 stacks + forge, héritage `ts` ; `docs_only` liste blanche fermée, mixte/hors liste → check complet, classification exhaustive des recettes de `just check` et job requis `check` toujours présent | `just check-ci-plan` | 21 lignes `✔`, `ℹ pass 21` |
 | `check-stacks` : stack inconnu refusé, un stack et `all` dispatchés vers `stacks` + `retrofit` (stubs), stacks impactés sur fixtures de diffs, consigne `/verify` hors Cage, absent de `just check` | `just check-stacks-unit` | `check-stacks : tous les cas passent` |
 | Workflows valides (expressions, shells, schéma) | `uvx --from actionlint-py actionlint .github/workflows/*.yml` | aucune sortie, code 0 |
 | Double label de levée prioritaire (`1` avant `protected`, PR, file de merge, templates GitHub/GitLab) | `node --test tests/guardrails.test.mjs` | 56 lignes `✔`, `ℹ pass 56` |

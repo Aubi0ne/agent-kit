@@ -48,7 +48,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             node scripts/ci-plan.mjs --all --github-output "$GITHUB_OUTPUT"
           else
-            git diff --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
+            git diff --no-renames --name-only "$BASE_SHA" HEAD | node scripts/ci-plan.mjs --github-output "$GITHUB_OUTPUT"
           fi
 
   # Socle : toujours, quel que soit le diff, sans filtre `paths:` ni job requis sauté. Un diff
