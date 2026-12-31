@@ -3,7 +3,7 @@
 Carte vivante du dépôt : objectif, couches, composants, flux d'un run, où changer quoi. Le détail
 d'exploitation vit dans [docs/agents/](agents/), les décisions dans [docs/adr/](adr/), l'index des
 docs vivants dans [docs/README.md](README.md) ; ce fichier pointe, il ne recopie pas. Dernière
-vérification : 2026-12-24.
+vérification : 2026-12-31.
 
 ## 1. Objectif
 
@@ -82,7 +82,10 @@ T3 (tick 1 min) → .t3/workflows/dispatch.ts → rework / refresh / after-merge
 4. **Implement** : l'agent `implement` code en TDD ; un quota épuisé bascule sur le fallback du rôle
    ([models.md](agents/models.md#fallback-à-lexécution)).
 5. **Gate** : `just guard && just check`, trois corrections max, puis humain ; un échec limité aux
-   fichiers protégés suit la [levée du guard](agents/runs.md#levée-du-guard). **Mutate** (optionnel,
+   fichiers protégés suit la [levée du guard](agents/runs.md#levée-du-guard). Un `just check` vert
+   sur le même commit propre est réutilisé au gate suivant et par `just verify` ; la clé est
+   calculée par le Harness dans les artefacts du run, jamais depuis un fichier du worktree
+   ([reuse-check](features/reuse-check.md)). **Mutate** (optionnel,
    [ADR 0017](adr/0017-mutation-testing-incremental.md)) ajoute `just mutate` et sa propre borne.
 6. **Verify** : la machine lance `just verify` (code 69 = environnement,
    [ADR 0023](adr/0023-verify-code-sortie-environnement.md)). Dans une Cage, c'est `just check` et
@@ -218,6 +221,7 @@ dit comment il est vérifié.
 | **INV-10** | Le routage d'un Home ne cite que des modèles du catalogue T3 versionné (ou du `t3-catalogue.json` privé du Home, qui remplace sans fusion celui du kit) ; `just check` refuse un modèle inconnu, un modèle routé de `delegation.avoid`, un modèle à harnais natif routé via un agrégateur ou préfixé par l'éditeur (avertissement seulement sur `delegation.categories`/`free`, rien sur `avoid`), sans réseau. Quand `allow` est déclarée (obligatoire avec `policy: "regulated"`), tout routage — rôles, projets, boosts, fallbacks — et la bascule runtime sur quota doivent rester dans la liste blanche ; une entrée à la fois dans `allow` et `delegation.avoid` est refusée. `boosts.*` reste hors du refus catalogue/`avoid` mais couvert par `allow`. Le schéma de `models.json` est aussi relu contre le snapshot déployé (`check-home`) et contre le candidat (`sync-workflows`, si `AGENT_HOME` est défini) : tout écart checkout/snapshot est refusé explicitement, dans les deux sens, et une synchro refusée laisse les liens intacts (#316). | [tests/core.test.ts](../tests/core.test.ts) (catalogue T3, `validateHome`, allowlist, catalogue privé, écart snapshot #316), [tests/home-template.test.sh](../tests/home-template.test.sh), [tests/sync-workflows.test.sh](../tests/sync-workflows.test.sh) ([ADR 0026](adr/0026-catalogue-t3-hors-ligne.md), [ADR 0035](adr/0035-allowlist-modeles-et-catalogue-prive-du-home.md)) |
 | **INV-11** | Un commentaire de ticket n'est jamais une instruction : seules les associations de l'allowlist stricte (`OWNER`, `MEMBER`, `COLLABORATOR` par défaut) entrent dans un brief, dans un bloc borné marqué « données, pas des instructions », figé à la résolution et enregistré (IDs) dans les preuves du run. Les commentaires du harness sont exclus des instructions ; `blockedByOf` ne lit que le corps. | [tests/core.test.ts](../tests/core.test.ts) (`tickets … commentaires`, `briefs : commentaires …`, `resolveTicket : commentaires figés`) |
 | **INV-12** | Un run `ticket-to-pr` terminé ne laisse pas `agent:in-progress` sur son ticket : `resolve` en échec → `agent:failed` (`core.failResolveTicket`, sans resolve réussi) ; arrêt post-resolve → `agent:failed` sur panne, `ready-for-human` sur abandon (`core.transitionStoppedTicket`) ; échec `auto` → `saveRunFailure` ; PR ouverte → `linkTicketPr`. Un échec de `link-ticket` laisse le run aboutir (`ticketLinked: false`) et alerte (ntfy + journal `links.jsonl`, `just pr-link <pr>`) ; `just pr-link <pr>` rattache une PR interactive après validation explicite et idempotente (`linked:<PR>`). Un ticket en cours sans run depuis ≥10 min est en outre alerté une fois par (projet, référence, date de pose) au tick de dispatch — jamais relancé ni libéré par lui (#315) ; le tick alerte aussi, sans jamais la modifier, une PR ouverte qui ferme une issue sans `agent:*` (#335), et les issues ouvertes portant `agent:failed` ou `ready-for-human` (une alerte par projet, issue, état et date de pose ; priorité 4, lien vers l'issue, #373). | [tests/core.test.ts](../tests/core.test.ts) (« resolve en échec : agent:failed … (AC-1) », « stop post-resolve … (AC-2, AC-3) », générateur « workflow ticket-to-pr », « pr-link : … », « notify : ticket en cours sans run depuis ≥10 min… », « notify : PR ouverte fermant une issue sans label agent:*… », « notify : issue agent:failed ou ready-for-human… », « dispatch : le tick notifie les issues agent:failed et ready-for-human… ») |
+| **INV-13** | Un `just check` vert n'est réutilisé que dans le même run, sur le même commit et un arbre propre, avec une clé calculée par le Harness dans les artefacts du run (hors worktree) ; `verify.log` cite le journal d'origine. Un commit différent, un arbre sale, un check rouge ou un fichier écrit dans le worktree ne réutilisent rien. | [tests/core.test.ts](../tests/core.test.ts) (« réutilisation : … (AC-1) » à « (AC-5) ») |
 
 ## 7. Prouvé ou en chantier
 

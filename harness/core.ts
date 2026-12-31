@@ -2225,12 +2225,89 @@ export const guardLiftCheck = (
 export const OUTDATED_GUARD_MESSAGE =
   "le guard du projet ne comprend pas ALLOW_GUARD_CHANGES=protected : mettre à jour scripts/agent-guard.sh depuis le template";
 
+// ── Réutilisation d'un `just check` vert dans le même run ─────────────────────
+// La clé est calculée par le Harness depuis le commit et la propreté de l'arbre ; le tampon vit
+// dans les artefacts du run, hors du worktree : un fichier écrit par l'agent dans son arbre ne
+// peut pas simuler un check vert. Un résultat n'est jamais partagé entre deux runs.
+const CHECK_CACHE_FILE = "check-cache.json";
+const CHECK_LOGS_DIR = "check-logs";
+
+export interface GateCheckCache {
+  readonly key: string;
+  readonly sha: string;
+  readonly log: string;
+}
+
+/** Clé de réutilisation : commit + arbre propre (`clean`). Un arbre sale ne réutilise rien. */
+export const gateCheckKey = (sha: string, dirty: string): string => `${sha}:${dirty === "" ? "clean" : "dirty"}`;
+
+const checkCacheFile = (wt: Worktree): string => join(wt.artifacts, CHECK_CACHE_FILE);
+
+const checkLogFile = (wt: Worktree, sha: string): string => join(wt.artifacts, CHECK_LOGS_DIR, `${sha}.log`);
+
+/** Écrit le journal complet d'un `just check` exécuté (sortie vide comprise) et rend son chemin. */
+export const writeGateCheckLog = (
+  wt: Worktree,
+  sha: string,
+  code: number,
+  stdout: string,
+  stderr: string,
+): string => {
+  const file = checkLogFile(wt, sha);
+  mkdirSync(dirname(file), { recursive: true });
+  const out = `${stdout}${stderr}`;
+  const text =
+    out.trim() === ""
+      ? `[runGate] just check → code ${code} (sortie vide)\n`
+      : `[runGate] just check → code ${code}\n${out}${out.endsWith("\n") ? "" : "\n"}`;
+  writeFileSync(file, text);
+  return file;
+};
+
+/** Dernier `just check` vert du run (jamais un autre run : le fichier vit dans `wt.artifacts`). */
+export const readGateCheck = (wt: Worktree): GateCheckCache | undefined => {
+  const file = checkCacheFile(wt);
+  if (!existsSync(file)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (
+      typeof raw.key !== "string" ||
+      typeof raw.sha !== "string" ||
+      typeof raw.log !== "string" ||
+      raw.sha === "" ||
+      raw.key !== gateCheckKey(raw.sha, "") ||
+      !isAbsolute(raw.log) ||
+      !raw.log.startsWith(wt.artifacts) ||
+      !existsSync(raw.log) ||
+      !statSync(raw.log).isFile() ||
+      statSync(raw.log).size === 0
+    ) {
+      return undefined;
+    }
+    return { key: raw.key, sha: raw.sha, log: raw.log };
+  } catch {
+    return undefined;
+  }
+};
+
+export const recordGateCheck = (wt: Worktree, record: GateCheckCache): void => {
+  mkdirSync(wt.artifacts, { recursive: true });
+  writeFileSync(checkCacheFile(wt), `${JSON.stringify(record, null, 2)}\n`);
+};
+
+export const clearGateCheck = (wt: Worktree): void => {
+  rmSync(checkCacheFile(wt), { force: true });
+};
+
 /** Arbre propre + `just guard` + `just check`. `allowGuardChanges` : levée humaine, transmise au
- *  guard en mode borné (`protected`) : seuls les fichiers protégés sont levés, à chaque gate. */
+ *  guard en mode borné (`protected`) : seuls les fichiers protégés sont levés, à chaque gate.
+ *  Un `just check` vert sur le même commit propre est réutilisé (rejeu du gate après levée,
+ *  vérification machine) ; un arbre sale, un autre commit ou un check rouge ne réutilise rien. */
 export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: boolean): Promise<Gate> => {
   assertLocalWorktree(wt);
   const env = { AGENT_GUARD_BASE: r.base, ALLOW_GUARD_CHANGES: allowGuardChanges ? "protected" : "" };
   const errors: Array<string> = [];
+  const head = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   const dirty = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
   if (dirty !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
   let soft: GuardSoft | undefined;
@@ -2242,11 +2319,21 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
   } else {
     lifted = liftedGuardFindings(guard.stderr);
   }
-  const check = await exec("just", ["check"], { cwd: wt.path, env });
-  if (check.code !== 0) {
-    errors.push(`just check → code ${check.code}\n${check.stderr}`);
-    soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
-    lifted = undefined;
+  const key = gateCheckKey(head, dirty);
+  const cached = dirty === "" ? readGateCheck(wt) : undefined;
+  if (cached === undefined || cached.key !== key) {
+    const check = await exec("just", ["check"], { cwd: wt.path, env });
+    if (check.code !== 0) {
+      errors.push(`just check → code ${check.code}\n${check.stderr}`);
+      soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
+      lifted = undefined;
+      clearGateCheck(wt);
+    } else if (dirty === "") {
+      const log = writeGateCheckLog(wt, head, check.code, check.stdout, check.stderr);
+      recordGateCheck(wt, { key, sha: head, log });
+    } else {
+      clearGateCheck(wt);
+    }
   }
   if (dirty !== "") {
     soft = undefined;
@@ -2260,7 +2347,7 @@ export const runGate = async (r: Resolved, wt: Worktree, allowGuardChanges: bool
   return {
     ok: errors.length === 0,
     stderr: tail(errors.join("\n\n")),
-    head: await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path }),
+    head,
     ...(soft === undefined ? {} : { soft }),
     ...(lifted === undefined ? {} : { lifted }),
     ...(outdatedGuard ? { outdatedGuard: true } : {}),
@@ -2378,18 +2465,35 @@ export const VERIFY_TIMEOUT_MS = 45 * 60_000;
 /** Codes d'une commande coupée : `timeout` (124), SIGKILL (137), SIGTERM (143). */
 const INTERRUPTED_CODES: ReadonlyArray<number> = [124, 137, 143];
 
+/** Écrit `verify.log` quand le `just check` vert du gate est réutilisé : le journal cite l'origine. */
+export const reusedVerifyLog = (origin: string, sha: string, original: string): string =>
+  `[runVerify] just verify réutilisé : \`just check\` vert au gate sur ${sha.slice(0, 8)} (arbre propre)\n` +
+  `journal d'origine : ${origin}\n` +
+  `--- journal d'origine ---\n${original}${original.endsWith("\n") ? "" : "\n"}`;
+
 /**
  * Lance `just verify` (s'il existe) dans le worktree, VERIFY_ARTIFACTS_DIR = `dir`, journal complet
  * dans `dir/verify.log`. `timeout` tue tout le groupe de processus : rien ne survit au délai.
  * La levée du guard n'est JAMAIS transmise (ALLOW_GUARD_CHANGES vidé, même hérité) : une preuve
  * peut vérifier que le guard mord (`just verify` du kit), comme le vérificateur agentique avant elle.
+ * Un `just check` vert au gate sur le même commit propre est réutilisé : `verify.log` cite le
+ * journal d'origine. Un autre commit, un arbre sale ou un check rouge relance la recette.
  */
 export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
   assertLocalWorktree(wt);
   const sha = await sh("git", ["rev-parse", "HEAD"], { cwd: wt.path });
   if (!(await recipesOf(wt.path)).includes("verify")) return { outcome: "absent", code: 0, log: "", tail: "", sha };
+  const status = await sh("git", ["status", "--porcelain"], { cwd: wt.path });
+  const cached = status === "" ? readGateCheck(wt) : undefined;
   mkdirSync(dir, { recursive: true });
   const log = join(dir, VERIFY_LOG);
+  if (cached !== undefined && cached.key === gateCheckKey(sha, status)) {
+    const original = readFileSync(cached.log, "utf8");
+    const text = reusedVerifyLog(cached.log, sha, original);
+    writeFileSync(log, text);
+    return { outcome: "pass", code: 0, log, tail: tail(text, 6_000), sha };
+  }
+  if (status !== "") clearGateCheck(wt);
   const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
   const out = await execGroup("bash", ["-c", 'exec just verify >"$1" 2>&1', "run-verify", log], { cwd: wt.path, env, timeoutMs });
   let text = existsSync(log) ? readFileSync(log, "utf8") : "";

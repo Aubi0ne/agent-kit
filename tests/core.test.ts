@@ -44,6 +44,9 @@ const commit = (cwd: string, file: string, content: string) => {
   git(cwd, "add", "-A");
   git(cwd, "commit", "-qm", `chore: ${file}`);
 };
+/** Nombre de passages comptés par un fichier témoin (une ligne par exécution de recette). */
+const countRuns = (file: string): number =>
+  existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line.trim() !== "").length : 0;
 
 /** Home Repo jetable + projet frère issu du template, `check` vert seulement si FIXED existe. */
 const fixture = (name: string, { verifySkill = true } = {}) => {
@@ -246,6 +249,192 @@ test("levée bornée : le gate suivant refuse une assertion retirée et la liste
   assert.equal(red.ok, false, "un tour de correction qui retire une assertion casse le gate suivant");
   assert.equal(red.soft, undefined, "un constat non protégé n'est jamais levé");
   assert.match(red.stderr, /assertions nettes retirées : tests\/math\.test\.js/);
+});
+
+test("réutilisation : levée bornée en auto rejoue seul le guard si check vert sur ce commit (AC-1)", async () => {
+  const { home, repo } = fixture("reuse-ac1");
+  const checkCounter = join(root, "reuse-ac1-check.log");
+  writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "guard:",
+      "    ./scripts/agent-guard.sh",
+      "check:",
+      `    @printf 'x\\n' >> ${checkCounter}`,
+      "    @test -f FIXED || { echo 'FIXED manquant' >&2; exit 1; }",
+      "",
+    ].join("\n"),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: gate auto et compteur de check");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  assert.equal(r.prGate, "auto");
+  const wt = await core.createWorktree(r, "run_reuse_ac1");
+  commit(wt.path, "FIXED", "1\n");
+  const justfile = readFileSync(join(wt.path, "justfile"), "utf8");
+  commit(wt.path, "justfile", `${justfile}# levée bornée\n`);
+
+  const first = await core.runGate(r, wt, false);
+  assert.equal(first.ok, false, "fichier protégé modifié : échec soft");
+  assert.deepEqual(first.soft?.files, ["justfile"]);
+  assert.equal(countRuns(checkCounter), 1, "le premier gate exécute `just check` vert");
+  assert.equal(core.autoLiftsSoftGuard(r.prGate), true);
+
+  const lifted = await core.runGate(r, wt, true);
+  assert.equal(lifted.ok, true, "la levée bornée accordée en auto rend le gate vert");
+  assert.deepEqual(lifted.lifted?.files, ["justfile"], "la levée est recalculée sur le diff courant");
+  assert.equal(countRuns(checkCounter), 1, "seul `just guard` est rejoué : `just check` n'est pas relancé");
+});
+
+test("réutilisation : un just check vert au gate est réutilisé par just verify et cité dans verify.log (AC-2)", async () => {
+  const { home, repo } = fixture("reuse-ac2");
+  const checkCounter = join(root, "reuse-ac2-check.log");
+  const verifyCounter = join(root, "reuse-ac2-verify.log");
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "guard:",
+      "    ./scripts/agent-guard.sh",
+      "check:",
+      `    @printf 'x\\n' >> ${checkCounter}`,
+      "    @test -f FIXED || exit 1",
+      "    @echo 'CHECK-ORIGINAL-VERT'",
+      "verify:",
+      `    @printf 'x\\n' >> ${verifyCounter}`,
+      "    @echo 'VERIFY-EXECUTED'",
+      "",
+    ].join("\n"),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: compteurs check et verify");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_reuse_ac2");
+  commit(wt.path, "FIXED", "1\n");
+  const gate = await core.runGate(r, wt, false);
+  assert.deepEqual([gate.ok, countRuns(checkCounter)], [true, 1]);
+
+  const machine = await core.runVerify(wt, core.proofDir(wt, "implement/1"));
+  assert.deepEqual([machine.outcome, machine.code, machine.sha], ["pass", 0, gate.head]);
+  assert.equal(countRuns(checkCounter), 1, "`just check` n'est pas relancé");
+  assert.equal(countRuns(verifyCounter), 0, "`just verify` n'est pas relancé quand le check vert du gate est réutilisé");
+  const log = readFileSync(machine.log, "utf8");
+  assert.match(log, /journal d'origine : .*check-logs\/.*\.log/, "verify.log cite le journal d'origine");
+  assert.match(log, /CHECK-ORIGINAL-VERT/, "verify.log porte la preuve du journal d'origine");
+});
+
+test("réutilisation : commit différent, arbre sale ou check rouge ne réutilisent rien (AC-3)", async () => {
+  const { home, repo } = fixture("reuse-ac3");
+  const checkCounter = join(root, "reuse-ac3-check.log");
+  const verifyCounter = join(root, "reuse-ac3-verify.log");
+  const failFlag = join(root, "reuse-ac3-check-rouge");
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "guard:",
+      "    ./scripts/agent-guard.sh",
+      "check:",
+      `    @printf 'x\\n' >> ${checkCounter}`,
+      `    @if [ -f ${failFlag} ]; then echo 'check rouge' >&2; exit 1; fi`,
+      "    @test -f FIXED || exit 1",
+      "verify:",
+      `    @printf 'x\\n' >> ${verifyCounter}`,
+      "    @echo 'VERIFY-NEUF'",
+      "",
+    ].join("\n"),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: compteurs et drapeau de check rouge");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_reuse_ac3");
+  commit(wt.path, "FIXED", "1\n");
+  const firstGate = await core.runGate(r, wt, false);
+  assert.deepEqual([firstGate.ok, countRuns(checkCounter)], [true, 1]);
+
+  // Commit différent : le check vert du commit précédent ne couvre pas le nouveau.
+  commit(wt.path, "src/autre.js", "export const x = 1;\n");
+  const otherCommit = await core.runVerify(wt, core.proofDir(wt, "autre-commit"));
+  assert.equal(otherCommit.outcome, "pass");
+  assert.equal(countRuns(verifyCounter), 1, "commit différent : `just verify` est relancé");
+  const secondGate = await core.runGate(r, wt, false);
+  assert.deepEqual([secondGate.ok, countRuns(checkCounter)], [true, 2], "commit différent : `just check` est relancé");
+
+  // Arbre sale : rien du check vert sur ce commit n'est réutilisé, et le gate sale ne laisse rien en cache.
+  writeFileSync(join(wt.path, "src/autre.js"), "export const x = 2;\n");
+  const dirtyGate = await core.runGate(r, wt, false);
+  assert.equal(dirtyGate.ok, false, "arbre sale");
+  assert.equal(countRuns(checkCounter), 3, "arbre sale : `just check` est relancé");
+  git(wt.path, "checkout", "--", "src/autre.js");
+  const afterDirty = await core.runVerify(wt, core.proofDir(wt, "apres-arbre-sale"));
+  assert.equal(afterDirty.outcome, "pass");
+  assert.equal(countRuns(verifyCounter), 2, "un gate sur arbre sale ne laisse pas de check réutilisable");
+
+  // Check rouge : jamais mis en cache, le contrôle suivant le rejoue.
+  writeFileSync(failFlag, "1");
+  const red = await core.runGate(r, wt, false);
+  assert.equal(red.ok, false);
+  assert.match(red.stderr, /check rouge/);
+  const redCount = countRuns(checkCounter);
+  const redAgain = await core.runGate(r, wt, false);
+  assert.equal(redAgain.ok, false);
+  assert.equal(countRuns(checkCounter), redCount + 1, "check rouge : le contrôle suivant ne réutilise rien");
+  rmSync(failFlag);
+  const afterRed = await core.runVerify(wt, core.proofDir(wt, "apres-check-rouge"));
+  assert.equal(afterRed.outcome, "pass");
+  assert.equal(countRuns(verifyCounter), 3, "aucun check vert en cache après un check rouge");
+});
+
+test("réutilisation : clé calculée par le Harness, un fichier du worktree ne simule pas un check vert (AC-4)", async () => {
+  const { home, repo } = fixture("reuse-ac4");
+  const checkCounter = join(root, "reuse-ac4-check.log");
+  const verifyCounter = join(root, "reuse-ac4-verify.log");
+  const failFlag = join(root, "reuse-ac4-check-rouge");
+  writeFileSync(join(repo, ".gitignore"), "check-ok*\n.check-cache.json\ncheck-cache.json\nverify.log\n");
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "guard:",
+      "    ./scripts/agent-guard.sh",
+      "check:",
+      `    @printf 'x\\n' >> ${checkCounter}`,
+      `    @if [ -f ${failFlag} ]; then echo 'check rouge' >&2; exit 1; fi`,
+      "verify:",
+      `    @printf 'x\\n' >> ${verifyCounter}`,
+      "    @echo 'VERIFY-EXECUTED'",
+      "    @exit 1",
+      "",
+    ].join("\n"),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: ignores des faux tampons");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_reuse_ac4");
+  const head = git(wt.path, "rev-parse", "HEAD");
+
+  writeFileSync(failFlag, "1");
+  const red = await core.runGate(r, wt, false);
+  assert.equal(red.ok, false);
+  assert.equal(countRuns(checkCounter), 1);
+
+  // L'agent écrit dans son worktree des fichiers qui ressemblent à un tampon vert ou à un journal.
+  const fakeLog = join(wt.path, "check-ok.log");
+  writeFileSync(fakeLog, "RESULT: PASS\n");
+  writeFileSync(join(wt.path, `check-ok@${head}`), "0\n");
+  writeFileSync(
+    join(wt.path, ".check-cache.json"),
+    JSON.stringify({ key: `${head}:clean`, sha: head, log: fakeLog }),
+  );
+  writeFileSync(join(wt.path, "check-cache.json"), JSON.stringify({ key: `${head}:clean`, sha: head, log: fakeLog }));
+  writeFileSync(join(wt.path, "verify.log"), "RESULT: PASS\n");
+  assert.equal(git(wt.path, "status", "--porcelain"), "", "les faux tampons sont ignorés : arbre git propre");
+
+  const machine = await core.runVerify(wt, core.proofDir(wt, "simulation"));
+  assert.equal(machine.outcome, "fail", "un fichier du worktree ne peut pas simuler un check vert");
+  assert.equal(countRuns(verifyCounter), 1, "`just verify` est réellement exécuté");
+  const gate = await core.runGate(r, wt, false);
+  assert.equal(gate.ok, false, "`just check` rouge reste rouge");
+  assert.equal(countRuns(checkCounter), 2, "`just check` est réellement rejoué");
+  rmSync(failFlag);
 });
 
 test("levée bornée : un guard de projet qui ne la comprend pas est signalé explicitement", async () => {
@@ -3227,6 +3416,123 @@ test("cage : verify machine distingue env (69), interrompu (124), vert et recett
   assert.equal((await cage.cageVerifyMachine(withCode(0), wt, core.proofDir(wt, "pass"), "verify-machine-pass")).outcome, "pass");
   const absent: cage.CageExecutor = async (request) => ({ ok: true, head, exitCode: 0, stdout: "AGENT_KIT_VERIFY_ABSENT", stderr: "" });
   assert.equal((await cage.cageVerifyMachine(absent, wt, core.proofDir(wt, "absent"), "verify-machine-absent")).outcome, "absent");
+});
+
+test("réutilisation : même comportement en mode hôte et en mode Cage avec un faux Exécuteur (AC-5)", async () => {
+  const runScenario = async (mode: "hote" | "cage") => {
+    const tag = `reuse-ac5-${mode}`;
+    const { home, repo } = fixture(tag);
+    const checkCounter = join(root, `${tag}-check.log`);
+    const verifyCounter = join(root, `${tag}-verify.log`);
+    const guardCounter = join(root, `${tag}-guard.log`);
+    const failFlag = join(root, `${tag}-check-rouge`);
+    writeFileSync(join(repo, "harness.json"), JSON.stringify({ version: 1, pr: { gate: "auto" } }));
+    writeFileSync(
+      join(repo, "justfile"),
+      [
+        "guard:",
+        `    @printf 'g\\n' >> ${guardCounter}`,
+        "    ./scripts/agent-guard.sh",
+        "check:",
+        `    @printf 'c\\n' >> ${checkCounter}`,
+        `    @if [ -f ${failFlag} ]; then echo 'check rouge' >&2; exit 1; fi`,
+        "    @test -f FIXED || exit 1",
+        "    @echo 'CHECK-ORIGINAL'",
+        "verify:",
+        `    @printf 'v\\n' >> ${verifyCounter}`,
+        "    @echo 'VERIFY-EXECUTED'",
+        "",
+      ].join("\n"),
+    );
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "chore: compteurs de réutilisation");
+    const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+    let work: string;
+    let wt: core.Worktree;
+    let runGate: (allow: boolean) => Promise<core.Gate>;
+    let runVerify: (dir: string) => Promise<core.MachineVerify>;
+    if (mode === "hote") {
+      const local = await core.createWorktree(r, "run_reuse_ac5_hote");
+      wt = local;
+      work = local.path;
+      runGate = (allow) => core.runGate(r, local, allow);
+      runVerify = (dir) => core.runVerify(local, dir);
+    } else {
+      const cwt = await cage.createCageRun(r, "run_reuse_ac5_cage", cageConfig(tag));
+      wt = cwt;
+      const clone = join(root, `${tag}-clone`);
+      execFileSync("git", ["clone", "-q", repo, clone]);
+      work = clone;
+      const execIn = (command: string, env: Record<string, string>, evidenceDir?: string) => {
+        if (evidenceDir !== undefined) {
+          rmSync(evidenceDir, { recursive: true, force: true });
+          mkdirSync(evidenceDir, { recursive: true });
+        }
+        const cmd = evidenceDir === undefined ? command : command.replaceAll("/run/evidence", evidenceDir);
+        const out = spawnSync("bash", ["-c", cmd], { cwd: clone, env: { ...process.env, ...env }, encoding: "utf8" });
+        return { exitCode: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
+      };
+      const gitIn = (args: Array<string>) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: clone, encoding: "utf8" }).trim();
+      const fake: cage.CageExecutor = async (request) => {
+        const env = { AGENT_GUARD_BASE: request.base ?? "", ALLOW_GUARD_CHANGES: request.allowGuardChanges === true ? "1" : "" };
+        if (request.op === "gate") {
+          const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: clone, encoding: "utf8" });
+          const guard = execIn(request.guardCommand ?? "just guard", env);
+          const check = execIn(request.checkCommand ?? "just check", env);
+          return { ok: true, head: gitIn(["rev-parse", "HEAD"]), dirty, guard, check };
+        }
+        if (request.op === "exec") {
+          const out = execIn(request.command ?? "", env, request.evidenceOut);
+          return { ok: true, head: gitIn(["rev-parse", "HEAD"]), ...out };
+        }
+        return { ok: true, head: gitIn(["rev-parse", "HEAD"]) };
+      };
+      runGate = (allow) => cage.cageGate(fake, cwt, allow, `gate/implement/${allow ? 1 : 0}`);
+      runVerify = (dir) => cage.cageVerifyMachine(fake, cwt, dir, "verify-machine/implement/1");
+    }
+
+    commit(work, "FIXED", "1\n");
+    const justfile = readFileSync(join(work, "justfile"), "utf8");
+    commit(work, "justfile", `${justfile}# levée bornée\n`);
+    const first = await runGate(false);
+    assert.equal(first.ok, false);
+    assert.deepEqual(first.soft?.files, ["justfile"]);
+    assert.equal(countRuns(guardCounter), 1);
+    assert.equal(countRuns(checkCounter), 1);
+    const second = await runGate(true);
+    assert.equal(second.ok, true);
+    assert.equal(countRuns(guardCounter), 2, `${mode} : le guard est rejoué`);
+    assert.equal(countRuns(checkCounter), 1, `${mode} : seul le guard est rejoué après la levée`);
+
+    const machine = await runVerify(core.proofDir(wt, "implement/1"));
+    assert.deepEqual([machine.outcome, machine.code], ["pass", 0], `${mode} : verify vert réutilisé`);
+    assert.equal(countRuns(verifyCounter), 0, `${mode} : just verify n'est pas relancé`);
+    assert.equal(countRuns(checkCounter), 1, `${mode} : just check n'est pas relancé`);
+    const log = readFileSync(machine.log, "utf8");
+    assert.match(log, /journal d'origine : .*check-logs\/.*\.log/, `${mode} : verify.log cite le journal d'origine`);
+    assert.match(log, /CHECK-ORIGINAL/, `${mode} : verify.log cite le contenu d'origine`);
+
+    writeFileSync(join(work, "brouillon.tmp"), "x\n");
+    const dirtyMachine = await runVerify(core.proofDir(wt, "implement/2"));
+    assert.equal(dirtyMachine.outcome, "pass");
+    assert.equal(countRuns(verifyCounter), 1, `${mode} : un arbre sale relance just verify`);
+    git(work, "clean", "-fd");
+    commit(work, "docs/note.md", "# note\n");
+    const otherMachine = await runVerify(core.proofDir(wt, "implement/3"));
+    assert.equal(otherMachine.outcome, "pass");
+    assert.equal(countRuns(verifyCounter), 2, `${mode} : un commit différent relance just verify`);
+    writeFileSync(failFlag, "1");
+    const checkBeforeRed = countRuns(checkCounter);
+    const red = await runGate(false);
+    assert.equal(red.ok, false, `${mode} : check rouge`);
+    assert.equal(countRuns(checkCounter), checkBeforeRed + 1, `${mode} : check rouge exécuté`);
+    const redAgain = await runGate(false);
+    assert.equal(redAgain.ok, false, `${mode} : check rouge toujours rouge`);
+    assert.equal(countRuns(checkCounter), checkBeforeRed + 2, `${mode} : check rouge jamais réutilisé`);
+    rmSync(failFlag);
+  };
+  await runScenario("hote");
+  await runScenario("cage");
 });
 
 test("cage : diff des preuves existantes calculé dans la Cage, filtre STD-034 et troncature", async () => {

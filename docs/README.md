@@ -68,6 +68,7 @@ Index généré par `just docs-index` depuis `docs/nav.json` ; ne pas éditer à
 - [Outcomes post-merge](features/outcomes.md)
 - [Tickets orphelins](features/orphans.md)
 - [Manifeste de pose et diff des templates](features/templates-manifest.md)
+- [Réutilisation d'un just check vert](features/reuse-check.md)
 
 ### Ops
 - [Site de documentation](ops/docs-site.md)

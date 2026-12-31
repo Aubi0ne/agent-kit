@@ -19,17 +19,25 @@ import {
   DESIGN_REVIEW_FILE,
   MAX_AUDIT_DIFF,
   MAX_REVIEW_DIFF,
+  OUTDATED_GUARD_MESSAGE,
   VERIFY_ENV_EXIT_CODE,
   VERIFY_LOG,
   VERIFY_TIMEOUT_MS,
+  clearGateCheck,
   exec,
+  gateCheckKey,
+  liftedGuardFindings,
   modifiedProofFiles,
+  readGateCheck,
+  recordGateCheck,
   recordTicketComments,
+  reusedVerifyLog,
   shotCaptures,
   softGuardFailure,
   stateDir,
   tail,
   worktreeIdentity,
+  writeGateCheckLog,
   type BlastRisk,
   type BlastVerdict,
   type CageRef,
@@ -98,6 +106,7 @@ export interface CageRequest {
   readonly role?: string;
   readonly prompt?: string;
   readonly gateCommand?: string;
+  readonly checkCommand?: string;
   readonly authFile?: string;
   readonly claudeEnvFile?: string;
   readonly policyFile?: string;
@@ -434,12 +443,20 @@ export const cageFix = async (execute: CageExecutor, wt: CageWorktree, options: 
 /**
  * Gate mécanique dans une Cage : arbre propre, `just guard`, `just check`, head. `AGENT_GUARD_BASE`
  * est le SHA de base figé (posé par l'Exécuteur), jamais une branche. Sans réseau : le proxy n'est
- * pas démarré.
+ * pas démarré. Un `just check` vert sur le même commit propre est réutilisé : la commande de check
+ * de la Cage ne relance `just check` que si l'arbre courant diffère de la clé calculée par le
+ * Harness (commit + propreté).
  */
 export const cageGate = async (execute: CageExecutor, wt: CageWorktree, allowGuardChanges: boolean, step: string, timeoutMs = 45 * 60_000): Promise<Gate> => {
+  const cached = readGateCheck(wt);
+  const checkCommand =
+    cached === undefined
+      ? undefined
+      : `if [ "$(git rev-parse HEAD)" = ${shq(cached.sha)} ] && [ -z "$(git status --porcelain)" ]; then exit 0; else just check; fi`;
   const response = await call(execute, {
     ...baseRequest(wt, "gate", step),
     allowGuardChanges,
+    ...(checkCommand === undefined ? {} : { checkCommand }),
     timeoutMs,
   });
   const dirty = typeof response.dirty === "string" ? response.dirty : "";
@@ -449,17 +466,33 @@ export const cageGate = async (execute: CageExecutor, wt: CageWorktree, allowGua
   const errors: Array<string> = [];
   if (dirty.trim() !== "") errors.push(`arbre non propre — commite ou ignore :\n${dirty}`);
   let soft = guard.exitCode === 0 ? undefined : softGuardFailure(guard.stderr);
+  let lifted = guard.exitCode === 0 ? liftedGuardFindings(guard.stderr) : undefined;
   if (guard.exitCode !== 0) errors.push(`just guard → code ${guard.exitCode}\n${guard.stderr}`);
+  const head = nonEmpty(response.head, "head", step);
+  const key = gateCheckKey(head, dirty);
+  const reuseCheck = cached !== undefined && check.exitCode === 0 && cached.key === key;
   if (check.exitCode !== 0) {
     errors.push(`just check → code ${check.exitCode}\n${check.stderr}`);
     soft = undefined; // un check rouge se corrige d'abord : rien à lever tant qu'il échoue
+    lifted = undefined;
+    clearGateCheck(wt);
+  } else if (dirty.trim() !== "") {
+    soft = undefined;
+    lifted = undefined;
+    clearGateCheck(wt);
+  } else if (!reuseCheck) {
+    const log = writeGateCheckLog(wt, head, check.exitCode, check.stdout, check.stderr);
+    recordGateCheck(wt, { key, sha: head, log });
   }
-  if (dirty.trim() !== "") soft = undefined;
+  const outdatedGuard = allowGuardChanges && soft !== undefined;
+  if (outdatedGuard) errors.push(OUTDATED_GUARD_MESSAGE);
   return {
     ok: errors.length === 0,
     stderr: tail(errors.join("\n\n")),
-    head: nonEmpty(response.head, "head", step),
+    head,
     ...(soft === undefined ? {} : { soft }),
+    ...(lifted === undefined ? {} : { lifted }),
+    ...(outdatedGuard ? { outdatedGuard: true } : {}),
   };
 };
 
@@ -480,6 +513,8 @@ const INTERRUPTED: ReadonlyArray<number> = [124, 137, 143];
  * `just verify` par la machine DANS la Cage, journal complet dans le dossier de preuves hôte.
  * Même contrat que `core.runVerify` : absent, vert, rouge, interrompu, ou code 69 = environnement
  * (ADR 0023). `ALLOW_GUARD_CHANGES` n'est jamais transmis (une preuve peut vérifier que le guard mord).
+ * Un `just check` vert au gate sur le même commit propre est réutilisé : la recette `verify` n'est
+ * pas rejouée et `verify.log` cite le journal d'origine ; un autre commit ou un arbre sale la relance.
  */
 export const cageVerifyMachine = async (
   execute: CageExecutor,
@@ -488,9 +523,16 @@ export const cageVerifyMachine = async (
   step: string,
   timeoutMs = VERIFY_TIMEOUT_MS,
 ): Promise<MachineVerify> => {
+  const cached = readGateCheck(wt);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
+  const reuse = [
+    `  if [ "$(git rev-parse HEAD)" = ${shq(cached?.sha ?? "")} ] && [ -z "$(git status --porcelain)" ]; then`,
+    "    echo AGENT_KIT_VERIFY_REUSED",
+    "    exit 0",
+    "  fi",
+  ];
   const command = [
     "export AGENT_KIT_CAGE=1",
     "export VERIFY_ARTIFACTS_DIR=/run/evidence",
@@ -499,11 +541,13 @@ export const cageVerifyMachine = async (
     'export ALLOW_GUARD_CHANGES=""',
     "unset AGENT_GUARD_BASE AGENT_GUARD_PROTECTED_EXTRA",
     "if just --summary 2>/dev/null | tr ' ' '\\n' | grep -qx verify; then",
+    ...(cached === undefined ? [] : reuse),
     `  timeout -k 30 ${seconds} just verify > /run/evidence/${VERIFY_LOG} 2>&1`,
     "  status=$?",
     // Le dossier `scratch/` est le dépôt jetable du test du guard : jamais une preuve, et ses
     // liens symboliques font refuser la récolte (les recettes antérieures au nettoyage le laissaient).
     "  rm -rf /run/evidence/scratch",
+    "  echo AGENT_KIT_VERIFY_RAN",
     "  exit $status",
     "else",
     `  echo '[runVerify] recette verify absente' > /run/evidence/${VERIFY_LOG}`,
@@ -518,12 +562,25 @@ export const cageVerifyMachine = async (
     evidenceOut: dir,
   });
   const sha = nonEmpty(response.head, "head", step);
-  if ((response.stdout ?? "").includes("AGENT_KIT_VERIFY_ABSENT")) {
+  const stdout = response.stdout ?? "";
+  if (stdout.includes("AGENT_KIT_VERIFY_ABSENT")) {
     return { outcome: "absent", code: 0, log: "", tail: "", sha };
   }
   const log = join(dir, VERIFY_LOG);
-  let text = existsSync(log) ? readFileSync(log, "utf8") : "";
   const code = typeof response.exitCode === "number" ? response.exitCode : 1;
+  const reused =
+    cached !== undefined &&
+    code === 0 &&
+    sha === cached.sha &&
+    (stdout.includes("AGENT_KIT_VERIFY_REUSED") || !existsSync(log)) &&
+    !stdout.includes("AGENT_KIT_VERIFY_RAN");
+  if (reused) {
+    const original = readFileSync(cached.log, "utf8");
+    const text = reusedVerifyLog(cached.log, sha, original);
+    writeFileSync(log, text);
+    return { outcome: "pass", code: 0, log, tail: tail(text, 6_000), sha };
+  }
+  let text = existsSync(log) ? readFileSync(log, "utf8") : "";
   if (text.trim() === "") {
     text = `[runVerify] just verify → code ${code} (sortie vide)\n`; // un journal vide n'est pas une preuve
     writeFileSync(log, text);
