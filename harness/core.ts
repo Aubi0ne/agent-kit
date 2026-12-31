@@ -31,7 +31,7 @@
  * Forges : GitHub (gh) et GitLab (glab). TypeScript effaçable uniquement (Node ≥ 22.18), aucune dépendance.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants, homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2465,19 +2465,55 @@ export const VERIFY_TIMEOUT_MS = 45 * 60_000;
 /** Codes d'une commande coupée : `timeout` (124), SIGKILL (137), SIGTERM (143). */
 const INTERRUPTED_CODES: ReadonlyArray<number> = [124, 137, 143];
 
-/** Écrit `verify.log` quand le `just check` vert du gate est réutilisé : le journal cite l'origine. */
-export const reusedVerifyLog = (origin: string, sha: string, original: string): string =>
-  `[runVerify] just verify réutilisé : \`just check\` vert au gate sur ${sha.slice(0, 8)} (arbre propre)\n` +
+/** Citation ajoutée à `verify.log` quand l'appel interne à `just check` a été réutilisé. */
+export const checkReuseCitation = (origin: string, sha: string, original: string): string =>
+  `[runVerify] just check réutilisé : vert au gate sur ${sha.slice(0, 8)} (arbre propre)\n` +
   `journal d'origine : ${origin}\n` +
   `--- journal d'origine ---\n${original}${original.endsWith("\n") ? "" : "\n"}`;
+
+/**
+ * Enveloppe `just` fournie par le Harness (hors worktree) pour court-circuiter uniquement l'appel
+ * interne `just check` d'une recette `verify` : le signal vient de l'environnement et de la clé
+ * commit + arbre propre calculée par le Harness, jamais d'un fichier du worktree.
+ */
+export const CHECK_REUSE_JUST_WRAPPER = `#!/usr/bin/env bash
+set -u
+if [ "$#" -eq 1 ] && [ "$1" = "check" ] && [ -n "\${AGENT_KIT_CHECK_REUSE_KEY:-}" ] && [ -n "\${AGENT_KIT_CHECK_REUSE_LOG:-}" ]; then
+  head=$(git rev-parse HEAD 2>/dev/null || true)
+  status=$(git status --porcelain 2>/dev/null || true)
+  if [ -z "$status" ]; then key="$head:clean"; else key="$head:dirty"; fi
+  if [ "$key" = "$AGENT_KIT_CHECK_REUSE_KEY" ] && [ -s "$AGENT_KIT_CHECK_REUSE_LOG" ]; then
+    printf '%s\\n' "[runVerify] just check réutilisé : vert au gate sur \${head:0:8} (arbre propre)" >&2
+    printf "journal d'origine : %s\\n" "$AGENT_KIT_CHECK_REUSE_LOG" >&2
+    printf '%s\\n' "--- journal d'origine ---" >&2
+    cat "$AGENT_KIT_CHECK_REUSE_LOG" >&2
+    if [ -n "\${AGENT_KIT_CHECK_REUSE_MARKER:-}" ]; then : > "$AGENT_KIT_CHECK_REUSE_MARKER" || true; fi
+    exit 0
+  fi
+fi
+if [ -n "\${AGENT_KIT_REAL_JUST:-}" ]; then exec "$AGENT_KIT_REAL_JUST" "$@"; fi
+echo "just introuvable pour le signal de réutilisation" >&2
+exit 127
+`;
+
+/** Chemin absolu de `just` hors enveloppe, pour que l'enveloppe puisse lui déléguer le reste. */
+const realJustPath = (): string => {
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    if (dir === "") continue;
+    const candidate = join(dir, "just");
+    if (existsSync(candidate)) return candidate;
+  }
+  return "just";
+};
 
 /**
  * Lance `just verify` (s'il existe) dans le worktree, VERIFY_ARTIFACTS_DIR = `dir`, journal complet
  * dans `dir/verify.log`. `timeout` tue tout le groupe de processus : rien ne survit au délai.
  * La levée du guard n'est JAMAIS transmise (ALLOW_GUARD_CHANGES vidé, même hérité) : une preuve
  * peut vérifier que le guard mord (`just verify` du kit), comme le vérificateur agentique avant elle.
- * Un `just check` vert au gate sur le même commit propre est réutilisé : `verify.log` cite le
- * journal d'origine. Un autre commit, un arbre sale ou un check rouge relance la recette.
+ * La recette tourne toujours ; seul son appel interne `just check` est court-circuité quand un
+ * `just check` vert existe sur le même commit propre, par un signal d'environnement et une enveloppe
+ * `just` hors worktree. `verify.log` cite alors le journal d'origine.
  */
 export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TIMEOUT_MS): Promise<MachineVerify> => {
   assertLocalWorktree(wt);
@@ -2487,20 +2523,43 @@ export const runVerify = async (wt: Worktree, dir: string, timeoutMs = VERIFY_TI
   const cached = status === "" ? readGateCheck(wt) : undefined;
   mkdirSync(dir, { recursive: true });
   const log = join(dir, VERIFY_LOG);
-  if (cached !== undefined && cached.key === gateCheckKey(sha, status)) {
-    const original = readFileSync(cached.log, "utf8");
-    const text = reusedVerifyLog(cached.log, sha, original);
-    writeFileSync(log, text);
-    return { outcome: "pass", code: 0, log, tail: tail(text, 6_000), sha };
-  }
+  const reuse = cached !== undefined && cached.key === gateCheckKey(sha, status);
   if (status !== "") clearGateCheck(wt);
-  const env = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
-  const out = await execGroup("bash", ["-c", 'exec just verify >"$1" 2>&1', "run-verify", log], { cwd: wt.path, env, timeoutMs });
+  let binDir: string | undefined;
+  let marker: string | undefined;
+  const env: Record<string, string> = { ALLOW_GUARD_CHANGES: "", VERIFY_ARTIFACTS_DIR: dir };
+  if (reuse && cached !== undefined) {
+    mkdirSync(wt.artifacts, { recursive: true });
+    binDir = mkdtempSync(join(wt.artifacts, "reuse-bin-"));
+    const wrapper = join(binDir, "just");
+    writeFileSync(wrapper, CHECK_REUSE_JUST_WRAPPER);
+    chmodSync(wrapper, 0o755);
+    marker = join(wt.artifacts, "check-reuse.used");
+    rmSync(marker, { force: true });
+    env.PATH = `${binDir}:${process.env.PATH ?? ""}`;
+    env.AGENT_KIT_REAL_JUST = realJustPath();
+    env.AGENT_KIT_CHECK_REUSE_KEY = cached.key;
+    env.AGENT_KIT_CHECK_REUSE_LOG = cached.log;
+    env.AGENT_KIT_CHECK_REUSE_MARKER = marker;
+  }
+  let out: Exec;
+  try {
+    out = await execGroup("bash", ["-c", 'exec just verify >"$1" 2>&1', "run-verify", log], { cwd: wt.path, env, timeoutMs });
+  } finally {
+    if (binDir !== undefined) rmSync(binDir, { recursive: true, force: true });
+  }
+  const used = marker !== undefined && existsSync(marker);
+  if (marker !== undefined) rmSync(marker, { force: true });
   let text = existsSync(log) ? readFileSync(log, "utf8") : "";
   if (text.trim() === "") {
     text = `[runVerify] just verify → code ${out.code} (sortie vide)\n`; // un journal vide n'est pas une preuve
-    writeFileSync(log, text);
   }
+  if (used && cached !== undefined && !text.includes(`journal d'origine : ${cached.log}`)) {
+    const original = readFileSync(cached.log, "utf8");
+    const citation = checkReuseCitation(cached.log, sha, original);
+    text = `${text}${text.endsWith("\n") ? "" : "\n"}${citation}`;
+  }
+  writeFileSync(log, text);
   const outcome: MachineOutcome =
     out.code === 0 ? "pass" : out.code === VERIFY_ENV_EXIT_CODE ? "env" : INTERRUPTED_CODES.includes(out.code) ? "interrupted" : "fail";
   const tailText = tail(`${text}${out.stderr.trim() === "" ? "" : `\n${out.stderr}`}`, 6_000);

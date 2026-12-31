@@ -301,8 +301,11 @@ test("réutilisation : un just check vert au gate est réutilisé par just verif
       "    @test -f FIXED || exit 1",
       "    @echo 'CHECK-ORIGINAL-VERT'",
       "verify:",
-      `    @printf 'x\\n' >> ${verifyCounter}`,
-      "    @echo 'VERIFY-EXECUTED'",
+      "    #!/usr/bin/env bash",
+      "    set -euo pipefail",
+      `    printf 'v\\n' >> ${verifyCounter}`,
+      "    just check",
+      "    echo 'E2E-OK'",
       "",
     ].join("\n"),
   );
@@ -316,11 +319,43 @@ test("réutilisation : un just check vert au gate est réutilisé par just verif
 
   const machine = await core.runVerify(wt, core.proofDir(wt, "implement/1"));
   assert.deepEqual([machine.outcome, machine.code, machine.sha], ["pass", 0, gate.head]);
-  assert.equal(countRuns(checkCounter), 1, "`just check` n'est pas relancé");
-  assert.equal(countRuns(verifyCounter), 0, "`just verify` n'est pas relancé quand le check vert du gate est réutilisé");
+  assert.equal(countRuns(checkCounter), 1, "l'appel interne à `just check` n'est pas relancé");
+  assert.equal(countRuns(verifyCounter), 1, "`just verify` tourne toujours");
   const log = readFileSync(machine.log, "utf8");
   assert.match(log, /journal d'origine : .*check-logs\/.*\.log/, "verify.log cite le journal d'origine");
   assert.match(log, /CHECK-ORIGINAL-VERT/, "verify.log porte la preuve du journal d'origine");
+  assert.match(log, /E2E-OK/, "l'étape propre à `just verify` s'exécute");
+});
+
+test("réutilisation : just verify s'exécute toujours, même quand le check du gate est vert (AC-2)", async () => {
+  const { home, repo } = fixture("reuse-ac2-verify");
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "guard:",
+      "    ./scripts/agent-guard.sh",
+      "check:",
+      "    @echo 'CHECK-OK'",
+      "verify: check",
+      "    @echo 'E2E-ROUGE'",
+      "    @exit 1",
+      "",
+    ].join("\n"),
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "chore: verify rouge après check");
+  const r = await core.resolveTicket("app", "docs/tickets/0001-hello.md", undefined, home);
+  const wt = await core.createWorktree(r, "run_reuse_ac2_verify");
+  const gate = await core.runGate(r, wt, false);
+  assert.equal(gate.ok, true, "le check du gate est vert");
+  const machine = await core.runVerify(wt, core.proofDir(wt, "implement/1"));
+  assert.deepEqual([machine.outcome, machine.code], ["fail", 1], "l'échec propre à verify donne fail code 1");
+  assert.match(readFileSync(machine.log, "utf8"), /E2E-ROUGE/, "l'étape propre à verify s'exécute et échoue");
+
+  const control = await core.createWorktree(r, "run_reuse_ac2_verify_control");
+  const sansGate = await core.runVerify(control, core.proofDir(control, "implement/1"));
+  assert.deepEqual([sansGate.outcome, sansGate.code], ["fail", 1], "témoin sans gate : même échec");
+  assert.match(readFileSync(sansGate.log, "utf8"), /E2E-ROUGE/, "témoin sans gate : verify s'exécute aussi");
 });
 
 test("réutilisation : commit différent, arbre sale ou check rouge ne réutilisent rien (AC-3)", async () => {
@@ -3439,8 +3474,11 @@ test("réutilisation : même comportement en mode hôte et en mode Cage avec un 
         "    @test -f FIXED || exit 1",
         "    @echo 'CHECK-ORIGINAL'",
         "verify:",
-        `    @printf 'v\\n' >> ${verifyCounter}`,
-        "    @echo 'VERIFY-EXECUTED'",
+        "    #!/usr/bin/env bash",
+        "    set -euo pipefail",
+        `    printf 'v\\n' >> ${verifyCounter}`,
+        "    just check",
+        "    echo 'VERIFY-EXECUTED'",
         "",
       ].join("\n"),
     );
@@ -3463,10 +3501,11 @@ test("réutilisation : même comportement en mode hôte et en mode Cage avec un 
       const clone = join(root, `${tag}-clone`);
       execFileSync("git", ["clone", "-q", repo, clone]);
       work = clone;
-      const execIn = (command: string, env: Record<string, string>, evidenceDir?: string) => {
+      const execIn = (command: string, env: Record<string, string>, evidenceDir?: string, seedDir?: string) => {
         if (evidenceDir !== undefined) {
           rmSync(evidenceDir, { recursive: true, force: true });
           mkdirSync(evidenceDir, { recursive: true });
+          if (seedDir !== undefined) cpSync(seedDir, evidenceDir, { recursive: true });
         }
         const cmd = evidenceDir === undefined ? command : command.replaceAll("/run/evidence", evidenceDir);
         const out = spawnSync("bash", ["-c", cmd], { cwd: clone, env: { ...process.env, ...env }, encoding: "utf8" });
@@ -3482,7 +3521,7 @@ test("réutilisation : même comportement en mode hôte et en mode Cage avec un 
           return { ok: true, head: gitIn(["rev-parse", "HEAD"]), dirty, guard, check };
         }
         if (request.op === "exec") {
-          const out = execIn(request.command ?? "", env, request.evidenceOut);
+          const out = execIn(request.command ?? "", env, request.evidenceOut, request.evidenceSeed);
           return { ok: true, head: gitIn(["rev-parse", "HEAD"]), ...out };
         }
         return { ok: true, head: gitIn(["rev-parse", "HEAD"]) };
@@ -3505,22 +3544,25 @@ test("réutilisation : même comportement en mode hôte et en mode Cage avec un 
     assert.equal(countRuns(checkCounter), 1, `${mode} : seul le guard est rejoué après la levée`);
 
     const machine = await runVerify(core.proofDir(wt, "implement/1"));
-    assert.deepEqual([machine.outcome, machine.code], ["pass", 0], `${mode} : verify vert réutilisé`);
-    assert.equal(countRuns(verifyCounter), 0, `${mode} : just verify n'est pas relancé`);
-    assert.equal(countRuns(checkCounter), 1, `${mode} : just check n'est pas relancé`);
+    assert.deepEqual([machine.outcome, machine.code], ["pass", 0], `${mode} : verify vert`);
+    assert.equal(countRuns(verifyCounter), 1, `${mode} : just verify tourne toujours`);
+    assert.equal(countRuns(checkCounter), 1, `${mode} : l'appel interne à just check est réutilisé`);
     const log = readFileSync(machine.log, "utf8");
     assert.match(log, /journal d'origine : .*check-logs\/.*\.log/, `${mode} : verify.log cite le journal d'origine`);
     assert.match(log, /CHECK-ORIGINAL/, `${mode} : verify.log cite le contenu d'origine`);
+    assert.match(log, /VERIFY-EXECUTED/, `${mode} : l'étape propre à verify s'exécute`);
 
     writeFileSync(join(work, "brouillon.tmp"), "x\n");
     const dirtyMachine = await runVerify(core.proofDir(wt, "implement/2"));
     assert.equal(dirtyMachine.outcome, "pass");
-    assert.equal(countRuns(verifyCounter), 1, `${mode} : un arbre sale relance just verify`);
+    assert.equal(countRuns(verifyCounter), 2, `${mode} : un arbre sale relance just verify`);
+    assert.equal(countRuns(checkCounter), 2, `${mode} : un arbre sale relance aussi just check`);
     git(work, "clean", "-fd");
     commit(work, "docs/note.md", "# note\n");
     const otherMachine = await runVerify(core.proofDir(wt, "implement/3"));
     assert.equal(otherMachine.outcome, "pass");
-    assert.equal(countRuns(verifyCounter), 2, `${mode} : un commit différent relance just verify`);
+    assert.equal(countRuns(verifyCounter), 3, `${mode} : un commit différent relance just verify`);
+    assert.equal(countRuns(checkCounter), 3, `${mode} : un commit différent relance aussi just check`);
     writeFileSync(failFlag, "1");
     const checkBeforeRed = countRuns(checkCounter);
     const red = await runGate(false);

@@ -19,10 +19,12 @@ import {
   DESIGN_REVIEW_FILE,
   MAX_AUDIT_DIFF,
   MAX_REVIEW_DIFF,
+  CHECK_REUSE_JUST_WRAPPER,
   OUTDATED_GUARD_MESSAGE,
   VERIFY_ENV_EXIT_CODE,
   VERIFY_LOG,
   VERIFY_TIMEOUT_MS,
+  checkReuseCitation,
   clearGateCheck,
   exec,
   gateCheckKey,
@@ -31,7 +33,6 @@ import {
   readGateCheck,
   recordGateCheck,
   recordTicketComments,
-  reusedVerifyLog,
   shotCaptures,
   softGuardFailure,
   stateDir,
@@ -513,8 +514,9 @@ const INTERRUPTED: ReadonlyArray<number> = [124, 137, 143];
  * `just verify` par la machine DANS la Cage, journal complet dans le dossier de preuves hôte.
  * Même contrat que `core.runVerify` : absent, vert, rouge, interrompu, ou code 69 = environnement
  * (ADR 0023). `ALLOW_GUARD_CHANGES` n'est jamais transmis (une preuve peut vérifier que le guard mord).
- * Un `just check` vert au gate sur le même commit propre est réutilisé : la recette `verify` n'est
- * pas rejouée et `verify.log` cite le journal d'origine ; un autre commit ou un arbre sale la relance.
+ * La recette `verify` tourne toujours ; seul son appel interne `just check` est court-circuité par
+ * une enveloppe `just` et un signal d'environnement fournis par le Harness hors worktree quand un
+ * `just check` vert existe sur le même commit propre. `verify.log` cite alors le journal d'origine.
  */
 export const cageVerifyMachine = async (
   execute: CageExecutor,
@@ -527,12 +529,23 @@ export const cageVerifyMachine = async (
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const seconds = String(Math.max(1, Math.round(timeoutMs / 1000)));
-  const reuse = [
-    `  if [ "$(git rev-parse HEAD)" = ${shq(cached?.sha ?? "")} ] && [ -z "$(git status --porcelain)" ]; then`,
-    "    echo AGENT_KIT_VERIFY_REUSED",
-    "    exit 0",
-    "  fi",
-  ];
+  const reuseSetup =
+    cached === undefined
+      ? []
+      : [
+          `export AGENT_KIT_CHECK_REUSE_KEY=${shq(cached.key)}`,
+          "export AGENT_KIT_CHECK_REUSE_LOG=/run/evidence/check-reuse-origin.log",
+          "export AGENT_KIT_CHECK_REUSE_MARKER=/tmp/agent-kit-verify-check-reuse.used",
+          'rm -f "$AGENT_KIT_CHECK_REUSE_MARKER"',
+          "trap 'rm -f /run/evidence/check-reuse-origin.log' EXIT",
+          "mkdir -p /tmp/agent-kit-verify-bin",
+          "cat > /tmp/agent-kit-verify-bin/just <<'AGENT_KIT_CHECK_REUSE_WRAPPER'",
+          ...CHECK_REUSE_JUST_WRAPPER.trimEnd().split("\n"),
+          "AGENT_KIT_CHECK_REUSE_WRAPPER",
+          "chmod +x /tmp/agent-kit-verify-bin/just",
+          'export AGENT_KIT_REAL_JUST="$(command -v just)"',
+          'export PATH="/tmp/agent-kit-verify-bin:$PATH"',
+        ];
   const command = [
     "export AGENT_KIT_CAGE=1",
     "export VERIFY_ARTIFACTS_DIR=/run/evidence",
@@ -540,27 +553,43 @@ export const cageVerifyMachine = async (
     // l'hôte ni une levée héritée (le dépôt jetable de `verify` a sa propre base `main`).
     'export ALLOW_GUARD_CHANGES=""',
     "unset AGENT_GUARD_BASE AGENT_GUARD_PROTECTED_EXTRA",
+    ...reuseSetup,
     "if just --summary 2>/dev/null | tr ' ' '\\n' | grep -qx verify; then",
-    ...(cached === undefined ? [] : reuse),
     `  timeout -k 30 ${seconds} just verify > /run/evidence/${VERIFY_LOG} 2>&1`,
     "  status=$?",
     // Le dossier `scratch/` est le dépôt jetable du test du guard : jamais une preuve, et ses
     // liens symboliques font refuser la récolte (les recettes antérieures au nettoyage le laissaient).
     "  rm -rf /run/evidence/scratch",
-    "  echo AGENT_KIT_VERIFY_RAN",
+    ...(cached === undefined
+      ? []
+      : [
+          '  if [ -f "$AGENT_KIT_CHECK_REUSE_MARKER" ]; then echo AGENT_KIT_VERIFY_CHECK_REUSED; rm -f "$AGENT_KIT_CHECK_REUSE_MARKER"; fi',
+        ]),
     "  exit $status",
     "else",
     `  echo '[runVerify] recette verify absente' > /run/evidence/${VERIFY_LOG}`,
     "  echo AGENT_KIT_VERIFY_ABSENT",
     "fi",
   ].join("\n");
-  const response = await call(execute, {
-    ...baseRequest(wt, "exec", step),
-    command,
-    timeoutMs: timeoutMs + 120_000,
-    evidence: { paths: ["."], merge: true },
-    evidenceOut: dir,
-  });
+  let seedDir: string | undefined;
+  if (cached !== undefined) {
+    mkdirSync(wt.artifacts, { recursive: true });
+    seedDir = mkdtempSync(join(wt.artifacts, "reuse-seed-"));
+    writeFileSync(join(seedDir, "check-reuse-origin.log"), readFileSync(cached.log, "utf8"));
+  }
+  let response: CageResponse;
+  try {
+    response = await call(execute, {
+      ...baseRequest(wt, "exec", step),
+      command,
+      timeoutMs: timeoutMs + 120_000,
+      evidence: { paths: ["."], merge: true },
+      evidenceOut: dir,
+      ...(seedDir === undefined ? {} : { evidenceSeed: seedDir }),
+    });
+  } finally {
+    if (seedDir !== undefined) rmSync(seedDir, { recursive: true, force: true });
+  }
   const sha = nonEmpty(response.head, "head", step);
   const stdout = response.stdout ?? "";
   if (stdout.includes("AGENT_KIT_VERIFY_ABSENT")) {
@@ -568,23 +597,20 @@ export const cageVerifyMachine = async (
   }
   const log = join(dir, VERIFY_LOG);
   const code = typeof response.exitCode === "number" ? response.exitCode : 1;
-  const reused =
-    cached !== undefined &&
-    code === 0 &&
-    sha === cached.sha &&
-    (stdout.includes("AGENT_KIT_VERIFY_REUSED") || !existsSync(log)) &&
-    !stdout.includes("AGENT_KIT_VERIFY_RAN");
-  if (reused) {
-    const original = readFileSync(cached.log, "utf8");
-    const text = reusedVerifyLog(cached.log, sha, original);
-    writeFileSync(log, text);
-    return { outcome: "pass", code: 0, log, tail: tail(text, 6_000), sha };
-  }
   let text = existsSync(log) ? readFileSync(log, "utf8") : "";
   if (text.trim() === "") {
     text = `[runVerify] just verify → code ${code} (sortie vide)\n`; // un journal vide n'est pas une preuve
-    writeFileSync(log, text);
   }
+  if (
+    cached !== undefined &&
+    stdout.includes("AGENT_KIT_VERIFY_CHECK_REUSED") &&
+    !text.includes(`journal d'origine : ${cached.log}`)
+  ) {
+    const original = readFileSync(cached.log, "utf8");
+    const citation = checkReuseCitation(cached.log, sha, original);
+    text = `${text}${text.endsWith("\n") ? "" : "\n"}${citation}`;
+  }
+  writeFileSync(log, text);
   const outcome: MachineOutcome =
     code === 0 ? "pass" : code === VERIFY_ENV_EXIT_CODE ? "env" : INTERRUPTED.includes(code) ? "interrupted" : "fail";
   return { outcome, code, log, tail: tail(text, 6_000), sha };
