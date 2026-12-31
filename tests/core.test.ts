@@ -419,6 +419,47 @@ test("réutilisation : commit différent, arbre sale ou check rouge ne réutilis
   assert.equal(countRuns(verifyCounter), 3, "aucun check vert en cache après un check rouge");
 });
 
+test("réutilisation : une lecture git en échec ne réutilise pas le check vert (STD-010, AC-3)", async () => {
+  const repo = join(root, "reuse-git-read");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  const checkCounter = join(root, "reuse-git-read-check.log");
+  const verifyCounter = join(root, "reuse-git-read-verify.log");
+  writeFileSync(
+    join(repo, "justfile"),
+    [
+      "check:",
+      `    @printf 'c\\n' >> ${checkCounter}`,
+      "    @echo CHECK-OK",
+      "verify:",
+      "    #!/usr/bin/env bash",
+      "    set -euo pipefail",
+      `    printf 'v\\n' >> ${verifyCounter}`,
+      "    echo sale > sale.txt",
+      '    index=$(git rev-parse --git-path index)',
+      '    printf corrompu > "$index"',
+      "    just check",
+      "",
+    ].join("\n"),
+  );
+  commit(repo, "README.md", "x\n");
+  const head = git(repo, "rev-parse", "HEAD");
+  const wt: core.Worktree = {
+    path: repo,
+    branch: "main",
+    baseSha: head,
+    artifacts: join(root, "reuse-git-read-artifacts"),
+  };
+  const log = core.writeGateCheckLog(wt, head, 0, "CHECK-OK\n", "");
+  core.recordGateCheck(wt, { key: core.gateCheckKey(head, ""), sha: head, log });
+
+  const machine = await core.runVerify(wt, core.proofDir(wt, "verify"));
+  assert.equal(machine.outcome, "pass");
+  assert.equal(countRuns(verifyCounter), 1, "`just verify` tourne");
+  assert.equal(countRuns(checkCounter), 1, "git status en échec : l'appel interne à `just check` est relancé");
+  assert.match(readFileSync(machine.log, "utf8"), /CHECK-OK/);
+});
+
 test("réutilisation : clé calculée par le Harness, un fichier du worktree ne simule pas un check vert (AC-4)", async () => {
   const { home, repo } = fixture("reuse-ac4");
   const checkCounter = join(root, "reuse-ac4-check.log");

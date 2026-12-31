@@ -2479,16 +2479,16 @@ export const checkReuseCitation = (origin: string, sha: string, original: string
 export const CHECK_REUSE_JUST_WRAPPER = `#!/usr/bin/env bash
 set -u
 if [ "$#" -eq 1 ] && [ "$1" = "check" ] && [ -n "\${AGENT_KIT_CHECK_REUSE_KEY:-}" ] && [ -n "\${AGENT_KIT_CHECK_REUSE_LOG:-}" ]; then
-  head=$(git rev-parse HEAD 2>/dev/null || true)
-  status=$(git status --porcelain 2>/dev/null || true)
-  if [ -z "$status" ]; then key="$head:clean"; else key="$head:dirty"; fi
-  if [ "$key" = "$AGENT_KIT_CHECK_REUSE_KEY" ] && [ -s "$AGENT_KIT_CHECK_REUSE_LOG" ]; then
-    printf '%s\\n' "[runVerify] just check réutilisé : vert au gate sur \${head:0:8} (arbre propre)" >&2
-    printf "journal d'origine : %s\\n" "$AGENT_KIT_CHECK_REUSE_LOG" >&2
-    printf '%s\\n' "--- journal d'origine ---" >&2
-    cat "$AGENT_KIT_CHECK_REUSE_LOG" >&2
-    if [ -n "\${AGENT_KIT_CHECK_REUSE_MARKER:-}" ]; then : > "$AGENT_KIT_CHECK_REUSE_MARKER" || true; fi
-    exit 0
+  if head=$(git rev-parse HEAD 2>/dev/null) && status=$(git status --porcelain 2>/dev/null) && [ -n "$head" ]; then
+    if [ -z "$status" ]; then key="$head:clean"; else key="$head:dirty"; fi
+    if [ "$key" = "$AGENT_KIT_CHECK_REUSE_KEY" ] && [ -s "$AGENT_KIT_CHECK_REUSE_LOG" ]; then
+      printf '%s\\n' "[runVerify] just check réutilisé : vert au gate sur \${head:0:8} (arbre propre)" >&2
+      printf "journal d'origine : %s\\n" "$AGENT_KIT_CHECK_REUSE_LOG" >&2
+      printf '%s\\n' "--- journal d'origine ---" >&2
+      cat "$AGENT_KIT_CHECK_REUSE_LOG" >&2
+      if [ -n "\${AGENT_KIT_CHECK_REUSE_MARKER:-}" ]; then : > "$AGENT_KIT_CHECK_REUSE_MARKER" || true; fi
+      exit 0
+    fi
   fi
 fi
 if [ -n "\${AGENT_KIT_REAL_JUST:-}" ]; then exec "$AGENT_KIT_REAL_JUST" "$@"; fi

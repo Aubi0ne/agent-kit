@@ -22,7 +22,8 @@ La clé de réutilisation est calculée par le Harness depuis le commit et la pr
 artefacts du run, hors du worktree. Le signal qui court-circuite `just check` est porté par
 l'environnement et une enveloppe `just` fournis par le Harness hors du worktree : un fichier écrit
 par l'agent dans son worktree ne peut donc pas simuler un check vert. Un commit différent, un arbre
-sale ou un check rouge ne réutilisent rien et relancent le contrôle. Le même comportement vaut sur
+sale, une lecture git en échec ou un check rouge ne réutilisent rien et relancent le contrôle. Le
+même comportement vaut sur
 l'hôte (`runGate`, `runVerify`) et en Cage (`cageGate`, `cageVerifyMachine`), sans partage entre
 deux runs ni avec la CI.
 
@@ -33,6 +34,7 @@ deux runs ni avec la CI.
 | Levée bornée en auto : seul `just guard` rejoué si `just check` vert | `just check-core` | vert sur « réutilisation : levée bornée en auto rejoue seul le guard si check vert sur ce commit (AC-1) » |
 | `just verify` tourne toujours ; seul l'appel interne à `just check` est réutilisé et `verify.log` cite le journal d'origine | `just check-core` | vert sur « réutilisation : un just check vert au gate est réutilisé par just verify et cité dans verify.log (AC-2) » et « réutilisation : just verify s'exécute toujours, même quand le check du gate est vert (AC-2) » |
 | Commit différent, arbre sale ou check rouge : rien n'est réutilisé | `just check-core` | vert sur « réutilisation : commit différent, arbre sale ou check rouge ne réutilisent rien (AC-3) » |
+| Lecture git en échec : le check n'est pas réutilisé | `just check-core` | vert sur « réutilisation : une lecture git en échec ne réutilise pas le check vert (STD-010, AC-3) » |
 | Clé calculée par le Harness ; un fichier du worktree ne simule pas un check vert | `just check-core` | vert sur « réutilisation : clé calculée par le Harness, un fichier du worktree ne simule pas un check vert (AC-4) » |
 | Même comportement hôte et Cage avec faux Exécuteur | `just check-core` | vert sur « réutilisation : même comportement en mode hôte et en mode Cage avec un faux Exécuteur (AC-5) » |
 | Le kit reste vert | `just check` | `RESULT: PASS` |
