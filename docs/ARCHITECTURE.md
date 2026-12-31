@@ -46,7 +46,7 @@ des worktrees sous `<parent>/.worktrees/<projet>/` ; l'état partagé (pause, qu
 | [.t3/workflows/](../.t3/workflows/) | adapters T3 : `dispatch`, `ticket-to-pr`, `rework`, `refresh`, `after-merge`, `ratchet`, `weekly-retro` (+ `versions.json`) | serveur T3, depuis un snapshot (`just sync-workflows`) |
 | [executors/sandcastle/](../executors/sandcastle/) | Exécuteur : Cage Docker, contrat JSON `loop/resume/exec/gate/harvest/finish` ([ADR 0019](adr/0019-runs-autonomes-t3-orchestre-sandcastle-execute.md)) | `just check-executor`, `just verify-host` ; branché par `ticket-to-pr`, activé sur agent-kit (§7) |
 | [bench/fixture/](../bench/fixture/) | fixture immuable du banc A/B (`tag.sh build/verify`) | à la main ; campagne non livrée (§7) |
-| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-models-snapshot`, `check-skills`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
+| [scripts/](../scripts/) | CLI du contrat et de l'onboarding : `check-home`, `check-models-snapshot`, `check-skills`, `check-contract`, `project-status`, `render-models`, `t3-catalogue`, `risk.mjs`, `prune-worktrees.mjs`, `compose.sh`, `link-skills.sh`, `link-global-rules.sh`, `vendor-skills.mjs`, `spikes/` | recettes du [justfile](../justfile) |
 | [tests/](../tests/) | preuves du kit (`core.test.ts` sur de vrais dépôts jetables) | `just check` |
 | [site/](../site/) | app Astro + Starlight du site de documentation (staging depuis les sources du dépôt, `Dockerfile` racine) ; island de la boucle et schémas Learn archify (couches `*.architecture.json`, boucle `*.lifecycle.json` versionnés et générés depuis la table typée testée contre les constantes du code) validés/exportés au build Docker, jamais dans `just check-docs` (ADR 0039, 0041) | `just docs-build` (staging hors réseau), build Docker, Dokploy tailnet-only |
 | [docs/](.) | cette carte, [docs/agents/](agents/) (contrat agent), [docs/adr/](adr/), specs et spikes datés | humains et agents |
@@ -163,6 +163,10 @@ Le harness et l'Exécuteur sont servis depuis un **snapshot immuable**
 le pose, `just deploy-workflows` le bascule,
 `just drain-workflows` attend les runs avant la bascule, `just dispatch-pause` / `dispatch-resume`
 coupent le dispatch, `just t3-restart` redémarre le serveur seul et liste les runs à reprendre.
+La rétention des worktrees (`just prune-worktrees`, dry-run par défaut) reste un geste humain hors
+runs : elle ne retire qu'avec `--apply` les worktrees propres, anciens de plus de 7 jours, sans
+processus actif et dont la PR est mergée au HEAD exact, puis lance `git worktree prune`
+([features/prune-worktrees.md](features/prune-worktrees.md)).
 `models.json` du Home est relu contre le `harness/models.ts` du snapshot déployé par
 `just check-home` et contre le candidat par `just sync-workflows` (#316, INV-10) : un écart
 checkout/snapshot est refusé avant de pouvoir produire un faux vert ou une bascule incompatible.
@@ -181,7 +185,7 @@ Détail : [docs/agents/workflows.md](agents/workflows.md).
 | un skill | `.agents/skills/<nom>/SKILL.md` (`name` = dossier, `description` 1..1024, frontmatter YAML valide) ; tiers : `just update-skills` | `just check-skills` ; [skills.md](agents/skills.md) |
 | un modèle ou un rôle | `models.json` du **Home** ; schéma [harness/models.ts](../harness/models.ts), catalogue [harness/t3-catalogue.json](../harness/t3-catalogue.json) | `just check-models <home>` + `just check` du Home (modèle inconnu ou évité refusé) |
 | une stack | [templates/stacks/](../templates/stacks/) (`<profil>/`, hérite de `ts` si TS) | `just check-stacks` (réseau) |
-| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`), `just check-t3-restart` |
+| un template de forge ou de home | [templates/forges/](../templates/forges/), [templates/home/](../templates/home/) | `just check-forges` (`tests/gitlab-ci.test.sh`), `just check-kit` (`tests/home-template.test.sh`), `just check-t3-restart`, `just check-prune-worktrees` |
 | un champ de contrat de Projet | [harness/capabilities.ts](../harness/capabilities.ts) (`harness.json`) | `just check-contract` |
 | une carte ou un guide humain | [docs/](.) (cette carte, guides) ; ajouter l'entrée dans [docs/nav.json](nav.json) puis `just docs-index` ; un contrat agent reste dans [docs/agents/](agents/) | `just check-docs` (manifeste, orphelines, synchro, liens) + revue |
 | un schéma Learn archify | source `docs/learn/*.architecture.json` ou `site/src/archify/*.lifecycle.json` générée depuis la table typée (`node site/scripts/archify.mjs --write`), island côté `site/src/` ; archify n'est appelé que par le `Dockerfile` (ADR 0039, 0041) | `node --test site/scripts/archify.test.mjs site/tests/archify-ticket-loop.test.mjs` (source, table, bornes, ADR, build Docker) + build Docker |
@@ -219,7 +223,8 @@ dit comment il est vérifié.
 
 **Mécanisé (dans `just check`)** : guard et canaries du Socle (`check-templates`), cœur sur de vrais
 dépôts (`check-core`), proxy de sortie (`check-egress`), snapshot et drainage des workflows
-(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), runs observables
+(`check-sync-workflows`, `check-drain-workflows`), redémarrage T3 (`check-t3-restart`), rétention des
+worktrees (`check-prune-worktrees`), runs observables
 sur fixtures et faux `t3` (`check-runs`), empreinte des
 workflows (`check-workflows`),
 logique de l'Exécuteur (`check-executor-unit`), recettes Jira (`check-recipes`), skills, docs,

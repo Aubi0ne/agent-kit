@@ -308,7 +308,7 @@ for f in templates/project-base/scripts/agent-guard.sh templates/project-base/sc
 done
 for f in scripts/check-home.mjs scripts/check-models-snapshot.mjs scripts/check-skills.mjs \
   scripts/check-contract.mjs scripts/project-status.mjs scripts/render-models.mjs scripts/pr-link.mjs \
-  scripts/whats-new.mjs \
+  scripts/whats-new.mjs scripts/prune-worktrees.mjs \
   templates/project-base/scripts/other.mjs; do
   printf 'export {};\n' > "$tpl/$f"
   chmod +x "$tpl/$f"

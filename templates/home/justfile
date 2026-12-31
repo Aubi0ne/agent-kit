@@ -58,6 +58,12 @@ t3-restart:
 project-status target *args:
     @just --justfile "{{ kit_dir }}/justfile" project-status --home "{{ justfile_directory() }}" "$@"
 
+# Liste les worktrees terminés (dry-run par défaut), --apply les retire sans forcer (#429).
+[no-cd]
+[positional-arguments]
+prune-worktrees *args:
+    @just --justfile "{{ kit_dir }}/justfile" --working-directory "{{ kit_dir }}" prune-worktrees --home "{{ justfile_directory() }}" "$@"
+
 # Aligne le kit sur `kit_ref`, vérifie le contrat, lie skills, règles globales et workflows T3, fixe AGENT_HOME.
 setup:
     #!/usr/bin/env bash
