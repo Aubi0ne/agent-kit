@@ -351,6 +351,11 @@ docs/features/retired-tools.md#ce-que-ça-fait
 docs/features/retired-tools.md#preuves
 docs/features/retired-tools.md#hors-périmètre
 docs/features/retired-tools.md#risques-connus
+docs/features/reuse-check.md
+docs/features/reuse-check.md#ce-que-ça-fait
+docs/features/reuse-check.md#preuves
+docs/features/reuse-check.md#hors-périmètre
+docs/features/reuse-check.md#risques-connus
 docs/features/runs.md
 docs/features/runs.md#ce-que-ça-fait
 docs/features/runs.md#preuves

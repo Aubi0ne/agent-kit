@@ -80,7 +80,8 @@
             { "label": "Scan de secrets", "path": "docs/features/secret-scan.md" },
             { "label": "Outcomes post-merge", "path": "docs/features/outcomes.md" },
             { "label": "Tickets orphelins", "path": "docs/features/orphans.md" },
-            { "label": "Manifeste de pose et diff des templates", "path": "docs/features/templates-manifest.md" }
+            { "label": "Manifeste de pose et diff des templates", "path": "docs/features/templates-manifest.md" },
+            { "label": "Réutilisation d'un just check vert", "path": "docs/features/reuse-check.md" }
           ]
         },
         {
